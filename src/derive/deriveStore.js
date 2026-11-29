@@ -77,6 +77,7 @@ export function storedStep(step, index, prev) {
   if (p) {
     if (typeof p.lastState === "string") out.lastState = p.lastState;
     if (typeof p.lastReason === "string") out.lastReason = p.lastReason;
+    if (typeof p.lastFault === "string") out.lastFault = p.lastFault;
     if (typeof p.inheritedFrom === "string") out.inheritedFrom = p.inheritedFrom;
     if (Array.isArray(p.history)) out.history = p.history.slice(-HISTORY_CAP);
   }
@@ -95,6 +96,7 @@ export function firstSeedDerivation(now = Date.now()) {
     steps,
     scars: [],
     disputes: [],
+    done: false,
     startedAt: now,
     updatedAt: now,
   };
@@ -112,6 +114,7 @@ export function blankDerivation(now = Date.now()) {
     ],
     scars: [],
     disputes: [],
+    done: false,
     startedAt: now,
     updatedAt: now,
   };
@@ -160,6 +163,7 @@ export function chainSeedDerivation(now = Date.now()) {
     steps,
     scars: [],
     disputes: [],
+    done: false,
     startedAt: now,
     updatedAt: now,
   };
@@ -209,10 +213,10 @@ export function applyWork(store, work, now = Date.now()) {
   const stateAt = (i) => {
     const st = states ? states[i] : null;
     if (st && typeof st.state === "string") {
-      return { state: st.state, reason: String(st.reason || ""), inheritedFrom: st.inheritedFrom || null };
+      return { state: st.state, reason: String(st.reason || ""), fault: String(st.fault || ""), inheritedFrom: st.inheritedFrom || null };
     }
     const r = results[i];
-    if (r && typeof r.state === "string") return { state: r.state, reason: String(r.reason || ""), inheritedFrom: null };
+    if (r && typeof r.state === "string") return { state: r.state, reason: String(r.reason || ""), fault: "", inheritedFrom: null };
     return null;
   };
   const doc = {
@@ -224,6 +228,8 @@ export function applyWork(store, work, now = Date.now()) {
       if (cur) {
         kept.lastState = cur.state;
         kept.lastReason = cur.reason;
+        if (cur.fault) kept.lastFault = cur.fault;
+        else delete kept.lastFault;
         if (cur.inheritedFrom) kept.inheritedFrom = cur.inheritedFrom;
         else delete kept.inheritedFrom;
         const prev = prevSteps[i];
@@ -259,6 +265,7 @@ export function applyWork(store, work, now = Date.now()) {
           key,
           statement: step.statement,
           title: doc.title,
+          fault: cur.fault || cur.reason || "",
           rung: 0,
           brokenAt: now,
           dueAt: now + ENTRY_REVIEW_STEPS_DAYS[0] * DAY_MS,

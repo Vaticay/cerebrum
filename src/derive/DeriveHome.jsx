@@ -14,7 +14,7 @@ import {
  * folded into the store, which is what puts broken steps on the
  * review ladder and the derivation on the desk. */
 
-export default function DeriveHome({ theme = "light", seedSignal = 0 }) {
+export default function DeriveHome({ theme = "light", seedSignal = 0, startRequest = null }) {
   const [store, setStore] = useState(() => {
     const loaded = loadDeriveStore();
     if (loaded.doc) return loaded;
@@ -57,6 +57,33 @@ export default function DeriveHome({ theme = "light", seedSignal = 0 }) {
     saveDeriveStore(next);
   };
 
+  /* A New work request from the desk (panel wave, 2026-11-29):
+   * the desk offers the two modes as choices, and the choice
+   * arrives here as a request carrying its kind. It starts the
+   * same fresh workings the foot of this page starts, under the
+   * same replace confirmation. */
+  const lastStartSeq = useRef(startRequest ? startRequest.seq : 0);
+  useEffect(() => {
+    if (!startRequest || startRequest.seq === lastStartSeq.current) return;
+    lastStartSeq.current = startRequest.seq;
+    startWorking(startRequest.kind === "chain" ? chainSeedDerivation : blankDerivation);
+    // startWorking reads the live store ref; the seq guards reruns.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startRequest]);
+
+  /* Closing a working (panel wave, 2026-11-29): done is a state
+   * on the stored document, not a deletion. The desk reads it and
+   * shows the working as done; reopening clears it. The lines,
+   * scars, and ladder records are untouched either way. */
+  const toggleDone = () => {
+    const cur = storeRef.current;
+    if (!cur.doc) return;
+    const next = { ...cur, doc: { ...cur.doc, done: !cur.doc.done, updatedAt: Date.now() } };
+    storeRef.current = next;
+    setStore(next);
+    saveDeriveStore(next);
+  };
+
   const doc = store.doc;
   if (!doc) return null;
   return (
@@ -82,6 +109,16 @@ export default function DeriveHome({ theme = "light", seedSignal = 0 }) {
         >
           Start a claim chain
         </button>
+        <button
+          type="button"
+          onClick={toggleDone}
+          style={{ background: "none", border: "none", padding: 0, cursor: "pointer", fontSize: 15, textDecoration: "underline", textUnderlineOffset: 3, color: "inherit", fontFamily: "inherit" }}
+        >
+          {doc.done ? "Reopen this working" : "Mark this working done"}
+        </button>
+        {doc.done ? (
+          <span style={{ fontSize: 15, color: "inherit" }}>This working is done. It reads as done on the desk.</span>
+        ) : null}
       </div>
     </>
   );

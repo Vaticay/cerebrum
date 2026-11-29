@@ -16,9 +16,18 @@
  *                   scar at step 2 when it shows this problem: that
  *                   transition was broken once, was mended, and the
  *                   line keeps the mark.
- *   claimCases      claims against one paper, in the statements
- *                   pipeline shape: one the citing sentences
- *                   contradict, one they only mention.
+ *   claimCases      two worked example claims against one paper,
+ *                   in the statements pipeline shape. They carry
+ *                   no evidence of their own, on purpose (panel
+ *                   wave, 2026-11-29): the citing sentences for a
+ *                   claim come only from the statements store,
+ *                   read by the stepcheck endpoint at check time.
+ *                   An earlier version of this file carried a
+ *                   canned evidence set with fixture DOIs, and
+ *                   captures of it read as the product inventing
+ *                   its own citations. That data now lives only
+ *                   in the surface test, where a test bank
+ *                   belongs.
  */
 
 export const plantedProblem = {
@@ -113,61 +122,22 @@ export const mendedProblem = {
 export const claimCases = [
   {
     id: "sugar-raises",
-    label: "Claim one",
+    label: "Sugar raises activity levels in children.",
     step: {
       kind: "claim against a paper",
       statement: "Sugar raises activity levels in children.",
       justification: "Written in my notes as the finding of the challenge trials.",
       source: { doi: "10.1001/jama.1995.03530180054036", title: "The effect of sugar on behavior or cognition in children" },
     },
-    evidence: {
-      status: "settled",
-      counts: { supporting: 0, contradicting: 2, mentioning: 1 },
-      items: [
-        {
-          sentence:
-            "The meta analysis found no evidence that sugar affects the behavior or cognition of children, including activity levels.",
-          stance: "contradicting",
-          citing: { title: "A review of the sugar evidence", year: 2001, doi: "10.1000/fixture101" },
-        },
-        {
-          sentence:
-            "Across the double blind challenge studies, children given sugar were rated no more active than children given a placebo sweetener.",
-          stance: "contradicting",
-          citing: { title: "Diet and childhood activity reconsidered", year: 2008, doi: "10.1000/fixture102" },
-        },
-        {
-          sentence: "Wolraich and colleagues reviewed sixteen placebo controlled studies of sugar and behavior.",
-          stance: "mentioning",
-          citing: { title: "Sucrose and behavior: a citation history", year: 2012, doi: "10.1000/fixture103" },
-        },
-      ],
-    },
   },
   {
     id: "sugar-mention",
-    label: "Claim two",
+    label: "Sugar changes how quickly children fall asleep.",
     step: {
       kind: "claim against a paper",
       statement: "Sugar changes how quickly children fall asleep.",
       justification: "Written in my notes beside the same paper, from a seminar aside.",
       source: { doi: "10.1001/jama.1995.03530180054036", title: "The effect of sugar on behavior or cognition in children" },
-    },
-    evidence: {
-      status: "settled",
-      counts: { supporting: 0, contradicting: 0, mentioning: 2 },
-      items: [
-        {
-          sentence: "Wolraich and colleagues reviewed sixteen placebo controlled studies of sugar and behavior.",
-          stance: "mentioning",
-          citing: { title: "Sucrose and behavior: a citation history", year: 2012, doi: "10.1000/fixture103" },
-        },
-        {
-          sentence: "The 1995 meta analysis of sugar and behavior remains widely cited in nutrition teaching.",
-          stance: "mentioning",
-          citing: { title: "Teaching evidence appraisal with classic trials", year: 2019, doi: "10.1000/fixture104" },
-        },
-      ],
     },
   },
 ];

@@ -185,6 +185,99 @@ for (const wording of [
   check("editing a starter line clears the starter flag", s4.doc.starter === false);
 }
 
+/* Panel wave store pins (2026-11-29): the fault sentence rides
+   the broken step and its ladder record, so the desk and the
+   bench can speak the break in the checker's own words, and a
+   closed working stays closed through later work reports. */
+{
+  mem.clear();
+  let s = { doc: store.blankDerivation(1000), ladder: {} };
+  s.doc.steps = [
+    { id: "a", kind: "algebra line", statement: "4x + 6 = 26", justification: "" },
+    { id: "b", kind: "algebra line", statement: "4x = 26 + 6", justification: "" },
+    { id: "c", kind: "algebra line", statement: "x = 8", justification: "" },
+  ];
+  const work = {
+    form: "algebra",
+    steps: s.doc.steps.map((x) => ({ ...x })),
+    states: [
+      { state: "supported", reason: "Starting line.", fault: "" },
+      { state: "broken", reason: "At x equals 2, the line above holds.", fault: "The constant 6 crossed the equals sign and kept its sign." },
+      { state: "cannot check", reason: "Step 2 in this working does not hold, so this line is unverified and has not been checked.", fault: "" },
+    ],
+    scars: [],
+    disputes: [],
+  };
+  s = store.applyWork(s, work, 2000);
+  check("the fault sentence rides the broken step",
+    s.doc.steps[1].lastFault === "The constant 6 crossed the equals sign and kept its sign.");
+  const recs = store.openBrokenSteps(s);
+  check("the ladder record carries the fault",
+    recs.length === 1 && recs[0].fault === "The constant 6 crossed the equals sign and kept its sign.");
+  check("the ladder record comes due on the first rung",
+    store.dueBrokenSteps(s, 2000 + 24 * 60 * 60 * 1000).length === 1);
+  s.doc.done = true;
+  const s2 = store.applyWork(s, work, 3000);
+  check("a done working stays done through later work reports", s2.doc.done === true);
+  mem.clear();
+}
+
+/* Panel wave desk pins: the desk row speaks the break and reads
+   its state in words, against the real desk data builder. */
+{
+  const deskData = await import("../src/desk/deskData.js");
+  mem.clear();
+  const doc = {
+    id: "derive-x", form: "algebra", title: "A garden perimeter", starter: false, done: false,
+    updatedAt: Date.now(),
+    steps: [
+      { id: "a", kind: "algebra line", statement: "4x + 6 = 26", lastState: "supported" },
+      { id: "b", kind: "algebra line", statement: "4x = 26 + 6", lastState: "broken", lastFault: "The constant 6 crossed the equals sign and kept its sign." },
+      { id: "c", kind: "algebra line", statement: "x = 8", lastState: "cannot check" },
+    ],
+    scars: [], disputes: [],
+  };
+  mem.set("cerebrum-derive-v1", JSON.stringify({ doc, ladder: {} }));
+  const data = deskData.buildDeskData({ saved: [], history: [], collections: [] });
+  const row = data.queue.find((q) => q.kind === "derivation");
+  check("the desk row speaks the break, never the product of the broken line",
+    !!row && row.material.startsWith("Broken at step 2.") &&
+    row.material.includes("crossed the equals sign") && row.material !== "x = 8");
+  check("the desk row state reads broken", !!row && row.state === "broken" && row.done === false);
+  const doneDoc = { ...doc, done: true, steps: doc.steps.map((x) => ({ ...x, lastState: "supported" })) };
+  mem.set("cerebrum-derive-v1", JSON.stringify({ doc: doneDoc, ladder: {} }));
+  const data2 = deskData.buildDeskData({ saved: [], history: [], collections: [] });
+  const row2 = data2.queue.find((q) => q.kind === "derivation");
+  check("a closed working reads done on the desk", !!row2 && row2.state === "done" && row2.done === true);
+  mem.clear();
+}
+
+/* Panel wave wiring pins, source level in the established style. */
+{
+  const deskSrc = readFileSync(new URL("../src/desk/TutorDesk.jsx", import.meta.url), "utf8");
+  const appSrc = readFileSync(new URL("../src/CerebrumApp.jsx", import.meta.url), "utf8");
+  const homeSrc = readFileSync(new URL("../src/derive/DeriveHome.jsx", import.meta.url), "utf8");
+  const surfaceSrc = readFileSync(new URL("../src/derive/DerivationSurface.jsx", import.meta.url), "utf8");
+  const benchSrc = readFileSync(new URL("../src/FieldNotesView.jsx", import.meta.url), "utf8");
+  check("the desk offers New work with the two modes",
+    deskSrc.includes("New work") && deskSrc.includes("onNewWork") &&
+    deskSrc.includes("Algebra steps") && deskSrc.includes("Claim against a paper"));
+  check("the shell wires New work into the derive view",
+    appSrc.includes("handleDeskNewWork") && appSrc.includes("startRequest={deriveStartRequest}"));
+  check("desk rows render their state word", deskSrc.includes("blState"));
+  check("the checker can close a working", homeSrc.includes("Mark this working done"));
+  check("steps can be removed and pasted lines land one per step",
+    surfaceSrc.includes("Remove step") && surfaceSrc.includes("pasteSteps"));
+  check("the surface marks lines under a break unverified",
+    surfaceSrc.includes("Unverified") && surfaceSrc.includes("unverifiedAfterBreak"));
+  check("claim surfaces state what the store holds",
+    surfaceSrc.includes("EvidenceCounts") && surfaceSrc.includes("citing sentence"));
+  check("no Against label remains on the claim surfaces", !surfaceSrc.includes("Against:"));
+  check("the bench presents due broken steps with a way back",
+    benchSrc.includes("BROKEN STEPS, BACK AROUND") && benchSrc.includes("dueBrokenSteps") &&
+    benchSrc.includes("Open the working"));
+}
+
 /* Settings: the derive store in the workspace document. */
 check("settings module loads for the derive pins", !!settings);
 if (settings) {

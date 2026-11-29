@@ -22611,6 +22611,11 @@ function App({ profileHandle = null, initialView = null } = {}) {
     return initialView || "search";
   }); // "desk" | "search" | "derive" | "profile" | "settings" | "trending" | "inbox"
   const [deriveSeedSignal, setDeriveSeedSignal] = useState(0);
+  /* New work requests from the desk (panel wave, 2026-11-29): the
+     desk offers the checker's two modes as explicit choices, and
+     the choice travels here as a sequenced request the derive
+     view starts from. */
+  const [deriveStartRequest, setDeriveStartRequest] = useState(null);
   // Bug 7 fix (2026-10-08): the "Direct messages" notification toggle was a
   // placebo outside the inbox — the only message-notification path lived in
   // InboxView's 15s poll, which dies when InboxView unmounts on navigation.
@@ -25567,6 +25572,10 @@ function App({ profileHandle = null, initialView = null } = {}) {
     else if (a.id === "steps") { setDeriveSeedSignal((n) => n + 1); setView("derive"); }
   };
   const handleDeskOpenProject = () => setView("library");
+  const handleDeskNewWork = (kind) => {
+    setDeriveStartRequest((prev) => ({ seq: (prev ? prev.seq : 0) + 1, kind: kind === "claim" ? "chain" : "algebra" }));
+    setView("derive");
+  };
 
   // handleSidebarNavigate itself reads turns/input/allSources indirectly
   // through newSession, so it (correctly) gets a new identity every render
@@ -27785,6 +27794,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
               onAsk={handleDeskAsk}
               onIntakeAction={handleDeskIntakeAction}
               onOpenProject={handleDeskOpenProject}
+              onNewWork={handleDeskNewWork}
             />
           </div>
         </Reveal>
@@ -27795,7 +27805,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
               steps checked as they are written, the line breaking
               at the exact step that fails. Voice only, no figure,
               per ruling B. */}
-          <DeriveHome theme={P.dark ? "dark" : "light"} seedSignal={deriveSeedSignal} />
+          <DeriveHome theme={P.dark ? "dark" : "light"} seedSignal={deriveSeedSignal} startRequest={deriveStartRequest} />
         </Reveal>
       )}
       {view === "learn" && (

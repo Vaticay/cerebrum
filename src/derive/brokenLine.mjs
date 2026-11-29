@@ -63,6 +63,33 @@ export function faultSentence(result) {
   }
 }
 
+/* The states a surface may honestly show for one checked
+ * sequence (panel wave, 2026-11-29). The checker judges each
+ * algebra line against the line directly above it, so a line
+ * written under a broken line can pass its local check while
+ * resting on a result the working has already disowned. The
+ * surface must not present such a line as verified: every step
+ * after the first broken step reads as unverified, in the
+ * checker's own cannot check vocabulary, with the break named.
+ * Steps at and before the break keep the checker's own state
+ * and reason untouched. The checker itself is not changed by
+ * this: it still reports the local verdict, and this module
+ * decides what the working may claim from it. */
+export function unverifiedAfterBreak(results) {
+  const list = Array.isArray(results) ? results : [];
+  const brokenIdx = list.findIndex((r) => r && r.state === "broken");
+  return list.map((r, i) => {
+    if (brokenIdx < 0 || i <= brokenIdx || !r) {
+      return { state: r ? r.state : "unchecked", reason: r ? r.reason || "" : "" };
+    }
+    return {
+      state: "cannot check",
+      reason:
+        "Step " + (brokenIdx + 1) + " in this working does not hold, so this line is unverified and has not been checked.",
+    };
+  });
+}
+
 /* current: scarred transition indices already on record.
  * previouslyBroken: step indices the last check but one called
  * broken. results: the latest check, index aligned with steps.

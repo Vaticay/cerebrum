@@ -73,6 +73,7 @@ export function buildDeskData({ saved = [], history = [], collections = [] } = {
         ? "One review came back around."
         : facts.dueCount + " reviews came back around.",
       done: false,
+      state: "open",
     });
   }
 
@@ -82,25 +83,47 @@ export function buildDeskData({ saved = [], history = [], collections = [] } = {
     const written = [...doc.steps].reverse().find((s) => s && String(s.statement || "").trim());
     const isCurrent = openBrokenSteps(store).length > 0 || dueBrokenSteps(store, now).length > 0;
     /* The row's line is the most useful true thing about the
-       working, in this order: a break a line inherited from the
-       claim under it (the reason names the fault in plain words),
-       the starter label while the working is still the starter,
-       and otherwise the learner's own last line. */
-    const inheritedBreak = (doc.steps || []).find(
-      (s) => s && s.lastState === "broken" && s.inheritedFrom && s.lastReason
-    );
+       working, in this order: the break, spoken first whenever
+       any line in the working stands broken (panel wave,
+       2026-11-29: a working that broke mid way used to carry its
+       final line here as if it were a result, and the product of
+       a broken line is not a result), then the starter label
+       while the working is still the starter, and otherwise the
+       learner's own last line. The break speaks with its step
+       number and the fault sentence the checker named, or the
+       inherited reason for a line broken through its support. */
+    const steps = Array.isArray(doc.steps) ? doc.steps : [];
+    const brokenIdx = steps.findIndex((s) => s && s.lastState === "broken");
+    const brokenStep = brokenIdx >= 0 ? steps[brokenIdx] : null;
     let material;
-    if (inheritedBreak) material = inheritedBreak.lastReason;
-    else if (doc.starter) material = "The starter working. Edit any line and it becomes yours.";
+    if (brokenStep) {
+      const fault = brokenStep.lastFault || brokenStep.lastReason || "";
+      material = "Broken at step " + (brokenIdx + 1) + "." + (fault ? " " + fault : "");
+    } else if (doc.starter) material = "The starter working. Edit any line and it becomes yours.";
     else material = written ? written.statement : "No lines written yet.";
+    /* The row's state in one word, as the work actually stands:
+       broken while any line stands broken, done when the learner
+       closed the working, checked when every written line has
+       been checked and holds, and open otherwise. */
+    const writtenSteps = steps.filter((s) => s && String(s.statement || "").trim());
+    const allChecked = writtenSteps.length > 0 &&
+      writtenSteps.every((s) => s.lastState === "supported");
+    const rowState = brokenStep
+      ? "broken"
+      : doc.done
+        ? "done"
+        : allChecked
+          ? "checked"
+          : "open";
     queue.push({
       id: "derivation",
       kind: "derivation",
       title: doc.title,
       material,
-      done: false,
-      current: isCurrent,
-      carried: !isCurrent && doc.updatedAt < todayStart,
+      done: rowState === "done",
+      state: rowState,
+      current: isCurrent && !doc.done,
+      carried: !isCurrent && !doc.done && doc.updatedAt < todayStart,
     });
   }
 
@@ -117,6 +140,7 @@ export function buildDeskData({ saved = [], history = [], collections = [] } = {
       title: top.title,
       material: firstSentence(top.abstract || top.summary) || meta || "Saved to your library.",
       done: false,
+      state: "open",
       carried: savedMs > 0 && savedMs < todayStart,
       ref: top,
     });
@@ -129,6 +153,7 @@ export function buildDeskData({ saved = [], history = [], collections = [] } = {
       title: facts.repeatTitle,
       material: "Asked " + facts.repeatCount + " times now. Try it cold.",
       done: false,
+      state: "open",
     });
   }
 

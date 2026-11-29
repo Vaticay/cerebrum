@@ -36,6 +36,7 @@
  *      fault, in the exact words the surface renders.
  */
 import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -44,7 +45,55 @@ const { createStep, applyResult, checkSequence, checkClaimStep, disputeStep } = 
   join(root, "functions/lib/stepcheck.mjs")
 );
 const { plantedProblem, cleanProblem, mendedProblem, claimCases } = await import(join(root, "src/derive/deriveFixture.js"));
-const { offsetForResult, faultSentence, nextScars } = await import(join(root, "src/derive/brokenLine.mjs"));
+const { offsetForResult, faultSentence, nextScars, unverifiedAfterBreak } = await import(join(root, "src/derive/brokenLine.mjs"));
+
+/* The claim test bank (panel wave, 2026-11-29). The citing
+ * sentence sets the claim cases are checked against live here,
+ * in the test, because a test bank is where canned evidence
+ * belongs. The shipped fixture module carries none: in the
+ * product, citing sentences come only from the statements
+ * store through the stepcheck endpoint. */
+const evidenceBank = {
+  "sugar-raises": {
+    status: "settled",
+    counts: { supporting: 0, contradicting: 2, mentioning: 1 },
+    items: [
+      {
+        sentence:
+          "The meta analysis found no evidence that sugar affects the behavior or cognition of children, including activity levels.",
+        stance: "contradicting",
+        citing: { title: "A review of the sugar evidence", year: 2001, doi: "10.1000/fixture101" },
+      },
+      {
+        sentence:
+          "Across the double blind challenge studies, children given sugar were rated no more active than children given a placebo sweetener.",
+        stance: "contradicting",
+        citing: { title: "Diet and childhood activity reconsidered", year: 2008, doi: "10.1000/fixture102" },
+      },
+      {
+        sentence: "Wolraich and colleagues reviewed sixteen placebo controlled studies of sugar and behavior.",
+        stance: "mentioning",
+        citing: { title: "Sucrose and behavior: a citation history", year: 2012, doi: "10.1000/fixture103" },
+      },
+    ],
+  },
+  "sugar-mention": {
+    status: "settled",
+    counts: { supporting: 0, contradicting: 0, mentioning: 2 },
+    items: [
+      {
+        sentence: "Wolraich and colleagues reviewed sixteen placebo controlled studies of sugar and behavior.",
+        stance: "mentioning",
+        citing: { title: "Sucrose and behavior: a citation history", year: 2012, doi: "10.1000/fixture103" },
+      },
+      {
+        sentence: "The 1995 meta analysis of sugar and behavior remains widely cited in nutrition teaching.",
+        stance: "mentioning",
+        citing: { title: "Teaching evidence appraisal with classic trials", year: 2019, doi: "10.1000/fixture104" },
+      },
+    ],
+  },
+};
 
 const failures = [];
 let passed = 0;
@@ -95,7 +144,7 @@ await test("clean problem flags nothing", async () => {
 
 await test("contradicted claim returns broken with the contradicting sentence attached", async () => {
   const c = claimCases.find((x) => x.id === "sugar-raises");
-  const result = checkClaimStep(createStep({ ...c.step, position: 1 }), c.evidence);
+  const result = checkClaimStep(createStep({ ...c.step, position: 1 }), evidenceBank[c.id]);
   collect(result);
   assert.equal(result.state, "broken");
   assert.equal(result.counts.contradicting, 2);
@@ -106,7 +155,7 @@ await test("contradicted claim returns broken with the contradicting sentence at
 
 await test("mentioning only claim returns cannot check", async () => {
   const c = claimCases.find((x) => x.id === "sugar-mention");
-  const result = checkClaimStep(createStep({ ...c.step, position: 1 }), c.evidence);
+  const result = checkClaimStep(createStep({ ...c.step, position: 1 }), evidenceBank[c.id]);
   collect(result);
   assert.equal(result.state, "cannot check");
 });
@@ -163,7 +212,7 @@ await test("offset grows with the severity of the fault", async () => {
   assert.equal(offsetForResult(dropped), 9);
 
   const c = claimCases.find((x) => x.id === "sugar-raises");
-  const claimResult = checkClaimStep(createStep({ ...c.step, position: 1 }), c.evidence);
+  const claimResult = checkClaimStep(createStep({ ...c.step, position: 1 }), evidenceBank[c.id]);
   assert.equal(offsetForResult(claimResult), 12, "a contradicted claim throws the line furthest");
 
   const held = checkSequence(toInputs(cleanProblem)).results[1];
@@ -212,12 +261,35 @@ await test("margin sentences name the fault in the exact words the surface rende
   assert.equal(faultSentence(dropped), "The constant negative 10 is missing from this line.");
 
   const c = claimCases.find((x) => x.id === "sugar-raises");
-  const claimResult = checkClaimStep(createStep({ ...c.step, position: 1 }), c.evidence);
+  const claimResult = checkClaimStep(createStep({ ...c.step, position: 1 }), evidenceBank[c.id]);
   collect(claimResult);
   assert.equal(faultSentence(claimResult), "The citing sentences contradict this claim.");
 
   const held = checkSequence(toInputs(cleanProblem)).results[1];
   assert.equal(faultSentence(held), "", "a step that holds gets no sentence");
+});
+
+await test("lines under a break read unverified, whatever their local check says", async () => {
+  const out = checkSequence(toInputs(plantedProblem));
+  const shown = unverifiedAfterBreak(out.results);
+  assert.equal(shown[0].state, "supported");
+  assert.equal(shown[1].state, "supported");
+  assert.equal(shown[2].state, "broken", "the break itself keeps the checker's verdict");
+  assert.equal(shown[3].state, "cannot check", "the line under the break is not presented as verified");
+  assert.ok(/Step 3/.test(shown[3].reason) && /unverified/.test(shown[3].reason),
+    "the reason names the break and the unverified state");
+  const clean = unverifiedAfterBreak(checkSequence(toInputs(cleanProblem)).results);
+  assert.ok(clean.every((s) => s.state === "supported"), "a clean working passes through untouched");
+  const mendedShown = unverifiedAfterBreak(checkSequence(toInputs(mendedProblem)).results);
+  assert.equal(mendedShown[4].state, "cannot check", "the line under the dropped term break is unverified too");
+});
+
+await test("the shipped fixture carries no canned evidence", async () => {
+  for (const c of claimCases) {
+    assert.ok(!("evidence" in c), "claim case " + c.id + " still carries an evidence set");
+  }
+  const src = readFileSync(join(root, "src/derive/deriveFixture.js"), "utf8");
+  assert.ok(!src.includes("10.1000"), "fixture DOIs remain in the shipped fixture module");
 });
 
 console.log("\n" + passed + " passed, " + failures.length + " failed");

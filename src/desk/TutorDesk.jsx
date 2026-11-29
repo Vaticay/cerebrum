@@ -86,6 +86,8 @@ const CSS = `
 .blTitleCurrent{font-weight:500}
 .blTitleDone{text-decoration:line-through;text-decoration-thickness:2px;text-decoration-color:var(--blInk)}
 .blMaterial{font-size:16px;line-height:1.55;color:var(--blInk2);margin:5px 0 0}
+.blState{font-family:var(--blMono);font-size:12px;letter-spacing:1.6px;text-transform:uppercase;color:var(--blInk2);margin-top:8px}
+.blStateBroken{color:var(--blRust)}
 .blMaterialMono{font-family:var(--blMono);font-size:16px}
 .blCurrentSeg{position:absolute;left:-26px;width:5px;background:var(--blInk)}
 .blScarSeg{position:absolute;left:-26px;width:5px;opacity:.55;
@@ -207,6 +209,14 @@ function QueueRow({ item, index, onOpenItem }) {
           <span className={materialClass} style={{ display: "block" }}>
             {item.material}
           </span>
+          {item.state ? (
+            <span
+              className={"blState" + (item.state === "broken" ? " blStateBroken" : "")}
+              style={{ display: "block" }}
+            >
+              {item.state}
+            </span>
+          ) : null}
         </span>
       </button>
     </>
@@ -311,7 +321,32 @@ function AskInput({ ask, onAsk }) {
   );
 }
 
-function EmptyDesk({ intake, onAsk, onIntakeAction }) {
+/* New work (panel wave, 2026-11-29): the desk's explicit way
+   into the checker with the reader's own material. Two choices,
+   one per mode, each starting a fresh working and opening it.
+   It renders only when the host wires it, so the fixture driven
+   renders keep their pinned shape. */
+function NewWork({ onNewWork }) {
+  if (!onNewWork) return null;
+  return (
+    <div className="blProjects">
+      <p className="blSectionLabel">New work</p>
+      <p className="blMaterial" style={{ margin: "0 0 12px" }}>
+        Start a working of your own in the step checker. Bring steps you are writing, or a claim and the paper it came from.
+      </p>
+      <div className="blActions" style={{ marginTop: 0 }}>
+        <button type="button" className="blQuiet" onClick={() => onNewWork("algebra")}>
+          Algebra steps
+        </button>
+        <button type="button" className="blQuiet" onClick={() => onNewWork("claim")}>
+          Claim against a paper
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function EmptyDesk({ intake, onAsk, onIntakeAction, onNewWork }) {
   return (
     <>
       <h1 className="blHead">{intake.heading}</h1>
@@ -329,12 +364,13 @@ function EmptyDesk({ intake, onAsk, onIntakeAction }) {
           </button>
         ))}
       </div>
+      <NewWork onNewWork={onNewWork} />
       <BrokenExample example={intake.example} />
     </>
   );
 }
 
-export default function TutorDesk({ data, onOpenItem, onAsk, onIntakeAction, onOpenProject }) {
+export default function TutorDesk({ data, onOpenItem, onAsk, onIntakeAction, onOpenProject, onNewWork }) {
   const queue = data.queue || [];
   const dateText = data.dateLabel || todayLabel();
   const isEmpty = queue.length === 0 && !!data.intake;
@@ -351,7 +387,7 @@ export default function TutorDesk({ data, onOpenItem, onAsk, onIntakeAction, onO
           </div>
 
           {isEmpty ? (
-            <EmptyDesk intake={data.intake} onAsk={onAsk} onIntakeAction={onIntakeAction} />
+            <EmptyDesk intake={data.intake} onAsk={onAsk} onIntakeAction={onIntakeAction} onNewWork={onNewWork} />
           ) : (
             <>
               <h1 className="blHead">{data.heading}</h1>
@@ -361,6 +397,8 @@ export default function TutorDesk({ data, onOpenItem, onAsk, onIntakeAction, onO
                   <QueueRow key={item.id} item={item} index={index} onOpenItem={onOpenItem} />
                 ))}
               </div>
+
+              <NewWork onNewWork={onNewWork} />
 
               {data.ask ? (
                 <div className="blProjects">

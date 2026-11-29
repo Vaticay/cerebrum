@@ -41,6 +41,7 @@ import { accentInk, useIsMobile } from "./appUtils.js";
 import { NovaLive, emitNovaActivity, loadNovaQuirks, saveNovaQuirks, recordNovaVisit } from "./LearnView.jsx";
 import { FIELD_NOTE_THREADS, fieldNoteEntries, entryIsToday, notebookForFleet, scheduleEntryReview, threadProgress } from "./fieldNotes.js";
 import { benchFacts, benchOpeningLines, makeSessionRecord, sessionDateLabel, BENCH_TAGLINE, BENCH_LAST_VISIT_KEY, BENCH_SESSIONS_KEY } from "./bench.js";
+import { loadDeriveStore, dueBrokenSteps } from "./derive/deriveStore.js";
 import { useOnlineStatus } from "./useOnlineStatus.js";
 
 const FN_READ_KEY = "cerebrum-fieldnotes-read";
@@ -101,6 +102,26 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
 
   const notebook = notebookForFleet({ fleetUp: online, entries, reviewState, now: Date.now() });
   const due = notebook.reviews;
+  /* Broken steps from the step checker, due back (panel wave,
+   * 2026-11-29): the checker records its broken steps on a review
+   * ladder, and until now nothing served them back, so the record
+   * was real and the loop stayed open. The bench presents the due
+   * ones with the fault the checker named and opens the working
+   * where the line can be mended. The recheck happens there, in
+   * the checker; a mend recorded there is what closes the record
+   * here. Records written before faults were kept fall back to
+   * the stored step's own record. */
+  const dueSteps = useMemo(() => {
+    try {
+      const storeNow = loadDeriveStore();
+      const docSteps = storeNow.doc && Array.isArray(storeNow.doc.steps) ? storeNow.doc.steps : [];
+      return dueBrokenSteps(storeNow).map((rec) => {
+        if (rec.fault) return rec;
+        const step = docSteps.find((s) => s && s.statement === rec.statement);
+        return { ...rec, fault: (step && (step.lastFault || step.lastReason)) || "" };
+      });
+    } catch { return []; }
+  }, []);
   const todayEntry = entries[0];
   const streak = useMemo(() => {
     const set = new Set(days);
@@ -297,6 +318,22 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
                 <span style={{ display: "block", ...serif, fontSize: 18, marginTop: 4 }}>{entry.title}</span>
                 <span style={{ display: "block", fontSize: 14, color: P.ink2, marginTop: 4 }}>She puts it back on the bench. Try before you open it.</span>
               </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {dueSteps.length > 0 && (
+        <div style={{ marginTop: 34 }}>
+          <p style={eyebrow}>BROKEN STEPS, BACK AROUND</p>
+          <div style={{ display: "grid", gap: 10 }}>
+            {dueSteps.map((rec) => (
+              <div key={rec.key} style={{ border: "1px solid " + P.line, borderRadius: RADIUS.sm, padding: "14px 16px", background: P.panel || P.bg }}>
+                <span style={{ fontSize: 13, color: ink }}>{rec.title || "Step checker working"}</span>
+                <span style={{ display: "block", fontFamily: "var(--cb-mono, monospace)", fontSize: 16, marginTop: 4 }}>{rec.statement}</span>
+                <span style={{ display: "block", fontSize: 14, color: P.ink2, marginTop: 4 }}>{rec.fault || "This line broke when it was last checked."}</span>
+                {onNavigate && <button onClick={() => onNavigate("derive")} style={{ ...quietBtn, marginTop: 12 }}>Open the working</button>}
+              </div>
             ))}
           </div>
         </div>
