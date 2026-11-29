@@ -46,12 +46,25 @@ export function profilePathForHandle(handle) {
   return clean ? "/people/" + encodeURIComponent(clean) : null;
 }
 
+/* App subroutes (Broken Line wave one, 2026-11-29): the app boots
+ * into a named view per path. The Desk is the home; asking lives at
+ * /ask; the step checker working view lives at /derive. The set is
+ * deliberately small: every other app surface stays a view reached
+ * from the shell, and unknown paths still 404 below. */
+const APP_VIEWS = {
+  "": "desk",
+  index: "desk",
+  ask: "search",
+  desk: "desk",
+  derive: "derive",
+};
+
 export function classifyRoute(rawPath) {
   const path = (rawPath || "").replace(/\.html$/, "").replace(/\/+$/, "");
   const slug = path.replace(/^\//, "");
   if (INFO_SLUGS.includes(slug)) return { kind: "info", slug };
   const handle = profileHandleFromPath(rawPath);
   if (handle) return { kind: "profile", handle };
-  if (slug === "" || slug === "index") return { kind: "app" };
+  if (Object.prototype.hasOwnProperty.call(APP_VIEWS, slug)) return { kind: "app", view: APP_VIEWS[slug] };
   return { kind: "notfound" };
 }

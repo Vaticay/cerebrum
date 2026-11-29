@@ -1,0 +1,78 @@
+/* Broken Line surface logic, round two (2026 11 24).
+ *
+ * The pure decisions the derivation surface renders from, kept out
+ * of the component so the surface test can pin them directly:
+ *
+ *   offsetForResult  how far the line steps out of true below a
+ *                    broken transition, in pixels. Geometry carries
+ *                    the break, not colour: a sign flip nudges the
+ *                    line a little, a dropped term more, and a
+ *                    claim flatly contradicted by its paper throws
+ *                    it furthest. Rust is emphasis only.
+ *   faultSentence    the one sentence that sits in the margin at a
+ *                    break. It names the specific fault from the
+ *                    checker's own fields, dry and short, and never
+ *                    narrates state the line already shows.
+ *   nextScars        the memory of mends. A transition that was
+ *                    broken and no longer is leaves a scar on the
+ *                    line, and a scar, once earned, is not erased
+ *                    by later clean work.
+ *
+ * No string in this module contains a dash character.
+ */
+
+const ALGEBRA_OFFSETS = {
+  "sign flip": 3,
+  "arithmetic slip": 5,
+  "one side only": 7,
+  "term dropped": 9,
+};
+
+export const CLAIM_OFFSET = 12;
+
+export function offsetForResult(result) {
+  if (!result || result.state !== "broken") return 0;
+  if (result.domain === "claim") return CLAIM_OFFSET;
+  return ALGEBRA_OFFSETS[result.errorKind] || 7;
+}
+
+function capitalise(text) {
+  const t = String(text || "");
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
+}
+
+export function faultSentence(result) {
+  if (!result || result.state !== "broken") return "";
+  if (result.domain === "claim") {
+    return "The citing sentences contradict this claim.";
+  }
+  const term = result.errorTerm || "a term";
+  switch (result.errorKind) {
+    case "sign flip":
+      return result.errorMoved
+        ? capitalise(term) + " crossed the equals sign and kept its sign."
+        : "The sign on " + term + " flipped.";
+    case "term dropped":
+      return capitalise(term) + " is missing from this line.";
+    case "one side only":
+      return "Only the " + (result.errorSide || "one") + " side changed.";
+    case "arithmetic slip":
+      return "The arithmetic slipped.";
+    default:
+      return "This line does not follow from the one above.";
+  }
+}
+
+/* current: scarred transition indices already on record.
+ * previouslyBroken: step indices the last check but one called
+ * broken. results: the latest check, index aligned with steps.
+ * A previously broken index whose latest result is anything other
+ * than broken has been mended, and joins the record. */
+export function nextScars(current, previouslyBroken, results) {
+  const out = new Set(Array.isArray(current) ? current : []);
+  for (const i of previouslyBroken || []) {
+    const r = results ? results[i] : null;
+    if (!r || r.state !== "broken") out.add(i);
+  }
+  return [...out].sort((a, b) => a - b);
+}

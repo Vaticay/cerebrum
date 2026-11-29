@@ -1,0 +1,510 @@
+/*
+  Cerebrum component styles. The Broken Line.
+  Every value reads from tokens.css. No raw palette values live here.
+
+  The one vertical element law: the only vertical line in the product is
+  the rail drawn by .bl-rail-seg below. No other class in this file sets
+  a left or right border, a vertical divider, or a vertical background
+  stripe. Structure everywhere else is horizontal: hairlines between
+  rows, strong rules above blocks. The single stated exception is the
+  keyboard focus outline, which is a transient accessibility indicator,
+  not a layout line.
+
+  State law: a check state is never carried by color alone. Every state
+  has a mono state word, and broken adds structure: the rule goes out
+  of true at the fault, plus a rust underline on the statement. Rust is
+  emphasis only; remove every color and the break still reads.
+*/
+
+/* Theme wrapper. Always pair data-theme with this class. It paints the
+   ground, the ink, and the type from the tokens on the wrapper itself,
+   so a nested dark section can never inherit the outer theme's computed
+   ink while using dark variables. */
+.bl-theme {
+  background: var(--bl-ground);
+  color: var(--bl-ink);
+  font-family: var(--bl-font-ui);
+  font-size: var(--bl-text-body);
+  line-height: var(--bl-leading-body);
+}
+
+/* ---------- shared atoms ---------- */
+
+.bl-mono {
+  font-family: var(--bl-font-mono);
+  font-size: var(--bl-text-micro);
+  letter-spacing: 0.02em;
+}
+
+.bl-label {
+  font-family: var(--bl-font-mono);
+  font-size: var(--bl-text-micro);
+  letter-spacing: var(--bl-tracking-label);
+  text-transform: uppercase;
+  color: var(--bl-ink-2);
+}
+
+.bl-btn {
+  appearance: none;
+  background: none;
+  border: 0;
+  border-radius: var(--bl-radius);
+  padding: 0;
+  font: inherit;
+  font-size: var(--bl-text-small);
+  color: var(--bl-ink);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-thickness: var(--bl-line-hair);
+  text-underline-offset: 4px;
+}
+
+.bl-btn-primary {
+  background: var(--bl-ink);
+  color: var(--bl-on-ink);
+  text-decoration: none;
+  padding: var(--bl-space-3) var(--bl-space-5);
+  font-weight: 600;
+}
+
+.bl-btn-quiet {
+  color: var(--bl-ink-2);
+}
+
+.bl-btn-check {
+  color: var(--bl-accent);
+  text-decoration-color: var(--bl-accent);
+}
+
+.bl-btn:focus-visible,
+.bl-row-action:focus-visible {
+  outline: var(--bl-line-strong) solid var(--bl-accent);
+  outline-offset: 2px;
+}
+
+/* ---------- TheRule, the signature ---------- */
+
+/* Row mode: a grid of rail cells and content cells. Each RuleRow and
+   RuleGap renders as display contents, so its rail cell and content
+   cell become grid items and the rail cell stretches to the row height
+   the content sets. */
+.bl-rule {
+  display: grid;
+  grid-template-columns: var(--bl-rail-width) 1fr;
+  column-gap: var(--bl-space-4);
+}
+
+.bl-rule-row,
+.bl-rule-gap {
+  display: contents;
+}
+
+.bl-rail-cell {
+  position: relative;
+}
+
+.bl-rail-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: var(--bl-line-hair);
+  margin-left: calc(var(--bl-line-hair) / -2);
+  background: var(--bl-ink-2);
+  transform-origin: top;
+  animation: bl-draw var(--bl-motion-draw) var(--bl-ease);
+  animation-delay: var(--bl-draw-delay);
+  transition: left var(--bl-motion-snap) var(--bl-ease);
+}
+
+.bl-rail-seg-current {
+  width: var(--bl-rule-width);
+  margin-left: calc(var(--bl-rule-width) / -2);
+  background: var(--bl-ink);
+}
+
+/* Out of true. The segment sits off the axis by the row offset. The
+   transition into this state carries the hesitation delay: the one
+   flourish in the product, a beat of staying straight before the line
+   goes out of true. Leaving the state, back to a plain .bl-rail-seg,
+   uses the same snap with no delay, because the pause belongs to
+   breaking, not to mending. */
+.bl-rail-seg-offset {
+  left: calc(50% + var(--bl-row-offset, 0px));
+  transition-delay: var(--bl-hesitate);
+}
+
+/* The scar. A mended break keeps this junction at the top of the
+   segment that healed: strong weight, ink, faded to the scar opacity.
+   It never carries a state by itself; it is the record of one. */
+.bl-rail-scar {
+  position: absolute;
+  top: 0;
+  left: calc(50% + var(--bl-row-offset, 0px));
+  width: var(--bl-rule-width);
+  height: var(--bl-scar-length);
+  margin-left: calc(var(--bl-rule-width) / -2);
+  background: var(--bl-ink);
+  opacity: var(--bl-scar-opacity);
+}
+
+.bl-rail-cell-gap {
+  min-height: var(--bl-rule-gap);
+}
+
+/* The step, offset form. The rail arrives on the old axis, runs
+   horizontally for exactly the severity offset, and leaves on the new
+   axis. Three spans inside the break cell: in, bar, out. The bar is
+   horizontal, like every other non rule mark in the system. */
+.bl-rail-cell-step {
+  min-height: var(--bl-rule-gap);
+}
+
+.bl-step-in {
+  position: absolute;
+  top: 0;
+  left: calc(50% + var(--bl-gap-from, 0px));
+  width: var(--bl-line-hair);
+  height: 10px;
+  margin-left: calc(var(--bl-line-hair) / -2);
+  background: var(--bl-ink-2);
+}
+
+.bl-step-bar {
+  position: absolute;
+  top: 10px;
+  left: calc(50% + min(var(--bl-gap-from, 0px), var(--bl-gap-offset, 0px)));
+  width: calc(
+    max(var(--bl-gap-from, 0px), var(--bl-gap-offset, 0px)) -
+      min(var(--bl-gap-from, 0px), var(--bl-gap-offset, 0px))
+  );
+  height: var(--bl-line-hair);
+  background: var(--bl-ink-2);
+}
+
+.bl-step-out {
+  position: absolute;
+  top: 10px;
+  bottom: 0;
+  left: calc(50% + var(--bl-gap-offset, 0px));
+  width: var(--bl-line-hair);
+  margin-left: calc(var(--bl-line-hair) / -2);
+  background: var(--bl-ink-2);
+}
+
+/* The rust tick: a short horizontal mark at the exact transition
+   where the line broke. Emphasis only, always alongside the geometry
+   of the break, never instead of it. In gap form it sits at the top
+   of the empty rail; in offset form it sits on the step bar. */
+.bl-rail-tick {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 10px;
+  height: var(--bl-line-strong);
+  margin-left: -5px;
+  background: var(--bl-rust);
+}
+
+.bl-rail-tick-step {
+  top: 10px;
+  left: calc(50% + var(--bl-gap-from, 0px));
+}
+
+.bl-rule-content {
+  padding: var(--bl-space-2) 0;
+  min-width: 0;
+  transition: transform var(--bl-motion-snap) var(--bl-ease);
+}
+
+/* The work below a break is out of true with its line. The shift into
+   this state waits out the same hesitation as the segment beside it;
+   the snap back on a mend is the plain content transition above. */
+.bl-rule-content-offset {
+  transform: translateX(var(--bl-row-offset, 0px));
+  transition-delay: var(--bl-hesitate);
+}
+
+.bl-rule-content-current {
+  padding-top: var(--bl-space-3);
+  padding-bottom: var(--bl-space-3);
+}
+
+.bl-rule-content-dim {
+  color: var(--bl-ink-2);
+}
+
+.bl-gap-content {
+  padding: var(--bl-space-2) 0 var(--bl-space-4);
+  min-width: 0;
+}
+
+/* Segments mode: a standalone rail of fixed height runs beside content
+   the surface lays out itself. A gap segment carries its note in a span
+   offset into the content column. */
+.bl-rule-railonly {
+  position: relative;
+  width: var(--bl-rail-width);
+}
+
+.bl-rseg {
+  position: relative;
+  width: 100%;
+}
+
+.bl-rseg-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: var(--bl-line-hair);
+  margin-left: calc(var(--bl-line-hair) / -2);
+  background: var(--bl-ink-2);
+  transform-origin: top;
+  animation: bl-draw var(--bl-motion-draw) var(--bl-ease);
+  animation-delay: var(--bl-draw-delay);
+  transition: left var(--bl-motion-snap) var(--bl-ease);
+}
+
+.bl-rseg-line-current {
+  width: var(--bl-rule-width);
+  margin-left: calc(var(--bl-rule-width) / -2);
+  background: var(--bl-ink);
+}
+
+.bl-rseg-line-offset {
+  left: calc(50% + var(--bl-row-offset, 0px));
+  transition-delay: var(--bl-hesitate);
+}
+
+/* Inside a step segment the three spans position against the segment
+   box instead of a rail cell. */
+.bl-rseg-step .bl-step-in,
+.bl-rseg-step .bl-step-out {
+  background: var(--bl-ink-2);
+}
+
+.bl-rseg-note {
+  position: absolute;
+  top: 0;
+  left: calc(100% + var(--bl-space-4));
+  width: max-content;
+  max-width: 300px;
+}
+
+@keyframes bl-draw {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+
+/* ---------- WorkSurface ---------- */
+
+.bl-surface {
+  border-top: var(--bl-line-strong) solid var(--bl-ink);
+  padding-top: var(--bl-space-4);
+}
+
+.bl-surface-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--bl-space-4);
+  margin-bottom: var(--bl-space-4);
+}
+
+.bl-surface-index {
+  font-family: var(--bl-font-mono);
+  font-size: var(--bl-text-micro);
+  color: var(--bl-ink-2);
+}
+
+.bl-surface-title {
+  font-size: var(--bl-text-title);
+  line-height: var(--bl-leading-title);
+  font-weight: 600;
+  margin: 0;
+}
+
+.bl-surface-meta {
+  margin-left: auto;
+  font-family: var(--bl-font-mono);
+  font-size: var(--bl-text-micro);
+  color: var(--bl-ink-2);
+  white-space: nowrap;
+}
+
+/* ---------- EvidenceBlock and Citation ---------- */
+
+.bl-evidence {
+  border-top: var(--bl-line-hair) solid var(--bl-hairline);
+  padding: var(--bl-space-4) 0;
+}
+
+.bl-evidence-claim {
+  font-size: var(--bl-text-body-lg);
+  line-height: var(--bl-leading-body);
+  margin: 0 0 var(--bl-space-2);
+}
+
+.bl-evidence-stance {
+  font-family: var(--bl-font-mono);
+  font-size: var(--bl-text-micro);
+  letter-spacing: var(--bl-tracking-label);
+  text-transform: uppercase;
+  color: var(--bl-ink-2);
+  margin: 0 0 var(--bl-space-2);
+}
+
+.bl-evidence-stance-contradicts {
+  color: var(--bl-rust);
+}
+
+.bl-citation {
+  display: flex;
+  align-items: baseline;
+  gap: var(--bl-space-3);
+  font-size: var(--bl-text-small);
+  color: var(--bl-ink-2);
+  margin: var(--bl-space-1) 0;
+}
+
+.bl-citation-n {
+  font-family: var(--bl-font-mono);
+  font-size: var(--bl-text-micro);
+  color: var(--bl-accent);
+}
+
+.bl-citation-doi {
+  font-family: var(--bl-font-mono);
+  font-size: var(--bl-text-micro);
+}
+
+/* ---------- ReasoningStep ---------- */
+
+.bl-step {
+  display: grid;
+  grid-template-columns: 2.5rem 1fr auto;
+  column-gap: var(--bl-space-3);
+  align-items: baseline;
+  padding: var(--bl-space-3) 0;
+  border-top: var(--bl-line-hair) solid var(--bl-hairline);
+}
+
+.bl-step-n {
+  font-family: var(--bl-font-mono);
+  font-size: var(--bl-text-micro);
+  color: var(--bl-ink-2);
+}
+
+.bl-step-statement {
+  font-family: var(--bl-font-mono);
+  font-size: var(--bl-text-body);
+  line-height: var(--bl-leading-body);
+  overflow-wrap: anywhere;
+}
+
+.bl-step-state {
+  font-family: var(--bl-font-mono);
+  font-size: var(--bl-text-micro);
+  letter-spacing: var(--bl-tracking-label);
+  text-transform: uppercase;
+  color: var(--bl-ink-2);
+  white-space: nowrap;
+}
+
+/* Broken: the state word turns rust and the statement carries a rust
+   underline. The break in the rule beside the step, offset or gap, is
+   the primary signal; these are the secondary carriers. */
+.bl-step-broken .bl-step-state {
+  color: var(--bl-rust);
+}
+
+.bl-step-broken .bl-step-statement {
+  text-decoration: underline;
+  text-decoration-color: var(--bl-rust);
+  text-decoration-thickness: var(--bl-line-strong);
+  text-underline-offset: 5px;
+}
+
+/* Disputed: the checker reading stands and the user reading stands.
+   A dotted underline marks the statement as contested, not failed. */
+.bl-step-disputed .bl-step-statement {
+  text-decoration: underline dotted;
+  text-decoration-thickness: var(--bl-line-hair);
+  text-underline-offset: 5px;
+}
+
+.bl-step-cannotcheck .bl-step-statement,
+.bl-step-unchecked .bl-step-statement {
+  color: var(--bl-ink-2);
+}
+
+/* ---------- Annotation, the tutor in the gap ---------- */
+
+.bl-annotation {
+  max-width: 34rem;
+}
+
+.bl-annotation-sentence {
+  font-size: var(--bl-text-body);
+  line-height: var(--bl-leading-body);
+  margin: 0 0 var(--bl-space-2);
+}
+
+.bl-annotation-part {
+  margin-top: var(--bl-space-3);
+}
+
+.bl-annotation-part p {
+  margin: var(--bl-space-1) 0 0;
+}
+
+.bl-annotation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--bl-space-2) var(--bl-space-5);
+  margin-top: var(--bl-space-2);
+}
+
+/* ---------- Phone width ---------- */
+
+@media (max-width: 480px) {
+  .bl-rule {
+    grid-template-columns: 1.25rem 1fr;
+    column-gap: var(--bl-space-3);
+  }
+
+  .bl-rule-railonly {
+    width: 1.25rem;
+  }
+
+  .bl-step {
+    grid-template-columns: 2rem 1fr;
+  }
+
+  .bl-step-state {
+    grid-column: 2;
+    margin-top: var(--bl-space-1);
+  }
+
+  .bl-surface-meta {
+    white-space: normal;
+  }
+
+  .bl-rseg-note {
+    max-width: 220px;
+  }
+}
+
+/* ---------- Reduced motion ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .bl-rail-seg,
+  .bl-rseg-line {
+    animation: none;
+    transition: none;
+  }
+
+  .bl-rule-content {
+    transition: none;
+  }
+}

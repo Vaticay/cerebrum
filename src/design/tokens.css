@@ -1,0 +1,142 @@
+/*
+  Cerebrum design tokens. The Broken Line.
+  Picked by Dusty on 2026 11 24 from the seven model design panel.
+  Sources: Claude, The Proof Sheet. Perplexity, The Hinge. Instrument
+  discipline underneath from ChatGPT, Grok, Gemini, and Qwen.
+
+  The signature is a continuous vertical rule in the left margin of every
+  surface. Unbroken means things hold. Where a step fails or a claim is
+  not supported, the rule breaks: after panel round two, the break is
+  geometry first, the segment below the fault shifted out of true by an
+  amount that encodes severity, with the explanation at the break. The
+  older empty rail gap form is kept for the claim surface. This file
+  carries the values. The rule itself is drawn only by the TheRule
+  component in components.jsx. Nothing else in the product draws
+  a vertical line.
+
+  Grounds are two first class palettes, never an inversion. Light is
+  chalk white. Dark is a cool near black with its own surface steps, its
+  own lifted accent, and its own rust.
+
+  Accent law: one ink blue, spent only where the system has checked
+  something. Rust marks a confirmed broken transition, always alongside
+  the break in the rule, never instead of it, and after round two it is
+  emphasis only: the break itself is geometry, the segment below a
+  fault shifted out of true. Supported checks stay neutral. There is
+  no green tick color and no gold anywhere.
+
+  Shape law: zero radius, no shadows, no fills used as decoration.
+  Structure comes from hairlines at 0.5px and emphasis rules at 2px.
+*/
+
+:root {
+  /* Type families. One grotesque for the interface. One mono for
+     anything machine verified: steps, numbers, counts, DOIs, and check
+     marks. Reading serif exists only inside paper content itself and is
+     deliberately not tokenised here. */
+  --bl-font-ui: "Inter Tight", "Inter", "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif;
+  --bl-font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+
+  /* Type scale. Body copy never goes below 16px. Smaller sizes are for
+     labels, meta, and machine data only, never for reading copy. */
+  --bl-text-display: 2rem;      /* 32px surface title */
+  --bl-text-title: 1.375rem;    /* 22px block title */
+  --bl-text-body-lg: 1.125rem;  /* 18px lead statement */
+  --bl-text-body: 1rem;         /* 16px body floor */
+  --bl-text-small: 0.875rem;    /* 14px meta and citation lines */
+  --bl-text-micro: 0.75rem;     /* 12px mono data and state words */
+
+  --bl-leading-display: 1.15;
+  --bl-leading-title: 1.3;
+  --bl-leading-body: 1.6;
+  --bl-tracking-label: 0.12em;
+
+  /* Spacing, 4px base */
+  --bl-space-1: 0.25rem;
+  --bl-space-2: 0.5rem;
+  --bl-space-3: 0.75rem;
+  --bl-space-4: 1rem;
+  --bl-space-5: 1.25rem;
+  --bl-space-6: 1.5rem;
+  --bl-space-8: 2rem;
+  --bl-space-10: 2.5rem;
+  --bl-space-12: 3rem;
+
+  /* Lines. The only structural weights in the product. */
+  --bl-line-hair: 0.5px;   /* structure */
+  --bl-line-strong: 2px;   /* emphasis, and the rule beside the current item */
+
+  /* The rule. Its width is the strong weight. The gap is the vertical
+     space left empty in the rail where the rule breaks in gap form.
+     Gap form is kept for the claim surface; the primary break form
+     after round two is the offset below. */
+  --bl-rule-width: var(--bl-line-strong);
+  --bl-rule-gap: 1.5rem;        /* 24px of empty rail at a gap form break */
+  --bl-rail-width: 2rem;        /* 32px margin column the rule lives in */
+
+  /* The offset. A break is drawn in geometry first: the segment below
+     the fault, and the work beside it, shift sideways out of true.
+     Magnitude encodes severity and is continuous; these two tokens are
+     the named stops. A weak step, a move that wobbles but nearly
+     holds, sits at the small stop. A flat contradiction sits at the
+     large stop. A surface may pass any value between and beyond them
+     when its checker reports a finer severity. */
+  --bl-offset-weak: 2px;        /* a weak step */
+  --bl-offset-strong: 12px;     /* a flat contradiction */
+
+  /* The scar. A mended break stays visible as a short junction on the
+     segment that healed: strong weight, ink, at this opacity. It is a
+     mark, never text, and never the only carrier of anything. */
+  --bl-scar-opacity: 0.5;
+  --bl-scar-length: 10px;
+
+  /* Shape. Zero everywhere, on purpose. */
+  --bl-radius: 0;
+  --bl-shadow: none;
+
+  /* Motion. Four tokens, and no others.
+     Draw: checking is drawing. The rule draws downward at reading
+     pace, not at verdict speed; a surface sequences its segments with
+     the delay variable below so the eye can follow the argument hold.
+     Hesitate: the product's single flourish. Before a break goes out
+     of true, the line stays straight for this one beat, about 80ms.
+     It reads as a thing noticing. Nothing else in the product delays.
+     Snap: when a break is fixed, the segment closes back into true at
+     120ms, linear, no bounce, and with no hesitation; the pause
+     belongs to breaking, not to mending.
+     Motion, the base token, stays for small state changes.
+     Reduced motion turns every one of these instant; see
+     components.css. */
+  --bl-motion: 120ms;
+  --bl-motion-draw: 1400ms;
+  --bl-draw-delay: 0ms;
+  --bl-hesitate: 80ms;
+  --bl-motion-snap: 120ms;
+  --bl-ease: linear;
+
+  /* Light ground palette, chalk white */
+  --bl-ground: #F4F5F2;
+  --bl-raised: #FFFFFF;
+  --bl-recessed: #E9EBE6;
+  --bl-ink: #171B19;
+  --bl-ink-2: #46504A;
+  --bl-accent: #315BFF;
+  --bl-rust: #A8321F;
+  --bl-hairline: #C6CBC1;
+  --bl-on-ink: #F4F5F2;
+}
+
+[data-theme="dark"] {
+  /* Dark ground palette, cool near black. Its own palette: surfaces
+     step lighter from the ground, the accent lifts, the rust warms.
+     Nothing here is the light palette with its values flipped. */
+  --bl-ground: #141918;
+  --bl-raised: #1C2320;
+  --bl-recessed: #0F1211;
+  --bl-ink: #EDF0EB;
+  --bl-ink-2: #A9B3AB;
+  --bl-accent: #8FA6FF;
+  --bl-rust: #E08A6D;
+  --bl-hairline: #39413C;
+  --bl-on-ink: #141918;
+}

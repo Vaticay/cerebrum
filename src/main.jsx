@@ -317,7 +317,7 @@ function Root() {
      path that reaches the SPA shell has no static file and no function
      behind it — it is a dead end, not a deep link. Render the 404 view
      instead of the search UI. */
-  const content = kind === "info" ? <InfoPage page={slug} /> : kind === "app" ? <App /> : kind === "profile" ? <App profileHandle={route.handle} /> : <NotFound />;
+  const content = kind === "info" ? <InfoPage page={slug} /> : kind === "app" ? <App initialView={route.view} /> : kind === "profile" ? <App profileHandle={route.handle} /> : <NotFound />;
   return (
     <>
       <style dangerouslySetInnerHTML={{ __html: CSS }} />

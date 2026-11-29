@@ -113,6 +113,10 @@ import { SettingsView } from "./settings.jsx";
 import LearnView from "./LearnView.jsx";
 import FieldNotesView from "./FieldNotesView.jsx";
 import { notebookLineFor, paperHasNote } from "./fieldNotes.js";
+import TutorDesk from "./desk/TutorDesk.jsx";
+import { buildDeskData } from "./desk/deskData.js";
+import DeriveHome from "./derive/DeriveHome.jsx";
+import "./design/components.jsx";
 import NovaEgg from "./NovaEgg.jsx";
 import NovaSidebarPop from "./NovaSidebarPop.jsx";
 import { createCourseFromResults, saveLearnCourse, emitNovaActivity, NovaLive } from "./LearnView.jsx";
@@ -21688,6 +21692,7 @@ const Sidebar = React.memo(function Sidebar({ P, accent, at, S, view, onNavigate
      Collections tab, for guests as well as signed in readers. */
   const NAV_GROUPS = [
     { heading: null, items: [
+      ["desk", "Desk", "table"],
       ["new", "New search", "plus"],
     ] },
     { heading: "Work", items: [
@@ -22348,7 +22353,7 @@ function useDynamicFavicon({ accent, busy, unread }) {
   }, [accent, busy, unread]);
 }
 
-function App({ profileHandle = null } = {}) {
+function App({ profileHandle = null, initialView = null } = {}) {
   const isMobile = useIsMobile();
   /* Shell connection state (2026-10-20, design audit M6): the monitor
      reads navigator.onLine at mount and follows window online and
@@ -22594,7 +22599,17 @@ function App({ profileHandle = null } = {}) {
   // stacked on a backdrop. Everything else that used to live in the header
   // (Document Mode, History, Saved, Collections, Find People) stayed as
   // its existing dialog; only its trigger moved into the Sidebar.
-  const [view, setView] = useState("search"); // "search" | "profile" | "settings" | "trending" | "inbox"
+  /* Broken Line wave one (2026-11-29): the routed view from
+     main.jsx is the boot view. The Desk is the home at "/", asking
+     lives at "/ask", the step checker at "/derive". A ?q= deep
+     link still boots into search, where its question runs. Profile
+     links pass no initial view and keep the old search boot. */
+  const [view, setView] = useState(() => {
+    if (initialView && initialView !== "desk") return initialView;
+    try { if (getDeepLinkQuery(window.location.search)) return "search"; } catch { /* no window */ }
+    return initialView || "search";
+  }); // "desk" | "search" | "derive" | "profile" | "settings" | "trending" | "inbox"
+  const [deriveSeedSignal, setDeriveSeedSignal] = useState(0);
   // Bug 7 fix (2026-10-08): the "Direct messages" notification toggle was a
   // placebo outside the inbox — the only message-notification path lived in
   // InboxView's 15s poll, which dies when InboxView unmounts on navigation.
@@ -25503,6 +25518,8 @@ function App({ profileHandle = null } = {}) {
     // changes rather than being left to each case to remember.
     switch (key) {
       case "new": newSession(); setView("search"); break;
+      case "desk": setView("desk"); break;
+      case "derive": setView("derive"); break;
       case "search": setView("search"); break;
       case "document": setView("document"); break;
       case "trending": setView("trending"); break;
@@ -25528,6 +25545,28 @@ function App({ profileHandle = null } = {}) {
       default: break;
     }
   }
+  /* Broken Line wave one (2026-11-29): the Desk's own actions. A
+     queue row opens the surface its work lives on: the derivation
+     opens the step checker, a Bench review opens Nova's tab, a
+     carried paper opens the Library where it is held, and an exam
+     row asks its question cold. The intake routes the same way:
+     a typed question goes to search, Add a paper goes to the
+     Library, and Paste worked steps starts a blank derivation. */
+  const handleDeskOpenItem = (item) => {
+    if (!item) return;
+    if (item.kind === "derivation") setView("derive");
+    else if (item.kind === "review") setView("learn");
+    else if (item.kind === "reading") setView("library");
+    else if (item.kind === "exam") { setView("search"); ask(item.title); }
+  };
+  const handleDeskAsk = (q) => { setView("search"); ask(q); };
+  const handleDeskIntakeAction = (a) => {
+    if (!a) return;
+    if (a.id === "paper") setView("library");
+    else if (a.id === "steps") { setDeriveSeedSignal((n) => n + 1); setView("derive"); }
+  };
+  const handleDeskOpenProject = () => setView("library");
+
   // handleSidebarNavigate itself reads turns/input/allSources indirectly
   // through newSession, so it (correctly) gets a new identity every render
   // those change — which is most keystrokes. Sidebar is wrapped in
@@ -25582,6 +25621,23 @@ function App({ profileHandle = null } = {}) {
       () => { historyNav.markRestore("view", from); setView(from); },
       () => { historyNav.markRestore("view", view); setView(view); });
   }, [view, entered]);
+
+  /* Broken Line wave one routing (2026-11-29): the three routed
+     views keep the address bar honest as the reader moves between
+     them, so /ask and /derive are shareable and a reload lands
+     back on the same surface. replaceState, not pushState: the
+     view history layers above own the back button in this wave.
+     Profile links are left alone; their path carries the handle. */
+  useEffect(() => {
+    if (profileHandle) return;
+    const path = view === "desk" ? "/" : view === "search" ? "/ask" : view === "derive" ? "/derive" : null;
+    if (!path) return;
+    try {
+      if (window.location.pathname !== path) {
+        window.history.replaceState(null, "", path + window.location.search + window.location.hash);
+      }
+    } catch { /* no address bar to keep */ }
+  }, [view, profileHandle]);
 
   /* Diagram Studio save (2026-10-22, simplify audit D4 and R21): one
      save path for the page studio and the answer dialog. New diagrams
@@ -25641,7 +25697,7 @@ function App({ profileHandle = null } = {}) {
   const handleToggleMute = useCallback(() => setMuted((m) => !m), []);
   const handleLogoClick = useCallback(() => {
     sfx();
-    const goDoor = () => { setEntered(false); setView("search"); };
+    const goDoor = () => { setEntered(false); setView("desk"); };
     /* Site debug D1, 2026-11-06: the logo is a way out of the studio
        too, so it goes through the same unsaved work guard. */
     if (view === "studio" && studioNavGuardRef.current) { studioNavGuardRef.current(goDoor); return; }
@@ -27706,6 +27762,33 @@ function App({ profileHandle = null } = {}) {
             />
             </div>
           </WorkspacePage>
+        </Reveal>
+      )}
+      {view === "desk" && (
+        <Reveal style={{ ...S.pageView, background: P.bg }} deps={[view]}>
+          {/* The Desk (Broken Line wave one, 2026-11-29): the home.
+              A computed queue over the reader's own held work, in
+              the Broken Line identity. Nova is voice only here by
+              ruling B: no figure on a working surface. The wrapper
+              carries the theme the design tokens resolve against. */}
+          <div data-theme={P.dark ? "dark" : "light"} style={{ display: "contents" }}>
+            <TutorDesk
+              data={buildDeskData({ saved, history, collections })}
+              onOpenItem={handleDeskOpenItem}
+              onAsk={handleDeskAsk}
+              onIntakeAction={handleDeskIntakeAction}
+              onOpenProject={handleDeskOpenProject}
+            />
+          </div>
+        </Reveal>
+      )}
+      {view === "derive" && (
+        <Reveal style={{ ...S.pageView, background: P.bg }} deps={[view]}>
+          {/* The step checker working view (Broken Line wave one):
+              steps checked as they are written, the line breaking
+              at the exact step that fails. Voice only, no figure,
+              per ruling B. */}
+          <DeriveHome theme={P.dark ? "dark" : "light"} seedSignal={deriveSeedSignal} />
         </Reveal>
       )}
       {view === "learn" && (

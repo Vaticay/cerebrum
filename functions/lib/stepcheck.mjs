@@ -1,0 +1,738 @@
+/* Step checker, first slice (2026-11-24, Tutor Desk redesign wave).
+ *
+ * Governing spec: ~/workspace/cerebrum-derive-teardown-nov24/
+ * step-checker-spec-nov24.md. One step is one checkable move, stored
+ * as an object. A check returns one of five honest states: unchecked,
+ * supported, broken, disputed, cannot check. Cannot check is a real
+ * state and is never folded into supported.
+ *
+ * This slice checks two kinds, deterministically, with no model call:
+ *
+ *   1. Algebra lines for linear equations in one variable. Each line
+ *      is parsed into an exact rational linear form and checked for
+ *      equivalence with the line above. The first broken line is
+ *      flagged with the specific reason when one can be identified
+ *      (a sign flip, a dropped term, a change applied to one side
+ *      only, an arithmetic slip), otherwise with the sample value
+ *      that proves the two lines disagree.
+ *
+ *   2. Claims against a paper. An adapter over the statements
+ *      pipeline shapes (functions/lib/statements.js readStatements
+ *      output, or the raw stored rows): the claim passes only when
+ *      held citing sentences support it and none contradict it.
+ *
+ * Every other kind returns cannot check, plainly. No generated
+ * string in this module contains a dash character, per the copy
+ * law in the pick record; negative numbers are spelled out with
+ * the word negative.
+ */
+
+export const STEP_STATES = ["unchecked", "supported", "broken", "disputed", "cannot check"];
+
+export const STEP_KINDS = [
+  "algebra line",
+  "proof inference",
+  "unit conversion",
+  "statistics choice",
+  "chemistry mechanism",
+  "biology pathway",
+  "code line",
+  "logic inference",
+  "method move",
+  "claim against a paper",
+];
+
+const KIND_ALIASES = {
+  "algebra": "algebra line",
+  "algebra line": "algebra line",
+  "claim": "claim against a paper",
+  "claim against paper": "claim against a paper",
+  "claim against a paper": "claim against a paper",
+};
+
+export function normalizeKind(kind) {
+  const k = String(kind || "").trim().toLowerCase();
+  return KIND_ALIASES[k] || k;
+}
+
+export function createStep(input = {}) {
+  return {
+    id: input.id != null ? String(input.id) : null,
+    projectId: input.projectId != null ? String(input.projectId) : null,
+    position: Number.isFinite(input.position) ? input.position : null,
+    kind: normalizeKind(input.kind),
+    statement: String(input.statement || ""),
+    justification: String(input.justification || ""),
+    source: input.source || null,
+    evidence: input.evidence || null,
+    state: "unchecked",
+    history: [],
+  };
+}
+
+export function disputeStep(step, note) {
+  return {
+    ...step,
+    state: "disputed",
+    history: [
+      ...(Array.isArray(step.history) ? step.history : []),
+      { action: "dispute", note: String(note || ""), previousState: step.state || "unchecked" },
+    ],
+  };
+}
+
+/* ------------------------------------------------------------------
+ * Exact rational arithmetic on BigInt fractions.
+ * ------------------------------------------------------------------ */
+
+function bgcd(a, b) {
+  a = a < 0n ? -a : a;
+  b = b < 0n ? -b : b;
+  while (b !== 0n) { const t = a % b; a = b; b = t; }
+  return a === 0n ? 1n : a;
+}
+
+function frac(n, d = 1n) {
+  n = BigInt(n); d = BigInt(d);
+  if (d === 0n) throw new Error("fraction with zero denominator");
+  if (d < 0n) { n = -n; d = -d; }
+  const g = bgcd(n, d);
+  return { n: n / g, d: d / g };
+}
+
+const F0 = frac(0n);
+const F1 = frac(1n);
+
+function fadd(a, b) { return frac(a.n * b.d + b.n * a.d, a.d * b.d); }
+function fsub(a, b) { return frac(a.n * b.d - b.n * a.d, a.d * b.d); }
+function fmul(a, b) { return frac(a.n * b.n, a.d * b.d); }
+function fdiv(a, b) { return frac(a.n * b.d, a.d * b.n); }
+function fneg(a) { return frac(-a.n, a.d); }
+function feq(a, b) { return a.n === b.n && a.d === b.d; }
+function fzero(a) { return a.n === 0n; }
+
+/* Spelled out so no dash character ever appears in a shown string. */
+export function formatFraction(f) {
+  if (f.n === 0n) return "0";
+  const mag = f.n < 0n ? -f.n : f.n;
+  const body = f.d === 1n ? String(mag) : String(mag) + "/" + String(f.d);
+  return f.n < 0n ? "negative " + body : body;
+}
+
+function numberToFraction(text) {
+  const t = String(text);
+  if (t.includes(".")) {
+    const [whole, part] = t.split(".");
+    const scale = 10n ** BigInt(part.length);
+    const w = BigInt(whole || "0");
+    return frac(w * scale + BigInt(part || "0"), scale);
+  }
+  return frac(BigInt(t));
+}
+
+/* ------------------------------------------------------------------
+ * Linear form parsing. A side of an equation is a times the variable
+ * plus b, with exact rational coefficients. Anything outside that
+ * shape raises CannotCheck with a plain reason.
+ * ------------------------------------------------------------------ */
+
+export class CannotCheck extends Error {}
+
+function tokenize(side) {
+  const s = String(side)
+    .replace(/−/g, "-")
+    .replace(/×/g, "*")
+    .replace(/÷/g, "/")
+    .replace(/\s+/g, "")
+    .toLowerCase();
+  if (s.includes("^")) throw new CannotCheck("Powers are outside this first slice of the checker.");
+  if (/[^0-9a-z.+*\/()\-]/.test(s)) throw new CannotCheck("This line uses symbols the checker cannot read yet.");
+  const raw = [];
+  let i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (/[0-9]/.test(c) || (c === "." && /[0-9]/.test(s[i + 1] || ""))) {
+      let j = i;
+      while (j < s.length && /[0-9.]/.test(s[j])) j++;
+      raw.push({ t: "num", v: s.slice(i, j) });
+      i = j;
+    } else if (/[a-z]/.test(c)) {
+      raw.push({ t: "var", v: c });
+      i++;
+    } else {
+      raw.push({ t: c, v: c });
+      i++;
+    }
+  }
+  /* Implicit multiplication: a value token followed by a variable or
+   * an opening bracket, or a closing bracket followed by a value. */
+  const out = [];
+  for (const tok of raw) {
+    const prev = out[out.length - 1];
+    if (prev && (prev.t === "num" || prev.t === "var" || prev.t === ")") &&
+        (tok.t === "var" || tok.t === "(" || (tok.t === "num" && prev.t === ")"))) {
+      out.push({ t: "*", v: "*" });
+    }
+    out.push(tok);
+  }
+  return out;
+}
+
+function parseSide(side, ctx) {
+  const toks = tokenize(side);
+  let pos = 0;
+  const peek = () => toks[pos];
+  const next = () => toks[pos++];
+
+  function parseExpr() {
+    let left = parseTerm();
+    while (peek() && (peek().t === "+" || peek().t === "-")) {
+      const op = next().t;
+      const right = parseTerm();
+      left = op === "+" ? { a: fadd(left.a, right.a), b: fadd(left.b, right.b) }
+                        : { a: fsub(left.a, right.a), b: fsub(left.b, right.b) };
+    }
+    return left;
+  }
+
+  function parseTerm() {
+    let left = parseFactor();
+    while (peek() && (peek().t === "*" || peek().t === "/")) {
+      const op = next().t;
+      const right = parseFactor();
+      if (op === "*") {
+        if (!fzero(left.a) && !fzero(right.a)) {
+          throw new CannotCheck("Multiplying two parts that both contain the variable is outside this first slice of the checker.");
+        }
+        left = fzero(left.a)
+          ? { a: fmul(right.a, left.b), b: fmul(right.b, left.b) }
+          : { a: fmul(left.a, right.b), b: fmul(left.b, right.b) };
+      } else {
+        if (!fzero(right.a)) throw new CannotCheck("Dividing by a part that contains the variable is outside this first slice of the checker.");
+        if (fzero(right.b)) throw new CannotCheck("This line divides by zero, so it cannot be checked.");
+        left = { a: fdiv(left.a, right.b), b: fdiv(left.b, right.b) };
+      }
+    }
+    return left;
+  }
+
+  function parseFactor() {
+    const tok = next();
+    if (!tok) throw new CannotCheck("This line ends in the middle of an expression, so it cannot be checked.");
+    if (tok.t === "-") { const f = parseFactor(); return { a: fneg(f.a), b: fneg(f.b) }; }
+    if (tok.t === "+") return parseFactor();
+    if (tok.t === "num") return { a: F0, b: numberToFraction(tok.v) };
+    if (tok.t === "var") {
+      if (ctx.variable && ctx.variable !== tok.v) {
+        throw new CannotCheck("This line uses more than one variable, which is outside this first slice of the checker.");
+      }
+      ctx.variable = tok.v;
+      return { a: F1, b: F0 };
+    }
+    if (tok.t === "(") {
+      const inner = parseExpr();
+      const close = next();
+      if (!close || close.t !== ")") throw new CannotCheck("This line has a bracket that never closes, so it cannot be checked.");
+      return inner;
+    }
+    throw new CannotCheck("This line could not be read as a linear expression.");
+  }
+
+  const form = parseExpr();
+  if (pos !== toks.length) throw new CannotCheck("This line could not be read as a linear expression.");
+  return form;
+}
+
+/* Parse one equation line into { variable, L, R } linear forms. */
+export function parseEquationLine(statement) {
+  const text = String(statement || "").trim();
+  const parts = text.split("=");
+  if (parts.length !== 2 || !parts[0].trim() || !parts[1].trim()) {
+    throw new CannotCheck("This step is not written as one equation with one equals sign, so it cannot be checked as an algebra line.");
+  }
+  const ctx = { variable: null };
+  const L = parseSide(parts[0], ctx);
+  const R = parseSide(parts[1], ctx);
+  if (!ctx.variable) throw new CannotCheck("This line has no variable in it, so there is no algebra step to check.");
+  return { variable: ctx.variable, L, R };
+}
+
+function normalized(line) {
+  return { A: fsub(line.L.a, line.R.a), B: fsub(line.L.b, line.R.b) };
+}
+
+function equationClass(A, B) {
+  if (fzero(A) && fzero(B)) return "identity";
+  if (fzero(A)) return "contradiction";
+  return "normal";
+}
+
+function linesEquivalent(p, c) {
+  const pn = normalized(p);
+  const cn = normalized(c);
+  const pc = equationClass(pn.A, pn.B);
+  const cc = equationClass(cn.A, cn.B);
+  if (pc !== cc) return false;
+  if (pc !== "normal") return true;
+  return feq(fmul(pn.A, cn.B), fmul(cn.A, pn.B));
+}
+
+function evalSide(sideForm, x) { return fadd(fmul(sideForm.a, x), sideForm.b); }
+
+/* Find a sample value where the two lines disagree about holding. */
+function findWitness(p, c) {
+  const pn = normalized(p);
+  const cn = normalized(c);
+  const candidates = [];
+  if (!fzero(pn.A)) candidates.push(fdiv(fneg(pn.B), pn.A));
+  if (!fzero(cn.A)) candidates.push(fdiv(fneg(cn.B), cn.A));
+  for (const v of [0n, 1n, 2n, -1n, 3n, -2n, 10n]) candidates.push(frac(v));
+  for (const x of candidates) {
+    const pHolds = fzero(fadd(fmul(pn.A, x), pn.B));
+    const cHolds = fzero(fadd(fmul(cn.A, x), cn.B));
+    if (pHolds !== cHolds) {
+      return {
+        x,
+        prevHolds: pHolds,
+        currHolds: cHolds,
+        prevLeft: evalSide(p.L, x),
+        prevRight: evalSide(p.R, x),
+        currLeft: evalSide(c.L, x),
+        currRight: evalSide(c.R, x),
+      };
+    }
+  }
+  return null;
+}
+
+function cloneLine(line) {
+  return { variable: line.variable, L: { ...line.L }, R: { ...line.R } };
+}
+
+function sideEqual(s1, s2) { return feq(s1.a, s2.a) && feq(s1.b, s2.b); }
+
+function termPhrase(line, side, term, value) {
+  if (term === "a") {
+    const coef = feq(value, F1) ? "" : formatFraction(value);
+    return "the term " + coef + line.variable;
+  }
+  return "the constant " + formatFraction(value);
+}
+
+/* Try to name the single slip that turns the line above into this
+ * line. Returns { kind, term } or null when no single slip fits. */
+function identifyError(prev, curr) {
+  const sides = ["L", "R"];
+  const terms = ["a", "b"];
+
+  for (const side of sides) {
+    const other = side === "L" ? "R" : "L";
+    for (const term of terms) {
+      const value = prev[side][term];
+      if (fzero(value)) continue;
+      const cand = cloneLine(prev);
+      cand[other][term] = fadd(cand[other][term], value);
+      cand[side][term] = F0;
+      if (linesEquivalent(cand, curr)) {
+        return { kind: "sign flip", term: termPhrase(prev, side, term, value), moved: true };
+      }
+    }
+  }
+
+  for (const side of sides) {
+    for (const term of terms) {
+      const value = prev[side][term];
+      if (fzero(value)) continue;
+      const cand = cloneLine(prev);
+      cand[side][term] = fneg(value);
+      if (linesEquivalent(cand, curr)) {
+        return { kind: "sign flip", term: termPhrase(prev, side, term, value), moved: false };
+      }
+    }
+  }
+
+  for (const side of sides) {
+    for (const term of terms) {
+      const value = prev[side][term];
+      if (fzero(value)) continue;
+      const cand = cloneLine(prev);
+      cand[side][term] = F0;
+      if (linesEquivalent(cand, curr)) {
+        return { kind: "term dropped", term: termPhrase(prev, side, term, value) };
+      }
+    }
+  }
+
+  /* One side only, in the two shapes that are really an operation
+   * applied to one side: a brand new term appears on one side while
+   * the other side is untouched, or one whole side is scaled while
+   * the other side is untouched. A changed value on an existing
+   * term is an arithmetic slip instead, and falls through. */
+  let diffs = 0;
+  let diffSpot = null;
+  for (const side of sides) for (const term of terms) {
+    if (!feq(curr[side][term], prev[side][term])) { diffs++; diffSpot = { side, term }; }
+  }
+  if (diffs === 1 && diffSpot && fzero(prev[diffSpot.side][diffSpot.term])) {
+    return { kind: "one side only", side: diffSpot.side === "L" ? "left" : "right" };
+  }
+  for (const side of sides) {
+    const other = side === "L" ? "R" : "L";
+    if (!sideEqual(curr[other], prev[other])) continue;
+    const p = prev[side];
+    const c = curr[side];
+    let k = null;
+    if (!fzero(p.a)) k = fdiv(c.a, p.a);
+    else if (!fzero(p.b)) k = fdiv(c.b, p.b);
+    if (k && !feq(k, F1) && feq(c.a, fmul(k, p.a)) && feq(c.b, fmul(k, p.b))) {
+      return { kind: "one side only", side: side === "L" ? "left" : "right" };
+    }
+  }
+
+  if (diffs === 1) return { kind: "arithmetic slip" };
+
+  const solvedSide = (s, o) => feq(s.a, F1) && fzero(s.b) && fzero(o.a);
+  if (solvedSide(curr.L, curr.R) || solvedSide(curr.R, curr.L)) {
+    return { kind: "arithmetic slip" };
+  }
+
+  return null;
+}
+
+function witnessText(w, variable) {
+  if (!w) return "The two lines do not have the same solution.";
+  const at = "At " + (variable || "x") + " equals " + formatFraction(w.x) + ", ";
+  if (w.prevHolds) {
+    return at + "the line above holds with both sides equal to " + formatFraction(w.prevLeft) +
+      ", while this line gives " + formatFraction(w.currLeft) + " on the left and " +
+      formatFraction(w.currRight) + " on the right.";
+  }
+  return at + "this line holds with both sides equal to " + formatFraction(w.currLeft) +
+    ", while the line above gives " + formatFraction(w.prevLeft) + " on the left and " +
+    formatFraction(w.prevRight) + " on the right.";
+}
+
+/* ------------------------------------------------------------------
+ * Tutor card. Order is fixed by the spec: guiding question first,
+ * why second, next move third, dispute always available.
+ * ------------------------------------------------------------------ */
+
+export function buildTutorCard(step, result) {
+  if (!result || result.state !== "broken") return null;
+  let question;
+  let why;
+  let nextMove;
+
+  if (result.domain === "claim") {
+    const sentence = result.citingContext && result.citingContext.sentence
+      ? String(result.citingContext.sentence).slice(0, 240)
+      : "";
+    question = "What do the citing sentences actually say about this paper?";
+    why = "The citing sentences held for this paper contradict the claim." +
+      (sentence ? " One reads: " + sentence : "");
+    nextMove = "Rewrite the claim so it matches what the citing papers say, or find a paper whose citing sentences support it.";
+  } else if (result.errorKind === "sign flip" && result.errorTerm) {
+    question = "What sign should " + result.errorTerm + " carry in this line?";
+    why = witnessText(result.witnessRaw, result.witnessVariable) + " The slip is the sign on " + result.errorTerm + ".";
+    nextMove = result.errorMoved
+      ? "Rewrite this line from the line above, flipping the sign of " + result.errorTerm + " as it moves across the equals sign, then carry on."
+      : "Rewrite this line from the line above with the sign of " + result.errorTerm + " flipped back, then carry on.";
+  } else if (result.errorKind === "term dropped" && result.errorTerm) {
+    question = "Where did " + result.errorTerm + " from the line above go in this line?";
+    why = witnessText(result.witnessRaw, result.witnessVariable) + " That term is missing here, so the two lines no longer say the same thing.";
+    nextMove = "Put " + result.errorTerm + " back into this line, then check the line against the one above again.";
+  } else if (result.errorKind === "one side only") {
+    question = "If one side of an equation changes, what must happen to the other side to keep the equation balanced?";
+    why = witnessText(result.witnessRaw, result.witnessVariable) + " Only the " + (result.errorSide || "one") + " side changed between the two lines.";
+    nextMove = "Apply the same change to the other side of this line, or undo the change, then check again.";
+  } else if (result.errorKind === "arithmetic slip") {
+    question = "Can you redo the number work in this line from the line above, one operation at a time?";
+    why = witnessText(result.witnessRaw, result.witnessVariable);
+    nextMove = "Recompute this line slowly from the line above and fix the number that changed.";
+  } else {
+    question = "Does this line still have exactly the same solution as the line above?";
+    why = witnessText(result.witnessRaw, result.witnessVariable);
+    nextMove = "Go back to the line above and make one change at a time until this line follows from it.";
+  }
+
+  return {
+    question,
+    why,
+    nextMove,
+    dispute: { available: true, label: "My work is correct, dispute this check" },
+  };
+}
+
+/* ------------------------------------------------------------------
+ * Result plumbing. A supported verdict requires a recorded
+ * justification, per the spec: optional on entry, required before
+ * a check can pass a step as supported.
+ * ------------------------------------------------------------------ */
+
+function finalize(step, result) {
+  if (result.state === "supported" && !String(step.justification || "").trim()) {
+    return {
+      ...result,
+      state: "cannot check",
+      rule: result.rule,
+      reason: "This step carries no recorded justification yet. Add the rule or reason for the move, then check again.",
+    };
+  }
+  if (result.state === "broken" && !result.tutorCard) {
+    result = { ...result, tutorCard: buildTutorCard(step, result) };
+  }
+  return result;
+}
+
+function cannotCheck(reason, method) {
+  return { state: "cannot check", method: method || "none", rule: null, reason };
+}
+
+/* ------------------------------------------------------------------
+ * Algebra check: this line against the line above.
+ * ------------------------------------------------------------------ */
+
+function checkAlgebraStep(step, previousStep) {
+  if (!previousStep || !String(previousStep.statement || "").trim()) {
+    return cannotCheck("There is no line above this step to check it against.", "deterministic rule");
+  }
+  let prev;
+  let curr;
+  try {
+    prev = parseEquationLine(previousStep.statement);
+  } catch (e) {
+    if (e instanceof CannotCheck) {
+      return cannotCheck("The line above could not be read as a linear equation, so this line cannot be checked against it.", "deterministic rule");
+    }
+    throw e;
+  }
+  try {
+    curr = parseEquationLine(step.statement);
+  } catch (e) {
+    if (e instanceof CannotCheck) return cannotCheck(e.message, "deterministic rule");
+    throw e;
+  }
+  if (prev.variable !== curr.variable) {
+    return cannotCheck("This line uses a different variable from the line above, so the two cannot be checked against each other.", "deterministic rule");
+  }
+
+  if (linesEquivalent(prev, curr)) {
+    return finalize(step, {
+      state: "supported",
+      domain: "algebra",
+      method: "deterministic rule",
+      rule: "equivalent linear equations keep the same solution",
+      reason: "This line is equivalent to the line above: both sides differ by the same rearrangement, so the solution is unchanged.",
+    });
+  }
+
+  const witness = findWitness(prev, curr);
+  const err = identifyError(prev, curr);
+  const result = {
+    state: "broken",
+    domain: "algebra",
+    method: "deterministic rule",
+    rule: "equivalent linear equations keep the same solution",
+    reason: witnessText(witness, curr.variable),
+    witness: witness
+      ? {
+          x: formatFraction(witness.x),
+          prevHolds: witness.prevHolds,
+          currHolds: witness.currHolds,
+        }
+      : null,
+    witnessRaw: witness,
+    witnessVariable: curr.variable,
+    errorKind: err ? err.kind : "not equivalent",
+    errorTerm: err ? err.term || null : null,
+    errorMoved: err ? Boolean(err.moved) : false,
+    errorSide: err ? err.side || null : null,
+  };
+  result.tutorCard = buildTutorCard(step, result);
+  /* The raw witness carries BigInt fractions for the card builder.
+   * The card is built, so drop the raw form: what leaves this module
+   * in a result must stay safe to serialize as JSON. */
+  delete result.witnessRaw;
+  delete result.witnessVariable;
+  return finalize(step, result);
+}
+
+/* ------------------------------------------------------------------
+ * Claim against a paper: adapter over the statements pipeline.
+ * Accepts the readStatements entry for one DOI
+ * ({ status, counts, items: [{ sentence, stance, intents,
+ *    influential, citing: { title, year, doi } }] }),
+ * the raw stored rows ({ context, stance, citing_title, ... }),
+ * a bare array of either, or a counts only object.
+ * ------------------------------------------------------------------ */
+
+function normalizeEvidence(evidence) {
+  const items = [];
+  let counts = null;
+  let status = null;
+
+  const pushItem = (raw) => {
+    if (!raw) return;
+    const sentence = String(raw.sentence || raw.context || "").trim();
+    const stance = String(raw.stance || "").trim().toLowerCase();
+    if (!sentence || !["supporting", "contradicting", "mentioning"].includes(stance)) return;
+    const citing = raw.citing
+      ? { title: raw.citing.title || null, year: raw.citing.year || null, doi: raw.citing.doi || null }
+      : { title: raw.citing_title || null, year: raw.citing_year || null, doi: raw.citing_doi || null };
+    items.push({ sentence, stance, citing });
+  };
+
+  if (Array.isArray(evidence)) {
+    evidence.forEach(pushItem);
+  } else if (evidence && typeof evidence === "object") {
+    status = evidence.status || null;
+    if (Array.isArray(evidence.items)) evidence.items.forEach(pushItem);
+    if (Array.isArray(evidence.rows)) evidence.rows.forEach(pushItem);
+    if (evidence.counts && typeof evidence.counts === "object") {
+      counts = {
+        supporting: Number(evidence.counts.supporting) || 0,
+        contradicting: Number(evidence.counts.contradicting) || 0,
+        mentioning: Number(evidence.counts.mentioning) || 0,
+      };
+    }
+  }
+
+  if (!counts) {
+    counts = { supporting: 0, contradicting: 0, mentioning: 0 };
+    for (const item of items) counts[item.stance]++;
+  }
+  return { items, counts, status };
+}
+
+export function checkClaimStep(step, evidence) {
+  const ev = normalizeEvidence(evidence != null ? evidence : step.evidence);
+  const { items, counts } = ev;
+  const firstOf = (stance) => items.find((i) => i.stance === stance) || null;
+  const base = { domain: "claim", method: "statements pipeline", counts };
+
+  if (counts.supporting === 0 && counts.contradicting === 0 && counts.mentioning === 0) {
+    return finalize(step, {
+      ...base,
+      ...cannotCheck("No citing sentences are held for this paper yet, so the claim cannot be checked against it.", "statements pipeline"),
+      counts,
+    });
+  }
+
+  if (counts.supporting > 0 && counts.contradicting === 0) {
+    return finalize(step, {
+      ...base,
+      state: "supported",
+      rule: "supporting citing sentences with none contradicting",
+      reason: "Held citing sentences support this claim and none contradict it.",
+      citingContext: firstOf("supporting"),
+    });
+  }
+
+  if (counts.contradicting > 0 && counts.supporting === 0) {
+    const result = {
+      ...base,
+      state: "broken",
+      rule: "contradicting citing sentences with none supporting",
+      reason: "Held citing sentences contradict this claim and none support it.",
+      citingContext: firstOf("contradicting"),
+    };
+    result.tutorCard = buildTutorCard(step, result);
+    return finalize(step, result);
+  }
+
+  if (counts.supporting > 0 && counts.contradicting > 0) {
+    return finalize(step, {
+      ...base,
+      ...cannotCheck(
+        "Citing sentences point both ways on this claim: " + counts.supporting + " supporting and " +
+        counts.contradicting + " contradicting are held. The reception is split, so this checker will not call it either way.",
+        "statements pipeline"
+      ),
+      counts,
+      citingContext: { supporting: firstOf("supporting"), contradicting: firstOf("contradicting") },
+    });
+  }
+
+  return finalize(step, {
+    ...base,
+    ...cannotCheck(
+      "Citing papers mention this work, but none of the held sentences support or contradict the claim, so it cannot be checked from reception alone.",
+      "statements pipeline"
+    ),
+    counts,
+    citingContext: firstOf("mentioning"),
+  });
+}
+
+/* ------------------------------------------------------------------
+ * Entry points.
+ * ------------------------------------------------------------------ */
+
+export function checkStep(step, context = {}) {
+  const s = { ...createStep(step), state: step && step.state, history: (step && step.history) || [] };
+  const kind = normalizeKind(s.kind);
+  if (kind === "algebra line") {
+    const previousStep = context.previousStep ||
+      (context.previousStatement ? { statement: context.previousStatement } : null);
+    return checkAlgebraStep(s, previousStep);
+  }
+  if (kind === "claim against a paper") {
+    return checkClaimStep(s, context.statements != null ? context.statements : context.evidence);
+  }
+  return cannotCheck(
+    "Steps of kind " + (kind || "unknown") + " are outside the first slice of the checker. Only algebra lines and claims against a paper can be checked so far.",
+    "none"
+  );
+}
+
+export function applyResult(step, result) {
+  return {
+    ...step,
+    state: result.state,
+    lastCheck: result,
+    history: [
+      ...(Array.isArray(step.history) ? step.history : []),
+      { action: "check", state: result.state, rule: result.rule || null },
+    ],
+  };
+}
+
+export function checkSequence(steps, context = {}) {
+  const list = Array.isArray(steps) ? steps : [];
+  const outSteps = [];
+  const results = [];
+  let firstBrokenPosition = null;
+  let previousWritten = null;
+
+  list.forEach((raw, idx) => {
+    const step = createStep({ ...raw, position: raw.position != null ? raw.position : idx + 1 });
+    let result;
+    if (normalizeKind(step.kind) === "algebra line" && previousWritten === null) {
+      try {
+        parseEquationLine(step.statement);
+        result = finalize(step, {
+          state: "supported",
+          domain: "algebra",
+          method: "deterministic rule",
+          rule: "starting line taken as given",
+          reason: "This is the starting line of the working, taken as given. Every line after it is checked against the line above it.",
+        });
+      } catch (e) {
+        if (e instanceof CannotCheck) result = cannotCheck(e.message, "deterministic rule");
+        else throw e;
+      }
+    } else if (normalizeKind(step.kind) === "algebra line") {
+      result = checkAlgebraStep(step, previousWritten);
+    } else {
+      result = checkStep(step, context);
+    }
+    results.push(result);
+    outSteps.push(applyResult(step, result));
+    if (result.state === "broken" && firstBrokenPosition === null) {
+      firstBrokenPosition = step.position;
+    }
+    if (normalizeKind(step.kind) === "algebra line") previousWritten = step;
+  });
+
+  return { steps: outSteps, results, firstBrokenPosition };
+}

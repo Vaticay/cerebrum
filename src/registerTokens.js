@@ -166,6 +166,7 @@ export const REGISTER_LINE_STRONG = "rgba(243,243,241,0.28)";
 
 export const SURFACE_CLASSES = {
   door: "Register",
+  desk: "Register",
   search: "Register",
   signin: "Register",
   answer: "Reading",
@@ -180,6 +181,7 @@ export const SURFACE_CLASSES = {
   usage: "Instrument",
   refcheck: "Instrument",
   investigations: "Instrument",
+  derive: "Instrument",
   people: "Instrument",
   record: "RecordHybrid",
 };
