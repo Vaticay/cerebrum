@@ -41,7 +41,8 @@ import { accentInk, useIsMobile } from "./appUtils.js";
 import { NovaLive, emitNovaActivity, loadNovaQuirks, saveNovaQuirks, recordNovaVisit } from "./LearnView.jsx";
 import { FIELD_NOTE_THREADS, fieldNoteEntries, entryIsToday, notebookForFleet, scheduleEntryReview, threadProgress } from "./fieldNotes.js";
 import { benchFacts, benchOpeningLines, makeSessionRecord, sessionDateLabel, BENCH_TAGLINE, BENCH_LAST_VISIT_KEY, BENCH_SESSIONS_KEY } from "./bench.js";
-import { loadDeriveStore, dueBrokenSteps } from "./derive/deriveStore.js";
+import { loadDeriveStore, saveDeriveStore, dueBrokenSteps } from "./derive/deriveStore.js";
+import { benchRecheck } from "./derive/recheck.mjs";
 import { useOnlineStatus } from "./useOnlineStatus.js";
 
 const FN_READ_KEY = "cerebrum-fieldnotes-read";
@@ -107,21 +108,94 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
    * ladder, and until now nothing served them back, so the record
    * was real and the loop stayed open. The bench presents the due
    * ones with the fault the checker named and opens the working
-   * where the line can be mended. The recheck happens there, in
-   * the checker; a mend recorded there is what closes the record
-   * here. Records written before faults were kept fall back to
-   * the stored step's own record. */
+   * where the line can be mended. Records written before faults
+   * were kept fall back to the stored step's own record.
+   *
+   * The loop closes here now (bench loop wave, 2026-11-29): a due
+   * step can be rechecked on the bench itself. The recheck runs
+   * the real checker over the stored working and folds through
+   * the same store the checker surface writes, so the ladder,
+   * the desk, and the working all read the same record after.
+   * Still broken, the rung advances and the fault refreshes.
+   * Mended, the record closes and the scar stays. Merely opening
+   * the working still counts as nothing. */
+  const [deriveStore, setDeriveStore] = useState(() => {
+    try { return loadDeriveStore(); } catch { return { doc: null, ladder: {} }; }
+  });
+  const [recheckingKey, setRecheckingKey] = useState(null);
+  const [recheckOutcomes, setRecheckOutcomes] = useState({});
   const dueSteps = useMemo(() => {
     try {
-      const storeNow = loadDeriveStore();
-      const docSteps = storeNow.doc && Array.isArray(storeNow.doc.steps) ? storeNow.doc.steps : [];
-      return dueBrokenSteps(storeNow).map((rec) => {
-        if (rec.fault) return rec;
+      const docSteps = deriveStore.doc && Array.isArray(deriveStore.doc.steps) ? deriveStore.doc.steps : [];
+      return dueBrokenSteps(deriveStore).map((rec) => {
         const step = docSteps.find((s) => s && s.statement === rec.statement);
-        return { ...rec, fault: (step && (step.lastFault || step.lastReason)) || "" };
+        const withFault = rec.fault ? rec : { ...rec, fault: (step && (step.lastFault || step.lastReason)) || "" };
+        return { ...withFault, inWorking: Boolean(step) };
       });
     } catch { return []; }
-  }, []);
+  }, [deriveStore]);
+
+  const recheckStep = async (rec) => {
+    if (recheckingKey) return;
+    const doc = deriveStore && deriveStore.doc;
+    if (!doc) return;
+    let claimResults = null;
+    if (doc.form === "chain") {
+      /* Claim verdicts live on the server, read from the
+       * statements store, the same fetch the chain surface
+       * makes. If the check does not come back, benchRecheck
+       * records nothing and the outcome says so. */
+      setRecheckingKey(rec.key);
+      try {
+        const claimSteps = doc.steps.filter((s) => s && s.kind === "claim");
+        const verdicts = {};
+        let single = null;
+        for (const cs of claimSteps) {
+          const res = await fetch("/api/stepcheck", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              steps: [{
+                kind: "claim against a paper",
+                statement: cs.statement,
+                justification: cs.justification || "",
+                source: cs.source || undefined,
+                position: 1,
+              }],
+            }),
+          });
+          const data = res ? await res.json() : null;
+          const result = data && Array.isArray(data.results) ? data.results[0] : null;
+          if (!result) throw new Error("no verdict");
+          verdicts[cs.id] = result;
+          single = result;
+        }
+        claimResults = claimSteps.length === 1 ? single : verdicts;
+      } catch {
+        claimResults = null;
+      }
+    }
+    const { store: next, outcome } = benchRecheck(deriveStore, rec.key, claimResults, Date.now());
+    setRecheckingKey(null);
+    if (!outcome) return;
+    if (next !== deriveStore) {
+      saveDeriveStore(next);
+      setDeriveStore(next);
+    }
+    setRecheckOutcomes((prev) => ({ ...prev, [rec.key]: { ...outcome, statement: rec.statement, title: rec.title } }));
+  };
+
+  const outcomeLine = (o) => {
+    if (!o) return "";
+    if (o.kind === "still broken") {
+      const when = o.dueAt ? new Date(o.dueAt).toLocaleDateString("en-GB", { day: "numeric", month: "long" }) : "";
+      return "Checked just now. Still broken. " + (o.fault || "The fault is the same as before.") + (when ? " It comes back around on " + when + "." : "");
+    }
+    if (o.kind === "mended") return "Checked just now. Mended. This line holds now, and the working keeps the scar where it broke.";
+    if (o.kind === "cannot check") return "Checked just now. This line cannot be checked as written. " + (o.reason || "");
+    return "The check did not come back, so nothing was recorded. The step stays due.";
+  };
+  const outcomeList = Object.values(recheckOutcomes);
   const todayEntry = entries[0];
   const streak = useMemo(() => {
     const set = new Set(days);
@@ -323,16 +397,32 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
         </div>
       )}
 
-      {dueSteps.length > 0 && (
+      {(dueSteps.length > 0 || outcomeList.length > 0) && (
         <div style={{ marginTop: 34 }}>
           <p style={eyebrow}>BROKEN STEPS, BACK AROUND</p>
+          <p style={{ ...serif, fontSize: 16, lineHeight: 1.6, color: P.ink2, margin: "0 0 14px" }}>These lines broke when they were last checked, and the ladder put them back on the bench. Recheck one here and the ladder moves: still broken, it comes back around later with the fresh fault named; mended, its record closes and the working keeps the scar. Opening the working counts as nothing until a check runs.</p>
           <div style={{ display: "grid", gap: 10 }}>
             {dueSteps.map((rec) => (
               <div key={rec.key} style={{ border: "1px solid " + P.line, borderRadius: RADIUS.sm, padding: "14px 16px", background: P.panel || P.bg }}>
                 <span style={{ fontSize: 13, color: ink }}>{rec.title || "Step checker working"}</span>
                 <span style={{ display: "block", fontFamily: "var(--cb-mono, monospace)", fontSize: 16, marginTop: 4 }}>{rec.statement}</span>
                 <span style={{ display: "block", fontSize: 14, color: P.ink2, marginTop: 4 }}>{rec.fault || "This line broke when it was last checked."}</span>
-                {onNavigate && <button onClick={() => onNavigate("derive")} style={{ ...quietBtn, marginTop: 12 }}>Open the working</button>}
+                <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 12 }}>
+                  {rec.inWorking && (
+                    <button onClick={() => recheckStep(rec)} disabled={recheckingKey === rec.key} style={goldBtn}>
+                      {recheckingKey === rec.key ? "Checking this step now" : "Recheck this step"}
+                    </button>
+                  )}
+                  {onNavigate && <button onClick={() => onNavigate("derive")} style={quietBtn}>Open the working</button>}
+                </div>
+              </div>
+            ))}
+            {outcomeList.map((o) => (
+              <div key={"outcome-" + o.key} style={{ border: "1px solid " + P.line, borderRadius: RADIUS.sm, padding: "14px 16px", background: P.raised || P.bg }}>
+                <span style={{ fontSize: 13, color: ink }}>{o.title || "Step checker working"}</span>
+                <span style={{ display: "block", fontFamily: "var(--cb-mono, monospace)", fontSize: 16, marginTop: 4 }}>{o.statement}</span>
+                <span style={{ display: "block", fontSize: 14, color: P.ink2, marginTop: 4 }}>{outcomeLine(o)}</span>
+                {o.kind === "still broken" && onNavigate && <button onClick={() => onNavigate("derive")} style={{ ...quietBtn, marginTop: 12 }}>Open the working to mend it</button>}
               </div>
             ))}
           </div>
