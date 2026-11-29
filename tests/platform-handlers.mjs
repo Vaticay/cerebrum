@@ -533,7 +533,11 @@ await test("push subscribe refuses malformed JSON", async () => {
   const user = addUser(db, "u_push", "push@example.com");
   const { res, data } = await call(pushSubscribeRequest, env, SUB_URL, { user, rawBody: "not json" });
   assert.equal(res.status, 400);
-  assert.equal(data.code, "bad_request");
+  // The code is the shared bounded reader's invalid_json since
+  // 2026-11-29, when subscribe moved onto readJsonBody with every
+  // other write endpoint; it was this endpoint's private bad_request
+  // before that. The refusal itself (400, nothing stored) is unchanged.
+  assert.equal(data.code, "invalid_json");
 });
 
 await test("push subscribe refuses an invalid subscription", async () => {

@@ -10,7 +10,7 @@
 // The push_subscriptions table is created idempotently here; this endpoint
 // is the only writer, so self-healing here covers the whole feature.
 
-import { corsHeaders, readOriginAllowed, forbiddenOrigin, errorResponse, unauthorized, tooManyRequests, privacyKey } from "../../lib/http.js";
+import { corsHeaders, readOriginAllowed, forbiddenOrigin, errorResponse, unauthorized, tooManyRequests, privacyKey, readJsonBody } from "../../lib/http.js";
 import { getSessionUser } from "../../lib/authHelpers.js";
 import { checkRateLimit } from "../../lib/rateLimit.js";
 import { PUSH_SUBSCRIPTIONS_DDL, validatePushSubscription, storePushSubscription } from "../../lib/webpush.js";
@@ -31,12 +31,13 @@ export async function onRequest(context) {
     return tooManyRequests(cors, 30);
   }
 
-  let body;
-  try {
-    body = await request.json();
-  } catch {
-    return errorResponse(400, "bad_request", "Invalid JSON.", cors);
-  }
+  // Bounded body read (2026-11-29): request.json() buffers a body of
+  // any size into worker memory. A push subscription is a few hundred
+  // bytes; 32 KB is generous headroom and the same ceiling discipline
+  // every other write endpoint already uses.
+  const parsed = await readJsonBody(request, cors, 32 * 1024);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.body;
   let sub;
   try {
     sub = validatePushSubscription(body && body.subscription);

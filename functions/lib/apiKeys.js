@@ -63,7 +63,14 @@ export function ensureApiKeyTable(env, ledger = null) {
 }
 
 function newKeyId() {
-  return "ak_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 10);
+  // The credential itself has always been randomToken below; this id
+  // is only the row handle the owner sees and revokes by, and every use
+  // of it is scoped to the owner's own account, so its old Math.random
+  // suffix was never a way in. It is still generated from the crypto
+  // source now (2026-11-29): an identifier that looks like a credential
+  // should not be predictable on principle, and randomToken was already
+  // imported here.
+  return "ak_" + randomToken(12);
 }
 
 /**

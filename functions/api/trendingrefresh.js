@@ -17,6 +17,7 @@
 
 import { fetchTrendingFeed } from "../lib/trendingSource.js";
 import { enrichTrendingMedia, withEditionTrend } from "./trending.js";
+import { sha256Hex, timingSafeEqualHex } from "../lib/authHelpers.js";
 
 let _tableEnsured = false;
 async function ensureTable(env) {
@@ -37,14 +38,20 @@ export async function onRequest(context) {
   if (request.method === "OPTIONS") return new Response(null, { status: 204 });
   if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
 
-  // Not a password needing constant-time comparison — it's a shared
-  // deploy secret that only ever travels from one GitHub Actions runner to
-  // this one endpoint — but a plain strict-equality check still rejects
-  // anything that isn't an exact match, including a missing header, an
-  // unset secret, or someone guessing at the scheme.
+  // The comparison runs over SHA-256 digests with the shared timing
+  // safe equality (2026-11-29), replacing a plain strict equality on
+  // the raw secret. The old comment argued a shared deploy secret does
+  // not need constant time handling; true enough that this was never
+  // the soft spot, but the digest compare costs nothing, removes the
+  // early exit timing signal entirely, and keeps the secret itself out
+  // of the comparison. Every failure shape is unchanged: a missing
+  // header, an unset secret, or a wrong token all get the same 401.
   const auth = request.headers.get("Authorization") || "";
   const expected = env.TRENDING_REFRESH_SECRET || "";
-  if (!expected || auth !== `Bearer ${expected}`) {
+  const presented = auth.startsWith("Bearer ") ? auth.slice("Bearer ".length) : "";
+  const secretOk = !!expected && !!presented &&
+    timingSafeEqualHex(await sha256Hex(presented), await sha256Hex(expected));
+  if (!secretOk) {
     return json({ error: "Unauthorized." }, 401);
   }
   if (!env.DB) {

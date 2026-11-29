@@ -6,7 +6,7 @@
 // is strictly validated per kind first, so this cannot be turned into an
 // open proxy: a URL kind is refused outright, never fetched.
 
-import { corsHeaders, readOriginAllowed, errorResponse, tooManyRequests, forbiddenOrigin, clientIp, privacyKey } from "../lib/http.js";
+import { corsHeaders, readOriginAllowed, errorResponse, tooManyRequests, forbiddenOrigin, clientIp, privacyKey, readJsonBody } from "../lib/http.js";
 import { checkRateLimit } from "../lib/rateLimit.js";
 
 const FETCH_TIMEOUT_MS = 8000;
@@ -133,8 +133,13 @@ export async function onRequest(context) {
     return tooManyRequests(cors, 30);
   }
 
-  let body;
-  try { body = await request.json(); } catch { body = {}; }
+  // Bounded body read (2026-11-29): the payload is two short strings,
+  // so 16 KB is generous, and an oversized or malformed body now gets
+  // the shared 413 or 400 instead of being buffered whole by
+  // request.json() and quietly treated as empty.
+  const parsed = await readJsonBody(request, cors, 16 * 1024);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.body;
   const kind = String((body && body.kind) || "");
   const value = String((body && body.value) || "").trim().slice(0, 200);
 

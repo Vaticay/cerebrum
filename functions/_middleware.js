@@ -29,6 +29,7 @@
  */
 
 import { getRequestId, jsonLog } from "./lib/requestLog.js";
+import { withBaselineSecurityHeaders } from "./lib/http.js";
 
 const CANONICAL_HOST = "askcerebrum.org";
 const DEV_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -50,7 +51,13 @@ export async function onRequest(context) {
       // Immutable headers (e.g. a route's own redirect) — the id is still
       // in the logs; don't break the response to stamp it.
     }
-    return res;
+    // Baseline security headers ride the same stamp. public/_headers
+    // covers static responses only; Pages does not apply it to function
+    // responses (proven against production 2026-11-29), so without this
+    // every API response lacked HSTS and the one server rendered HTML
+    // surface, the public record page, carried no security headers at
+    // all. The helper only fills gaps, so a handler's own values win.
+    return withBaselineSecurityHeaders(res);
   };
   let url;
   try {

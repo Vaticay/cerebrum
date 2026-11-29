@@ -23,12 +23,13 @@
  * returns an honest 404 page, never an invented record.
  *
  * The page's Rerun this search action links to the app with the
- * question in the ?q= deep link. Its small inline script first
- * fetches this record as JSON and stashes it in sessionStorage
- * under the app's baseline key, so the fresh answer's Search record
- * panel can compare the two runs (diffSearchRecords in
- * src/CerebrumApp.jsx). Without JavaScript the link still lands on
- * the app with the question prefilled; only the comparison is lost.
+ * question in the ?q= deep link. A small script (public/record-baseline.js,
+ * linked from the page) first fetches this record as JSON and stashes
+ * it in sessionStorage under the app's baseline key, so the fresh
+ * answer's Search record panel can compare the two runs
+ * (diffSearchRecords in src/CerebrumApp.jsx). Without JavaScript the
+ * link still lands on the app with the question prefilled; only the
+ * comparison is lost.
  */
 
 import { normalizeRetractionDoi, resolveRetractionStatuses } from "../lib/retraction.js";
@@ -73,26 +74,14 @@ function pageShell(title, bodyHtml) {
     + '<html lang="en">\n<head>\n<meta charset="utf-8">\n'
     + '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
     + "<title>" + esc(title) + "</title>\n"
-    + "<style>"
-    + "body{margin:0;background:radial-gradient(ellipse 80% 58% at 50% 40%, rgba(198,204,212,0.13), rgba(198,204,212,0) 66%),radial-gradient(ellipse 120% 90% at 50% 112%, rgba(64,68,74,0.16), rgba(64,68,74,0) 62%),#060606;color:#f3f3f1;font-family:Georgia,'Times New Roman',serif;}"
-    + "main{max-width:760px;margin:0 auto;padding:40px 20px 64px;}"
-    + "h1{font-size:28px;line-height:1.25;margin:0 0 6px;}"
-    + "h2{font-size:16px;letter-spacing:.08em;text-transform:uppercase;color:#c89a3a;margin:30px 0 8px;}"
-    + "p,li{font-size:16px;line-height:1.6;}"
-    + "ul,ol{padding-left:22px;margin:6px 0;}"
-    + ".meta{color:rgba(243,243,241,0.72);font-size:14px;overflow-wrap:anywhere;}"
-    + ".note{border:1px solid rgba(243,243,241,0.14);border-left:4px solid #c89a3a;background:#101013;padding:10px 14px;}"
-    + ".src{margin-bottom:8px;}"
-    + ".srcflag{font-size:14px;line-height:1.55;margin:-4px 0 10px;color:rgba(243,243,241,0.85);}"
-    + ".rf-retracted{color:#d99b86;}"
-    + ".rf-concern{color:#d7c27b;}"
-    + ".rf-corrected{color:rgba(243,243,241,0.72);}"
-    + ".srcflag a{color:inherit;}"
-    + ".tag{color:rgba(243,243,241,0.72);font-size:14px;}"
-    + "a{color:#e0bd68;}"
-    + ".rerun{display:inline-block;margin-top:10px;padding:10px 18px;border:1px solid #c89a3a;border-radius:6px;background:#c89a3a;color:#060606;text-decoration:none;font-size:16px;}"
-    + ".foot{margin-top:44px;border-top:1px solid rgba(243,243,241,0.14);padding-top:14px;color:rgba(243,243,241,0.72);font-size:14px;line-height:1.6;}"
-    + "</style>\n</head>\n<body>\n<main>\n"
+    /* The stylesheet is a static file (public/record.css), not an inline
+     * <style> element, and the rerun behaviour is a static script
+     * (public/record-baseline.js), not an inline block. Both moved out
+     * on 2026-11-29 so this page can carry the site Content Security
+     * Policy, which forbids inline style and script: until then the
+     * page only worked because _headers is not applied to function
+     * responses, which also left it with no security headers at all. */
+    + '<link rel="stylesheet" href="/record.css">\n</head>\n<body>\n<main>\n'
     + bodyHtml
     + "\n</main>\n</body>\n</html>";
 }
@@ -642,8 +631,14 @@ function recordPage(record, url, retractionByDoi = {}) {
       if (entry.year) line += " (" + esc(entry.year) + ")";
       if (entry.authors) line += " · " + esc(entry.authors);
       if (entry.journal) line += " · " + esc(entry.journal);
+      /* Only web links render as links. The stored URL comes from
+       * upstream metadata; esc() stops it breaking out of the href
+       * attribute, but a javascript: or data: value would still be a
+       * live link on a public page, so the scheme is gated the same
+       * way the app gates its own links (safeHref in src/textUtils.js).
+       * Anything else prints as no link at all. */
       const link = entry.doi ? "https://doi.org/" + entry.doi
-        : (typeof entry.url === "string" && entry.url ? entry.url : "");
+        : (typeof entry.url === "string" && /^https?:\/\//i.test(entry.url.trim()) ? entry.url.trim() : "");
       if (link) line += ' · <a href="' + esc(link) + '">' + esc(link) + "</a>";
       line += ' <span class="tag">' + (entry.cited ? "cited in the answer" : "further reading") + "</span>";
       return '<p class="src">' + line + "</p>" + srcFlagHtml(entry, retractionByDoi);
@@ -658,24 +653,11 @@ function recordPage(record, url, retractionByDoi = {}) {
     parts.push("<h2>Run it again</h2>");
     parts.push("<p>Rerun this search in Cerebrum, and the record of the new run can be compared with this one.</p>");
     parts.push('<p><a class="rerun" id="cb-rerun" href="/?q=' + esc(encodeURIComponent(question)) + '">Rerun this search</a></p>');
-    parts.push("<script>(function () {"
-      + 'var link = document.getElementById("cb-rerun");'
-      + "if (!link) return;"
-      + 'link.addEventListener("click", function (ev) {'
-      + "ev.preventDefault();"
-      + 'var href = link.getAttribute("href") || "/";'
-      + "var go = function () { window.location.href = href; };"
-      + "try {"
-      + 'fetch(window.location.pathname + "?format=json")'
-      + ".then(function (r) { return r.ok ? r.json() : null; })"
-      + ".then(function (rec) {"
-      + 'if (rec) { try { window.sessionStorage.setItem("' + BASELINE_KEY + '", JSON.stringify(rec)); } catch (e) {} }'
-      + "go();"
-      + "})"
-      + ".catch(go);"
-      + "} catch (e) { go(); }"
-      + "});"
-      + "})();</script>");
+    /* The rerun behaviour lives in public/record-baseline.js (see the
+     * note in pageShell). The baseline key constant below stays in this
+     * file as the documented contract; the static script carries the
+     * same literal, and a test pin holds the two together. */
+    parts.push('<script src="/record-baseline.js"></script>');
   }
 
   parts.push('<div class="foot">'

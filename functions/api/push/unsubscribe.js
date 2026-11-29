@@ -28,9 +28,20 @@ export async function onRequest(context) {
 
   let endpoint = null;
   try {
-    const body = await request.json();
-    if (body && typeof body.endpoint === "string" && body.endpoint.length < 2000) {
-      endpoint = body.endpoint;
+    // Bounded read (2026-11-29), with this endpoint's tolerant contract
+    // kept: an absent, malformed, or oversized body still means remove
+    // all, exactly as a body that fails to parse did before. What
+    // changed is only that an oversized body is no longer buffered
+    // whole into worker memory on its way to being ignored.
+    const declared = Number(request.headers.get("Content-Length") || 0);
+    if (!(declared > 32 * 1024)) {
+      const text = await request.text();
+      if (new TextEncoder().encode(text).length <= 32 * 1024) {
+        const body = JSON.parse(text || "{}");
+        if (body && typeof body.endpoint === "string" && body.endpoint.length < 2000) {
+          endpoint = body.endpoint;
+        }
+      }
     }
   } catch { /* no body — remove all */ }
 

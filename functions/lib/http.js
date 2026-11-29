@@ -253,6 +253,56 @@ export function clientIp(request) {
  * Falls back to a build-constant salt when no secret is set: still not
  * plaintext, but an operator should set IP_HASH_SECRET.
  */
+/**
+ * The site Content Security Policy, as one string with two homes.
+ *
+ * public/_headers carries this value for static responses. That file is
+ * not applied to Pages Functions responses (proven against production on
+ * 2026-11-29: /api/config answered with no CSP, no HSTS and no
+ * X-Frame-Options even though the /* block in _headers sets all three,
+ * and the one server rendered HTML surface, the public search record
+ * page, answered with no security headers at all). The middleware
+ * therefore stamps this value onto function responses that serve HTML.
+ * A test pin (tests/security-headers-nov29.mjs) parses the policy out of
+ * public/_headers and fails if the two copies ever drift apart.
+ */
+export const SITE_CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self' https://api.elevenlabs.io https://api.zotero.org; media-src 'self' data: blob: https:; frame-src https://www.youtube-nocookie.com https://www.youtube.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; manifest-src 'self'; upgrade-insecure-requests";
+
+/**
+ * Baseline headers every function response should carry, matching the
+ * set public/_headers declares for static responses. Handlers that set
+ * their own value win: this layer only fills gaps, never overwrites.
+ */
+export const BASELINE_SECURITY_HEADERS = {
+  "Strict-Transport-Security": "max-age=63072000; includeSubDomains; preload",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+};
+
+/**
+ * Fill the baseline security headers on a response, and the site CSP on
+ * any response that serves HTML. Returns the response for chaining.
+ * Immutable header sets (a route built redirect, for instance) are left
+ * untouched rather than breaking the response to stamp it, the same
+ * posture the middleware takes with the request id.
+ */
+export function withBaselineSecurityHeaders(res) {
+  try {
+    for (const [name, value] of Object.entries(BASELINE_SECURITY_HEADERS)) {
+      if (!res.headers.has(name)) res.headers.set(name, value);
+    }
+    const contentType = res.headers.get("Content-Type") || "";
+    if (contentType.includes("text/html") && !res.headers.has("Content-Security-Policy")) {
+      res.headers.set("Content-Security-Policy", SITE_CSP);
+    }
+  } catch {
+    // Immutable headers: the baseline is defence in depth, and the
+    // response itself matters more than the stamp.
+  }
+  return res;
+}
+
 export async function privacyKey(prefix, value, env) {
   const secret = (env && (env.IP_HASH_SECRET || env.JWT_SECRET)) || "cerebrum-default-key-salt";
   const data = new TextEncoder().encode(`${secret}:${prefix}:${value}`);
