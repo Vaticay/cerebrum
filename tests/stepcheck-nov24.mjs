@@ -415,6 +415,29 @@ for (const c of CLAIM_CASES) {
   });
 }
 
+/* The endpoint's call shape: checkSequence over a statements map
+   keyed by DOI, the way functions/api/stepcheck.js hands the store
+   to the checker. Each claim must resolve to its own paper's entry;
+   before the resolution, the whole map read as one entry and every
+   claim came back cannot check with no citing sentences held, even
+   with settled contradicting evidence in the map (proven
+   2026-11-29). */
+await test("claim through a DOI keyed statements map resolves to its own paper", async () => {
+  const broken = CLAIM_CASES.find((c) => c.expect === "broken");
+  assert.ok(broken, "the claim bank carries a broken case to route");
+  const step = claimStep(broken.statement, broken.doi);
+  const map = { [broken.doi]: broken.evidence };
+  const viaStep = checkStep(step, { statements: map });
+  assert.equal(viaStep.state, "broken",
+    "expected broken through the map, got " + viaStep.state + " (" + viaStep.reason + ")");
+  const { results } = checkSequence([step], { statements: map });
+  assert.equal(results[0].state, "broken",
+    "expected broken through checkSequence, got " + results[0].state);
+  const otherDoi = checkStep(step, { statements: { "10.1000/not-the-paper": broken.evidence } });
+  assert.equal(otherDoi.state, "cannot check",
+    "evidence held under another DOI must not check this claim");
+});
+
 /* ---------------- D. Honesty rails ---------------- */
 
 await test("tutor card order is question, why, next move, dispute", async () => {

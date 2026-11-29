@@ -37,35 +37,51 @@ import { offsetForResult, faultSentence, nextScars } from "./brokenLine.mjs";
  *   it healed. The surface opens directly on the work: no intro
  *   narration, no restatement of anything the line already shows.
  *
- * Identity rules in force: rules not boxes, no cards, chalk ground,
- * one grotesque plus mono for anything machine verified, cobalt
- * spent only where the system has checked something, no dash
- * characters in any visible string.
+ * Identity rules in force: rules not boxes, no cards, mono for
+ * anything machine verified, the accent spent only where the system
+ * has checked something, no dash characters in any visible string.
+ *
+ * Door Register pass, 2026-11-29: the owner rejected the shipped
+ * Broken Line look and picked the door's register from stills, with
+ * conditions: real type sizes, a page that fills its screen, and
+ * guidance plain enough that a first time visitor knows what the
+ * checker does. The surface now sits in the door's room (the dark
+ * token block carries the register values, and the view resolves
+ * as a Register surface in the shell), the title speaks the
+ * editorial serif, the column runs wider with a full margin for
+ * the fault sentence, and the head of the page carries one purpose
+ * line and one short line under each mode saying what it does. The
+ * mechanic above is unchanged.
  */
 
 const CSS = `
 .dv{
   --ground:var(--bl-ground); --ink:var(--bl-ink); --ink-soft:var(--bl-ink-2); --ink-faint:var(--bl-ink-2);
   --hairline:var(--bl-hairline); --rule:var(--bl-ink); --rule-quiet:var(--bl-hairline);
-  --cobalt:var(--bl-accent); --rust:var(--bl-rust);
+  --accent:var(--bl-accent); --rust:var(--bl-rust);
   --font:var(--bl-font-ui);
+  --serif:var(--bl-font-display);
   --mono:var(--bl-font-mono);
-  background:var(--ground); color:var(--ink); font-family:var(--font);
+  background:var(--bl-ground-bg); color:var(--ink); font-family:var(--font);
   font-size:16px; line-height:1.55; min-height:100vh;
 }
 .dv *{box-sizing:border-box}
-.dv .dv-wrap{max-width:880px;margin:0 auto;padding:40px 28px 72px}
-.dv h1{font-size:30px;line-height:1.2;font-weight:500;margin:0 0 6px;letter-spacing:0}
-.dv .dv-modes{display:flex;gap:28px;margin:22px 0 6px;border-bottom:1px solid var(--hairline);padding-bottom:10px}
+.dv .dv-wrap{max-width:1120px;margin:0 auto;padding:64px 48px 88px}
+.dv h1{font-family:var(--serif);font-size:40px;line-height:1.15;font-weight:500;margin:0;letter-spacing:0}
+.dv .dv-purpose{font-size:17px;line-height:1.55;color:var(--ink-soft);margin:14px 0 0;max-width:64ch}
+.dv .dv-modes{display:flex;gap:36px;margin:30px 0 0;border-bottom:1px solid var(--hairline);padding-bottom:14px;flex-wrap:wrap}
 .dv button{font-family:inherit;font-size:15px;background:none;border:none;color:var(--ink);cursor:pointer;padding:0}
-.dv .dv-mode{font-family:var(--mono);font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-faint)}
-.dv .dv-mode[aria-pressed="true"]{color:var(--ink)}
-.dv .dv-mode[aria-pressed="true"] .dv-mode-no{color:var(--cobalt)}
-.dv .dv-claims{display:flex;gap:22px;margin:14px 0 4px}
-.dv .dv-load{font-size:14px;color:var(--ink-soft);text-decoration:underline;text-underline-offset:3px}
-.dv .dv-steps{margin-top:18px}
+.dv .dv-mode{display:flex;flex-direction:column;gap:3px;text-align:left}
+.dv .dv-mode-name{font-family:var(--mono);font-size:14px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-faint)}
+.dv .dv-mode-no{margin-right:10px}
+.dv .dv-mode[aria-pressed="true"] .dv-mode-name{color:var(--ink)}
+.dv .dv-mode[aria-pressed="true"] .dv-mode-no{color:var(--accent)}
+.dv .dv-mode-sub{font-size:14px;line-height:1.45;color:var(--ink-soft)}
+.dv .dv-claims{display:flex;gap:26px;margin:20px 0 4px;flex-wrap:wrap}
+.dv .dv-load{font-size:15px;color:var(--ink-soft);text-decoration:underline;text-underline-offset:3px}
+.dv .dv-steps{margin-top:26px}
 .dv .dv-row{display:flex;align-items:stretch}
-.dv .dv-marginsp{flex:0 0 200px}
+.dv .dv-marginsp{flex:0 0 264px}
 .dv .dv-rulecell{flex:none;width:30px;position:relative;transition:transform 120ms linear}
 .dv .dv-rulecell::before{content:"";position:absolute;left:14px;top:0;bottom:0;width:2px;background:var(--rule-quiet);
   transform:scaleY(0);transform-origin:top center;transition:transform 120ms linear}
@@ -77,46 +93,46 @@ const CSS = `
 .dv .dv-gapcap{position:absolute;left:14px;width:2px;height:12px;background:var(--rust);transition:transform 120ms linear}
 .dv .dv-gapcap.dv-top{top:0}
 .dv .dv-gapcap.dv-bottom{bottom:0}
-.dv .dv-main{flex:1;min-width:0;padding:13px 0 13px 18px;border-bottom:1px solid var(--hairline)}
+.dv .dv-main{flex:1;min-width:0;padding:16px 0 16px 22px;border-bottom:1px solid var(--hairline)}
 .dv .dv-row:last-child .dv-main{border-bottom:none}
 .dv .dv-stepline{display:flex;align-items:baseline;gap:16px}
-.dv .dv-no{font-family:var(--mono);font-size:13px;color:var(--ink-faint);flex:none;width:26px}
-.dv .dv-checked .dv-no{color:var(--cobalt)}
+.dv .dv-no{font-family:var(--mono);font-size:13.5px;color:var(--ink-faint);flex:none;width:30px}
+.dv .dv-checked .dv-no{color:var(--accent)}
 .dv .dv-broken-no{color:var(--rust) !important}
-.dv input.dv-stmt{flex:1;min-width:0;font-family:var(--mono);font-size:17px;color:var(--ink);
+.dv input.dv-stmt{flex:1;min-width:0;font-family:var(--mono);font-size:18px;color:var(--ink);
   background:transparent;border:none;outline:none;padding:2px 0}
-.dv input.dv-stmt:focus{box-shadow:inset 0 -2px 0 var(--cobalt)}
-.dv .dv-stmt-static{flex:1;font-family:var(--mono);font-size:17px;padding:2px 0}
-.dv input.dv-just{width:100%;font-family:var(--font);font-size:13.5px;color:var(--ink-soft);
-  background:transparent;border:none;outline:none;padding:1px 0 0;margin-top:2px}
+.dv input.dv-stmt:focus{box-shadow:inset 0 -2px 0 var(--accent)}
+.dv .dv-stmt-static{flex:1;font-family:var(--mono);font-size:18px;padding:2px 0}
+.dv input.dv-just{width:100%;font-family:var(--font);font-size:15px;color:var(--ink-soft);
+  background:transparent;border:none;outline:none;padding:1px 0 0;margin-top:4px}
 .dv input.dv-just::placeholder{color:var(--ink-faint)}
-.dv .dv-note{font-size:14px;color:var(--ink-soft);margin-top:6px;max-width:64ch}
-.dv .dv-note .dv-tag{font-family:var(--mono);font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-soft);margin-right:10px}
+.dv .dv-note{font-size:15px;color:var(--ink-soft);margin-top:6px;max-width:64ch}
+.dv .dv-note .dv-tag{font-family:var(--mono);font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-soft);margin-right:10px}
 .dv .dv-breakrow{display:flex;align-items:stretch;flex-wrap:wrap}
-.dv .dv-breaknote{flex:0 0 200px;order:1;padding:12px 20px 16px 0}
+.dv .dv-breaknote{flex:0 0 264px;order:1;padding:14px 24px 18px 0}
 .dv .dv-breakrow .dv-rulecell{order:2}
-.dv .dv-breakmain{flex:1;min-width:0;order:3;padding:12px 0 16px 18px}
-.dv .dv-fault{font-size:15.5px;font-weight:500;color:var(--rust);margin:0 0 8px;line-height:1.45}
-.dv .dv-disputednote{font-size:13.5px;color:var(--ink-soft);margin:0}
+.dv .dv-breakmain{flex:1;min-width:0;order:3;padding:14px 0 18px 22px}
+.dv .dv-fault{font-size:17px;font-weight:500;color:var(--rust);margin:0 0 8px;line-height:1.45}
+.dv .dv-disputednote{font-size:14.5px;color:var(--ink-soft);margin:0}
 .dv .dv-gapactions{display:flex;gap:22px;align-items:baseline;flex-wrap:wrap}
-.dv .dv-hintbtn{font-family:var(--mono);font-size:13px;color:var(--cobalt);letter-spacing:.04em}
-.dv .dv-disputebtn{font-size:13.5px;color:var(--ink-soft);text-decoration:underline;text-underline-offset:3px}
+.dv .dv-hintbtn{font-family:var(--mono);font-size:13.5px;color:var(--accent);letter-spacing:.04em}
+.dv .dv-disputebtn{font-size:14.5px;color:var(--ink-soft);text-decoration:underline;text-underline-offset:3px}
 .dv .dv-tutor{max-width:64ch}
-.dv .dv-tutor .dv-q{font-size:17px;font-weight:500;margin:0 0 8px}
-.dv .dv-tutor p{margin:0 0 8px;color:var(--ink)}
-.dv .dv-tutor .dv-lab{font-family:var(--mono);font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-soft);margin:12px 0 4px}
-.dv .dv-addrow{margin-top:22px}
-.dv .dv-add{font-size:14px;color:var(--ink-soft);text-decoration:underline;text-underline-offset:3px}
+.dv .dv-tutor .dv-q{font-size:18px;font-weight:500;margin:0 0 8px}
+.dv .dv-tutor p{font-size:16px;margin:0 0 8px;color:var(--ink)}
+.dv .dv-tutor .dv-lab{font-family:var(--mono);font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-soft);margin:12px 0 4px}
+.dv .dv-addrow{margin-top:26px}
+.dv .dv-add{font-size:15px;color:var(--ink-soft);text-decoration:underline;text-underline-offset:3px}
 .dv .dv-evidence{margin-top:6px}
 .dv .dv-evrow{display:flex;align-items:stretch}
-.dv .dv-evmain{flex:1;min-width:0;padding:11px 0 11px 18px;border-bottom:1px solid var(--hairline)}
-.dv .dv-sentence{margin:0;max-width:66ch}
-.dv .dv-evmeta{font-family:var(--mono);font-size:12.5px;color:var(--ink-soft);margin-top:4px}
-.dv .dv-stance{font-family:var(--mono);font-size:11.5px;letter-spacing:.1em;text-transform:uppercase}
+.dv .dv-evmain{flex:1;min-width:0;padding:13px 0 13px 22px;border-bottom:1px solid var(--hairline)}
+.dv .dv-sentence{font-size:17px;line-height:1.55;margin:0;max-width:66ch}
+.dv .dv-evmeta{font-family:var(--mono);font-size:13px;color:var(--ink-soft);margin-top:5px}
+.dv .dv-stance{font-family:var(--mono);font-size:12px;letter-spacing:.1em;text-transform:uppercase}
 .dv .dv-stance-contra{color:var(--rust)}
-.dv .dv-stance-support{color:var(--cobalt)}
+.dv .dv-stance-support{color:var(--accent)}
 .dv .dv-stance-mention{color:var(--ink-soft)}
-.dv .dv-doi{font-family:var(--mono);font-size:13px;color:var(--ink-soft);margin-top:2px}
+.dv .dv-doi{font-family:var(--mono);font-size:13.5px;color:var(--ink-soft);margin-top:2px}
 @media (prefers-reduced-motion: reduce){
   .dv .dv-rulecell,.dv .dv-rulecell::before,.dv .dv-gapcap{transition:none}
 }
@@ -127,11 +143,14 @@ const CSS = `
   .dv .dv-breakmain{order:3;flex:0 0 100%;padding:0 0 16px 42px}
 }
 @media (max-width:560px){
-  .dv .dv-wrap{padding:28px 16px 56px}
-  .dv h1{font-size:25px}
-  .dv .dv-main{padding-left:12px}
-  .dv .dv-evmain{padding-left:12px}
-  input.dv-stmt,.dv .dv-stmt-static{font-size:15.5px}
+  .dv .dv-wrap{padding:76px 18px 64px}
+  .dv h1{font-size:30px}
+  .dv .dv-purpose{font-size:16px}
+  .dv .dv-modes{gap:22px}
+  .dv .dv-main{padding-left:14px}
+  .dv .dv-evmain{padding-left:14px}
+  .dv input.dv-stmt,.dv .dv-stmt-static{font-size:17px}
+  .dv input.dv-just{font-size:14.5px}
 }
 `;
 
@@ -401,14 +420,21 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
     <div className="dv" data-theme={theme} data-drawing={drawing}>
       <style>{CSS}</style>
       <div className="dv-wrap">
-        {mode === "algebra" && <h1>{problem.title}</h1>}
+        <h1>{mode === "algebra" ? problem.title : "Check a claim against its paper"}</h1>
+        <p className="dv-purpose">
+          {mode === "algebra"
+            ? "Write your working one line at a time. Every line is checked against the line above it, and the rule in the margin breaks at the first line that does not follow."
+            : "Pick a claim below. The sentences that cite its paper decide whether it stands, and the rule breaks if they contradict it."}
+        </p>
 
         <div className="dv-modes" role="group" aria-label="Checker mode">
           <button type="button" className="dv-mode" aria-pressed={mode === "algebra"} onClick={() => setMode("algebra")}>
-            <span className="dv-mode-no">01</span> Algebra steps
+            <span className="dv-mode-name"><span className="dv-mode-no">01</span>Algebra steps</span>
+            <span className="dv-mode-sub">Each line checked against the one above it.</span>
           </button>
           <button type="button" className="dv-mode" aria-pressed={mode === "claim"} onClick={() => setMode("claim")}>
-            <span className="dv-mode-no">02</span> Claim against a paper
+            <span className="dv-mode-name"><span className="dv-mode-no">02</span>Claim against a paper</span>
+            <span className="dv-mode-sub">A claim read against the paper it came from.</span>
           </button>
         </div>
 

@@ -10,9 +10,9 @@ import "../design/tokens.css";
    product. Unbroken means things hold. Its states carry the desk:
 
    1. The current item thickens the rule beside its row, and its number
-      goes cobalt, the one place cobalt is spent, because that is the
-      item the checker is tracking. There is no Continue button. The
-      live row itself is the action.
+      takes the register accent, the one place the accent is spent,
+      because that is the item the checker is tracking. There is no
+      Continue button. The live row itself is the action.
    2. A carried item, left unfinished yesterday, wears a scarred
       segment of the rule beside it: the rule broke there once and was
       mended, and the mend stays visible. No label says so.
@@ -32,10 +32,20 @@ import "../design/tokens.css";
    underlined, the last line they wrote, a note in their own words.
 
    Rules, not boxes. No cards, no pills, no eyebrows, no per item
-   buttons, no provenance footers, no greeting stack, no gold. Rows are
-   separated by hairlines. One grotesque carries the interface; mono
-   carries anything machine verified: numbers, dates, the user's own
-   worked lines.
+   buttons, no provenance footers, no greeting stack. Rows are
+   separated by hairlines. Mono carries anything machine verified:
+   numbers, dates, the user's own worked lines.
+
+   Door Register pass, 2026-11-29: the owner rejected the shipped
+   Broken Line look and picked the door's register from stills, with
+   conditions: real type sizes, a page that fills its screen, and
+   guidance plain enough that a first time visitor knows what the
+   desk is and what to do next. The surface now sits in the door's
+   room (the dark token block carries the register values), headings
+   and row titles speak the editorial serif, the column runs wider,
+   and each state carries one short purpose line plus section labels
+   where a list needs a name. The mechanic and the cuts above are
+   unchanged.
 
    Data comes through props in the shape deskFixture.js defines, so live
    integration is a data swap, not a rewrite. */
@@ -43,82 +53,89 @@ import "../design/tokens.css";
 const CSS = `
 .blRoot{
   --blGround:var(--bl-ground); --blInk:var(--bl-ink); --blInk2:var(--bl-ink-2); --blFaint:var(--bl-ink-2);
-  --blHair:var(--bl-hairline); --blCobalt:var(--bl-accent); --blRust:var(--bl-rust);
+  --blHair:var(--bl-hairline); --blAccent:var(--bl-accent); --blRust:var(--bl-rust);
   --blSans:var(--bl-font-ui);
+  --blSerif:var(--bl-font-display);
   --blMono:var(--bl-font-mono);
-  background:var(--blGround); color:var(--blInk); min-height:100vh;
+  background:var(--bl-ground-bg); color:var(--blInk); min-height:100vh;
   font-family:var(--blSans); box-sizing:border-box;
 }
 .blRoot *{box-sizing:border-box}
-.blWrap{position:relative;max-width:880px;margin:0 auto;padding:34px 28px 60px}
-.blRule{position:absolute;left:52px;top:0;bottom:0;width:2px;background:var(--blInk);
+.blWrap{position:relative;max-width:1080px;margin:0 auto;padding:56px 48px 88px}
+.blRule{position:absolute;left:72px;top:0;bottom:0;width:2px;background:var(--blInk);
   transform-origin:top;animation:blDraw .12s linear}
 @keyframes blDraw{from{transform:scaleY(0)}to{transform:scaleY(1)}}
 @media (prefers-reduced-motion: reduce){.blRule{animation:none}}
 .blMain{position:relative;margin-left:48px}
 .blTop{display:flex;justify-content:space-between;align-items:baseline;gap:16px;
-  border-bottom:1px solid var(--blHair);padding-bottom:14px}
-.blBrand{font-size:12px;letter-spacing:2.6px;font-weight:500}
-.blDate{font-family:var(--blMono);font-size:12px;color:var(--blInk2)}
-.blHead{font-size:34px;line-height:1.15;font-weight:500;margin:30px 0 0;letter-spacing:.1px}
-.blQueue{margin-top:26px}
-.blRow{display:flex;gap:18px;align-items:baseline;width:100%;text-align:left;background:transparent;
-  border:0;border-top:1px solid var(--blHair);padding:17px 0 15px;cursor:pointer;
+  border-bottom:1px solid var(--blHair);padding-bottom:16px}
+.blBrand{font-size:12.5px;letter-spacing:2.6px;font-weight:500}
+.blDate{font-family:var(--blMono);font-size:13px;color:var(--blInk2)}
+.blHead{font-family:var(--blSerif);font-size:44px;line-height:1.12;font-weight:500;margin:36px 0 0;letter-spacing:.1px}
+.blPurpose{font-size:17px;line-height:1.55;color:var(--blInk2);margin:14px 0 0;max-width:64ch}
+.blQueue{margin-top:30px}
+.blRow{display:flex;gap:20px;align-items:baseline;width:100%;text-align:left;background:transparent;
+  border:0;border-top:1px solid var(--blHair);padding:20px 0 18px;cursor:pointer;
   font-family:var(--blSans);color:var(--blInk)}
 .blRow:last-child{border-bottom:1px solid var(--blHair)}
-.blRow:focus-visible{outline:2px solid var(--blCobalt);outline-offset:2px}
-.blNum{flex:0 0 34px;font-family:var(--blMono);font-size:12px;letter-spacing:1.2px;color:var(--blInk2);padding-top:3px}
-.blNumCurrent{color:var(--blCobalt)}
+.blRow:focus-visible{outline:2px solid var(--blAccent);outline-offset:2px}
+.blNum{flex:0 0 40px;font-family:var(--blMono);font-size:13px;letter-spacing:1.2px;color:var(--blInk2);padding-top:5px}
+.blNumCurrent{color:var(--blAccent)}
 .blRowBody{flex:1 1 auto;min-width:0}
-.blTitle{font-size:19px;line-height:1.35;font-weight:500}
+.blTitle{font-family:var(--blSerif);font-size:22px;line-height:1.3;font-weight:500}
 .blTitleCurrent{font-weight:500}
 .blTitleDone{text-decoration:line-through;text-decoration-thickness:2px;text-decoration-color:var(--blInk)}
-.blMaterial{font-size:16px;line-height:1.5;color:var(--blInk2);margin:4px 0 0}
-.blMaterialMono{font-family:var(--blMono);font-size:15px}
-.blCurrentSeg{position:absolute;left:-24px;width:5px;background:var(--blInk)}
-.blScarSeg{position:absolute;left:-24px;width:5px;opacity:.55;
+.blMaterial{font-size:16px;line-height:1.55;color:var(--blInk2);margin:5px 0 0}
+.blMaterialMono{font-family:var(--blMono);font-size:16px}
+.blCurrentSeg{position:absolute;left:-26px;width:5px;background:var(--blInk)}
+.blScarSeg{position:absolute;left:-26px;width:5px;opacity:.55;
   background:linear-gradient(to bottom,var(--blInk) 0 40%,transparent 40% 60%,var(--blInk) 60% 100%)}
-.blProjects{margin-top:34px;border-top:1px solid var(--blHair)}
+.blProjects{margin-top:44px}
+.blSectionLabel{font-family:var(--blMono);font-size:12px;letter-spacing:1.6px;text-transform:uppercase;
+  color:var(--blInk2);margin:0 0 4px}
 .blProject{display:flex;justify-content:space-between;align-items:baseline;gap:16px;width:100%;
-  background:transparent;border:0;border-bottom:1px solid var(--blHair);padding:12px 0;cursor:pointer;
+  background:transparent;border:0;border-bottom:1px solid var(--blHair);padding:14px 0;cursor:pointer;
   font-family:var(--blSans);color:var(--blInk);text-align:left}
-.blProject:focus-visible{outline:2px solid var(--blCobalt);outline-offset:2px}
-.blProjectName{font-size:16px;font-weight:500}
-.blProjectOpen{font-family:var(--blMono);font-size:12px;color:var(--blInk2)}
-.blInput{display:block;width:100%;margin-top:24px;background:transparent;border:1px solid var(--blInk);
-  padding:14px 16px;font-family:var(--blSans);font-size:16px;color:var(--blInk)}
-.blInput:focus{outline:2px solid var(--blCobalt);outline-offset:1px}
+.blProject:first-of-type{border-top:1px solid var(--blHair)}
+.blProject:focus-visible{outline:2px solid var(--blAccent);outline-offset:2px}
+.blProjectName{font-size:17px;font-weight:500}
+.blProjectOpen{font-family:var(--blMono);font-size:12.5px;color:var(--blInk2)}
+.blInput{display:block;width:100%;margin-top:26px;background:transparent;border:1px solid var(--blInk);
+  padding:16px 18px;font-family:var(--blSans);font-size:17px;color:var(--blInk)}
+.blInput:focus{outline:2px solid var(--blAccent);outline-offset:1px}
 .blInput::placeholder{color:var(--blFaint)}
-.blActions{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
-.blQuiet{background:transparent;border:1px solid var(--blHair);color:var(--blInk);padding:9px 16px;
-  font-family:var(--blSans);font-size:14px;font-weight:500;cursor:pointer}
-.blQuiet:focus-visible{outline:2px solid var(--blCobalt);outline-offset:2px}
-.blReceived{font-family:var(--blMono);font-size:13px;color:var(--blInk2);margin:14px 0 0}
-.blExample{margin-top:44px;border-top:1px solid var(--blHair);padding-top:16px}
-.blSteps{margin-top:6px}
-.blStep{display:flex;gap:16px;align-items:baseline;padding:7px 0}
-.blStepNum{flex:0 0 22px;font-family:var(--blMono);font-size:12px;color:var(--blFaint)}
-.blStepExpr{font-family:var(--blMono);font-size:16px}
-.blGap{position:relative;padding:12px 0 12px 38px}
-.blGapMask{position:absolute;left:-26px;top:0;bottom:0;width:10px;background:var(--blGround)}
-.blGapMark{position:absolute;left:-25px;top:50%;margin-top:-4px;width:8px;height:8px;background:var(--blRust)}
-.blGapText{position:relative;font-size:16px;line-height:1.5;color:var(--blRust);font-weight:500}
-.blHelp{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;align-items:baseline}
-.blHint{font-size:16px;line-height:1.5;margin:12px 0 0}
-.blHintWord{font-family:var(--blMono);font-size:11px;letter-spacing:1.4px;color:var(--blCobalt);
+.blActions{display:flex;gap:12px;margin-top:14px;flex-wrap:wrap}
+.blQuiet{background:transparent;border:1px solid var(--blHair);color:var(--blInk);padding:11px 18px;
+  font-family:var(--blSans);font-size:15px;font-weight:500;cursor:pointer}
+.blQuiet:focus-visible{outline:2px solid var(--blAccent);outline-offset:2px}
+.blReceived{font-family:var(--blMono);font-size:13.5px;color:var(--blInk2);margin:16px 0 0}
+.blExample{margin-top:52px;border-top:1px solid var(--blHair);padding-top:22px}
+.blSteps{margin-top:8px}
+.blStep{display:flex;gap:18px;align-items:baseline;padding:8px 0}
+.blStepNum{flex:0 0 24px;font-family:var(--blMono);font-size:12.5px;color:var(--blFaint)}
+.blStepExpr{font-family:var(--blMono);font-size:17px}
+.blGap{position:relative;padding:14px 0 14px 42px}
+.blGapMask{position:absolute;left:-24px;top:0;bottom:0;width:10px;background:var(--blGround)}
+.blGapMark{position:absolute;left:-26px;top:50%;margin-top:-4px;width:8px;height:8px;background:var(--blRust)}
+.blGapText{position:relative;font-size:17px;line-height:1.5;color:var(--blRust);font-weight:500}
+.blHelp{display:flex;gap:12px;margin-top:16px;flex-wrap:wrap;align-items:baseline}
+.blHint{font-size:16px;line-height:1.55;margin:14px 0 0}
+.blHintWord{font-family:var(--blMono);font-size:11.5px;letter-spacing:1.4px;color:var(--blAccent);
   text-transform:uppercase;margin-right:10px}
 @media (max-width:600px){
-  .blWrap{padding:24px 16px 44px}
-  .blRule{left:32px}
-  .blMain{margin-left:28px}
-  .blHead{font-size:27px}
-  .blNum{flex-basis:26px;font-size:11px}
-  .blTitle{font-size:17px}
-  .blCurrentSeg{left:-12px}
-  .blScarSeg{left:-12px}
-  .blGapMask{left:-19px}
-  .blGapMark{left:-12px}
-  .blGap{padding-left:30px}
+  .blWrap{padding:76px 20px 56px}
+  .blRule{left:36px}
+  .blMain{margin-left:32px}
+  .blHead{font-size:32px;margin-top:28px}
+  .blPurpose{font-size:16px}
+  .blNum{flex-basis:28px;font-size:12px}
+  .blTitle{font-size:19px}
+  .blMaterial{font-size:15.5px}
+  .blCurrentSeg{left:-18px}
+  .blScarSeg{left:-18px}
+  .blGapMask{left:-16px}
+  .blGapMark{left:-19px}
+  .blGap{padding-left:28px}
 }
 `;
 
@@ -219,6 +236,7 @@ function BrokenExample({ example }) {
   });
   return (
     <div className="blExample">
+      <p className="blSectionLabel">Worked example</p>
       <div className="blSteps">{rows}</div>
       <div className="blHelp">
         <button type="button" className="blQuiet" aria-expanded={hintOpen} onClick={() => setHintOpen((v) => !v)}>
@@ -257,6 +275,7 @@ function EmptyDesk({ intake, onAsk, onIntakeAction }) {
   return (
     <>
       <h1 className="blHead">{intake.heading}</h1>
+      {intake.purpose ? <p className="blPurpose">{intake.purpose}</p> : null}
       <input
         className="blInput"
         type="text"
@@ -307,6 +326,7 @@ export default function TutorDesk({ data, onOpenItem, onAsk, onIntakeAction, onO
           ) : (
             <>
               <h1 className="blHead">{data.heading}</h1>
+              {data.purpose ? <p className="blPurpose">{data.purpose}</p> : null}
               <div className="blQueue" style={{ position: "relative" }}>
                 {queue.map((item, index) => (
                   <QueueRow key={item.id} item={item} index={index} onOpenItem={onOpenItem} />
@@ -315,6 +335,7 @@ export default function TutorDesk({ data, onOpenItem, onAsk, onIntakeAction, onO
 
               {data.projects && data.projects.length > 0 ? (
                 <div className="blProjects">
+                  <p className="blSectionLabel">Projects</p>
                   {data.projects.map((p) => (
                     <button
                       key={p.id}

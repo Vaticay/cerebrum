@@ -668,6 +668,31 @@ export function checkClaimStep(step, evidence) {
  * Entry points.
  * ------------------------------------------------------------------ */
 
+/* The evidence a claim step is checked against. Callers hand it in
+ * one of two shapes: the statements entry for the step's own paper
+ * ({ status, counts, items }), or a map of entries keyed by DOI
+ * ({ [doi]: entry }), which is the shape the stepcheck endpoint
+ * builds from the store when a request carries claims against more
+ * than one paper. The map shape resolves to the step's own paper
+ * here. Without the resolution the whole map was read as one entry,
+ * its counts came out zero, and every claim through the endpoint
+ * returned cannot check with no citing sentences held, even when
+ * the store held settled evidence for the paper (proven
+ * 2026-11-29 against the endpoint's exact call shape). */
+function claimEvidenceFor(step, context) {
+  let ev = context.statements != null ? context.statements : context.evidence;
+  if (
+    ev && typeof ev === "object" && !Array.isArray(ev) &&
+    !Array.isArray(ev.items) && !Array.isArray(ev.rows) && !ev.counts &&
+    step.source && step.source.doi
+  ) {
+    const doi = String(step.source.doi).trim();
+    const byDoi = ev[doi] || ev[doi.toLowerCase()] || null;
+    if (byDoi) ev = byDoi;
+  }
+  return ev;
+}
+
 export function checkStep(step, context = {}) {
   const s = { ...createStep(step), state: step && step.state, history: (step && step.history) || [] };
   const kind = normalizeKind(s.kind);
@@ -677,7 +702,7 @@ export function checkStep(step, context = {}) {
     return checkAlgebraStep(s, previousStep);
   }
   if (kind === "claim against a paper") {
-    return checkClaimStep(s, context.statements != null ? context.statements : context.evidence);
+    return checkClaimStep(s, claimEvidenceFor(s, context));
   }
   return cannotCheck(
     "Steps of kind " + (kind || "unknown") + " are outside the first slice of the checker. Only algebra lines and claims against a paper can be checked so far.",

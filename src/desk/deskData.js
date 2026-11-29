@@ -127,5 +127,10 @@ export function buildDeskData({ saved = [], history = [], collections = [] } = {
   if (!queue.length && !projects.length) {
     return { queue: [], projects: [], intake: deskEmpty.intake };
   }
-  return { heading: "Todays work", queue, projects };
+  return {
+    heading: "Todays work",
+    purpose: "Your open work, in the order it needs you. Open a line to pick it up.",
+    queue,
+    projects,
+  };
 }

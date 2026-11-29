@@ -19,6 +19,7 @@
 
 export const deskToday = {
   heading: "Todays work",
+  purpose: "Your open work, in the order it needs you. Open a line to pick it up.",
   dateLabel: null, // filled by the component from the real clock
   queue: [
     {
@@ -71,6 +72,7 @@ export const deskEmpty = {
   projects: [],
   intake: {
     heading: "Bring a question, or the step you cannot resolve.",
+    purpose: "Ask anything and get an answer built from published research, or bring the work you are stuck on. It stays on this desk, and the checker reads it line by line.",
     inputPlaceholder: "Type it, or paste the step",
     inputLabel: "Question, or the step you are stuck on",
     receivedNote: "Received. It joins todays desk.",

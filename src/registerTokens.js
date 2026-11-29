@@ -164,6 +164,12 @@ export const REGISTER_LINE = "rgba(243,243,241,0.14)";
    literal the register gate forbids outside this file. */
 export const REGISTER_LINE_STRONG = "rgba(243,243,241,0.28)";
 
+/* The class table. The derive view moved from Instrument to
+   Register on 2026-11-29, with the Door Register restyle the owner
+   picked: the step checker is a working surface in the same family
+   as the desk, and its shell and ground now resolve as Register
+   under every palette, like the desk, instead of following the
+   reader's palette into a frame its page does not match. */
 export const SURFACE_CLASSES = {
   door: "Register",
   desk: "Register",
@@ -181,7 +187,7 @@ export const SURFACE_CLASSES = {
   usage: "Instrument",
   refcheck: "Instrument",
   investigations: "Instrument",
-  derive: "Instrument",
+  derive: "Register",
   people: "Instrument",
   record: "RecordHybrid",
 };
