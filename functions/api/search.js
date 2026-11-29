@@ -28458,9 +28458,56 @@ const QUERY_RESOLVER_PROMPT =
   "resembling a search expression here breaks retrieval instead of improving it.";
 
 
-async function llmResolveQuery(query, history, prevSources, token, ledger = null) {
-  if (!token) return null;
+/* The search form of a follow up turn (2026-11-29, follow ups
+ * lane): the follow up's own words first, then the previous
+ * question's content words in their original order (the analyzed
+ * organism first when there is one), deduped against the follow
+ * up's own words and capped at eight. Two failure shapes bound
+ * this construction from both sides, both proven live:
+ *  - A raw concatenation of the two questions manufactures seam
+ *    phrase constraints no paper can satisfy (2026-11-29: the
+ *    coffee follow up "what about decaf, does it work the same
+ *    way" was searched as "does coffee help you live longer what
+ *    about decaf, work the same way", whose derived constraints
+ *    were the seam phrases "longer decaf" and "same way", and the
+ *    turn served no results). Keeping the follow up's words first
+ *    and appending only the previous question's content words
+ *    keeps the previous question's phrases inside its own word
+ *    run, where they are the phrases that question legitimately
+ *    carries.
+ *  - A bare fragment, or a fragment carrying only the previous
+ *    question's key phrase terms, starves the topicality scoring
+ *    the shelf is judged against: the 2026-11-15 melatonin follow
+ *    up ("how much of it should someone take then") gated its
+ *    whole shelf out that way. The previous question's full
+ *    content vocabulary is what a first turn on that question
+ *    would have been judged with, so the follow up is judged
+ *    with it too. */
+export function followupSearchForm(query, prevQ) {
+  const own = String(query || "");
+  try {
+    const a = analyzeQuery(String(prevQ || ""));
+    const current = new Set(
+      own.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean)
+    );
+    const prevWords = String(prevQ || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length > 3 && !STOPWORDS.has(w));
+    const terms = [];
+    if (a.organism && !current.has(String(a.organism).toLowerCase())) {
+      terms.push(String(a.organism).toLowerCase());
+    }
+    for (const w of prevWords) {
+      if (!current.has(w) && !terms.includes(w)) terms.push(w);
+    }
+    if (terms.length > 0) return (own + " " + terms.slice(0, 8).join(" ")).trim();
+  } catch { /* fall through to the follow up's own words */ }
+  return own;
+}
 
+async function llmResolveQuery(query, history, prevSources, token, ledger = null, groqToken = "") {
   const recentHistory = (history || []).slice(-8);
   const historyText = recentHistory
     .map((t) => {
@@ -28475,57 +28522,96 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
     .map((s, i) => "[" + (i + 1) + '] "' + (s.title || "Untitled") + '"')
     .join("\n");
 
-  const c = new AbortController();
-  const t = setTimeout(() => c.abort(), 4000);
-  try {
-    if (ledger) ledger.spend();
-    const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: {
+  const messages = [
+    { role: "system", content: QUERY_RESOLVER_PROMPT },
+    {
+      role: "user",
+      content:
+        "CONVERSATION:\n" +
+        (historyText || "(no history)") +
+        "\n\nSOURCES ALREADY CITED:\n" +
+        (sourceList || "(none)") +
+        '\n\nCURRENT MESSAGE: "' +
+        query +
+        '"',
+    },
+  ];
+
+  // One leg of the resolver: same prompt, same JSON contract, same
+  // whole operation timeout discipline as the original OpenRouter
+  // only implementation (2026-09-12: no early clearTimeout . the
+  // timeout covers the whole operation).
+  const tryLeg = async (url, headers, model) => {
+    const c = new AbortController();
+    const t = setTimeout(() => c.abort(), 4000);
+    try {
+      if (ledger) ledger.spend();
+      const r = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model,
+          temperature: 0,
+          max_tokens: 250,
+          messages,
+        }),
+        signal: c.signal,
+      });
+      if (!r.ok) { await r.text().catch(() => {}); return null; }
+      const j = await r.json();
+      const txt = (j?.choices?.[0]?.message?.content || "").trim();
+      try {
+        const clean = txt.replace(/```json|```/g, "").trim();
+        const parsed = JSON.parse(clean);
+        if (parsed && typeof parsed.intent === "string") return parsed;
+      } catch (cbErr) { console.error("[Cerebrum] search.js if: const clean = txt.replace(/```json|```/g, '').trim();:", cbErr); }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(t);
+    }
+  };
+
+  if (token) {
+    // 2026-09-12: was OR_PRIMARY (550B) . same header-only timeout bug
+    // as selfReason; the 550B trickled bodies past the 4s timeout.
+    const out = await tryLeg(
+      "https://openrouter.ai/api/v1/chat/completions",
+      {
         "Content-Type": "application/json",
         Authorization: "Bearer " + token,
         "HTTP-Referer": "https://askcerebrum.org",
         "X-Title": "Cerebrum",
       },
-      body: JSON.stringify({
-        // 2026-09-12: was OR_PRIMARY (550B) . same header-only timeout bug
-        // as selfReason; the 550B trickled bodies past the 4s timeout.
-        model: OR_VALIDATE,
-        temperature: 0,
-        max_tokens: 250,
-        messages: [
-          { role: "system", content: QUERY_RESOLVER_PROMPT },
-          {
-            role: "user",
-            content:
-              "CONVERSATION:\n" +
-              (historyText || "(no history)") +
-              "\n\nSOURCES ALREADY CITED:\n" +
-              (sourceList || "(none)") +
-              '\n\nCURRENT MESSAGE: "' +
-              query +
-              '"',
-          },
-        ],
-      }),
-      signal: c.signal,
-    });
-    // 2026-09-12: no early clearTimeout . whole-operation timeout.
-    
-    if (!r.ok) { await r.text().catch(() => {}); return null; }
-    const j = await r.json();
-    const txt = (j?.choices?.[0]?.message?.content || "").trim();
-    try {
-      const clean = txt.replace(/```json|```/g, "").trim();
-      const parsed = JSON.parse(clean);
-      if (parsed && typeof parsed.intent === "string") return parsed;
-    } catch (cbErr) { console.error("[Cerebrum] search.js if: const clean = txt.replace(/```json|```/g, '').trim();:", cbErr); }
-    return null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(t);
+      OR_VALIDATE
+    );
+    if (out) return out;
   }
+
+  // Fallback leg (2026-11-29, follow ups lane): the OpenRouter leg
+  // above rides a free model, and on 2026-11-29 it returned null on
+  // every observed production draw (the response record's resolver
+  // field was null on first turns and follow ups alike), so no
+  // follow up ever received a resolved standalone query and every
+  // contextual decision fell to the regex classifier and the
+  // mechanical merges. Mirror the multi leg pattern
+  // defaultConceptGroupCall already uses: when the first leg fails
+  // and the turn carries history (the only turns whose routing a
+  // resolver verdict can change), try Groq gpt-oss-20b with the
+  // same prompt and contract. First turns keep the original single
+  // leg behavior exactly.
+  if (groqToken && recentHistory.length > 0) {
+    return await tryLeg(
+      "https://api.groq.com/openai/v1/chat/completions",
+      {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + groqToken,
+      },
+      "openai/gpt-oss-20b"
+    );
+  }
+  return null;
 }
 
 
@@ -28558,14 +28644,17 @@ function buildConversationContext(history, prevSources) {
     if (turn.role === "assistant" && content.length > 20) {
       const firstSent = content.split(/[.!?]\s/)[0];
       if (firstSent && firstSent.length > 10 && firstSent.length < 200) {
-        assistantHighlights.push(firstSent.slice(0, 150));
+        // Marker free, like every threaded history surface
+        // (2026-11-29, follow ups lane): the bracket numbers index
+        // the previous turn's evidence, not this turn's.
+        assistantHighlights.push(firstSent.slice(0, 150).replace(/\[\d+\]/g, ""));
       }
     }
   }
 
   const sourceTitles = (prevSources || [])
     .slice(0, 8)
-    .map((s, i) => "[" + (i + 1) + "] " + (s.title || "Untitled") + " (" + (s.year || "n/a") + ")");
+    .map((s) => (s.title || "Untitled") + " (" + (s.year || "n/a") + ")");
 
   const entities = [...allEntities].slice(0, 15);
   const summary =
@@ -34983,7 +35072,8 @@ async function runSearchPipeline(pctx) {
 
     // 1. LLM Query Resolver . understands what the user actually means
     const resolverPromise = llmResolveQuery(
-      query, body.history || [], prevSourcesForResolver, openRouterKey(env), ledger
+      query, body.history || [], prevSourcesForResolver, openRouterKey(env), ledger,
+      (env && (env.GROQ_KEY || env.GROQ_API_KEY)) || ""
     ).catch(() => null);
 
     // 2. Self-Reasoning Chain . decomposes complex queries
@@ -35386,11 +35476,12 @@ async function runSearchPipeline(pctx) {
       // ════════════════════════════════════════════════════════════════
       const seenKeys = new Set();
       const reused = [];
+      const reusedByKey = new Map();
       for (const s of [...pinnedSources, ...prevSources]) {
         const key = (s.title || s.url || "").toLowerCase().trim();
         if (!key || seenKeys.has(key)) continue;
         seenKeys.add(key);
-        reused.push({
+        const entry = {
           ...s,
           _allAuthors: s._allAuthors || s.authorsFull || s.authors || "",
           score: 10,
@@ -35398,7 +35489,9 @@ async function runSearchPipeline(pctx) {
           contentCoverage: 1,
           organismPresent: true,
           relevance: 100,
-        });
+        };
+        reused.push(entry);
+        reusedByKey.set(key, entry);
       }
 
       // Build an expanded search query from the follow-up + original topic.
@@ -35415,18 +35508,12 @@ async function runSearchPipeline(pctx) {
       if (!resolvedSearchQuery && Array.isArray(body.history)) {
         const prevUser = [...body.history].reverse().find((t) => t && t.role === "user" && (t.content || "").trim().length > 8);
         if (prevUser) {
-          const prevQ = String(prevUser.content).trim();
-          // Combine: original topic + follow-up specifics
-          const seenW = new Set();
-          deepQuery = (prevQ + " " + query)
-            .split(/\s+/)
-            .filter((w) => {
-              const k = w.toLowerCase().replace(/[^a-z0-9]/g, "");
-              if (!k || k.length < 3 || seenW.has(k)) return false;
-              seenW.add(k);
-              return true;
-            })
-            .join(" ");
+          // Combine: the follow up's own words plus the original
+          // topic's analyzed terms (followupSearchForm). The raw
+          // concatenation this replaces manufactured seam phrases
+          // the citation gate then demanded of every paper, which
+          // emptied the shelf on live follow ups (2026-11-29).
+          deepQuery = followupSearchForm(query, String(prevUser.content).trim());
         }
       }
 
@@ -35467,7 +35554,22 @@ async function runSearchPipeline(pctx) {
       // Merge: add new papers that aren't duplicates of what we already have
       for (const p of deepPapers) {
         const key = (p.title || p.url || "").toLowerCase().trim();
-        if (!key || seenKeys.has(key)) continue;
+        if (!key) continue;
+        if (seenKeys.has(key)) {
+          // A retrieved copy of a paper the conversation already
+          // holds (2026-11-29, follow ups lane): the held entry came
+          // from the client, whose public source shape carries no
+          // abstract, so citations to it were judged against its
+          // title alone and the prompt showed it as having no
+          // abstract. Adopt the retrieved copy's abstract onto the
+          // held entry, keeping its place and stamps, so the paper
+          // is judged and shown the way a first turn's evidence is.
+          const held = reusedByKey.get(key);
+          if (held && !usableAbstract(held) && usableAbstract(p)) {
+            held.abstract = p.abstract;
+          }
+          continue;
+        }
         seenKeys.add(key);
         reused.push(p);
       }
@@ -35544,26 +35646,18 @@ async function runSearchPipeline(pctx) {
         }
       }
 
-      const looksLikeFollowup = !forceNewSearch && (intent.kind === "followup" || intent.kind === "correction");
-      if (!resolvedSearchQuery && looksLikeFollowup && Array.isArray(body.history)) {
-        const prevUser = [...body.history].reverse().find((t) => t && t.role === "user" && (t.content || "").trim().length > 0);
-        if (prevUser) {
-          const prevQ = String(prevUser.content).trim();
-          // Merge: previous question provides the topic, current message may add
-          // a new angle. Dedupe words so we don't double-weight anything.
-          const seenW = new Set();
-          const merged = (prevQ + " " + query)
-            .split(/\s+/)
-            .filter((w) => {
-              const k = w.toLowerCase().replace(/[^a-z0-9]/g, "");
-              if (!k || seenW.has(k)) return false;
-              seenW.add(k);
-              return true;
-            })
-            .join(" ");
-          searchQuery = merged;
-        }
-      }
+      // No raw merge here (2026-11-29, follow ups lane): a block at
+      // this spot used to overwrite the search query with a word
+      // deduped concatenation of the previous question and the
+      // follow up, discarding the bounded context injection above
+      // and manufacturing seam phrase constraints ("longer decaf",
+      // "same way") that emptied the shelf on live follow ups. The
+      // preservation audit's one authority rule already forbids a
+      // later mechanical merge overwriting the audited form; the
+      // injection's construction (the follow up's words plus the
+      // previous question's analyzed topic terms) is the follow up
+      // search form on this path, and the deep follow up branch
+      // builds the same form through followupSearchForm.
       // Launch LLM query generation IN PARALLEL with mechanical search.
       // Zero extra latency . if mechanical search finds enough papers, we
       // discard the LLM queries. If it doesn't, they're already ready.
@@ -37705,14 +37799,24 @@ async function runSearchPipeline(pctx) {
           content: fence.clean(String(turn.content || "").slice(0, 1500)),
         });
       } else if (turn.role === "assistant") {
-        // Include a condensed version of the previous answer + what sources it used
-        const prevAnswer = String(turn.content || "").slice(0, 1500);
+        // Include a condensed version of the previous answer + what sources it used.
+        // The previous answer's citation markers and the previously
+        // cited note's numbering are stripped (2026-11-29, follow
+        // ups lane): those numbers index the PREVIOUS turn's
+        // evidence list, while this turn's evidence block renumbers
+        // a different shelf from [1]. Threading them left two live
+        // numberings in one prompt, and a draft that continued the
+        // conversation's numbering cited papers the citation strips
+        // then judged against the wrong abstracts. Titles stay, so
+        // the model still knows what was already cited; the only
+        // live numbering in the prompt is this turn's evidence list.
+        const prevAnswer = String(turn.content || "").slice(0, 1500).replace(/\[\d+\]/g, "");
         const prevSourceTitles = (turn.sources || [])
           .slice(0, 5)
-          .map((s, i) => `[${i + 1}] ${fence.clean(s.title || "Untitled")}`)
+          .map((s) => fence.clean(s.title || "Untitled"))
           .join("; ");
         const sourceNote = prevSourceTitles
-          ? `\n[Previously cited: ${prevSourceTitles}]`
+          ? `\nPreviously cited: ${prevSourceTitles}`
           : "";
         messages.push({
           role: "assistant",
@@ -37847,7 +37951,11 @@ async function runSearchPipeline(pctx) {
           .join("\n\n");
         const compactHistory = historyTurns.length
           ? "Recent conversation:\n" + historyTurns.slice(-4).map((t) =>
-              (t.role === "user" ? "Person: " : "Cerebrum: ") + String(t.content || "").slice(0, 500)
+              // Prior assistant markers are stripped for the same
+              // reason as in the full history threading above: the
+              // only live citation numbering in this prompt is the
+              // evidence block that follows.
+              (t.role === "user" ? "Person: " : "Cerebrum: ") + String(t.content || "").slice(0, 500).replace(/\[\d+\]/g, "")
             ).join("\n") + "\n\n"
           : "";
         // One constructor for every compact consumer (2026-10-22,
