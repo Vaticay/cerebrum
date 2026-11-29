@@ -21698,6 +21698,7 @@ const Sidebar = React.memo(function Sidebar({ P, accent, at, S, view, onNavigate
     { heading: "Work", items: [
       ["document", "Documents", "bookOpen"],
       ["studio", "Diagrams", "flowchart"],
+      ["derive", "Step checker", "scale"],
       ["investigations", "Answers", "trail"],
       ["library", "Library", "bookmark"],
       ["refcheck", "Reference Check", "shield"],
@@ -25550,7 +25551,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
      opens the step checker, a Bench review opens Nova's tab, a
      carried paper opens the Library where it is held, and an exam
      row asks its question cold. The intake routes the same way:
-     a typed question goes to search, Add a paper goes to the
+     a typed question goes to search, Open the library goes to the
      Library, and Paste worked steps starts a blank derivation. */
   const handleDeskOpenItem = (item) => {
     if (!item) return;
@@ -25715,6 +25716,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
     { label: "New search", hint: kbdLabel("J"), run: () => newSession() },
     { label: "Make a diagram in Diagram Studio", run: () => { setCmdOpen(false); setView("studio"); setStudioResetNonce((n) => n + 1); } },
     { label: "Open your library", hint: kbdLabel("B"), run: () => { setCmdOpen(false); setView("library"); } },
+    { label: "Open the step checker", run: () => { setCmdOpen(false); setView("derive"); } },
     { label: "Open your investigations", run: () => { setCmdOpen(false); setView("investigations"); } },
     // Collections' header button is desktop-only (there's no room for it in
     // the mobile header), but this palette is available on every viewport —
@@ -26855,7 +26857,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
           <WorkspacePage
             P={P} accent={accent} isMobile={isMobile} wide
             title="Your library" count={saved.length + history.length + flowcharts.length}
-            description="Everything you have saved, in one place: papers, answers, and Diagram Studio diagrams. The number at the top is all of those added together. Collections are folders you can put papers in, and the Collections tab number is how many folders you have."
+            description="Everything you have saved, in one place: papers, answers, and Diagram Studio diagrams. Collections are folders you can put papers in."
             actions={saved.length > 0 ? (
               <div style={{ display: "flex", gap: SP.sm, flexWrap: "wrap", maxWidth: "100%" }}>
                 <UIButton P={P} accent={accent} at={at} size="sm" icon="download" onClick={() => { sfx(); libDownload("RIS", "cerebrum-saved.ris", toRIS(saved)); }}>Download citations as RIS</UIButton>
@@ -26876,7 +26878,12 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   <UIButton P={P} accent={accent} at={at} size="sm" variant="ghost" onClick={() => setConfirmClearSaved(true)}>Remove all papers</UIButton>
                 )}
               </div>
-            ) : null}
+            ) : (
+              <div style={{ display: "flex", gap: SP.sm, flexWrap: "wrap", maxWidth: "100%" }}>
+                <UIButton P={P} accent={accent} at={at} size="sm" icon="upload" onClick={() => { sfx(); setImportOpen(true); setImportPreview(null); setImportSelected(new Set()); }}
+                  title="Import papers from Zotero, Mendeley, or any reference manager (BibTeX .bib or RIS .ris)">Import papers</UIButton>
+              </div>
+            )}
           >
             {/* One Library, three tabs. The counts are the same
                 accounting as the header: papers plus answers plus

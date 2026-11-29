@@ -213,9 +213,26 @@ function QueueRow({ item, index, onOpenItem }) {
   );
 }
 
+/* The worked example's dispute is a record, not a toggle: the note
+   under it says both readings stay on record, so the dispute itself
+   is kept in this browser and stands when the learner returns
+   (production run, 2026-11-29; before this it was component state
+   and the claim was theatre). Cleared with the checker state in
+   Settings. */
+const EXAMPLE_DISPUTE_KEY = "cerebrum-desk-example-disputed";
+function readExampleDisputed() {
+  try { return localStorage.getItem(EXAMPLE_DISPUTE_KEY) === "1"; } catch { return false; }
+}
+function writeExampleDisputed(v) {
+  try {
+    if (v) localStorage.setItem(EXAMPLE_DISPUTE_KEY, "1");
+    else localStorage.removeItem(EXAMPLE_DISPUTE_KEY);
+  } catch { /* private mode: the dispute still shows for this visit */ }
+}
+
 function BrokenExample({ example }) {
   const [hintOpen, setHintOpen] = useState(false);
-  const [disputed, setDisputed] = useState(false);
+  const [disputed, setDisputed] = useState(readExampleDisputed);
   const rows = [];
   example.steps.forEach((expr, i) => {
     rows.push(
@@ -246,7 +263,7 @@ function BrokenExample({ example }) {
           type="button"
           className="blQuiet"
           aria-pressed={disputed}
-          onClick={() => setDisputed((v) => !v)}
+          onClick={() => setDisputed((v) => { writeExampleDisputed(!v); return !v; })}
         >
           {example.disputeLabel}
         </button>
@@ -262,7 +279,11 @@ function BrokenExample({ example }) {
   );
 }
 
-function EmptyDesk({ intake, onAsk, onIntakeAction }) {
+/* The question input, shared by both desk states. The filled desk
+   carries it too (production run, 2026-11-29): a home that stops
+   accepting questions the moment work exists strands the learner
+   on the surface whose whole job is intake. */
+function AskInput({ ask, onAsk }) {
   const [text, setText] = useState("");
   const [received, setReceived] = useState("");
   const submit = () => {
@@ -274,19 +295,28 @@ function EmptyDesk({ intake, onAsk, onIntakeAction }) {
   };
   return (
     <>
-      <h1 className="blHead">{intake.heading}</h1>
-      {intake.purpose ? <p className="blPurpose">{intake.purpose}</p> : null}
       <input
         className="blInput"
         type="text"
         value={text}
-        placeholder={intake.inputPlaceholder}
-        aria-label={intake.inputLabel}
+        placeholder={ask.inputPlaceholder}
+        aria-label={ask.inputLabel}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter") submit();
         }}
       />
+      {received ? <p className="blReceived">{ask.receivedNote}</p> : null}
+    </>
+  );
+}
+
+function EmptyDesk({ intake, onAsk, onIntakeAction }) {
+  return (
+    <>
+      <h1 className="blHead">{intake.heading}</h1>
+      {intake.purpose ? <p className="blPurpose">{intake.purpose}</p> : null}
+      <AskInput ask={intake} onAsk={onAsk} />
       <div className="blActions">
         {intake.actions.map((a) => (
           <button
@@ -299,7 +329,6 @@ function EmptyDesk({ intake, onAsk, onIntakeAction }) {
           </button>
         ))}
       </div>
-      {received ? <p className="blReceived">{intake.receivedNote}</p> : null}
       <BrokenExample example={intake.example} />
     </>
   );
@@ -332,6 +361,13 @@ export default function TutorDesk({ data, onOpenItem, onAsk, onIntakeAction, onO
                   <QueueRow key={item.id} item={item} index={index} onOpenItem={onOpenItem} />
                 ))}
               </div>
+
+              {data.ask ? (
+                <div className="blProjects">
+                  <p className="blSectionLabel">Ask a question</p>
+                  <AskInput ask={data.ask} onAsk={onAsk} />
+                </div>
+              ) : null}
 
               {data.projects && data.projects.length > 0 ? (
                 <div className="blProjects">

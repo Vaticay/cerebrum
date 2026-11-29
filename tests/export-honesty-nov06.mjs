@@ -163,9 +163,9 @@ const LEARN_NAMES = [
 ];
 const SETTINGS_NAMES = [
   "READING_PROFILES", "READING_PROFILE_KEYS",
-  "WORKSPACE_INBOX_DRAFTS_KEY", "WORKSPACE_INBOX_OUTBOX_KEY", "WORKSPACE_LEARN_KEYS", "WORKSPACE_BENCH_KEYS",
-  "workspaceIsPlainObject", "workspaceReadJSON", "readWorkspaceLearnState", "readWorkspaceBenchState",
-  "buildWorkspaceDocument", "planWorkspacePreferences", "planWorkspaceBenchState", "planWorkspaceImport", "applyWorkspaceBenchState",
+  "WORKSPACE_INBOX_DRAFTS_KEY", "WORKSPACE_INBOX_OUTBOX_KEY", "WORKSPACE_LEARN_KEYS", "WORKSPACE_BENCH_KEYS", "WORKSPACE_DERIVE_KEY",
+  "workspaceIsPlainObject", "workspaceReadJSON", "readWorkspaceLearnState", "readWorkspaceBenchState", "readWorkspaceDeriveState",
+  "buildWorkspaceDocument", "planWorkspacePreferences", "planWorkspaceBenchState", "planWorkspaceDeriveState", "planWorkspaceImport", "applyWorkspaceBenchState", "applyWorkspaceDeriveState",
 ];
 
 const storage = makeStorage();
@@ -193,9 +193,9 @@ storage.setItem("cb_inbox_outbox_v1", JSON.stringify(SEEDED_OUTBOX));
 const ws = runInVm(
   declChunks(learnSrc, LEARN_NAMES) + "\n" + declChunks(settingsSrc, SETTINGS_NAMES),
   { localStorage: storage },
-  ["buildCortexExport", "parseCortexImport", "applyCortexImport", "readWorkspaceLearnState", "readWorkspaceBenchState", "buildWorkspaceDocument", "planWorkspaceImport", "applyWorkspaceBenchState"]
+  ["buildCortexExport", "parseCortexImport", "applyCortexImport", "readWorkspaceLearnState", "readWorkspaceBenchState", "readWorkspaceDeriveState", "buildWorkspaceDocument", "planWorkspaceImport", "applyWorkspaceBenchState", "applyWorkspaceDeriveState"]
 );
-const { buildCortexExport, parseCortexImport, applyCortexImport, readWorkspaceLearnState, readWorkspaceBenchState, buildWorkspaceDocument, planWorkspaceImport, applyWorkspaceBenchState } = ws;
+const { buildCortexExport, parseCortexImport, applyCortexImport, readWorkspaceLearnState, readWorkspaceBenchState, readWorkspaceDeriveState, buildWorkspaceDocument, planWorkspaceImport, applyWorkspaceBenchState, applyWorkspaceDeriveState } = ws;
 
 const SEEDED_COLLECTION = { id: "col-1", name: "Reading list", paperKeys: ["paper-a"], createdAt: 42 };
 const SEEDED_DIAGRAM = { id: "fc-1", title: "Sleep pathway", nodes: [], edges: [], updatedAt: 7 };
@@ -428,8 +428,78 @@ await test("the Clear everything handler runs the Bench clear beside its three s
     "the clear handler lost one of its three existing clears");
   assert.ok(body.includes("clearWorkspaceBenchState(localStorage)"),
     "the clear handler never clears the Bench stores");
-  assert.ok(body.includes("Bench sessions and Nova progress"),
-    "the clear dialog does not name Bench and Nova progress in what it clears");
+  /* Production run, 2026-11-29: the dialog sentence gained the
+     step checker workings the clear now also removes, so the
+     named list is the longer one. */
+  assert.ok(body.includes("Bench sessions, Nova progress, and step checker workings"),
+    "the clear dialog does not name Bench, Nova progress, and the step checker workings in what it clears");
+  assert.ok(body.includes("clearWorkspaceDeriveState(localStorage)"),
+    "the clear handler never clears the step checker store");
+});
+
+/* The step checker store in the workspace document (2026-11-29,
+   production run). cerebrum-derive-v1 is written straight to
+   localStorage by deriveStore.js, outside every store the
+   document carried, so an export silently dropped the working
+   and Clear everything left it standing, the same shape as the
+   Bench defect of 2026-11-17 one store over. The derive section
+   now carries the one document in its stored shape. */
+const SEEDED_DERIVE = {
+  doc: {
+    id: "derive-seeded", form: "chain", title: "A claim and what rests on it",
+    steps: [
+      { id: "chainclaim", kind: "claim", statement: "Sugar raises activity levels in children.", lastState: "broken", history: [{ state: "broken", reason: "The citing sentences contradict this claim.", at: 1730000000000 }] },
+      { id: "chainnote", kind: "note", statement: "My note says the trials proved it.", restsOn: ["chainclaim"], lastState: "broken" },
+    ],
+    scars: [1], disputes: [],
+  },
+  ladder: { s2xk: { key: "s2xk", statement: "Sugar raises activity levels in children.", rung: 0, mendedAt: null } },
+};
+function seedDeriveState() {
+  storage.setItem("cerebrum-derive-v1", JSON.stringify(SEEDED_DERIVE));
+}
+
+await test("round trip: the document carries the derive section, and a cleared checker state comes back whole", () => {
+  seedDeriveState();
+  assert.deepEqual(plain(readWorkspaceDeriveState()), SEEDED_DERIVE, "the derive reader does not return the stored working in its shape");
+  const doc = buildWorkspaceDocument({
+    version: "test-version",
+    exported: "2026-11-29T00:00:00.000Z",
+    saved: [], history: [], collections: [], diagrams: [], profile: {},
+    inbox: { drafts: {}, outbox: {} },
+    nova: null,
+    bench: null,
+    derive: readWorkspaceDeriveState(),
+    preferences: {},
+  });
+  assert.deepEqual(plain(doc.derive), SEEDED_DERIVE, "the derive section is missing from the workspace file");
+  storage.removeItem("cerebrum-derive-v1");
+  assert.equal(readWorkspaceDeriveState(), null, "a browser with no working still reads derive state");
+  const plan = planWorkspaceImport(JSON.parse(JSON.stringify(doc)));
+  assert.equal(plan.ok, true, "the plan refused a workspace file carrying a derive section");
+  assert.deepEqual(plain(plan.derive), SEEDED_DERIVE, "the derive section did not survive the plan");
+  const applied = applyWorkspaceDeriveState(plan.derive, storage);
+  assert.equal(applied.ok, true, "the derive section did not apply");
+  assert.deepEqual(plain(readWorkspaceDeriveState()), SEEDED_DERIVE, "the restored checker state does not read back as seeded");
+});
+
+await test("a file with no derive section leaves the checker working untouched, and a malformed one is refused", () => {
+  seedDeriveState();
+  const plan = planWorkspaceImport({ saved: [], history: [], preferences: { muted: "1" } });
+  assert.equal(plan.ok, true);
+  assert.ok(!("derive" in plan), "a file with no derive section must not plan a checker change");
+  assert.equal(planWorkspaceImport({ derive: { doc: { steps: "no" }, ladder: {} } }).ok, false,
+    "a derive section with no readable field is not a workspace file on its own");
+  assert.deepEqual(plain(readWorkspaceDeriveState()), SEEDED_DERIVE, "planning changed the stored working");
+});
+
+await test("the settings handlers wire the derive section through export and import", () => {
+  assert.ok(settingsSrc.includes("derive: readWorkspaceDeriveState(),"),
+    "the workspace export does not build its derive section from the live checker state");
+  assert.ok(settingsSrc.includes("applyWorkspaceDeriveState(plan.derive, localStorage)"),
+    "the workspace import does not apply a planned derive section");
+  assert.ok(settingsSrc.includes("step checker workings"),
+    "the import confirm and the clear dialog do not name the step checker workings they replace or clear");
 });
 
 // ══════════════════════════════════════════════════════════════════

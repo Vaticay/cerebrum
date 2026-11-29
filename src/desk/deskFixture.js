@@ -18,8 +18,17 @@
    unfinished marker, one number, meaning what is still open. */
 
 export const deskToday = {
-  heading: "Todays work",
+  heading: "Today's work",
   purpose: "Your open work, in the order it needs you. Open a line to pick it up.",
+  /* The filled desk keeps the question input (production run,
+     2026-11-29): before this, the input existed only in the empty
+     state, so the moment a learner held anything the home stopped
+     accepting new work. */
+  ask: {
+    inputPlaceholder: "Type it, or paste the step",
+    inputLabel: "Question, or the step you are stuck on",
+    receivedNote: "Received. It joins today's desk.",
+  },
   dateLabel: null, // filled by the component from the real clock
   queue: [
     {
@@ -75,9 +84,9 @@ export const deskEmpty = {
     purpose: "Ask anything and get an answer built from published research, or bring the work you are stuck on. It stays on this desk, and the checker reads it line by line.",
     inputPlaceholder: "Type it, or paste the step",
     inputLabel: "Question, or the step you are stuck on",
-    receivedNote: "Received. It joins todays desk.",
+    receivedNote: "Received. It joins today's desk.",
     actions: [
-      { id: "paper", label: "Add a paper" },
+      { id: "paper", label: "Open the library" },
       { id: "steps", label: "Paste worked steps" },
     ],
     example: {

@@ -81,11 +81,23 @@ export function buildDeskData({ saved = [], history = [], collections = [] } = {
     const doc = store.doc;
     const written = [...doc.steps].reverse().find((s) => s && String(s.statement || "").trim());
     const isCurrent = openBrokenSteps(store).length > 0 || dueBrokenSteps(store, now).length > 0;
+    /* The row's line is the most useful true thing about the
+       working, in this order: a break a line inherited from the
+       claim under it (the reason names the fault in plain words),
+       the starter label while the working is still the starter,
+       and otherwise the learner's own last line. */
+    const inheritedBreak = (doc.steps || []).find(
+      (s) => s && s.lastState === "broken" && s.inheritedFrom && s.lastReason
+    );
+    let material;
+    if (inheritedBreak) material = inheritedBreak.lastReason;
+    else if (doc.starter) material = "The starter working. Edit any line and it becomes yours.";
+    else material = written ? written.statement : "No lines written yet.";
     queue.push({
       id: "derivation",
       kind: "derivation",
       title: doc.title,
-      material: written ? written.statement : "No lines written yet.",
+      material,
       done: false,
       current: isCurrent,
       carried: !isCurrent && doc.updatedAt < todayStart,
@@ -128,8 +140,13 @@ export function buildDeskData({ saved = [], history = [], collections = [] } = {
     return { queue: [], projects: [], intake: deskEmpty.intake };
   }
   return {
-    heading: "Todays work",
+    heading: "Today's work",
     purpose: "Your open work, in the order it needs you. Open a line to pick it up.",
+    ask: {
+      inputPlaceholder: "Type it, or paste the step",
+      inputLabel: "Question, or the step you are stuck on",
+      receivedNote: "Received. It joins today's desk.",
+    },
     queue,
     projects,
   };

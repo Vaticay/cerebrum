@@ -8,6 +8,7 @@ import {
 } from "../../functions/lib/stepcheck.mjs";
 import { plantedProblem, claimCases } from "./deriveFixture.js";
 import { offsetForResult, faultSentence, nextScars } from "./brokenLine.mjs";
+import { propagateChain } from "./propagate.mjs";
 
 /* Derivation surface, The Broken Line, round two.
  *
@@ -101,6 +102,8 @@ const CSS = `
 .dv .dv-broken-no{color:var(--rust) !important}
 .dv input.dv-stmt{flex:1;min-width:0;font-family:var(--mono);font-size:18px;color:var(--ink);
   background:transparent;border:none;outline:none;padding:2px 0}
+.dv textarea.dv-stmt{flex:1;min-width:0;font-family:var(--mono);font-size:18px;color:var(--ink);
+  background:transparent;border:none;outline:none;padding:2px 0;resize:none;overflow:hidden;field-sizing:content}
 .dv input.dv-stmt:focus{box-shadow:inset 0 -2px 0 var(--accent)}
 .dv .dv-stmt-static{flex:1;font-family:var(--mono);font-size:18px;padding:2px 0}
 .dv input.dv-just{width:100%;font-family:var(--font);font-size:15px;color:var(--ink-soft);
@@ -149,7 +152,7 @@ const CSS = `
   .dv .dv-modes{gap:22px}
   .dv .dv-main{padding-left:14px}
   .dv .dv-evmain{padding-left:14px}
-  .dv input.dv-stmt,.dv .dv-stmt-static{font-size:17px}
+  .dv input.dv-stmt,.dv textarea.dv-stmt,.dv .dv-stmt-static{font-size:17px}
   .dv input.dv-just{font-size:14.5px}
 }
 `;
@@ -207,12 +210,278 @@ function BreakRow({ result, reveal, onReveal, onDispute, disputed, offset }) {
   );
 }
 
+/* The chain working (production run, 2026-11-29): one claim, the
+ * note that rests on it, and the worked step that rests on the
+ * note, in one working. The claim is the learner's own text
+ * against their own paper: it is checked live, through the same
+ * endpoint the claim mode uses, whenever the working opens and
+ * whenever the claim or its paper changes. propagate.mjs turns
+ * that verdict into the states of the lines under it. Breaks are
+ * heaviest at the claim and lighter down the chain. A mend is a
+ * recheck that passes, and it leaves its scar and its history on
+ * the stored working like any other mend here. */
+function ChainWorking({ problem, theme = "light", onWork = null }) {
+  const [steps, setSteps] = useState(() => problem.steps.map((s) => ({ ...s })));
+  const [claimData, setClaimData] = useState(null);
+  const [scars, setScars] = useState(() => (Array.isArray(problem.scars) ? [...problem.scars] : []));
+  const [disputed, setDisputed] = useState(() => {
+    const o = {};
+    (Array.isArray(problem.disputes) ? problem.disputes : []).forEach((i) => { o[i] = true; });
+    return o;
+  });
+  const claimIdx = steps.findIndex((s) => s.kind === "claim");
+  const claimStep = claimIdx >= 0 ? steps[claimIdx] : null;
+  const claimKey = claimStep ? claimStep.statement + "|" + (claimStep.source ? claimStep.source.doi : "") : "";
+
+  useEffect(() => {
+    if (!claimStep) return undefined;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch("/api/stepcheck", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            steps: [{
+              kind: "claim against a paper",
+              statement: claimStep.statement,
+              justification: claimStep.justification || "",
+              source: claimStep.source || undefined,
+              position: 1,
+            }],
+          }),
+        });
+        const data = res ? await res.json() : null;
+        if (cancelled) return;
+        const result = data && Array.isArray(data.results) ? data.results[0] : null;
+        const doi = claimStep.source ? claimStep.source.doi : null;
+        const evidence = (data && data.evidence && doi && data.evidence[doi]) || null;
+        setClaimData({ result: result || null, evidence, failed: !result });
+      } catch {
+        if (!cancelled) setClaimData({ result: null, evidence: null, failed: true });
+      }
+    }, 700);
+    return () => { cancelled = true; clearTimeout(timer); };
+    // The claim key carries everything the check depends on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [claimKey]);
+
+  const claimResult = claimData ? claimData.result : null;
+  const claimEvidence = claimData && claimData.evidence
+    ? claimData.evidence
+    : { status: "collecting", counts: null, items: [] };
+  const states = useMemo(() => propagateChain(steps, claimResult), [steps, claimResult]);
+
+  const prevBrokenRef = useRef(null);
+  useEffect(() => {
+    const broken = [];
+    states.forEach((st, i) => { if (st.state === "broken") broken.push(i); });
+    if (prevBrokenRef.current) {
+      const prev = prevBrokenRef.current;
+      setScars((cur) => {
+        const mapped = states.map((st) => ({ state: st.state }));
+        const n = nextScars(cur, prev, mapped);
+        return n.length === cur.length && n.every((v, j) => v === cur[j]) ? cur : n;
+      });
+    }
+    prevBrokenRef.current = broken;
+  }, [states]);
+
+  const onWorkRef = useRef(onWork);
+  useEffect(() => { onWorkRef.current = onWork; });
+  useEffect(() => {
+    if (!onWorkRef.current) return;
+    onWorkRef.current({
+      title: problem.title,
+      form: "chain",
+      steps,
+      states: states.map((st) => ({ state: st.state, reason: st.reason, inheritedFrom: st.inheritedFrom })),
+      scars,
+      disputes: Object.keys(disputed).filter((k) => disputed[k]).map(Number),
+    });
+  }, [steps, states, scars, disputed, problem.title]);
+
+  const setStepField = (i, field, value) => {
+    setSteps((prev) => prev.map((s, j) => (j === i ? { ...s, [field]: value } : s)));
+  };
+  const setClaimDoi = (value) => {
+    setSteps((prev) => prev.map((s, j) => (j === claimIdx ? { ...s, source: { doi: value, title: "" } } : s)));
+  };
+
+  const firstBroken = states.findIndex((st) => st.state === "broken");
+  const shiftOffset = firstBroken >= 0 ? states[firstBroken].offset : 0;
+  const kindLabel = (s) => (s.kind === "claim" ? "Claim" : s.kind === "note" ? "Note" : "Worked step");
+  const restsLabel = (s) => {
+    if (!Array.isArray(s.restsOn) || !s.restsOn.length) return "";
+    const target = steps.find((t) => t.id === s.restsOn[0]);
+    if (!target) return "";
+    return target.kind === "claim" ? "Rests on the claim" : target.kind === "note" ? "Rests on the note" : "Rests on the step above";
+  };
+
+  return (
+    <div className="dv" data-theme={theme}>
+      <style>{CSS}</style>
+      <div className="dv-wrap">
+        <h1>{problem.title}</h1>
+        <p className="dv-purpose">
+          One claim, and the work that rests on it. The claim is read against the sentences that cite its paper, and the lines under it stand or break with that reading.
+        </p>
+        {problem.starter ? (
+          <p className="dv-note" style={{ marginTop: 10 }}>
+            <span className="dv-tag">Starter</span>
+            This chain was placed here as a starting point. Every line on it is yours to rewrite, including the claim and its paper.
+          </p>
+        ) : null}
+
+        <div className="dv-steps">
+          {steps.map((s, i) => {
+            const st = states[i];
+            const isBroken = st.state === "broken";
+            const isCannot = st.state === "cannot check";
+            const shifted = firstBroken >= 0 && i > firstBroken;
+            const rows = [];
+            rows.push(
+              <div className="dv-row dv-checked" key={"row" + i}>
+                <div className="dv-marginsp" />
+                <div
+                  className={"dv-rulecell dv-drawn" + (isCannot ? " dv-dashed" : "")}
+                  style={shifted ? { transform: "translateX(" + shiftOffset + "px)" } : undefined}
+                >
+                  {scars.includes(i) && <span className="dv-scar" />}
+                </div>
+                <div className="dv-main">
+                  <p className="dv-note" style={{ marginTop: 0 }}>
+                    <span className="dv-tag">{kindLabel(s)}</span>
+                    {restsLabel(s)}
+                  </p>
+                  <div className="dv-stepline">
+                    <span className={"dv-no" + (isBroken ? " dv-broken-no" : "")}>
+                      {String(i + 1).padStart(2, "0")}
+                    </span>
+                    <textarea
+                      className="dv-stmt"
+                      rows={Math.max(1, Math.ceil((s.statement || "").length / 60))}
+                      style={s.kind === "note" ? { fontFamily: "var(--font)", fontSize: 17, lineHeight: 1.5 } : { lineHeight: 1.5 }}
+                      value={s.statement}
+                      aria-label={kindLabel(s) + " text"}
+                      onChange={(e) => setStepField(i, "statement", e.target.value)}
+                      spellCheck={false}
+                    />
+                  </div>
+                  {s.kind === "claim" && (
+                    <>
+                      {s.source && s.source.title ? (
+                        <p className="dv-note" style={{ marginTop: 4 }}>Against: {s.source.title}</p>
+                      ) : null}
+                      <div className="dv-stepline" style={{ marginTop: 4 }}>
+                        <span className="dv-no" aria-hidden="true" />
+                        <input
+                          className="dv-stmt"
+                          style={{ fontSize: 16 }}
+                          value={s.source ? s.source.doi : ""}
+                          aria-label="Paper DOI"
+                          placeholder="Paper DOI"
+                          onChange={(e) => setClaimDoi(e.target.value)}
+                          spellCheck={false}
+                        />
+                      </div>
+                    </>
+                  )}
+                  {s.kind === "claim" && claimData === null && (
+                    <p className="dv-note">
+                      <span className="dv-tag">Checking</span>
+                      Reading the sentences that cite this paper.
+                    </p>
+                  )}
+                  {s.kind === "claim" && claimData && claimData.failed && (
+                    <p className="dv-note">
+                      <span className="dv-tag">Cannot check</span>
+                      The check did not come back, so nothing was decided about this claim.
+                    </p>
+                  )}
+                  {isCannot && !(s.kind === "claim" && claimData && claimData.failed) && (
+                    <p className="dv-note">
+                      <span className="dv-tag">Cannot check</span>
+                      {st.reason}
+                    </p>
+                  )}
+                </div>
+              </div>
+            );
+            if (isBroken) {
+              rows.push(
+                <div className="dv-breakrow" key={"gap" + i}>
+                  <div className="dv-breaknote">
+                    <p className="dv-fault">{st.reason}</p>
+                    {disputed[i] ? (
+                      <p className="dv-disputednote">Disputed. Both readings stay on record.</p>
+                    ) : (
+                      <div className="dv-gapactions">
+                        <button
+                          type="button"
+                          className="dv-disputebtn"
+                          onClick={() => setDisputed((prev) => ({ ...prev, [i]: true }))}
+                        >
+                          Dispute
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <div className="dv-rulecell dv-gapcell">
+                    <span className="dv-gapcap dv-top" />
+                    <span className="dv-gapcap dv-bottom" style={{ transform: "translateX(" + st.offset + "px)" }} />
+                  </div>
+                  <div className="dv-breakmain" />
+                </div>
+              );
+            }
+            return rows;
+          })}
+        </div>
+
+        {claimEvidence.items.length > 0 && (
+          <div className="dv-evidence">
+            {claimEvidence.items.map((item, i) => (
+              <div className="dv-evrow dv-checked" key={i}>
+                <div className="dv-marginsp" />
+                <div className="dv-rulecell dv-drawn" />
+                <div className="dv-evmain">
+                  <p className="dv-sentence">{item.sentence}</p>
+                  <p className="dv-evmeta">
+                    <span className={"dv-stance " + (item.stance === "contradicting" ? "dv-stance-contra" : item.stance === "supporting" ? "dv-stance-support" : "dv-stance-mention")}>
+                      {item.stance}
+                    </span>
+                    {"  ·  "}
+                    {item.citing.title}, {item.citing.year} · {item.citing.doi}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function DerivationSurface({ problem = plantedProblem, demo = null, theme = "light", onWork = null }) {
   const [mode, setMode] = useState(demo && demo.mode ? demo.mode : "algebra");
   const [steps, setSteps] = useState(() => problem.steps.map((s) => ({ ...s })));
   const [reveal, setReveal] = useState({});
-  const [disputed, setDisputed] = useState({});
-  const [scars, setScars] = useState(() => (demo && demo.scars ? [...demo.scars] : []));
+  /* Disputes and scars are records on the working, not session
+     state (production run, 2026-11-29): both restore from the
+     stored document on mount. Before this, scars initialised from
+     a demo prop the production mount never passes, so every
+     remount started scarless and the first work report then
+     overwrote the stored record with the empty set. */
+  const [disputed, setDisputed] = useState(() => {
+    const o = {};
+    (Array.isArray(problem.disputes) ? problem.disputes : []).forEach((i) => { o[i] = true; });
+    return o;
+  });
+  const [scars, setScars] = useState(() => [
+    ...(demo && demo.scars ? demo.scars : (Array.isArray(problem.scars) ? problem.scars : [])),
+  ]);
   const [claimIdx, setClaimIdx] = useState(0);
   const [claimReveal, setClaimReveal] = useState(0);
   const [claimDisputed, setClaimDisputed] = useState(false);
@@ -257,9 +526,9 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
         const result = data && Array.isArray(data.results) ? data.results[0] : null;
         const doi = c.step.source ? c.step.source.doi : null;
         const evidence = (data && data.evidence && doi && data.evidence[doi]) || null;
-        setClaimData({ result: result || null, evidence });
+        setClaimData({ result: result || null, evidence, failed: !result });
       } catch {
-        if (!cancelled) setClaimData({ result: null, evidence: null });
+        if (!cancelled) setClaimData({ result: null, evidence: null, failed: true });
       }
     })();
     return () => { cancelled = true; };
@@ -300,9 +569,17 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
   const onWorkRef = useRef(onWork);
   useEffect(() => { onWorkRef.current = onWork; });
   useEffect(() => {
-    if (!onWorkRef.current || mode !== "algebra") return;
-    onWorkRef.current({ title: problem.title, steps, results, scars });
-  }, [steps, results, scars, mode, problem.title]);
+    if (!onWorkRef.current || mode !== "algebra" || problem.form === "chain") return;
+    onWorkRef.current({
+      title: problem.title,
+      form: "algebra",
+      steps,
+      results,
+      states: results ? results.map((r) => ({ state: r.state, reason: r.reason || "" })) : null,
+      scars,
+      disputes: Object.keys(disputed).filter((k) => disputed[k]).map(Number),
+    });
+  }, [steps, results, scars, disputed, mode, problem.title]);
 
   const brokenIdx = results ? results.findIndex((r) => r.state === "broken") : -1;
   const offset = brokenIdx >= 0 ? offsetForResult(results[brokenIdx]) : 0;
@@ -407,6 +684,10 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
     }
   };
 
+  if (problem && problem.form === "chain" && !demo) {
+    return <ChainWorking problem={problem} theme={theme} onWork={onWork} />;
+  }
+
   const disputeAlgebra = (i) => {
     const step = applyResult(
       createStep({ kind: "algebra line", statement: steps[i].statement, justification: steps[i].justification, position: i + 1 }),
@@ -426,6 +707,15 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
             ? "Write your working one line at a time. Every line is checked against the line above it, and the rule in the margin breaks at the first line that does not follow."
             : "Pick a claim below. The sentences that cite its paper decide whether it stands, and the rule breaks if they contradict it."}
         </p>
+        {mode === "algebra" && problem.prompt ? (
+          <p className="dv-purpose" style={{ color: "var(--ink)", marginTop: 10 }}>{problem.prompt}</p>
+        ) : null}
+        {mode === "algebra" && problem.starter ? (
+          <p className="dv-note" style={{ marginTop: 10 }}>
+            <span className="dv-tag">Starter</span>
+            This working was placed here to show the checker at work. Its third line is wrong on purpose. Edit any line and it becomes yours.
+          </p>
+        ) : null}
 
         <div className="dv-modes" role="group" aria-label="Checker mode">
           <button type="button" className="dv-mode" aria-pressed={mode === "algebra"} onClick={() => setMode("algebra")}>
@@ -434,7 +724,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
           </button>
           <button type="button" className="dv-mode" aria-pressed={mode === "claim"} onClick={() => setMode("claim")}>
             <span className="dv-mode-name"><span className="dv-mode-no">02</span>Claim against a paper</span>
-            <span className="dv-mode-sub">A claim read against the paper it came from.</span>
+            <span className="dv-mode-sub">Read against the sentences that cite its paper.</span>
           </button>
         </div>
 
@@ -521,6 +811,10 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
 
         {mode === "claim" && (
           <>
+            <p className="dv-note" style={{ marginTop: 18 }}>
+              <span className="dv-tag">Worked examples</span>
+              These two claims are examples. To check a claim of your own against its paper, start a claim chain from the foot of this page.
+            </p>
             <div className="dv-claims">
               {claimCases.map((c, i) => (
                 <button
@@ -555,6 +849,18 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                     Against: {claim.step.source.title}
                   </p>
                   <p className="dv-doi">{claim.step.source.doi}</p>
+                  {!claimData && (
+                    <p className="dv-note">
+                      <span className="dv-tag">Checking</span>
+                      Reading the sentences that cite this paper.
+                    </p>
+                  )}
+                  {claimData && claimData.failed && (
+                    <p className="dv-note">
+                      <span className="dv-tag">Cannot check</span>
+                      The check did not come back, so nothing was decided about this claim.
+                    </p>
+                  )}
                   {claimCannot && (
                     <p className="dv-note">
                       <span className="dv-tag">Cannot check</span>

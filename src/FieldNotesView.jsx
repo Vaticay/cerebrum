@@ -37,7 +37,7 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import { RADIUS } from "./designSystem.jsx";
-import { accentInk } from "./appUtils.js";
+import { accentInk, useIsMobile } from "./appUtils.js";
 import { NovaLive, emitNovaActivity, loadNovaQuirks, saveNovaQuirks, recordNovaVisit } from "./LearnView.jsx";
 import { FIELD_NOTE_THREADS, fieldNoteEntries, entryIsToday, notebookForFleet, scheduleEntryReview, threadProgress } from "./fieldNotes.js";
 import { benchFacts, benchOpeningLines, makeSessionRecord, sessionDateLabel, BENCH_TAGLINE, BENCH_LAST_VISIT_KEY, BENCH_SESSIONS_KEY } from "./bench.js";
@@ -146,7 +146,14 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
   };
 
   const serif = { fontFamily: "var(--cb-serif)" };
-  const shell = { maxWidth: 980, margin: "0 auto", padding: "28px 20px 64px", color: P.ink };
+  /* Phone top padding matches the rest of the shell (production
+     run, 2026-11-29): at phone width the fixed bar sits over the
+     first 56px, so the Bench starts at 76px there like the Desk
+     and the checker, not at the desktop 28px that put Nova's
+     figure under the bar. The mode comes from the resize aware
+     hook, the only sanctioned viewport read. */
+  const phoneTop = useIsMobile();
+  const shell = { maxWidth: 980, margin: "0 auto", padding: (phoneTop ? "76px" : "28px") + " 20px 64px", color: P.ink };
   const goldBtn = {
     border: "1px solid " + accent, borderRadius: RADIUS.sm, padding: "10px 18px",
     fontSize: 14, fontWeight: 500, cursor: "pointer", fontFamily: "var(--cb-font)", color: P.ink,

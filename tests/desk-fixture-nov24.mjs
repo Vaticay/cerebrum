@@ -74,7 +74,7 @@ check("empty state intake has exactly one input",
   typeof deskEmpty.intake.inputPlaceholder === "string" && typeof deskEmpty.intake.inputLabel === "string");
 check("empty state intake has exactly two secondary actions",
   deskEmpty.intake.actions.length === 2 &&
-  deskEmpty.intake.actions.map((a) => a.label).join(",") === "Add a paper,Paste worked steps");
+  deskEmpty.intake.actions.map((a) => a.label).join(",") === "Open the library,Paste worked steps");
 const ex = deskEmpty.intake.example;
 check("example has three steps and the break sits after the second",
   ex.steps.length === 3 && ex.breakAfter === 1);
@@ -99,11 +99,18 @@ function filledElementCount(d) {
   n += d.queue.length; // one per row
   n += (d.projects || []).length; // one per project line
   n += 1; // the margin rule
+  /* Production run, 2026-11-29: the filled home gained the question
+     input (one element), because a desk that stops accepting
+     questions once work exists strands the learner. The count moves
+     from 11 to 12 for that named reason, not by drift. */
+  n += d.ask ? 1 : 0; // the question input on the filled home
   return n;
 }
 const elementCount = filledElementCount(deskToday);
 check("filled home element count is " + elementCount + ", under twenty five", elementCount < 25);
-check("filled home element count dropped from the round one count of 14", elementCount === 11);
+check("filled home element count is 12 with the question input counted", elementCount === 12);
+check("filled home data carries the question input",
+  !!deskToday.ask && typeof deskToday.ask.inputPlaceholder === "string" && typeof deskToday.ask.inputLabel === "string");
 
 const DASH = /[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/;
 function stringsOf(value, out) {
