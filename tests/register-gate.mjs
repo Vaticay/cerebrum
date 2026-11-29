@@ -876,17 +876,23 @@ await test("(3g) exactly one shell legal row, and the footer and home no longer 
 });
 
 await test("regression pin: the search empty state structure and honesty copy are unchanged", () => {
-  const at = appSrc.indexOf('kicker="No synthesis available"');
+  // PIN UPDATED (2026-11-29, always answers lane): the card's
+  // availability language is gone on Dusty's order (the product
+  // never presents a synthesis state as a service state). The
+  // structure is untouched and the honesty substance is the
+  // same: no paper cleared the bar, and what follows is the
+  // honest record. The pin now holds the new wording.
+  const at = appSrc.indexOf('kicker="No citable literature surfaced"');
   assert.ok(at > 0, "the no evidence empty state card is gone");
   const card = appSrc.slice(Math.max(0, at - 1600), at + 400);
   assert.ok(card.includes("AnswerStateCard"), "the empty state is not an AnswerStateCard");
-  assert.ok(card.includes('title={answerText.trim() ? "No citable literature surfaced." : "Synthesis isn\'t available right now."}'), "the empty state titles changed");
+  assert.ok(card.includes('title={answerText.trim() ? "No citable literature surfaced." : "No written answer could be built on that run."}'), "the empty state titles changed");
   const noSourcesBody = "No paper cleared the relevance bar for this question, so there's no written synthesis. What follows is the honest record of the search instead.";
-  const noFallbackBody = "No paper cleared the relevance bar, and no fallback answer could be built from the papers, so there is no answer text to show.";
+  const noFallbackBody = "No paper cleared the relevance bar, and no fallback answer could be built from the papers on that run.";
   assert.ok(appSrc.includes(noSourcesBody), "the no sources honesty sentence changed");
   assert.ok(appSrc.includes(noFallbackBody), "the no fallback honesty sentence changed");
   assert.ok(appSrc.indexOf("<AnswerDiagnostics") < at, "the audit trail must render ahead of the empty state card");
-  assert.ok(card.includes('actions={[{ label: "Retry search", primary: true, onClick: retrySearch }]}'), "the empty state retry action changed");
+  assert.ok(card.includes('actions={[{ label: "Search again", primary: true, onClick: retrySearch }]}'), "the empty state retry action changed");
   assert.ok(appSrc.slice(at, at + 900).includes("<QueryRetryForm"), "the empty state lost its restate the question form");
 });
 

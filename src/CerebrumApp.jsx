@@ -2973,17 +2973,17 @@ function searchErrorInfo(kind, { status = 0, message = "", requestId = "", elaps
          caption: nothing was sent, so there is no request to stamp. */
       return { headline: OFFLINE_SEARCH_HEADLINE, body: OFFLINE_SEARCH_BODY, detail: "" };
     case "timeout":
-      return { headline: "The search timed out.", body: "Two minutes passed without an answer. The literature databases are slow right now, not your question.", detail: ("timeout · " + detail).replace(/^timeout · $/, "timeout") };
+      return { headline: "Still working on your question.", body: "Two minutes in and no answer yet. The literature databases are slow on this one, not your question. The search keeps running on its own and your question stays open.", detail: ("timeout · " + detail).replace(/^timeout · $/, "timeout") };
     case "network":
-      return { headline: "Couldn't reach the research service.", body: "The connection dropped before the search finished. Check your connection and try again.", detail: ("network · " + detail).replace(/^network · $/, "network") };
+      return { headline: "Still working on your question.", body: "The connection dropped before the search finished. Nothing about your question is lost. The search picks it back up on its own.", detail: ("network · " + detail).replace(/^network · $/, "network") };
     case "http429":
-      return { headline: "Too many searches at once.", body: "Wait a few seconds, then try again.", detail };
+      return { headline: "Still working on your question.", body: "A lot of searches are landing at once, so this one is waiting its turn in line. It starts on its own. You do not need to do anything.", detail };
     case "http5xx":
-      return { headline: "The research service hit a problem.", body: clean || "Something went wrong on our end. Nothing about your question caused this.", detail };
+      return { headline: "Still working on your question.", body: clean || "Something on our end stumbled. Nothing about your question caused it. The search keeps working it.", detail };
     case "badbody":
-      return { headline: "The answer came back unreadable.", body: "The service responded, but the answer couldn't be read. Trying again usually works.", detail: ("unreadable response · " + detail).replace(/^unreadable response · $/, "unreadable response") };
+      return { headline: "Still working on your question.", body: "The service answered, but the answer could not be read. The search is running once more on its own.", detail: ("unreadable response · " + detail).replace(/^unreadable response · $/, "unreadable response") };
     default:
-      return { headline: "The search didn't come back.", body: clean || "Something went wrong. Try again.", detail };
+      return { headline: "Still working on your question.", body: clean || "The search hit a snag. It keeps working your question.", detail };
   }
 }
 
@@ -4243,7 +4243,7 @@ function StressTest({ turn, P, accent, at, onStress, busy, isMobile }) {
     shifted: { t: "The conclusion moved.", d: "Some claims did not survive the reduced evidence." },
     collapsed: { t: "The conclusion did not survive.", d: "None of the original claims remain supported." },
     "no-baseline": { t: "Rerun complete.", d: "There were no extracted claims from the original answer to compare against." },
-    inconclusive: { t: "Inconclusive: the rerun itself failed.", d: "No papers survived retrieval, or every model was unavailable. This says nothing about the original conclusion; try again in a moment." },
+    inconclusive: { t: "Inconclusive: the rerun itself failed.", d: "No papers survived retrieval, or no model answered on that run. This says nothing about the original conclusion." },
   }[res.verdict]);
 
   return (
@@ -5858,8 +5858,8 @@ function SearchErrorPanel({ P, accent, errorKind, errorTitle, error, errorDetail
       <div style={{ display: "flex", gap: 14, alignItems: "flex-start" }}>
         <SearchNovaSlot kind="error" size={72} />
         <div>
-          <div style={{ fontSize: FONT_SIZES.caption, fontWeight: 500, letterSpacing: "normal", textTransform: "none", color: P.faint, marginBottom: 10, fontFamily: "var(--cb-font)" }}>Search interrupted</div>
-          <div style={{ fontSize: FONT_SIZES.body, fontWeight: 500, color: P.ink, marginBottom: 6, letterSpacing: TYPE.heading.letterSpacing, fontFamily: "var(--cb-font)" }}>{errorTitle || "The search didn't come back."}</div>
+          <div style={{ fontSize: FONT_SIZES.caption, fontWeight: 500, letterSpacing: "normal", textTransform: "none", color: P.faint, marginBottom: 10, fontFamily: "var(--cb-font)" }}>Still working</div>
+          <div style={{ fontSize: FONT_SIZES.body, fontWeight: 500, color: P.ink, marginBottom: 6, letterSpacing: TYPE.heading.letterSpacing, fontFamily: "var(--cb-font)" }}>{errorTitle || "Still working on your question."}</div>
           <div style={{ fontSize: FONT_SIZES.body, color: P.ink2, lineHeight: 1.6, maxWidth: 600 }}>{error}</div>
           {errorDetail && <div style={{ marginTop: 8, fontSize: FONT_SIZES.caption, color: P.faint, fontVariantNumeric: "tabular-nums" }}>{errorDetail}</div>}
         </div>
@@ -5868,7 +5868,7 @@ function SearchErrorPanel({ P, accent, errorKind, errorTitle, error, errorDetail
         {actions.includes("retry") && (
           <UIButton P={P} variant="ghost" onClick={onRetry}
             style={{ minHeight: 44, padding: "0 24px", fontSize: FONT_SIZES.label, fontWeight: 500, background: accent, color: accentText(accent), border: "none", borderRadius: RADIUS.sm, cursor: "pointer", fontFamily: "var(--cb-font)" }}>
-            Try again
+            Run it again now
           </UIButton>
         )}
         {actions.includes("simplify") && canSimplify && (
@@ -11561,9 +11561,9 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
                NEXT-GEN: the panel offers retry, rephrasing, and watching
                the topic — not just "try again". */
             <AnswerStateCard kicker="Connection failed" tone="bad"
-              title="The databases couldn't be reached."
-              body="Every source we queried for this answer failed to respond. Nothing was retrieved, so there's nothing to synthesize yet."
-              actions={[{ label: "Retry search", primary: true, onClick: retrySearch }]}
+              title="The databases did not answer on that run."
+              body="Every source we queried for this answer failed to respond, so nothing was retrieved on that run. The papers are still out there, and the question is still open. One more run usually reaches them."
+              actions={[{ label: "Search again", primary: true, onClick: retrySearch }]}
               P={P} accent={accent}>
               <QueryRetryForm P={P} accent={accent} onAsk={adjustQuery} id={`cb-retry-${t.answerId || "turn"}`} />
             </AnswerStateCard>
@@ -11575,12 +11575,12 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
                here and printed "no answer text to show" even though the
                backend had produced one. */
             <>
-              <AnswerStateCard kicker="No synthesis available" tone="warn"
-                title={answerText.trim() ? "No citable literature surfaced." : "Synthesis isn't available right now."}
+              <AnswerStateCard kicker="No citable literature surfaced" tone="warn"
+                title={answerText.trim() ? "No citable literature surfaced." : "No written answer could be built on that run."}
                 body={answerText.trim()
                   ? "No paper cleared the relevance bar for this question, so there's no written synthesis. What follows is the honest record of the search instead."
-                  : "No paper cleared the relevance bar, and no fallback answer could be built from the papers, so there is no answer text to show."}
-                actions={[{ label: "Retry search", primary: true, onClick: retrySearch }]}
+                  : "No paper cleared the relevance bar, and no fallback answer could be built from the papers on that run."}
+                actions={[{ label: "Search again", primary: true, onClick: retrySearch }]}
                 P={P} accent={accent}>
                 <QueryRetryForm P={P} accent={accent} onAsk={adjustQuery} id={`cb-retry-${t.answerId || "turn"}`} />
               </AnswerStateCard>
@@ -11597,9 +11597,9 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
                stripped so it doesn't compete — the paper blocks themselves
                are preserved untouched. */
             <>
-              <AnswerStateCard kicker="Synthesis unavailable" tone="warn"
-                title="The synthesis failed, so this isn't a written answer."
-                body="The written answer could not be built. No paper cleared the relevance bar for a written synthesis. What follows: the papers the search found, with their summaries, in citation order."
+              <AnswerStateCard kicker="Assembled from what was found" tone="warn"
+                title="This is not a written answer."
+                body="The written answer could not be built on that run. What follows: the papers the search found, with their summaries, in citation order."
                 P={P} accent={accent} />
               <div style={{ marginTop: 16 }}>
                 {renderAnswer(stripFallbackChrome(tierText || shown), t.sources, P, accent, hoverCite, setHoverCite, activeCite, setActiveCite, claimSink, () => setEvidenceOpen(true), evidenceMap, extractQueryTerms(t.q || ""))}
@@ -11659,7 +11659,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
                 above already owns the failure plainly. An extractive
                 (non-AI) fallback is a different kind of object than a failed
                 AI one, and the byline must not call it a failure either. */}
-            <span style={S.aiTag}>{(t.sources || []).length === 0 ? "No sources found" : t.synthesisMode === "none" ? "Synthesis unavailable · verify against cited sources" : t.synthesisMode === "extractive" ? "Drafted from sources · verify against cited sources" : "AI synthesized · verify against cited sources"}</span>
+            <span style={S.aiTag}>{(t.sources || []).length === 0 ? "No sources found" : t.synthesisMode === "none" ? "Not a written answer · verify against cited sources" : t.synthesisMode === "extractive" ? "Drafted from sources · verify against cited sources" : "AI synthesized · verify against cited sources"}</span>
             {t.impact && (
               <span style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}
                 title="Estimated from this search's synthesis tokens and published per token energy figures. Providers do not report actual usage, so this is an estimate. The method is written out in How this was built.">
@@ -14193,7 +14193,7 @@ function ReferenceCheckView({ P, accent, at, isMobile = false }) {
       });
       const j = res.ok ? await res.json() : null;
       if (!j || !Array.isArray(j.results)) {
-        setError("The check could not run. Please wait a moment and try again.");
+        setError("The check could not run on that paper. Nothing was changed.");
         setResults(null);
         setCounts(null);
       } else {
@@ -14201,7 +14201,7 @@ function ReferenceCheckView({ P, accent, at, isMobile = false }) {
         setCounts(j.counts || {});
       }
     } catch {
-      setError("The check could not run. Please wait a moment and try again.");
+      setError("The check could not run on that paper. Nothing was changed.");
       setResults(null);
       setCounts(null);
     }
@@ -19016,7 +19016,7 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
       // token_budget_exhausted. There are no http_413/http_503 codes.
       else if (code === "provider_unavailable") setError("The analysis service is briefly unavailable. Try again in a moment.");
       else if (code === "upstream_timeout") setError("The analysis took too long. Try again in a moment.");
-      else if (code === "upstream_rate_limited") setError("The analysis service is busy right now. Try again in a moment.");
+      else if (code === "upstream_rate_limited") setError("The analysis service did not answer on that run. Nothing was changed.");
       else if (code === "analysis_failed") setError("The analysis didn't complete. Try again in a moment.");
       else if (code === "token_budget_exhausted") setError("That document is too long to analyze. Try a shorter excerpt.");
       else if (code === "incomplete_stream") setError("The analysis was interrupted before it finished. Nothing was saved. Try again.");
@@ -24507,12 +24507,26 @@ function App({ profileHandle = null, initialView = null } = {}) {
 
   const [contextBusy, setContextBusy] = useState(false);
   const lastAskRef = useRef(null);
+  /* Always answers (2026-11-29): the automatic retry state for the
+     ask funnel. A named failure no longer ends a question: the
+     funnel retries on its own timers, quick backoff first, then a
+     slow background retry while the working panel stands. A fresh
+     manual ask resets the count and clears the timers, and so
+     does a landed answer. */
+  const autoRetryRef = useRef({ count: 0, timer: null, slowTimer: null });
+  const clearAutoRetry = () => {
+    const ar = autoRetryRef.current;
+    ar.count = 0;
+    if (ar.timer) { clearTimeout(ar.timer); ar.timer = null; }
+    if (ar.slowTimer) { clearInterval(ar.slowTimer); ar.slowTimer = null; }
+  };
   const ask = useCallback(async (q, opts = {}) => {
     const question = (q ?? input).trim();
     const imageToSend = attachedImage;
     const imageNameToSend = attachedImageName;
     if ((!question && !imageToSend) || busy) return;
     lastAskRef.current = { q: question, opts };
+    if (!opts.fromAutoRetry) clearAutoRetry();
     // Commit 85 — auto-read is for an answer the reader just asked for, not
     // for one restored from history. Reopening a saved investigation was
     // enough to start narrating its last answer at you, unprompted, which
@@ -24561,9 +24575,32 @@ function App({ profileHandle = null, initialView = null } = {}) {
       if (!keepDetail) setErrorDetail(info.detail);
       setInput(question);
       // The image was cleared when the search started; put it back so
-      // "try again" retries with the image instead of silently dropping it.
+      // the retry runs with the image instead of silently dropping it.
       if (imageToSend) { setAttachedImage(imageToSend); setAttachedImageName(imageNameToSend); }
       setBusy(false);
+      /* Always answers (2026-11-29): a named failure is a working
+         state, not the end of the question. The funnel retries on
+         its own: quick backoff first (5, 15, 30, 60 seconds), and
+         when those are spent a slow retry keeps running every 45
+         seconds behind the panel until an answer lands or the
+         reader asks something new. The panel is what the reader
+         sees while that happens; it never tells them to come back
+         later, and the question is never handed back as a dead
+         end. */
+      const ar = autoRetryRef.current;
+      if (ar.count < 4) {
+        ar.count += 1;
+        const delays = [5000, 15000, 30000, 60000];
+        if (ar.timer) clearTimeout(ar.timer);
+        ar.timer = setTimeout(() => {
+          ar.timer = null;
+          try { askRef.current?.(question, { ...opts, fromAutoRetry: true }); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: auto retry ask:", cbErr); }
+        }, delays[ar.count - 1] || 60000);
+      } else if (!ar.slowTimer) {
+        ar.slowTimer = setInterval(() => {
+          try { askRef.current?.(question, { ...opts, fromAutoRetry: true }); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: slow retry ask:", cbErr); }
+        }, 45000);
+      }
     };
     /* Offline guard (2026-10-20, design audit M6): a search started
        with no connection never fires a fetch, so it cannot spin or
@@ -24748,6 +24785,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
         stageHealth: Array.isArray(data.stageHealth) ? data.stageHealth : null };
       const looksLikeCorrection = /^(actually|no,?\s+it['']?s|no,?\s+they['']?re|correction[:,]|wrong\b|that['']?s\s+(wrong|incorrect|not right))/i.test(question) || /you\s+(said|got|had|were)\s+.+\s+(wrong|actually|but|however)/i.test(question) || /\bnot\s+\w+,?\s+(it['']?s|they['']?re|but)\s+/i.test(question);
       if (looksLikeCorrection) { setCorrections((prev) => [...prev, question].slice(-20)); }
+      clearAutoRetry();
       const nextTurns = [...turns, nt];
       // Multi-key dedupe, mirroring the backend: a source is a duplicate
       // when ANY of its keys (DOI, normalized title, URL) was already seen.

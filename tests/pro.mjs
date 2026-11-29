@@ -895,7 +895,12 @@ await test("search.js gates all four AI waves on the Pro gate", async () => {
   // it was reverted the same day on measured negative evidence
   // (two live batches, every park wait's retry re rate limited,
   // zero conversions), so the count stands at six again.
-  assert.equal(waveGuards.length, 6, `expected 6 gated wave guards, found ${waveGuards.length}`);
+  // PIN UPDATED (2026-11-29, always answers lane): the final
+  // sweep (wave 7) is a seventh gated guard in the same shape.
+  // It burns inference like every other stage, so it sits behind
+  // the same wavesAllowed lever; the count is seven and every
+  // one of them must stay gated.
+  assert.equal(waveGuards.length, 7, `expected 7 gated wave guards, found ${waveGuards.length}`);
   assert.ok(src.includes("const wavesAllowed = aiSynthesisAllowed && !serveGateNoEvidence;"),
     "the wave lever no longer derives from the Pro gate authorization");
   assert.match(src, /aiQuota:\s*\{/, "search response missing aiQuota");

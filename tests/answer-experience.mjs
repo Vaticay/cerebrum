@@ -131,13 +131,13 @@ await test("zero sources get an honest empty state with retry, not a silent gap"
 
 await test("failed synthesis is keyed from synthesisMode, never prose", () => {
   assert.match(appSrc, /const synthFailed = t\.synthesisMode === "none"/, "synthFailed derivation missing");
-  assert.match(appSrc, /Synthesis unavailable · verify against cited sources/, "failed synthesis still mislabeled as AI-synthesized");
+  assert.match(appSrc, /Not a written answer · verify against cited sources/, "failed synthesis still mislabeled as AI-synthesized");
 });
 
 await test("connection failure is narrowed to all-databases-failed", () => {
   assert.match(appSrc, /const allDbFailed =/, "allDbFailed derivation missing");
   assert.match(appSrc, /kicker="Connection failed"/, "connection-failed state missing");
-  assert.match(appSrc, /The databases couldn't be reached\./, "connection-failed copy missing");
+  assert.match(appSrc, /The databases did not answer on that run\./, "connection-failed copy missing");
 });
 
 // ══════════════════════════════════════════════════════════════════════════

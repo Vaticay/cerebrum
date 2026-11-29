@@ -1055,6 +1055,87 @@ export function planDelayedRescue(attempts, opts = {}) {
   return { action: "wait", waitMs, chosen };
 }
 
+// ── Final sweep (2026-11-29, always answers lane) ─────────────
+// The last working of a question before any fallback may ship.
+// The delayed rescue above was built for one shape: a throttled
+// fleet, where a wait lets per minute buckets refill. It
+// disqualifies every leg whose failure was not a rate limit, so a
+// pure provider outage set (Gemini answering 503, legs timing
+// out, the November 24 probe shape) leaves it with no eligible
+// leg and no retry ever fires after the waves. The sweep exists
+// for exactly that set. Its contract:
+//   - it fires only when every earlier stage failed (the caller
+//     gates on aiOK still false) and at least one real leg was
+//     attempted, or the waves never fired at all.
+//   - transient classes all qualify: rate limits, server errors,
+//     timeouts, circuit refusals. A wait cannot clear a daily cap
+//     or a model restriction, so legs parked for those classes,
+//     and legs whose own recorded failure is one of those
+//     classes, are excluded; everything else is eligible again,
+//     because minutes have passed and providers recover.
+//   - it waits one bounded beat (FINAL_SWEEP_WAIT_MS), clamped
+//     so the wait plus the retry plus the assembly reserve fit
+//     before the same hard bound the delayed rescue uses
+//     (request deadline plus DELAYED_RESCUE_OVERRUN_MS). When
+//     even a zero wait retry does not fit, it stands down and
+//     says so; it never promises time the platform will not give.
+//   - it seats up to three legs from independent buckets,
+//     health ranked, the proven Groq leg first when eligible.
+export const FINAL_SWEEP_WAIT_MS = 4000;
+export const FINAL_SWEEP_RETRY_MS = 8000;
+export function planFinalSweep(attempts, opts = {}) {
+  const nowMs = opts.nowMs != null ? opts.nowMs : Date.now();
+  const requestDeadlineMs = opts.requestDeadlineMs != null ? opts.requestDeadlineMs : nowMs;
+  const rosterLabels = Array.isArray(opts.rosterLabels) ? opts.rosterLabels : [];
+  const preferredLabel = opts.preferredLabel || null;
+  const legFailures = (Array.isArray(attempts) ? attempts : []).filter(
+    (a) => a && typeof a.wave === "number" && typeof a.model === "string" && a.ok === false && !a.parked
+  );
+  if (legFailures.length === 0 && !opts.wavesNeverFired) {
+    return { action: "skip", reason: "no leg failures recorded", summary: null };
+  }
+  const hardBound = requestDeadlineMs + DELAYED_RESCUE_OVERRUN_MS;
+  const fitMs = hardBound - nowMs - FINAL_SWEEP_RETRY_MS - 2500;
+  if (fitMs < 0 && nowMs + 3000 + 2500 > hardBound) {
+    return { action: "skip", reason: "retry does not fit", summary: "final sweep skipped: a retry no longer fits before the rescue deadline" };
+  }
+  const waitMs = Math.max(0, Math.min(FINAL_SWEEP_WAIT_MS, fitMs));
+  const hopeless = new Set();
+  for (const a of legFailures) {
+    const c = classifyLegFailure(a.error);
+    if (c === "daily-cap" || c === "model-restricted" || c === "subrequest-budget") hopeless.add(a.model);
+  }
+  const ranked = [...new Set(rosterLabels)].sort((a, b) =>
+    ((legHealthSnapshot(b) || {}).successes || 0) - ((legHealthSnapshot(a) || {}).successes || 0));
+  const candidates = [];
+  if (preferredLabel && !hopeless.has(preferredLabel)) candidates.push(preferredLabel);
+  for (const label of ranked) {
+    if (!candidates.includes(label) && !hopeless.has(label)) candidates.push(label);
+  }
+  const eligible = candidates.filter((label) => {
+    const parkNow = legParkInfo(label, nowMs);
+    if (parkNow && (parkNow.parkClass === "daily-cap" || parkNow.parkClass === "model-restricted")) return false;
+    if (parkNow && legParkInfo(label, nowMs + waitMs)) return false;
+    const bPark = bucketParkInfo(label, nowMs);
+    if (bPark && bPark.parkClass === "daily-cap") return false;
+    return true;
+  });
+  if (eligible.length === 0) {
+    return { action: "skip", reason: "no eligible leg", summary: "final sweep skipped: every leg is parked on a cap a short wait cannot clear" };
+  }
+  const chosen = [eligible[0]];
+  for (const label of eligible) {
+    if (chosen.length >= 3) break;
+    if (chosen.includes(label)) continue;
+    if (!chosen.some((c) => synthesisBucketForLabel(c) === synthesisBucketForLabel(label))) chosen.push(label);
+  }
+  for (const label of eligible) {
+    if (chosen.length >= 3) break;
+    if (!chosen.includes(label)) chosen.push(label);
+  }
+  return { action: "fire", waitMs, chosen };
+}
+
 // ── Per-request subrequest ledger (2026-10-13, third rescore) ────
 // Cloudflare allows 50 subrequests per Worker invocation on this
 // plan, and EVERY outbound fetch in this handler spends from that
@@ -33997,13 +34078,13 @@ export async function onRequest(context) {
   ], ledger);
   if (rlFailed === 0) {
     return new Response(
-      JSON.stringify({ error: "Too many requests. Wait a moment and try again." }),
+      JSON.stringify({ error: "Rate limit reached for this address. The limit resets on the timer in the Retry After header." }),
       { status: 429, headers: { ...secureCors, "Retry-After": "30" } }
     );
   }
   if (rlFailed === 1) {
     return new Response(
-      JSON.stringify({ error: "Too many searches at once. Give it a few seconds and try again." }),
+      JSON.stringify({ error: "Search concurrency limit reached. Searches already running finish first; a new one can start on the Retry After timer." }),
       { status: 429, headers: { ...secureCors, "Retry-After": "10" } }
     );
   }
@@ -34024,11 +34105,11 @@ export async function onRequest(context) {
         const resp = await runSearchPipeline({ context, shared, hooks: { onStage: (event, data) => sse.emit(event, data) } });
         let payload = null;
         try { payload = await resp.json(); }
-        catch { payload = { ok: false, code: "unreadable_final", error: "The answer finished but could not be read; retry as a normal search." }; }
+        catch { payload = { ok: false, code: "unreadable_final", error: "The answer finished but could not be read. The search is being run once more as a plain search." }; }
         await sse.emit("done", payload);
       } catch (e) {
         console.error("Cerebrum /api/search stream failed:", e && e.stack ? e.stack : e);
-        try { await sse.emit("error", { code: "stream_failed", message: "The answer stream failed. Retry as a normal search." }); } catch (cbErr) { console.error("[Cerebrum] search.js catch: await sse.emit('error', { code: 'stream_failed', message: 'The answer :", cbErr); }
+        try { await sse.emit("error", { code: "stream_failed", message: "The answer stream failed. The search is being run once more as a plain search." }); } catch (cbErr) { console.error("[Cerebrum] search.js catch: await sse.emit('error', { code: 'stream_failed', message: 'The answer :", cbErr); }
       } finally {
         try { await sse.close(); } catch (cbErr) { console.error("[Cerebrum] search.js catch: await sse.close(); }:", cbErr); }
       }
@@ -34160,7 +34241,7 @@ async function runSearchPipeline(pctx) {
         if (!(await checkRateLimit(env, "apikey:" + apiKeyIdentity.keyId, 60, 60000, ledger))) {
           apiKeyRequestErrored = true;
           return new Response(
-            JSON.stringify({ error: "API key rate limit exceeded. Slow down and try again." }),
+            JSON.stringify({ error: "API key rate limit exceeded." }),
             { status: 429, headers: { ...secureCors, "Retry-After": "60" } }
           );
         }
@@ -34218,7 +34299,7 @@ async function runSearchPipeline(pctx) {
         try { denialsToday = await recordSlotDenial(env, ledger); } catch (cbErr) { console.error("[Cerebrum] search.js deny: recordSlotDenial:", cbErr); }
         return new Response(
           JSON.stringify({
-            error: "Search is busy right now. Pro members skip the line . upgrade to jump the queue.",
+            error: "Search queue limit reached for standard searches. Pro members run in the priority lane.",
             code: "search_busy",
             priority: "standard",
             denialsToday,
@@ -34298,7 +34379,7 @@ async function runSearchPipeline(pctx) {
         }), { status: 200, headers: { ...cors, "Cache-Control": "no-store" } });
       }
       const contextual = await answerFromContext(query, body.history, env, action, ledger);
-      if (!contextual) return new Response(JSON.stringify({ error: "Couldn't process that follow-up. Try again, no new search ran." }), { status: 503, headers: { ...cors, "Cache-Control": "no-store" } });
+      if (!contextual) return new Response(JSON.stringify({ error: "That follow-up did not run. No new search was started, and the conversation above is unchanged." }), { status: 503, headers: { ...cors, "Cache-Control": "no-store" } });
       contextual.answer = cleanAIResponse(contextual.answer);
       if (burnsInference) {
         await meterAiAnswer();
@@ -39849,6 +39930,70 @@ async function runSearchPipeline(pctx) {
       }
     }
 
+    // FINAL SWEEP (wave 7, 2026-11-29, always answers lane): the
+    // delayed rescue stands down on a pure outage set (every leg
+    // disqualified because its failure was a server error or a
+    // timeout, not a rate limit), which is the shape that kept
+    // shipping extractive answers on bad provider days. When the
+    // whole cascade has failed, the sweep works the question one
+    // last time: a bounded wait for providers to recover, then a
+    // race over up to three bucket independent legs on the
+    // compact prompt. See planFinalSweep for the planner
+    // contract. Only a win here, or an earlier stage, keeps the
+    // extractive tier from shipping; the sweep never fabricates
+    // anything, it only gives the real fleet its last full turn.
+    if (!aiOK && wavesAllowed && !budgetDenied && !skipWavesForDefinition) {
+      const sweepAnyFired = aiAttempts.some(
+        (a) => a && typeof a.model === "string" && !a.plannedSkip && !a.parked && !a.budgetSkipped);
+      const sweepPlan = planFinalSweep(aiAttempts, {
+        rosterLabels: rescueRosterLabels,
+        preferredLabel: rescuePreferredLabel,
+        nowMs: Date.now(),
+        requestDeadlineMs: requestDeadline,
+        wavesNeverFired: !sweepAnyFired,
+      });
+      if (sweepPlan.action === "skip" && sweepPlan.summary) {
+        aiAttempts.push({ wave: 7, ok: false, finalSweep: true, summary: sweepPlan.summary });
+      } else if (sweepPlan.action === "fire") {
+        const finalSweepDeadline = requestDeadline + DELAYED_RESCUE_OVERRUN_MS;
+        aiAttempts.push({ wave: 7, ok: false, finalSweep: true, waitedMs: sweepPlan.waitMs, summary: "final sweep: waiting " + sweepPlan.waitMs + "ms, then retrying " + sweepPlan.chosen.join(", ") });
+        if (sweepPlan.waitMs > 0) await new Promise((res) => setTimeout(res, sweepPlan.waitMs));
+        const sweepDescriptors = sweepPlan.chosen.map((label) => ({
+          label,
+          bucket: label,
+          fetchCost: 1,
+          wave: 7,
+          fire: () => callForLegLabel(label, compactMessages || messages, maxTokens, FINAL_SWEEP_RETRY_MS),
+        }));
+        const sweepWavePlan = planWaveLegs(sweepDescriptors, ledger.remaining());
+        for (const d of sweepWavePlan.skipped) {
+          aiAttempts.push({ wave: 7, model: d.label, ok: false, ms: 0, budgetSkipped: true, plannedSkip: true, error: SUBREQUEST_EXHAUSTED_REASON });
+        }
+        const sweepLegs = sweepWavePlan.selected
+          .map((d) => guardedRaceEntry(7, d.label, d.fire))
+          .filter(Boolean);
+        if (sweepLegs.length === 0) {
+          aiAttempts.push({ wave: 7, ok: false, finalSweep: true, summary: sweepWavePlan.selected.length === 0
+            ? SUBREQUEST_EXHAUSTED_REASON + "; final sweep not fired"
+            : "final sweep: every chosen leg was still parked at fire time" });
+        } else {
+          try {
+            const winner = await Promise.race([
+              raceBest(sweepLegs, query, 1000),
+              new Promise((_, reject) => setTimeout(
+                () => reject(new Error("final-sweep-deadline: retry exceeded the rescue deadline")),
+                Math.max(1, finalSweepDeadline - 2500 - Date.now())
+              )),
+            ]);
+            answer = winner.answer; aiOK = true;
+            recordWin(winner.model);
+          } catch (agg) {
+            aiAttempts.push({ wave: 7, ok: false, finalSweep: true, summary: errMsgs(agg) });
+          }
+        }
+      }
+    }
+
     // PRO TIER metering used to happen HERE, at the wave win
     // (2026-10-16, finding 6): the caller was charged the moment
     // aiOK first turned true, but the ship gates below can still
@@ -43270,7 +43415,7 @@ async function runSearchPipeline(pctx) {
     try {
       nrAnswer = renderNoResultsAnswer(catchQuery || "your question", nrPayload);
     } catch {
-      nrAnswer = "## No citable literature surfaced\n\nCerebrum hit an internal error on this run before it could finish searching. Nothing was fabricated . please try again in a moment.";
+      nrAnswer = "## No citable literature surfaced\n\nCerebrum hit an internal error on this run before it could finish searching. Nothing was fabricated.";
     }
     /* The total failure feeds the stage health aggregate too: the
      * synthetic "request" record below is the fleet alarm's total

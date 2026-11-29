@@ -1111,7 +1111,7 @@ group("planned skips are not failures — the Job 4 record contract (2026-10-14,
 // in the handler) and at the public record level; the handler
 // level all fail run in tests/relevance-gate.mjs pins that
 // failedLegs on a real run contains only raced legs.
-await test("all three planner stamp sites mark their trims plannedSkip, and the record separates them", async () => {
+await test("all four planner stamp sites mark their trims plannedSkip, and the record separates them", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(join(root, "functions/api/search.js"), "utf8");
   const stamps = src.match(/budgetSkipped: true, plannedSkip: true/g) || [];
@@ -1120,8 +1120,12 @@ await test("all three planner stamp sites mark their trims plannedSkip, and the 
   // stamping planners; it was reverted the same day on measured
   // negative evidence (see report-100.md), so the count stands
   // at three again.
-  assert.equal(stamps.length, 3,
-    `expected exactly 3 plannedSkip stamp sites (wave, rescue, delayed rescue), found ${stamps.length}`);
+  // PIN UPDATED (2026-11-29, always answers lane): the final
+  // sweep (wave 7) plans its legs through planWaveLegs like the
+  // other three and stamps its trims the same way, so the count
+  // is four and every stamp must keep the plannedSkip contract.
+  assert.equal(stamps.length, 4,
+    `expected exactly 4 plannedSkip stamp sites (wave, rescue, delayed rescue, final sweep), found ${stamps.length}`);
   assert.ok(src.includes("a.plannedSkip !== true"),
     "the synthesis record's failedLegs does not exclude planner stamps");
   assert.ok(src.includes("budgetSkippedLegs: synthLegs.filter((a) => a.plannedSkip === true).length"),
