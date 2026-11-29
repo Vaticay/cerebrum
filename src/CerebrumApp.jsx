@@ -3060,11 +3060,24 @@ function looksLikeMechanismQuestion(q) {
   return /\b(how|why|mechanism|pathway|process|steps?|relationship|interact|compare|versus|vs\.?|difference between|causes?|leads? to|regulat)/i.test(String(q || ""));
 }
 
-/* ── Dive: the descent instrument ───────────────────────────────────────────
-   The Dive is the one loading language. A search descends through five
-   depth strata mapped 1:1 to the pipeline's real SSE stages
+/* ── Dive: the working room ───────────────────────────────────────────────
+   The Dive is the one loading language. A search works through five
+   stages mapped 1:1 to the pipeline's real SSE stages
    (SEARCH_STREAM_STAGES): Reading the question, Finding papers,
    Checking the sources, Writing the answer, Checking citations.
+
+   The light (2026-11-29, on the owner's direct order, with his photo of
+   the old room): the vertical progress line with its depth ticks is
+   retired. In its place the room carries a flowing light in the manner
+   of the new Siri light: a soft ribbon of register gold and warm
+   neutral light that circulates the panel's edge continuously, with a
+   wider halo breathing behind it, while the stage words sit plainly
+   inside as status text. This one working state is the owner's named
+   exception to the no glow rule; the palette stays the Door Register's
+   (gold and warm neutral on the deep ground), never the rainbow. When
+   the answer lands, the parent keeps the room for one short settle:
+   the flow stops, the light fades, and the room dims away as the
+   answer ascends into the space.
 
    Honesty rules, enforced by construction:
    - Numbers are measured, never guessed. The per-database count rides
@@ -3079,21 +3092,20 @@ function looksLikeMechanismQuestion(q) {
      send (synthesis emits exactly one frame, then silence until the
      citation check, so the clock and the stage name are all the client
      honestly has during it).
-   - No fake progress. Waypoints light only when their stage frame
-     arrives. The traveler dot parks on the active stage; pending stages
-     stay hollow.
+   - No fake progress. A stage reads as done only when its stage frame
+     has arrived and the next has begun; the light claims nothing, it
+     only says work is happening.
    - No fake geometry. The retired Skeleton/AnswerSkeleton reserved space
      for an answer that did not exist yet, including empty citation chips.
      The Dive shows the process, never a ghost of the result.
-   - Every completed waypoint keeps its real backend count via
+   - Every completed stage keeps its real backend count via
      stageDetailFor ("12 of 40 candidates kept"), accumulated in
      stream.history by pushStage.
 
-   Reduced motion: a static stage list with checkmarks. No descent
-   animation, no pulsing traveler. The stage names and the
+   Reduced motion: the light holds still as a soft static edge, and the
+   stage list is plain text with checkmarks. The stage names and the
    database count carry the state, paired, never motion alone. */
-const DIVE_DEPTHS = ["0m", "200m", "400m", "600m", "800m"];
-function Dive({ P, accent, q, contextual = false, videosLocated = false, stream = null, onCancel = null }) {
+function Dive({ P, accent, q, contextual = false, videosLocated = false, stream = null, onCancel = null, settling = false }) {
   const reduced = useReducedMotion();
   const [honestySeen, setHonestySeen] = useState(true);
   useEffect(() => {
@@ -3107,7 +3119,7 @@ function Dive({ P, accent, q, contextual = false, videosLocated = false, stream 
 
   /* The marine snow field is gone (2026-10-19, S7 shell lane, audit H9):
      motes that multiplied with depth were decoration competing with the
-     room's one job, which is the honest stage rail below. */
+     room's one job, which is the honest stage list below. */
   /* Elapsed time in the current stage (2026-10-15, on the owner's order).
      The stream sends one frame when synthesis starts and nothing further
      until the citation check begins (functions/api/search.js emits the
@@ -3159,55 +3171,63 @@ function Dive({ P, accent, q, contextual = false, videosLocated = false, stream 
     ? "Working with the previous answer. No new literature search."
     : "Each stage below lights when its work actually starts.";
 
-  /* Node centers sit at 10/30/50/70/90% of the well: fixed 64px strata,
-     16px nodes centered. The rail fill and the traveler both ride these
-     exact marks. */
-  const markPct = activeIndex < 0 ? 0 : 10 + activeIndex * 20;
+  /* A settling room under reduced motion is a hard cut wearing a costume:
+     the fade cannot play, so the room simply does not linger. */
+  if (settling && reduced) return null;
 
   return (
-    <div className={reduced ? "cb-dive" : "cb-dive cb-dive-descend"} style={{ "--cb-acc": accent, "--cb-ink": P.ink, "--cb-ink2": P.ink2, "--cb-faint": P.faint, "--cb-line": P.line }} role="status" aria-label="Search in progress">
+    <div className={(reduced ? "cb-dive" : "cb-dive cb-dive-descend") + (settling ? " cb-dive-settle" : "")} style={{ "--cb-acc": accent, "--cb-ink": P.ink, "--cb-ink2": P.ink2, "--cb-faint": P.faint, "--cb-line": P.line }} role="status" aria-label="Search in progress">
+      {/* The flowing light: two masked rings at the panel's edge, each
+          carrying one oversized conic beam that rotates (transform only),
+          so a ribbon of gold and warm neutral light circulates the room
+          while work runs. The wider halo ring breathes behind the core
+          ring, and a faint wash pools at the top, the Door Register's
+          one light pool at working scale. Reduced motion gets the still
+          ring instead: a soft static edge, no beams. */}
+      {reduced ? (
+        <div className="cb-dive-light is-still" aria-hidden="true" />
+      ) : (
+        <div className="cb-dive-light" aria-hidden="true">
+          <div className="cb-dive-wash" />
+          <div className="cb-dive-ring cb-dive-ring-halo"><div className="cb-dive-beam" /></div>
+          <div className="cb-dive-ring cb-dive-ring-core"><div className="cb-dive-beam" /></div>
+        </div>
+      )}
+
       <div className="cb-dive-kicker">Query</div>
       <h2 className="cb-dive-q">{q}</h2>
 
-      {/* The living mark: while the query descends, the two hemispheres
+      {/* The living mark: while the query is worked, the two hemispheres
           breathe out of phase — the instrument is alive, not spinning. */}
-      <div style={{ display: "flex", justifyContent: "center", margin: "18px 0 4px" }}>
+      <div style={{ display: "flex", justifyContent: "center", margin: "18px 0 4px", position: "relative", zIndex: 1 }}>
         <MarkBreathe size={44} accent={accent} />
       </div>
 
-      {/* The depth well: the stage rail as a depth cross-section. The rail
-          fills behind the traveler as stages complete — the trail of the
-          descent. */}
-      <div className="cb-dive-well">
-        <div className="cb-dive-rail" aria-hidden="true">
-          <div className="cb-dive-railfill" style={{ height: markPct + "%" }} />
-          {!reduced && activeIndex >= 0 && (
-            <div className="cb-dive-traveler" style={{ top: `calc(${markPct}% - 5px)` }} />
-          )}
-        </div>
-        <ol className="cb-dive-strata" aria-label="Pipeline stages">
-          {stages.map((s, i) => {
-            const state = activeIndex < 0 ? "pending" : i < activeIndex ? "done" : i === activeIndex ? "active" : "pending";
-            const h = histFor(i);
-            const detail = state === "active"
-              ? [stream.detail || "", stageWait || ""].filter(Boolean).join(" · ")
-              : (h && h.detail ? h.detail : "");
-            return (
-              <li key={s.key} className={`cb-dive-stratum is-${state}`}>
-                <span className="cb-dive-depth">{DIVE_DEPTHS[i]}</span>
-                <span className="cb-dive-node" aria-hidden="true">
-                  {state === "done" ? <Icon name="check" size={11} /> : null}
+      {/* The stages, plain: no rail, no ticks, no nodes. A stage is done
+          when its frame has arrived and the next has begun, and says so
+          with a check beside its name; the live stage carries its honest
+          detail and its elapsed time. */}
+      <ol className="cb-dive-strata" aria-label="Pipeline stages">
+        {stages.map((s, i) => {
+          const state = activeIndex < 0 ? "pending" : i < activeIndex ? "done" : i === activeIndex ? "active" : "pending";
+          const h = histFor(i);
+          const detail = state === "active"
+            ? [stream.detail || "", stageWait || ""].filter(Boolean).join(" · ")
+            : (h && h.detail ? h.detail : "");
+          return (
+            <li key={s.key} className={`cb-dive-stratum is-${state}`}>
+              <span className="cb-dive-stage">
+                <span className="cb-dive-label">
+                  {state === "done" ? <span className="cb-dive-check" aria-hidden="true"><Icon name="check" size={12} /></span> : null}
+                  {s.label}
                 </span>
-                <span className="cb-dive-stage">
-                  <span className="cb-dive-label">{s.label}</span>
-                  <span className="cb-sr-only">{state === "done" ? ", done" : state === "active" ? ", in progress" : ", waiting"}</span>
-                  {detail ? <span className="cb-dive-detail" title={detail}>{detail}</span> : null}
-                </span>
-              </li>
-            );
-          })}
-        </ol>
-      </div>
+                <span className="cb-sr-only">{state === "done" ? ", done" : state === "active" ? ", in progress" : ", waiting"}</span>
+                {detail ? <span className="cb-dive-detail" title={detail}>{detail}</span> : null}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
 
       <div className="cb-dive-count">{countLine}</div>
       <div className="cb-dive-line">{roomWait || waitingLine}</div>
@@ -5849,7 +5869,13 @@ function SearchErrorPanel({ P, accent, errorKind, errorTitle, error, errorDetail
     borderRadius: RADIUS.sm, cursor: "pointer", fontFamily: "var(--cb-font)",
   };
   return (
-    <div role="alert" className="cb-fade" style={{ marginTop: 6, padding: "22px 4px 8px", borderTop: `1px solid ${P.line}` }}>
+    <div role="alert" className="cb-fade" style={{ marginTop: 6, padding: "22px 4px 8px", borderTop: `1px solid ${P.line}`, position: "relative", "--cb-acc": accent }}>
+      {/* The rework light (2026-11-29): while this panel stands, the
+          question is being worked again behind it (the always answers
+          retries), so the panel carries the same flowing light as the
+          working room, run along its top edge. One working state
+          language everywhere work is happening. */}
+      <div className="cb-panel-light" aria-hidden="true"><div className="cb-panel-light-beam" /></div>
       {/* Nova lands her deadpan face beside a failed search (2026-10-15):
           the lifecycle's failed emit reaches her through the search
           store. The panel renders a slot, not an instance: the one
@@ -23314,6 +23340,34 @@ function App({ profileHandle = null, initialView = null } = {}) {
     const id = setTimeout(() => setShowBusy(true), 200);
     return () => clearTimeout(id);
   }, [busy]);
+  /* The Dive's settle (2026-11-29, the Siri light order): when a search
+     ends, the working room does not vanish mid breath. While the room
+     is up, its props are snapshotted every render; when busy clears,
+     the room stays for one short fade from that snapshot (the flow
+     stopped, the light settling) while the answer ascends into the
+     space, then it unmounts. A fresh search cancels the fade outright.
+     Under reduced motion the Dive itself refuses to linger. */
+  const diveLiveRef = useRef(null);
+  const [diveSettle, setDiveSettle] = useState(null);
+  useEffect(() => {
+    if (busy && showBusy) {
+      diveLiveRef.current = {
+        q: (lastAskRef.current && lastAskRef.current.q) || input || "Searching the literature",
+        stream: streamActive ? streamStage : null,
+        contextual: contextBusy,
+        videosLocated,
+      };
+    }
+  });
+  useEffect(() => {
+    if (busy) { setDiveSettle(null); return undefined; }
+    const snap = diveLiveRef.current;
+    if (!snap) return undefined;
+    diveLiveRef.current = null;
+    setDiveSettle(snap);
+    const id = setTimeout(() => setDiveSettle(null), 580);
+    return () => clearTimeout(id);
+  }, [busy]);
   /* Stage updates are batched to ~50ms: a burst of SSE frames must not
      re-render the whole app once per frame. */
   const stageTimerRef = useRef(null);
@@ -26722,7 +26776,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                       waiting line — and the one real milestone, related
                       footage located. Nothing here claims per-database
                       progress the client cannot know. On the SSE path the
-                      room also carries the pipeline's real stage rail; the
+                      room also carries the pipeline's real stages; the
                       single-fetch fallback renders the room as before.
                       The room mounts 280ms after the search starts so
                       sub-280ms answers never flash a loader. */}
@@ -26738,6 +26792,15 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   <Dive P={P} accent={accent} q={(lastAskRef.current && lastAskRef.current.q) || input || "Searching the literature"} contextual={contextBusy} videosLocated={videosLocated}
                     stream={streamActive ? streamStage : null}
                     onCancel={() => { try { askAbortRef.current?.abort("cancelled"); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: askAbortRef.current?.abort('cancelled'); }:", cbErr); } }} />
+                </div>)}
+                {/* The settle: for one beat after the search ends, the room
+                    stays from its last snapshot with its light settling,
+                    while the answer ascends into the space above it. Nova
+                    does not ride the settle; she has already moved on to
+                    the answer's head. */}
+                {diveSettle && !busy && (<div style={S.turn} aria-hidden="true">
+                  <Dive P={P} accent={accent} q={diveSettle.q} contextual={diveSettle.contextual} videosLocated={diveSettle.videosLocated}
+                    stream={diveSettle.stream} settling onCancel={null} />
                 </div>)}
                 {error && (
                   <SearchErrorPanel P={P} accent={accent}
@@ -29580,17 +29643,29 @@ body.cb-motion-off .cb-inbox-pop-in { animation: none !important; }
    nodes, which flash faintly as the wavefront passes. Pure ambience for
    the outgoing query — the elapsed readout and the status line below
    stay the only claims about the work itself. */
-/* ── Dive: the descent instrument ──
-   The one loading language. Five depth strata, one per real pipeline
-   stage; the rail fills and the traveler rides as stage frames arrive.
-   No fake progress, no fake geometry. The room is colored from the
-   palette tokens the component root sets (2026-10-19, audit H9); the
-   old dark room hexes, the traveler pulse and the snow field are gone. */
+/* ── Dive: the working room ──
+   The one loading language. Five stages, one per real pipeline stage,
+   named in plain words as status text. No fake progress, no fake
+   geometry. The room is colored from the palette tokens the component
+   root sets (2026-10-19, audit H9).
+   The light (2026-11-29, the owner's order): the vertical progress
+   line and its depth ticks are retired. The room is now a panel on the
+   deep ground, and a ribbon of light circulates its edge while work
+   runs, in the manner of the new Siri light but in the Door Register's
+   own palette: register gold and warm neutral, never the rainbow. The
+   circulation is one oversized conic beam per ring, rotating on
+   transform only; the swell is opacity only. Nothing animates layout,
+   so the light cannot jank the answer streaming in above it. */
 .cb-dive {
   --cb-acc: #c89a3a;
   position: relative;
-  padding: 34px 4px 8px;
+  padding: 34px 24px 20px;
   overflow: hidden;
+  border-radius: var(--cb-r-xl);
+  background: color-mix(in srgb, var(--cb-ink) 3%, transparent);
+}
+@media (max-width: 560px) {
+  .cb-dive { padding: 26px 16px 16px; border-radius: var(--cb-r-lg); }
 }
 /* The descent: the room sinks in when the search starts. 550ms spatial
    tier, the single curve. Reduced motion never gets this class. */
@@ -29598,6 +29673,106 @@ body.cb-motion-off .cb-inbox-pop-in { animation: none !important; }
 @keyframes cbDiveDescend {
   from { opacity: 0; transform: translateY(-28px); }
   to { opacity: 1; transform: translateY(0); }
+}
+/* The settle: when the answer lands, the parent keeps the room for one
+   beat with this class. The beams stop where they are, the light fades,
+   and the room dims away as the answer ascends into the space. */
+.cb-dive-settle { animation: cbDiveSettle 540ms var(--cb-ease) both; }
+@keyframes cbDiveSettle {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.cb-dive-settle .cb-dive-beam { animation-play-state: paused; }
+.cb-dive-settle .cb-dive-ring-halo,
+.cb-dive-settle .cb-dive-wash { animation-play-state: paused; }
+/* The light layers. The root clips them to the panel; each ring is
+   masked down to its own padding band, so only the edge ever shows. */
+.cb-dive-light {
+  position: absolute; inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.cb-dive-ring {
+  position: absolute; inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  -webkit-mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0);
+  -webkit-mask-composite: xor;
+          mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0);
+          mask-composite: exclude;
+}
+.cb-dive-ring-core { padding: 1.5px; }
+.cb-dive-ring-halo {
+  padding: 7px;
+  animation: cbSiriBreathe 4.6s ease-in-out infinite alternate;
+}
+/* The beam: an oversized square carrying one bright arc (gold shoulders,
+   a warm white core) and one faint echo arc opposite, turning slowly.
+   Its soft edges are gradient stops, not a filter, so a phone GPU only
+   ever composites a rotating layer. */
+.cb-dive-beam {
+  position: absolute; inset: -70%;
+  background: conic-gradient(from 0deg,
+    transparent 0deg,
+    color-mix(in srgb, var(--cb-acc) 14%, transparent) 52deg,
+    color-mix(in srgb, var(--cb-acc) 30%, transparent) 80deg,
+    color-mix(in srgb, var(--cb-acc) 14%, transparent) 108deg,
+    transparent 152deg,
+    color-mix(in srgb, var(--cb-acc) 42%, transparent) 238deg,
+    color-mix(in srgb, var(--cb-acc) 85%, white) 282deg,
+    color-mix(in srgb, white 88%, var(--cb-acc)) 300deg,
+    color-mix(in srgb, var(--cb-acc) 85%, white) 318deg,
+    color-mix(in srgb, var(--cb-acc) 42%, transparent) 352deg,
+    transparent 360deg);
+  animation: cbSiriFlow 7s linear infinite;
+  will-change: transform;
+}
+.cb-dive-ring-halo .cb-dive-beam { opacity: 0.5; }
+@keyframes cbSiriFlow {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes cbSiriBreathe {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+/* The wash: the Door Register's one broad light pool, at working scale,
+   breathing slowly at the top of the room. */
+.cb-dive-wash {
+  position: absolute; inset: 0;
+  background: radial-gradient(120% 90% at 50% 0%, color-mix(in srgb, var(--cb-acc) 8%, transparent), transparent 62%);
+  animation: cbSiriBreathe 5.4s ease-in-out infinite alternate;
+}
+/* Reduced motion: the light holds still as a soft static edge. */
+.cb-dive-light.is-still {
+  padding: 1.5px;
+  background: color-mix(in srgb, var(--cb-acc) 30%, transparent);
+  -webkit-mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0);
+  -webkit-mask-composite: xor;
+          mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0);
+          mask-composite: exclude;
+}
+/* The rework light: the same flowing light as a strip along the top
+   edge of the still working panel, travelling while the question is
+   being worked again under the always answers guarantee. */
+.cb-panel-light {
+  position: absolute; top: -1px; left: 0; right: 0; height: 2px;
+  overflow: hidden; border-radius: 2px;
+  pointer-events: none;
+}
+.cb-panel-light-beam {
+  position: absolute; top: 0; bottom: 0; left: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent,
+    color-mix(in srgb, var(--cb-acc, #c89a3a) 55%, transparent),
+    color-mix(in srgb, white 88%, var(--cb-acc)),
+    color-mix(in srgb, var(--cb-acc, #c89a3a) 55%, transparent), transparent);
+  animation: cbPanelFlow 3.4s ease-in-out infinite alternate;
+  will-change: transform;
+}
+@keyframes cbPanelFlow {
+  from { transform: translateX(-70%); }
+  to { transform: translateX(240%); }
 }
 .cb-dive-kicker {
   /* Inter Tight label, not a tracked-out eyebrow. */
@@ -29617,74 +29792,26 @@ body.cb-motion-off .cb-inbox-pop-in { animation: none !important; }
   position: relative; z-index: 1;
 }
 /* The snow field CSS that used to sit here is deleted with its JSX
-   (2026-10-19, S7 shell lane, audit H9). */
-/* The depth well: the stage rail as a depth cross-section. Strata are a
-   fixed 64px so the rail marks land exactly: node centers at
-   10/30/50/70/90% of the well. */
-.cb-dive-well {
-  position: relative; z-index: 1;
-  display: flex; gap: 18px;
-  margin-top: 30px; max-width: 560px;
-}
-.cb-dive-rail {
-  position: relative; flex-shrink: 0;
-  width: 2px; align-self: stretch;
-  background: var(--cb-line);
-  border-radius: 2px;
-}
-.cb-dive-railfill {
-  position: absolute; top: 0; left: 0; right: 0;
-  background: var(--cb-acc); opacity: 0.55;
-  border-radius: 2px;
-  transition: height 550ms var(--cb-ease);
-}
-/* The traveler: the live stage, riding the rail. */
-.cb-dive-traveler {
-  position: absolute; left: 50%;
-  width: 11px; height: 11px; margin-left: -5.5px;
-  border-radius: 50%; background: var(--cb-acc);
-  box-shadow: none;
-  /* No glow and no pulse (2026-10-19, audit H9): the traveler marks the
-     live stage by position on the rail, nothing else. */
-  transition: top 550ms var(--cb-ease);
-}
+   (2026-10-19, S7 shell lane, audit H9). The well, rail, traveler,
+   depth ticks, and node CSS that used to sit here went with the line
+   on 2026-11-29 (the Siri light order). */
+/* The stages, plain: a quiet list of status lines under the question.
+   A finished stage carries its check in the accent; the live stage is
+   full ink; the waiting stages sit back in the faint tone. */
 .cb-dive-strata {
-  list-style: none; margin: 0; padding: 0;
-  display: flex; flex-direction: column;
-  flex: 1; min-width: 0;
+  position: relative; z-index: 1;
+  list-style: none; margin: 26px 0 0; padding: 0;
+  max-width: 560px;
 }
-.cb-dive-stratum {
-  display: flex; align-items: center; gap: 12px;
-  height: 64px; min-width: 0;
-}
-.cb-dive-depth {
-  font-family: var(--cb-mono); font-size: 12px; font-weight: 500;
-  color: var(--cb-faint);
-  width: 38px; flex-shrink: 0; text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.cb-dive-node {
-  width: 16px; height: 16px; flex-shrink: 0;
-  border-radius: 50%;
-  display: inline-flex; align-items: center; justify-content: center;
-  color: var(--cb-acc);
-}
-.cb-dive-stratum.is-pending .cb-dive-node {
-  border: 1px solid var(--cb-line);
-}
-.cb-dive-stratum.is-active .cb-dive-node {
-  border: 1px solid var(--cb-acc);
-  background: transparent;
-}
-.cb-dive-stratum.is-done .cb-dive-node {
-  border: 1px solid color-mix(in srgb, var(--cb-acc) 60%, transparent);
-  background: transparent;
-}
+.cb-dive-stratum { padding: 8px 0; min-width: 0; }
 .cb-dive-stage { display: flex; flex-direction: column; min-width: 0; }
 .cb-dive-label {
-  font-family: var(--cb-font); font-size: 13px; font-weight: 500;
+  font-family: var(--cb-font); font-size: 14px; font-weight: 500;
   color: var(--cb-ink); letter-spacing: 0;
+  display: inline-flex; align-items: center; gap: 7px;
 }
+.cb-dive-check { color: var(--cb-acc); display: inline-flex; }
+.cb-dive-stratum.is-done .cb-dive-label { color: var(--cb-ink2); }
 .cb-dive-stratum.is-pending .cb-dive-label { color: var(--cb-faint); font-weight: 500; }
 .cb-dive-detail {
   font-family: var(--cb-font); font-size: 13px;
@@ -29749,13 +29876,17 @@ body.cb-motion-off .cb-inbox-pop-in { animation: none !important; }
 }
 .cb-view-ascend { animation: cbAscend 550ms var(--cb-ease) both; }
 @media (prefers-reduced-motion: reduce) {
-  .cb-dive-traveler { animation: none; }
+  .cb-dive-beam, .cb-dive-ring-halo, .cb-dive-wash, .cb-panel-light-beam { animation: none; }
+  .cb-panel-light-beam { opacity: 0.45; }
 }
 /* The in-product motion toggle (Settings → Sound & motion → Off) applies
    the same kills via body.cb-motion-off, for stylesheet-driven motion the
    OS media query can't reach. Components gate their own motion through
    useReducedMotion(); this is the backstop for the loops above. */
-body.cb-motion-off .cb-dive-traveler,
+body.cb-motion-off .cb-dive-beam,
+body.cb-motion-off .cb-dive-ring-halo,
+body.cb-motion-off .cb-dive-wash,
+body.cb-motion-off .cb-panel-light-beam,
 body.cb-motion-off .cb-turn-ascend,
 body.cb-motion-off .cb-view-descend,
 body.cb-motion-off .cb-view-ascend,
