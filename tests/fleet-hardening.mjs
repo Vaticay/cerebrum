@@ -771,5 +771,74 @@ await test("the handler attests wavesNeverFired from the attempt trail (source p
   assert.ok(src.includes("delayedPlan.firstFire"), "the trail does not name a first fire");
 });
 
+// ═══════════════════════════════════════════════════════════════════
+group("pollinations keyless bucket — proven by reprobe (2026-11-29)");
+
+await test("the pollinations row is keyless, last, and on the OpenAI compatible endpoint", () => {
+  // Proven, not listed: the reprobe after the 00:00 UTC quota
+  // reset returned HTTP 200 with a real completion from this
+  // endpoint on model openai-fast (2026-11-30 00:10 UTC, 1.02 s;
+  // again 00:13 UTC with the referrer field, 5.78 s). The row
+  // follows the audit's keyless shape: no env key, an explicit
+  // keyless flag, and the activation filter admitting that flag
+  // while every keyed row keeps the length over 8 rule.
+  assert.ok(
+    src.includes('{ id: "pollinations", key: null, keyless: true, url: "https://text.pollinations.ai/openai/chat/completions" }'),
+    "the pollinations provider row is missing or changed"
+  );
+  assert.ok(
+    src.includes('p.keyless === true || (typeof p.key === "string" && p.key.trim().length > 8)'),
+    "the activation filter does not admit keyless rows explicitly"
+  );
+  assert.ok(
+    src.indexOf('{ id: "pollinations", key: null, keyless: true') > src.indexOf('{ id: "nvidia",'),
+    "pollinations must sit after the keyed buckets in the roster"
+  );
+  assert.ok(
+    src.includes('pollinations: { w1: ["openai-fast"],          w2: ["openai-fast"] }'),
+    "the pollinations roster must name its one proven model in both waves"
+  );
+});
+
+await test("pollinations labels bucket per provider and its cap parks at minute scale", () => {
+  assert.equal(synthesisBucketForLabel("pollinations:openai-fast"), "compat:pollinations");
+  // Its own FREE_LIMIT wording (HTTP 402, no 429 anywhere) must
+  // classify as a rate limit, or the capped leg never parks and
+  // refires in every wave while the shared pool is empty.
+  assert.equal(
+    classifyLegFailure('pollinations:openai-fast: HTTP 402 . {"status":402,"success":false,"error":{"code":"FREE_LIMIT","message":"Free limit reached'),
+    "rate-limit"
+  );
+  resetLegHealth();
+  recordLegOutcome("pollinations:openai-fast", false, 'pollinations:openai-fast: HTTP 402 . {"error":{"code":"FREE_LIMIT"}}', T0);
+  const park = legParkInfo("pollinations:openai-fast", T0 + 1000);
+  assert.ok(park, "a FREE_LIMIT failure parks the leg");
+  assert.equal(park.parkClass, "rate-limit");
+});
+
+await test("the keyless leg sends no bearer key and identifies Cerebrum by referrer", () => {
+  assert.ok(
+    src.includes('referrer: "askcerebrum.org"'),
+    "the compat adapter does not set the pollinations referrer"
+  );
+  assert.ok(
+    src.includes("provider.keyless"),
+    "the compat adapter does not branch on the keyless flag"
+  );
+  // The evidence brief call sends a Bearer key through
+  // postChatCompletion, so it must skip keyless rows.
+  assert.ok(
+    src.includes("activeProviders.find((p) => !p.keyless)"),
+    "the brief call does not skip keyless providers"
+  );
+  // Synthesis only: no validation or claim check leg may burn
+  // the small shared pool. The retry race seat is synthesis.
+  assert.ok(
+    src.includes('labels.push("pollinations:openai-fast")'),
+    "the retry race does not carry the pollinations seat"
+  );
+  assert.equal(compatLegTimeoutMs("pollinations:openai-fast", 10000), 10000, "no timeout override: the reprobe measured 1.02 s and 5.78 s, inside the wave timeout");
+});
+
 console.log(`\n${passed} passed, ${failures.length} failed`);
 if (failures.length) process.exit(1);

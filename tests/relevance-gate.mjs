@@ -862,10 +862,25 @@ await test("an open synthesis breaker ships the extractive tier, not the interna
   assert.equal(synth.winner, null, "a winner was named on a breaker refused run");
   assert.equal(synth.skipReason, "all legs failed");
   assert.ok((synth.failedLegs || []).length >= 1, "the breaker refusals are missing from failedLegs");
+  // PIN UPDATED 2026-11-29 (pollinations reprobe), intent intact:
+  // this loop used to require EVERY failed leg to name the
+  // breaker refusal, which held while every synthesis adapter in
+  // the scenario shared the one OpenRouter breaker. The keyless
+  // Pollinations leg is a second breaker domain (compat:
+  // pollinations) and is always active, so in this scenario it
+  // fails on the stub's empty body instead of a refusal. The
+  // pin's intent is unchanged . a breaker refusal is an ordinary
+  // failed leg and the run degrades . so the refusal wording is
+  // now required of every leg except the pollinations leg, whose
+  // own failure must still be recorded as a failed leg.
+  let pollinationsLegs = 0;
   for (const leg of synth.failedLegs || []) {
+    if ((leg.model || "") === "pollinations:openai-fast") { pollinationsLegs++; continue; }
     assert.match(leg.error || "", /circuit open/i,
       "a failed leg does not name the breaker refusal: " + JSON.stringify(leg));
   }
+  assert.ok(pollinationsLegs >= 1,
+    "the always active pollinations leg is missing from failedLegs: " + JSON.stringify(synth.failedLegs));
 });
 
 await test("an open synthesis breaker over an empty shelf ships the honest no evidence state", async () => {

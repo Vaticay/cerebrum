@@ -217,6 +217,14 @@ export function classifyLegFailure(error) {
   // a model restriction.
   if (/http 403/i.test(msg) && /only availab|not available|restricted/i.test(msg)) return "model-restricted";
   if (/timed out|timeout/i.test(msg)) return "timeout";
+  // 2026-11-29 (pollinations reprobe): Pollinations answers its
+  // anonymous ration with HTTP 402 and code FREE_LIMIT, a status
+  // no other class reads. Without this line the capped keyless
+  // leg classified as "other", never parked, and refired in every
+  // wave of every request while its pool was empty. Its shortest
+  // window is one reply per 45 s per IP, so the minute scale
+  // rate limit park is the honest class for it.
+  if (/free_limit/i.test(msg)) return "rate-limit";
   if (/http 429|rate limit|too many requests|quota/i.test(msg)) return "rate-limit";
   return "other";
 }
@@ -236,7 +244,11 @@ export function classifyLegFailure(error) {
 // is restored. Without an entry here a second key's labels would
 // fall into the shared openrouter bucket and inherit its daily cap
 // parks, which is exactly the failure this wave exists to remove.
-const COMPAT_PROVIDER_IDS = new Set(["groq", "gemini", "mistral", "nvidia", "cerebras", "github", "groq2", "gemini2", "sambanova"]);
+// 2026-11-29 (pollinations reprobe): pollinations joins the set
+// with its keyless row below, so its labels bucket per provider
+// (compat:pollinations) and a FREE_LIMIT park on its shared per IP
+// pool never parks another bucket, nor inherits theirs.
+const COMPAT_PROVIDER_IDS = new Set(["groq", "gemini", "mistral", "nvidia", "cerebras", "github", "groq2", "gemini2", "sambanova", "pollinations"]);
 export function synthesisBucketForLabel(label) {
   const key = legHealthKey(label);
   if (key.startsWith("@cf/")) return "workers-ai";
@@ -38674,8 +38686,32 @@ async function runSearchPipeline(pctx) {
       // a key exists and passes a real serving sized call; the
       // PROVIDER_MODELS entry below is already in place.
       // { id: "sambanova", key: env.SAMBANOVA_KEY,    url: "https://api.sambanova.ai/v1/chat/completions" },
+      // 2026-11-29 (pollinations reprobe): Pollinations, keyless.
+      // The row removed from the waves in September 2026 came back
+      // through the reprobe ordered after the anonymous quota reset:
+      // POST https://text.pollinations.ai/openai/chat/completions
+      // with model openai-fast returned HTTP 200 and a real
+      // completion on 2026-11-30 at 00:10 UTC (1.02 s) and again at
+      // 00:13 UTC with the referrer field in the body (5.78 s). It
+      // joins through the compat adapter this time, not the retired
+      // plain text pollinationsCall, so it gets the breaker, the
+      // per leg health store, and the provider error text gate the
+      // old leg lacked. There is no key: the anonymous tier is
+      // rationed per egress IP (100 replies a day, one reply per
+      // 45 s, both read from its own FREE_LIMIT bodies), so the row
+      // is keyless and the activation filter below admits keyless
+      // rows explicitly. It sits LAST in the roster, after every
+      // keyed bucket, and serves synthesis only: no validation or
+      // claim check leg, because those stages would burn the small
+      // shared pool on checks instead of answers. callCompatInner
+      // sends it no Authorization header and identifies Cerebrum
+      // with the referrer field instead.
+      { id: "pollinations", key: null, keyless: true, url: "https://text.pollinations.ai/openai/chat/completions" },
     ];
-    const activeProviders = PROVIDERS.filter((p) => typeof p.key === "string" && p.key.trim().length > 8);
+    // A keyless row carries no key to length check, so it activates
+    // on its keyless flag; every keyed row keeps the standing rule
+    // (key set with length over 8, dormant otherwise).
+    const activeProviders = PROVIDERS.filter((p) => p.keyless === true || (typeof p.key === "string" && p.key.trim().length > 8));
 
     // One adapter for all six. Labelled "<provider>:<model>" so the attempt
     // trail in the logs, and the model_perf table, can tell which BUCKET
@@ -38697,8 +38733,17 @@ async function runSearchPipeline(pctx) {
         ledger.spend();
         const r = await fetch(provider.url, {
           method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: "Bearer " + provider.key },
-          body: JSON.stringify({ model, temperature: 0.3, max_tokens: maxTok, messages: msgs }),
+          // Keyless rows (pollinations) send no Authorization
+          // header . there is no key to bear . and identify the
+          // caller with the referrer field in the body instead,
+          // the attribution shape Pollinations documents for its
+          // OpenAI compatible endpoint.
+          headers: provider.keyless
+            ? { "Content-Type": "application/json" }
+            : { "Content-Type": "application/json", Authorization: "Bearer " + provider.key },
+          body: JSON.stringify(provider.keyless
+            ? { model, temperature: 0.3, max_tokens: maxTok, messages: msgs, referrer: "askcerebrum.org" }
+            : { model, temperature: 0.3, max_tokens: maxTok, messages: msgs }),
           signal: c.signal,
         });
         if (!r.ok) {
@@ -38788,6 +38833,13 @@ async function runSearchPipeline(pctx) {
       groq2:    { w1: ["openai/gpt-oss-120b"],      w2: ["openai/gpt-oss-20b", "qwen/qwen3.8-27b"] },
       gemini2:  { w1: ["gemini-3.8-flash"],        w2: ["gemini-3.5-flash-lite"] },
       sambanova: { w1: ["gpt-oss-120b"],           w2: ["Meta-Llama-3.3-70B-Instruct", "DeepSeek-V3.1"] },
+      // 2026-11-29 (pollinations reprobe): the anonymous tier
+      // lists exactly one model, openai-fast (GET /openai/models
+      // and the reprobe completions, 2026-11-30). Wave 2 repeats
+      // the same name because there is no second Pollinations
+      // name to race; inventing one would be a dead leg. The
+      // model behind the name rotates on Pollinations' side.
+      pollinations: { w1: ["openai-fast"],          w2: ["openai-fast"] },
     };
     // msgs may be a function of the provider id, so constrained buckets
     // (Groq's per minute token ceiling, Workers AI prefill) can be handed
@@ -38930,7 +38982,10 @@ async function runSearchPipeline(pctx) {
         return out;
       });
       const legs = [];
-      const pv = activeProviders[0];
+      // The brief call goes through postChatCompletion, which sends
+      // a Bearer key; a keyless row (pollinations) cannot serve it,
+      // so the brief takes the first KEYED active provider.
+      const pv = activeProviders.find((p) => !p.keyless);
       if (pv) {
         const pm = PROVIDER_MODELS[pv.id] || {};
         const m = (pm.w2 && pm.w2[pm.w2.length - 1]) || (pm.w1 && pm.w1[0]);
@@ -39236,6 +39291,11 @@ async function runSearchPipeline(pctx) {
       // just failed, so the separate pool is worth its seat here.
       if (activeProviders.some((p) => p.id === "groq2")) labels.push("groq2:openai/gpt-oss-120b");
       if (activeProviders.some((p) => p.id === "gemini2")) labels.push("gemini2:gemini-3.8-flash");
+      // 2026-11-29 (pollinations reprobe): the keyless bucket joins
+      // the retry race last, on its one proven model . a retry is
+      // the moment the keyed pools have just failed, which is the
+      // exact seat a separate per IP pool is worth.
+      if (activeProviders.some((p) => p.id === "pollinations")) labels.push("pollinations:openai-fast");
       // Per retry abort + closed flag (2026-10-16, finding 12):
       // the legs below race with 12,000 ms timeouts against a
       // 5,000 ms close window, so a closed race's legs used to
