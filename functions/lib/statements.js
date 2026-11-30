@@ -40,6 +40,7 @@
 
 import { fetchWithTimeout, safeErr } from "./resilience.js";
 import { classifyStatement } from "./stance.js";
+import { recordClaimEvidenceChange } from "./events.js";
 
 export const STATEMENTS_PER_ANCHOR_CAP = 120;
 export const STATEMENTS_RESPONSE_CAP = 40;
@@ -236,6 +237,23 @@ export async function ingestAnchor(env, doi, opts = {}) {
     return { doi, status };
   }
   const rows = shapeStatementRows(doi, payload);
+  /* The evidence event log's before picture (propagation slice
+   * one, 2026-11-29): the counts the store holds for this anchor
+   * right before this settle replaces them. A settle that moves
+   * the claim state those counts derive records one event, so the
+   * Desk can say what changed while the user was away. A settle
+   * that changes nothing records nothing, which is what makes a
+   * replayed settle safe. Read failures leave the zero baseline,
+   * the same picture an empty store gives the checker. */
+  const beforeCounts = { supporting: 0, contradicting: 0, mentioning: 0 };
+  try {
+    const existing = await env.DB.prepare(
+      "SELECT stance, COUNT(*) AS n FROM citation_statements WHERE anchor_doi = ?1 GROUP BY stance"
+    ).bind(doi).all();
+    for (const r of (existing && existing.results) || []) {
+      if (beforeCounts[r.stance] != null) beforeCounts[r.stance] = Number(r.n) || 0;
+    }
+  } catch {}
   /* The ready state is written BEFORE the citationCount leg: if the
    * runner is cut after this point, the anchor is already served and
    * only the coverage total is approximate until the next refresh. */
@@ -263,6 +281,17 @@ export async function ingestAnchor(env, doi, opts = {}) {
     } catch {}
     return { doi, status: "error" };
   }
+  /* Record the move, if this settle made one. The recorder
+   * compares the derived states itself and swallows its own
+   * failures, so this line can never fail an ingestion. */
+  const afterCounts = { supporting: 0, contradicting: 0, mentioning: 0 };
+  for (const r of rows) if (afterCounts[r.stance] != null) afterCounts[r.stance]++;
+  await recordClaimEvidenceChange(env, {
+    doi,
+    before: { counts: beforeCounts },
+    after: { counts: afterCounts },
+    changedAt: doneAt,
+  });
   const listed = await fetchS2CitationCount(doi, env, opts.fetchImpl);
   if (listed != null) {
     citationsSeen = listed;

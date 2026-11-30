@@ -2,6 +2,7 @@ import { corsHeaders, readOriginAllowed, readJsonBody, clientIp, privacyKey } fr
 import { checkRateLimit } from "../lib/rateLimit.js";
 import { fetchWithTimeout, safeErr, jsonOk, jsonError, clampText } from "../lib/resilience.js";
 import { normalizeRetractionDoi, resolveRetractionStatuses } from "../lib/retraction.js";
+import { recordRetractionChange } from "../lib/events.js";
 
 // Retraction and editorial notice status per DOI.
 // GET /api/retractions?dois=<doi1,doi2> or POST {dois: [...]}
@@ -81,6 +82,35 @@ async function readD1Cache(db, dois, now) {
   return found;
 }
 
+/* The last verdict recorded per DOI, read for the evidence event
+ * log (propagation slice one, 2026-11-29). Unlike readD1Cache this
+ * ignores expiry: expiry is a freshness rule for serving, not a
+ * memory rule, and a verdict change is measured against the last
+ * verdict the cache recorded, fresh or stale. A DOI with no row
+ * has no recorded verdict, which the recorder treats as a first
+ * sighting rather than a change from a named before. */
+async function readRecordedStatuses(db, dois) {
+  const found = {};
+  if (!db || !dois.length) return found;
+  try {
+    if (!(await ensureTable(db))) return found;
+    const placeholders = dois.map(() => "?").join(",");
+    const rows = await db
+      .prepare(`SELECT doi, payload FROM retraction_cache WHERE doi IN (${placeholders})`)
+      .bind(...dois)
+      .all();
+    for (const row of (rows && rows.results) || []) {
+      try {
+        const data = JSON.parse(row.payload);
+        if (data && typeof data.status === "string") found[row.doi] = data.status;
+      } catch { /* a corrupt row records no verdict, like a missing one */ }
+    }
+  } catch (e) {
+    console.error("Retraction recorded status read failed:", safeErr(e));
+  }
+  return found;
+}
+
 async function writeD1Cache(db, entries, now) {
   if (!db || !entries.length) return;
   try {
@@ -117,6 +147,7 @@ async function resolveCold(env, dois) {
     });
     if (!stillCold.length) return;
     const resolved = await resolveRetractionStatuses(stillCold, fetchJson);
+    const recordedBefore = await readRecordedStatuses(env && env.DB, stillCold);
     const entries = [];
     for (const doi of stillCold) {
       const verdict = resolved[doi] || { status: "unknown", namedBy: [], channels: [], notices: [] };
@@ -125,6 +156,20 @@ async function resolveCold(env, dois) {
       entries.push([doi, data]);
     }
     await writeD1Cache(env && env.DB, entries, now);
+    /* Record the moves this resolution made, against the verdicts
+     * the cache held before it. The recorder applies the honesty
+     * guards (an unknown resolution never moves the record, a
+     * single channel report is recorded as reported and never as
+     * a break) and swallows its own failures, so this loop can
+     * never fail a resolution. */
+    for (const doi of stillCold) {
+      await recordRetractionChange(env, {
+        doi,
+        beforeStatus: recordedBefore[doi] || null,
+        verdict: resolved[doi] || { status: "unknown", namedBy: [], channels: [], notices: [] },
+        changedAt: now,
+      });
+    }
   };
   const p = coldChain.then(run, run);
   coldChain = p.catch(() => {});

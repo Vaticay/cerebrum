@@ -1,0 +1,278 @@
+/* Away changes: the Desk's news of what the evidence did while
+ * the user was away (propagation slice one, 2026-11-29).
+ *
+ * The server records evidence changes in D1 as they are observed
+ * (functions/lib/events.js): a claim's citing sentences changing
+ * state, a paper's retraction verdict moving. This module is the
+ * reader half. It holds the user's reading position in that log
+ * (one localStorage document, the Bench stamp pattern), works out
+ * which DOIs the user's own held work rests on, and turns the
+ * events for those DOIs into plain lines that name the specific
+ * fault and the work it touches.
+ *
+ * Honesty rules carried from the spec: the date on a line is the
+ * date the evidence changed, never the date the app was opened;
+ * a single channel retraction report weakens work to cannot
+ * check and is never worded as a break; news is delivered once,
+ * because the stamp and the seen ids move only after lines were
+ * built from them, and never on a failed fetch.
+ *
+ * No string in this module contains a dash character.
+ */
+
+export const AWAY_STORE_KEY = "cerebrum-away-v1";
+const SEEN_CAP = 200;
+
+export function emptyAwayStore() {
+  return { lastVisitMs: 0, seenIds: [] };
+}
+
+export function loadAwayStore() {
+  try {
+    const raw = localStorage.getItem(AWAY_STORE_KEY);
+    if (!raw) return emptyAwayStore();
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return emptyAwayStore();
+    return {
+      lastVisitMs: Number(parsed.lastVisitMs) || 0,
+      seenIds: Array.isArray(parsed.seenIds) ? parsed.seenIds.filter((n) => Number.isFinite(Number(n))).map(Number) : [],
+    };
+  } catch {
+    return emptyAwayStore();
+  }
+}
+
+export function saveAwayStore(store) {
+  try {
+    localStorage.setItem(AWAY_STORE_KEY, JSON.stringify({
+      lastVisitMs: Number(store && store.lastVisitMs) || 0,
+      seenIds: (store && Array.isArray(store.seenIds) ? store.seenIds : []).slice(-SEEN_CAP),
+    }));
+  } catch {
+    /* private mode: the news is rebuilt next visit, nothing breaks */
+  }
+}
+
+export function normalizeDoiClient(raw) {
+  const d = String(raw || "")
+    .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")
+    .replace(/\/+$/, "")
+    .trim()
+    .replace(/[.,;:!?)\]]+$/, "");
+  return /^10\.\d{4,9}\//.test(d) ? d.toLowerCase() : null;
+}
+
+/* The DOIs the user's held work rests on: every claim step's
+ * paper in the derive working, and every saved paper carrying a
+ * DOI. Events for any other DOI are literature facts, not news
+ * for this desk. */
+export function heldDois(doc, saved) {
+  const out = [];
+  const seen = new Set();
+  const add = (raw) => {
+    const doi = normalizeDoiClient(raw);
+    if (doi && !seen.has(doi)) { seen.add(doi); out.push(doi); }
+  };
+  const steps = doc && Array.isArray(doc.steps) ? doc.steps : [];
+  for (const s of steps) if (s && s.source) add(s.source.doi);
+  for (const s of Array.isArray(saved) ? saved : []) if (s) add(s.doi);
+  return out;
+}
+
+/* How many lines in the working rest on one step, counted through
+ * the restsOn closure: a note on the claim counts, and so does a
+ * worked step resting on that note. */
+export function dependentsCount(doc, stepId) {
+  const steps = doc && Array.isArray(doc.steps) ? doc.steps : [];
+  const resting = new Set([stepId]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const s of steps) {
+      if (!s || resting.has(s.id)) continue;
+      const edges = Array.isArray(s.restsOn) ? s.restsOn : [];
+      if (edges.some((id) => resting.has(id))) { resting.add(s.id); grew = true; }
+    }
+  }
+  return resting.size - 1;
+}
+
+function dateLabel(ms) {
+  try {
+    return new Date(ms).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+  } catch {
+    return "recently";
+  }
+}
+
+function countsText(counts) {
+  const c = counts && typeof counts === "object" ? counts : {};
+  const supporting = Number(c.supporting) || 0;
+  const contradicting = Number(c.contradicting) || 0;
+  const parts = [];
+  parts.push(contradicting === 1 ? "1 contradicting" : contradicting + " contradicting");
+  parts.push(supporting === 1 ? "1 supporting" : supporting + " supporting");
+  return parts.join(", ");
+}
+
+function restingText(doc, claimStep) {
+  if (!doc || !claimStep) return "";
+  const n = dependentsCount(doc, claimStep.id);
+  if (n === 1) return " One line in this working rests on it.";
+  if (n > 1) return " " + n + " lines in this working rest on it.";
+  return "";
+}
+
+/* One line per event, or null when the event touches no held
+ * work. target is { workTitle, claimStep, paperTitle }: the
+ * working and its claim when the DOI is a claim's paper in the
+ * working, otherwise the saved paper's title. */
+export function awayLineFor(event, target) {
+  if (!event || !target) return null;
+  const when = " Changed " + dateLabel(event.changedAt) + ".";
+  const detail = event.detail && typeof event.detail === "object" ? event.detail : {};
+  const claimQuote = target.claimStep ? "“" + String(target.claimStep.statement || "").trim() + "”" : null;
+
+  if (event.kind === "claim_state") {
+    const after = detail.afterCounts || {};
+    const counts = countsText(after);
+    if (event.afterState === "broken") {
+      return {
+        id: event.id,
+        title: target.workTitle || target.paperTitle || "Held work",
+        state: "broken",
+        material: claimQuote
+          ? "The claim " + claimQuote + " is now contradicted by its citing sentences: " + counts + " are held." + restingText(target.doc, target.claimStep) + when
+          : "The citing sentences held for this paper now contradict the claim they were checked against: " + counts + " are held." + when,
+      };
+    }
+    if (event.afterState === "supported") {
+      return {
+        id: event.id,
+        title: target.workTitle || target.paperTitle || "Held work",
+        state: "supported",
+        material: claimQuote
+          ? "The claim " + claimQuote + (event.beforeState === "broken" ? " holds again: " : " can now be checked, and it holds: ") + counts + " are held." + restingText(target.doc, target.claimStep) + when
+          : "The citing sentences held for this paper now support the claim they were checked against: " + counts + " are held." + when,
+      };
+    }
+    /* cannot check: name which way it weakened. Split counts point
+     * both ways; an emptied set lost the footing it was checked
+     * against. Anything else is stated plainly as unsettled. */
+    const total = (Number(after.supporting) || 0) + (Number(after.contradicting) || 0) + (Number(after.mentioning) || 0);
+    const split = (Number(after.supporting) || 0) > 0 && (Number(after.contradicting) || 0) > 0;
+    const why = split
+      ? "the citing sentences now point both ways, " + counts
+      : total === 0
+        ? "the citing sentences it was checked against are no longer held"
+        : "the held citing sentences mention the work without settling the claim";
+    return {
+      id: event.id,
+      title: target.workTitle || target.paperTitle || "Held work",
+      state: "cannot check",
+      material: claimQuote
+        ? "The claim " + claimQuote + " cannot be checked as written: " + why + "." + restingText(target.doc, target.claimStep) + when
+        : "The claim checked against this paper cannot be checked as written: " + why + "." + when,
+    };
+  }
+
+  if (event.kind === "retraction") {
+    const paper = target.paperTitle || "the paper under this work";
+    const namedBy = Array.isArray(detail.namedBy) && detail.namedBy.length ? detail.namedBy.join(" and ") : "the record";
+    const notices = Array.isArray(detail.notices) ? detail.notices : [];
+    const notice = notices.find((n) => n && (n.kind === "retraction" || n.kind === "withdrawal"));
+    const noticeDate = notice && notice.date ? " The notice is dated " + notice.date + "." : "";
+    if (event.afterState === "retracted") {
+      return {
+        id: event.id,
+        title: target.workTitle || target.paperTitle || "Held work",
+        state: "broken",
+        material: "The paper under this work, " + paper + ", was retracted, reported by " + namedBy + "." + noticeDate +
+          " A claim resting on a retracted paper breaks with it." + restingText(target.doc, target.claimStep) + when,
+      };
+    }
+    if (event.afterState === "reported") {
+      return {
+        id: event.id,
+        title: target.workTitle || target.paperTitle || "Held work",
+        state: "cannot check",
+        material: "One source, " + namedBy + ", reports a retraction of " + paper + ". One report is not settled fact, so the work resting on this paper now reads cannot check, not broken." + when,
+      };
+    }
+    if (event.afterState === "concern") {
+      return {
+        id: event.id,
+        title: target.workTitle || target.paperTitle || "Held work",
+        state: "cannot check",
+        material: "An expression of concern now stands on " + paper + ", named by " + namedBy + ". The work resting on this paper now reads cannot check while the concern stands." + when,
+      };
+    }
+    if (event.afterState === "corrected") {
+      return {
+        id: event.id,
+        title: target.workTitle || target.paperTitle || "Held work",
+        state: "cannot check",
+        material: "The notice on " + paper + " now reads as a correction rather than a retraction. What it corrects is not stated, so the work resting on this paper reads cannot check until it is reread." + when,
+      };
+    }
+    /* A notice that stood no longer stands. */
+    return {
+      id: event.id,
+      title: target.workTitle || target.paperTitle || "Held work",
+      state: "supported",
+      material: "The retraction notice that stood on " + paper + " no longer stands in the latest check." + when,
+    };
+  }
+
+  return null;
+}
+
+/* Build the Desk's away lines from recorded events. Events are
+ * literature wide; a line is built only for an event whose DOI
+ * touches held work (a claim in the working first, then a saved
+ * paper), and never for an event already seen. Order stays the
+ * log's order, newest first. */
+export function buildAwayLines(events, { doc = null, saved = [] } = {}, seenIds = []) {
+  const seen = new Set(Array.isArray(seenIds) ? seenIds : []);
+  const steps = doc && Array.isArray(doc.steps) ? doc.steps : [];
+  const savedList = Array.isArray(saved) ? saved : [];
+  const lines = [];
+  for (const event of Array.isArray(events) ? events : []) {
+    if (!event || seen.has(event.id)) continue;
+    const doi = normalizeDoiClient(event.doi);
+    if (!doi) continue;
+    const claimStep = steps.find((s) => s && s.source && normalizeDoiClient(s.source.doi) === doi) || null;
+    const savedPaper = savedList.find((s) => s && normalizeDoiClient(s.doi) === doi) || null;
+    if (!claimStep && !savedPaper) continue;
+    const target = {
+      doc,
+      claimStep,
+      workTitle: claimStep ? (doc.title || "Your working") : null,
+      paperTitle: claimStep
+        ? (claimStep.source.title || (savedPaper && savedPaper.title) || null)
+        : (savedPaper.title || null),
+    };
+    const line = awayLineFor(event, target);
+    if (line) lines.push(line);
+  }
+  return lines;
+}
+
+/* Fetch the log for the held DOIs since a stamp. Any failure
+ * returns null, which the caller treats as no delivery: the
+ * stamp must not advance past news nobody saw. */
+export async function fetchAwayEvents(dois, since, fetchImpl) {
+  if (!Array.isArray(dois) || !dois.length) return [];
+  const doFetch = fetchImpl || (typeof fetch === "function" ? fetch : null);
+  if (!doFetch) return null;
+  try {
+    const url = "/api/events?dois=" + dois.map((d) => encodeURIComponent(d)).join(",") +
+      "&since=" + (Number(since) || 0);
+    const res = await doFetch(url, { headers: { Accept: "application/json" } });
+    if (!res || !res.ok) return null;
+    const j = await res.json();
+    return Array.isArray(j && j.events) ? j.events : [];
+  } catch {
+    return null;
+  }
+}

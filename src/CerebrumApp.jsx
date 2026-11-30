@@ -113,8 +113,7 @@ import { SettingsView } from "./settings.jsx";
 import LearnView from "./LearnView.jsx";
 import FieldNotesView from "./FieldNotesView.jsx";
 import { notebookLineFor, paperHasNote } from "./fieldNotes.js";
-import TutorDesk from "./desk/TutorDesk.jsx";
-import { buildDeskData } from "./desk/deskData.js";
+import DeskHome from "./desk/DeskHome.jsx";
 import DeriveHome from "./derive/DeriveHome.jsx";
 import "./design/components.jsx";
 import NovaEgg from "./NovaEgg.jsx";
@@ -27889,8 +27888,10 @@ function App({ profileHandle = null, initialView = null } = {}) {
               ruling B: no figure on a working surface. The wrapper
               carries the theme the design tokens resolve against. */}
           <div data-theme={P.dark ? "dark" : "light"} style={{ display: "contents" }}>
-            <TutorDesk
-              data={buildDeskData({ saved, history, collections })}
+            <DeskHome
+              saved={saved}
+              history={history}
+              collections={collections}
               onOpenItem={handleDeskOpenItem}
               onAsk={handleDeskAsk}
               onIntakeAction={handleDeskIntakeAction}

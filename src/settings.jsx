@@ -1894,6 +1894,14 @@ const WORKSPACE_BENCH_KEYS = { sessions: "cerebrum-bench-sessions", lastVisit: "
    silently dropped it. It rides the document now in its stored
    shape, the way the Bench section does. */
 const WORKSPACE_DERIVE_KEY = "cerebrum-derive-v1";
+/* The away news reading position (propagation slice one,
+   2026-11-29): one localStorage document holding the Desk's last
+   visit stamp and the event ids already shown, written by
+   awayChanges.js. It joins the workspace document the way the
+   derive store did, in its stored shape, so an export carries
+   where the user stands in the evidence event log and a clear
+   removes the position with the rest. */
+const WORKSPACE_AWAY_KEY = "cerebrum-away-v1";
 
 function workspaceIsPlainObject(v) { return !!v && typeof v === "object" && !Array.isArray(v); }
 function workspaceReadJSON(key, fallback) {
@@ -1963,6 +1971,21 @@ export function readWorkspaceDeriveState() {
   return { doc, ladder };
 }
 
+/* The away news reading position as awayChanges.js keeps it in
+   this browser: the last visit stamp and the ids of the evidence
+   events already shown on the Desk. Carried in the stored shape
+   itself. Returns null when the Desk was never visited, so an
+   export of a browser that never opened it carries no away
+   section. */
+export function readWorkspaceAwayState() {
+  const raw = workspaceReadJSON(WORKSPACE_AWAY_KEY, null);
+  if (!workspaceIsPlainObject(raw)) return null;
+  const lastVisitMs = Number(raw.lastVisitMs) || 0;
+  const seenIds = Array.isArray(raw.seenIds) ? raw.seenIds.filter((n) => Number.isFinite(Number(n))).map(Number) : [];
+  if (!lastVisitMs && !seenIds.length) return null;
+  return { lastVisitMs, seenIds };
+}
+
 /* Assemble the workspace document from its parts. Every store is
    written even when empty, so an import of this file replaces every
    store wholesale, empty ones included. */
@@ -1984,6 +2007,7 @@ export function buildWorkspaceDocument(parts) {
     nova: workspaceIsPlainObject(p.nova) ? p.nova : null,
     bench: workspaceIsPlainObject(p.bench) ? p.bench : null,
     derive: workspaceIsPlainObject(p.derive) ? p.derive : null,
+    away: workspaceIsPlainObject(p.away) ? p.away : null,
     preferences: workspaceIsPlainObject(p.preferences) ? p.preferences : {},
   };
 }
@@ -2069,8 +2093,16 @@ export function planWorkspaceImport(data) {
   if (bench) plan.bench = bench;
   const derive = planWorkspaceDeriveState(data.derive);
   if (derive) plan.derive = derive;
+  /* The away section plans through its own validator when one is
+     in scope; contexts that lift this planner without it (older
+     test harnesses) simply leave the section unplanned, the same
+     as a file that carries no away section at all. */
+  if (typeof planWorkspaceAwayState === "function") {
+    const away = planWorkspaceAwayState(data.away);
+    if (away) plan.away = away;
+  }
   if (workspaceIsPlainObject(data.preferences)) plan.preferences = planWorkspacePreferences(data.preferences);
-  const stores = ["saved", "history", "collections", "diagrams", "profile", "inbox", "nova", "bench", "derive", "preferences"];
+  const stores = ["saved", "history", "collections", "diagrams", "profile", "inbox", "nova", "bench", "derive", "away", "preferences"];
   if (!stores.some((k) => k in plan)) return { ok: false, error: "That file does not look like a Cerebrum workspace file. Nothing was imported." };
   return plan;
 }
@@ -2186,6 +2218,59 @@ export function clearWorkspaceDeriveState(storage) {
   /* The desk worked example's dispute record is the checker
      family's other local record; it clears with the working. */
   try { store.removeItem("cerebrum-desk-example-disputed"); } catch { /* best effort; the clear continues */ }
+}
+
+/* Validate an imported away section against the shape
+   awayChanges.js keeps: a last visit stamp and the list of event
+   ids already shown. Anything else in the section is not guessed
+   at. Returns null when nothing readable survives, so the
+   section plans as absent. */
+export function planWorkspaceAwayState(d) {
+  if (!workspaceIsPlainObject(d)) return null;
+  const lastVisitMs = Number(d.lastVisitMs);
+  if (!Number.isFinite(lastVisitMs) || lastVisitMs < 0) return null;
+  const seenIds = Array.isArray(d.seenIds)
+    ? d.seenIds.filter((n) => Number.isFinite(Number(n))).map(Number).slice(-500)
+    : [];
+  if (!lastVisitMs && !seenIds.length) return null;
+  return { lastVisitMs: Math.floor(lastVisitMs), seenIds };
+}
+
+/* Write a planned away section to its one store, with the same
+   snapshot and read back discipline as the derive transaction:
+   a write that does not read back restores the prior value. */
+export function applyWorkspaceAwayState(away, storage) {
+  const store = storage || (typeof localStorage !== "undefined" ? localStorage : null);
+  if (!store || typeof store.getItem !== "function" || typeof store.setItem !== "function") {
+    return { ok: false, error: "This browser would not store the import. Nothing was imported." };
+  }
+  if (!workspaceIsPlainObject(away)) return { ok: true };
+  const raw = JSON.stringify({ lastVisitMs: Number(away.lastVisitMs) || 0, seenIds: Array.isArray(away.seenIds) ? away.seenIds : [] });
+  let prior;
+  try { prior = store.getItem(WORKSPACE_AWAY_KEY); }
+  catch { return { ok: false, error: "This browser would not store the import. Nothing was imported." }; }
+  try {
+    store.setItem(WORKSPACE_AWAY_KEY, raw);
+    if (store.getItem(WORKSPACE_AWAY_KEY) !== raw) throw new Error("stored value did not read back");
+  } catch {
+    try {
+      if (prior == null) { if (typeof store.removeItem === "function") store.removeItem(WORKSPACE_AWAY_KEY); }
+      else store.setItem(WORKSPACE_AWAY_KEY, prior);
+    } catch { /* rollback is best effort; the failure is reported either way */ }
+    return { ok: false, error: "The away news part of the import could not be saved in this browser, so it was not changed. Your existing reading position is untouched." };
+  }
+  return { ok: true };
+}
+
+/* Remove the away news reading position outright, beside the
+   derive clear: Clear everything promises the record of what
+   was already shown goes with the rest, or the Desk would greet
+   a cleared workspace as a returning reader who had seen news
+   they never saw. */
+export function clearWorkspaceAwayState(storage) {
+  const store = storage || (typeof localStorage !== "undefined" ? localStorage : null);
+  if (!store || typeof store.removeItem !== "function") return;
+  try { store.removeItem(WORKSPACE_AWAY_KEY); } catch { /* best effort; the clear continues */ }
 }
 
 function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPaletteName, accentName, setAccentName, customAccent, setCustomAccent, answerLength, setAnswerLength, factCheck, setFactCheck, typewriter, setTypewriter, muted, setMuted, soundMode, setSoundMode, animationMode, setAnimationMode, animSpeed, setAnimSpeed, sfx, setSessions, setSaved, saved, history, setHistory, highContrast, setHighContrast, fontSize, setFontSize, reducedTransparency, setReducedTransparency, autoplay, setAutoplay, dyslexicFont, setDyslexicFont, lineSpacing, setLineSpacing, focusHighlight, setFocusHighlight, citationStyle, setCitationStyle, readingProfile, setReadingProfile, user, onSignOut, onAccountDeleted, onOpenAuth, initialTab, close, dataDensity, setDataDensity, collections, setCollections, flowcharts, setFlowcharts, profile, setProfile, vaultCtl, proStatus, onOpenPro, onProChanged, onRegisterPasskey }) {
@@ -3406,6 +3491,7 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
                     nova: buildCortexExport(readWorkspaceLearnState(), new Date()),
                     bench: readWorkspaceBenchState(),
                     derive: readWorkspaceDeriveState(),
+                    away: readWorkspaceAwayState(),
                     preferences: { paletteName, accentName, customAccent, answerLength, factCheck: factCheck ? "1" : "0", muted: muted ? "1" : "0", soundMode, citationStyle, animationMode, dataDensity, animSpeed, highContrast: highContrast ? "1" : "0", fontSize, reducedTransparency: reducedTransparency ? "1" : "0", autoplay: autoplay ? "1" : "0", dyslexicFont: dyslexicFont ? "1" : "0", lineSpacing, focusHighlight: focusHighlight ? "1" : "0", typewriter: typewriter ? "1" : "0", readingProfile, notify, ttsVoice },
                   });
                   const blob = new Blob([JSON.stringify(workspace, null, 2)], { type: "application/json" });
@@ -3434,7 +3520,7 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
                       let data;
                       try { data = JSON.parse(reader.result); }
                       catch { toast("Couldn't import that file. It isn't valid workspace JSON.", { tone: "error" }); return; }
-                      if (!window.confirm("Replace your current workspace (library, history, collections, diagrams, profile, Nova progress, Bench sessions and reviews, step checker workings, inbox drafts, preferences) with this file? This can't be undone.")) return;
+                      if (!window.confirm("Replace your current workspace (library, history, collections, diagrams, profile, Nova progress, Bench sessions and reviews, step checker workings, away news record, inbox drafts, preferences) with this file? This can't be undone.")) return;
                       try {
                         const plan = planWorkspaceImport(data);
                         if (!plan.ok) { toast(plan.error, { tone: "error" }); return; }
@@ -3476,6 +3562,14 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
                         if (plan.derive) {
                           const appliedDerive = applyWorkspaceDeriveState(plan.derive, localStorage);
                           if (!appliedDerive.ok) { toast(appliedDerive.error, { tone: "error" }); return; }
+                        }
+                        /* The away section applies the same way,
+                           after the derive section: a file with no
+                           away section leaves the reading position
+                           exactly as it stands. */
+                        if (plan.away) {
+                          const appliedAway = applyWorkspaceAwayState(plan.away, localStorage);
+                          if (!appliedAway.ok) { toast(appliedAway.error, { tone: "error" }); return; }
                         }
                         // Export writes preferences; restore them too so an
                         // import actually brings the workspace back whole.
@@ -3546,14 +3640,14 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
       {clearOpen && (
         <Dialog label="Clear all data" onClose={() => setClearOpen(false)} zIndex={240}>
           <p style={{ fontSize: FONT_SIZES.body, fontWeight: 400, color: P.ink, lineHeight: 1.6, margin: "0 0 8px", fontFamily: "var(--cb-font)" }}>
-            Clear your conversations, saved articles, and search history, in this browser and in your account's synced copy, and your Bench sessions, Nova progress, and step checker workings in this browser.
+            Clear your conversations, saved articles, and search history, in this browser and in your account's synced copy, and your Bench sessions, Nova progress, and step checker workings in this browser, along with the record of which away news the Desk has already shown you.
           </p>
           <p style={{ fontSize: FONT_SIZES.label, fontWeight: 400, color: P.ink2, lineHeight: 1.6, margin: 0, fontFamily: "var(--cb-font)" }}>
             Preferences, watched topics, collections, documents, and this device's encryption keys are kept. This can't be undone.
           </p>
           <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 20, flexWrap: "wrap" }}>
             <UIButton P={P} variant="ghost" onClick={() => setClearOpen(false)} style={{ padding: "12px 16px", minHeight: 48, fontSize: FONT_SIZES.label, fontWeight: 500, background: "transparent", color: P.ink2, border: `1px solid ${P.line2}`, borderRadius: RADIUS.md, cursor: "pointer", fontFamily: "var(--cb-font)" }}>Keep my data</UIButton>
-            <UIButton P={P} variant="ghost" onClick={() => { setSessions([]); setSaved([]); setHistory([]); clearWorkspaceBenchState(localStorage); clearWorkspaceDeriveState(localStorage); setClearOpen(false); sfx(); }} style={{ padding: "12px 16px", minHeight: 48, fontSize: FONT_SIZES.label, fontWeight: 500, background: "#d13438", color: "#fff", border: "none", borderRadius: RADIUS.md, cursor: "pointer", fontFamily: "var(--cb-font)" }}>Clear everything</UIButton>
+            <UIButton P={P} variant="ghost" onClick={() => { setSessions([]); setSaved([]); setHistory([]); clearWorkspaceBenchState(localStorage); clearWorkspaceDeriveState(localStorage); clearWorkspaceAwayState(localStorage); setClearOpen(false); sfx(); }} style={{ padding: "12px 16px", minHeight: 48, fontSize: FONT_SIZES.label, fontWeight: 500, background: "#d13438", color: "#fff", border: "none", borderRadius: RADIUS.md, cursor: "pointer", fontFamily: "var(--cb-font)" }}>Clear everything</UIButton>
           </div>
         </Dialog>
       )}

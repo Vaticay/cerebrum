@@ -48,7 +48,7 @@ function firstSentence(text) {
   return cut > 40 ? s.slice(0, cut + 1) : s.slice(0, 180);
 }
 
-export function buildDeskData({ saved = [], history = [], collections = [] } = {}) {
+export function buildDeskData({ saved = [], history = [], collections = [], away = [] } = {}) {
   const now = Date.now();
   const todayStart = startOfToday(now);
   const facts = benchFacts({
@@ -161,10 +161,19 @@ export function buildDeskData({ saved = [], history = [], collections = [] } = {
     .filter((c) => c && String(c.name || c.title || "").trim())
     .map((c) => ({ id: String(c.id || c.name || c.title), name: c.name || c.title }));
 
+  /* Away news (propagation slice one, 2026-11-29): lines built by
+     * awayChanges.js from the recorded evidence events, naming what
+     * changed while the user was away and the work it touches. They
+     * ride both desk shapes, filled and empty, because a user whose
+     * queue is empty can still hold a working or a saved paper the
+     * evidence moved under. Absent or empty, the desk is unchanged. */
+  const awayLines = Array.isArray(away) ? away.filter((l) => l && l.title && l.material) : [];
+
   if (!queue.length && !projects.length) {
-    return { queue: [], projects: [], intake: deskEmpty.intake };
+    return { queue: [], projects: [], intake: deskEmpty.intake, away: awayLines };
   }
   return {
+    away: awayLines,
     heading: "Today's work",
     purpose: "Your open work, in the order it needs you. Open a line to pick it up.",
     ask: {

@@ -75,6 +75,10 @@ const CSS = `
 .blHead{font-family:var(--blSerif);font-size:44px;line-height:1.12;font-weight:500;margin:36px 0 0;letter-spacing:.1px}
 .blPurpose{font-size:17px;line-height:1.55;color:var(--blInk2);margin:14px 0 0;max-width:64ch}
 .blQueue{margin-top:30px}
+.blAway{margin-top:30px}
+.blAwayRow{display:flex;gap:20px;align-items:baseline;width:100%;
+  border-top:1px solid var(--blHair);padding:16px 0 14px}
+.blAwayRow:last-child{border-bottom:1px solid var(--blHair)}
 .blRow{display:flex;gap:20px;align-items:baseline;width:100%;text-align:left;background:transparent;
   border:0;border-top:1px solid var(--blHair);padding:20px 0 18px;cursor:pointer;
   font-family:var(--blSans);color:var(--blInk)}
@@ -356,11 +360,46 @@ function NewWork({ onNewWork }) {
   );
 }
 
-function EmptyDesk({ intake, onAsk, onIntakeAction, onNewWork }) {
+/* Away changes (propagation slice one, 2026-11-29): the desk's
+   one piece of news, listed before the queue in the same plain
+   register as everything else here. What the evidence did while
+   the user was away, in lines that name the fault and the work
+   it touches. No banner, no badge, no counter. A line whose state
+   is broken carries the rust state word, like a broken queue row;
+   a weakening reads cannot check, never broken. It renders only
+   when the host attached lines, so fixture driven renders keep
+   their shape. */
+function AwaySection({ lines }) {
+  if (!Array.isArray(lines) || !lines.length) return null;
+  return (
+    <div className="blAway">
+      <p className="blSectionLabel">While you were away</p>
+      {lines.map((line) => (
+        <div className="blAwayRow" key={line.id}>
+          <span className="blRowBody">
+            <span className="blTitle" style={{ display: "block" }}>{line.title}</span>
+            <span className="blMaterial" style={{ display: "block" }}>{line.material}</span>
+            {line.state ? (
+              <span
+                className={"blState" + (line.state === "broken" ? " blStateBroken" : "")}
+                style={{ display: "block" }}
+              >
+                {line.state}
+              </span>
+            ) : null}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function EmptyDesk({ intake, away, onAsk, onIntakeAction, onNewWork }) {
   return (
     <>
       <h1 className="blHead">{intake.heading}</h1>
       {intake.purpose ? <p className="blPurpose">{intake.purpose}</p> : null}
+      <AwaySection lines={away} />
       <AskInput ask={intake} onAsk={onAsk} />
       <div className="blActions">
         {intake.actions.map((a) => (
@@ -397,11 +436,12 @@ export default function TutorDesk({ data, onOpenItem, onAsk, onIntakeAction, onO
           </div>
 
           {isEmpty ? (
-            <EmptyDesk intake={data.intake} onAsk={onAsk} onIntakeAction={onIntakeAction} onNewWork={onNewWork} />
+            <EmptyDesk intake={data.intake} away={data.away} onAsk={onAsk} onIntakeAction={onIntakeAction} onNewWork={onNewWork} />
           ) : (
             <>
               <h1 className="blHead">{data.heading}</h1>
               {data.purpose ? <p className="blPurpose">{data.purpose}</p> : null}
+              <AwaySection lines={data.away} />
               <div className="blQueue" style={{ position: "relative" }}>
                 {queue.map((item, index) => (
                   <QueueRow key={item.id} item={item} index={index} onOpenItem={onOpenItem} />
