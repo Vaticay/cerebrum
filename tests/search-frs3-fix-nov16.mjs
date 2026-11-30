@@ -36,6 +36,22 @@
  * not hyperactivity), and the answering papers: the 1994
  * sucrose trial clears the standard, the 1995 meta analysis
  * survives the topic filter to the shelf.
+ *
+ * AMENDMENT (2026-11-29, sugar cited set lane): the Nov 16
+ * position recorded in this suite was that the 1995 meta
+ * analysis reaches the shelf and the further reading but not
+ * the cited set. The live funnel of 2026-11-29 proved that
+ * position was the cited set defect itself: the paper
+ * survived to the post passes shelf and was dropped at the
+ * citation gate, so the synthesis leg never saw it. The
+ * synthesis reading in paperClearsCitationGate (systematic
+ * class, subject engaged in title through the gate set,
+ * abstract depth through the gate set, a remaining concept
+ * satisfied through its full widening group) now admits it.
+ * One pin below changed with that amendment; every typed
+ * gate set pin and every primary paper refusal in this suite
+ * stands exactly as written. The lane's own proofs live in
+ * tests/search-sugar-citedset-nov29.mjs.
  */
 
 import { strict as assert } from "node:assert";
@@ -298,12 +314,24 @@ await test("the 1995 meta analysis survives the topic filter to the shelf", () =
   const survivors = topicOverlapFilter(FRS3, pool, null).map((p) => p.title);
   assert.ok(survivors.includes(WOLRAICH_95.title), "meta analysis filtered out");
   assert.ok(survivors.includes(WOLRAICH_94.title), "trial filtered out");
-  // Its abstract never uses the concept's own words, so the
-  // standard refuses it: the typed split, recorded plainly.
-  // It reaches the shelf and the further reading, not the
-  // cited set, until a draw's shelf lets the trials carry
-  // the citation.
-  assert.equal(paperClearsCitationGate(WOLRAICH_95, std), false);
+  // PIN UPDATED 2026-11-29 (sugar cited set lane): the
+  // sentence below recorded the Nov 16 position, and the
+  // live funnel of 2026-11-29 proved it was the defect
+  // itself: the meta analysis reached the post passes shelf
+  // and was dropped at this gate, so the synthesis leg never
+  // saw it and cited the association reviews around it. The
+  // synthesis reading in paperClearsCitationGate now admits
+  // a paper of the systematic class that engages the subject
+  // in its title and a judged concept in its abstract through
+  // the gate set, with a remaining concept satisfied through
+  // its full widening group. The typed split itself stands:
+  // every primary paper refusal in this suite is unchanged.
+  // Original note: "Its abstract never uses the concept's own
+  // words, so the standard refuses it: the typed split,
+  // recorded plainly. It reaches the shelf and the further
+  // reading, not the cited set, until a draw's shelf lets the
+  // trials carry the citation."
+  assert.equal(paperClearsCitationGate(WOLRAICH_95, std), true);
 });
 
 console.log("\nsearch-frs3-fix-nov16: " + passed + " passed, " + failures.length + " failed");

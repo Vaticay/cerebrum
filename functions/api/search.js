@@ -20996,6 +20996,52 @@ export function paperClearsCitationGate(paper, standard) {
         verdict = hits.total >= 1 && depthEngaged && (abstractServe || hits.subjectInTitle);
       }
       else verdict = conceptTotal >= 2 && depthEngaged;
+      /* SYNTHESIS READING (2026-11-29, sugar cited set lane).
+       * The typed gate sets exist to keep a primary paper from
+       * clearing on a concept's merely related vocabulary: the
+       * hyperactivity entry types "behavior" related because in
+       * the beverage literature the word names consumption
+       * behaviour and planned behaviour theory more often than
+       * it names an outcome. The measured cost of that typing,
+       * on the live funnel of 2026-11-29: the one synthesis
+       * that answers the sugar question head on titles itself
+       * in that same related vocabulary ("The effect of sugar
+       * on behavior or cognition in children. A
+       * meta-analysis."), reached the post passes shelf, and
+       * was gone at this gate, so the synthesis leg was never
+       * shown it and the answer cited the association reviews
+       * around it. A synthesis paper is not a primary paper:
+       * its title is a claim about a whole literature, and the
+       * pipeline already reads the class apart
+       * (isSystematicOrSurveyPaper, the coverage ordering's
+       * systematic class, the health evidence tiers). So when
+       * a paper of that class engages the subject concept in
+       * its title through the gate set, and engages a judged
+       * concept in its abstract through the gate set, a
+       * remaining judged concept may be satisfied through the
+       * concept's full widening group, related members
+       * included. Every other requirement stands untouched:
+       * the topical floor in paperIsCitable, the two concept
+       * count itself, the abstract depth requirement (met
+       * above through the gate set, not through widening), and
+       * every primary paper verdict, including the beverage
+       * papers this typing was written to refuse. */
+      if (!verdict && useSet.length >= 2) {
+        try {
+          if (isSystematicOrSurveyPaper(paper) && hits.subjectInTitle && hits.inAbstract >= 1) {
+            const idx = gateHitState.indexes || paperFieldIndexes(paper);
+            let allEngaged = true;
+            for (const c of useSet) {
+              const rec = gateRecordFor(c);
+              if (rec && (rec.inTitle || rec.inAbstract)) continue;
+              if (c && c.group && (groupTouchesIndex(idx.title, c.group) || groupTouchesIndex(idx.abs, c.group))) continue;
+              allEngaged = false;
+              break;
+            }
+            if (allEngaged) verdict = true;
+          }
+        } catch { /* the standard's own verdict stands */ }
+      }
     }
     // TAIL DISCIPLINE (2026-10-14, wave nine): on a mechanism
     // question, a paper whose only engagement is application
