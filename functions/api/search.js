@@ -28526,6 +28526,101 @@ const QUERY_RESOLVER_PROMPT =
   "resembling a search expression here breaks retrieval instead of improving it.";
 
 
+/* Dependent fragments (2026-11-29, fragment follow up lane).
+ * A follow up can be only a fragment: "how much should someone
+ * take then" after a melatonin answer, "what dose do people use"
+ * after a creatine answer, "any risks for teenagers". The
+ * fragment names no subject of its own; its whole meaning is an
+ * angle (dose, timing, safety, frequency, who it is for) on the
+ * subject the conversation is already about. Production proved
+ * the routing gap leg by leg (the followup instrument's readings,
+ * 2026-11-29 and 2026-11-30): classifyIntent needs a pronoun
+ * back reference for a follow up verdict, so the fragment reads
+ * new; the Nov 15 rescue at the verdict site needs that same
+ * back reference, so it cannot fire either (one draw, the
+ * vitamin D dose fragment, even read hasNewSubstance false and
+ * still routed raw); and the fragment's angle words count as new
+ * substance, so forceNewSearch gates off both context
+ * mechanisms. The bare fragment is then searched as itself, its
+ * structured form collapses to one junk word ("then", "day",
+ * "dose"), and the turn serves no results or an off topic shelf.
+ *
+ * The dependence test below is the floor the diagnosis earns.
+ * It does NOT key on the absence of a subject alone: analyzeQuery
+ * gives genuine short questions ("does exercise help", "what
+ * helps with stress", "what causes inflation") the same empty
+ * signature as the fragments, so subjectlessness would hijack
+ * real new questions asked mid conversation. Dependence is
+ * positive evidence instead: the message is short, the
+ * conversation holds a previous user turn, no capitalized word
+ * the conversation has never used arrives after the first word
+ * (a subject arriving, the classifier's own topic signal), and
+ * EVERY content word the message carries is either an angle
+ * word (the fixed vocabulary below: words that ask about an
+ * aspect of a subject rather than naming one) or a word the
+ * conversation itself has already used. One content word that
+ * is neither is a subject of its own, and the message is a new
+ * question however short it is. A message of pure framing (no
+ * content words at all after the stopword filter, "how much
+ * should I take a day") names nothing at all and is dependent
+ * by the same reading. */
+const FRAGMENT_ANGLE_WORDS = new Set([
+  // quantity and dose
+  "dose", "doses", "dosage", "amount", "amounts", "quantity",
+  "milligram", "milligrams", "gram", "grams", "daily", "day",
+  "days", "week", "weeks", "month", "months", "per",
+  // timing and frequency
+  "time", "times", "timing", "often", "frequently", "frequency",
+  "long", "duration", "morning", "evening", "night", "bedtime",
+  "before", "after", "then", "though", "instead",
+  // safety
+  "safe", "safety", "risk", "risks", "risky", "dangerous",
+  "harm", "harmful", "side",
+  // who it is for
+  "someone", "anyone", "everyone", "people", "person", "adult",
+  "adults", "child", "children", "kids", "teenager", "teenagers",
+  "teens", "women", "woman", "pregnant", "pregnancy", "elderly",
+  "older", "younger", "age", "ages",
+  // the quality of the angle
+  "best", "better", "worse", "worst", "worth", "effective",
+  // generic verbs of starting and stopping
+  "start", "starts", "stop", "stops",
+]);
+
+export function isDependentFragment(query, history) {
+  const q = String(query || "").trim();
+  if (!q) return false;
+  if (!Array.isArray(history) || history.length === 0) return false;
+  if (q.split(/\s+/).length > 10) return false;
+  const hasPrevUser = history.some(
+    (t) => t && t.role === "user" && String(t.content || "").trim().length > 0
+  );
+  if (!hasPrevUser) return false;
+  const historyText = history
+    .map((t) => String((t && t.content) || ""))
+    .join(" ")
+    .toLowerCase();
+  // A capitalized word the conversation has never used, anywhere
+  // after the first word, is a subject arriving: a new question
+  // wearing fragment length. The first word is exempt because a
+  // sentence capitalizes it either way; the content test below
+  // judges it in lowercase like every other word.
+  const rawWords = q.split(/\s+/);
+  for (let i = 1; i < rawWords.length; i++) {
+    const w = rawWords[i].replace(/[^A-Za-z]/g, "");
+    if (/^[A-Z][a-z]{2,}$/.test(w) && !historyText.includes(w.toLowerCase())) return false;
+  }
+  const vocab = new Set(
+    historyText.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length > 3)
+  );
+  const content = q
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length > 3 && !STOPWORDS.has(w));
+  return content.every((w) => FRAGMENT_ANGLE_WORDS.has(w) || vocab.has(w));
+}
+
 /* The search form of a follow up turn (2026-11-29, follow ups
  * lane): the follow up's own words first, then the previous
  * question's content words in their original order (the analyzed
@@ -28588,8 +28683,9 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
   // shape the parse rejects": those cases fix differently, so the
   // legs now name their own. Shapes and counts only, in the
   // citationDiag posture: this records, it does not decide.
+  const legOutcomes = {};
   if (diag) {
-    diag.legs = {};
+    diag.legs = legOutcomes;
     diag.openrouterTokenPresent = !!token;
     diag.groqTokenPresent = !!groqToken;
     diag.historyTurns = recentHistory.length;
@@ -28644,7 +28740,7 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
       });
       if (!r.ok) {
         await r.text().catch(() => {});
-        if (diag) diag.legs[name] = "http-" + r.status;
+        legOutcomes[name] = "http-" + r.status;
         return null;
       }
       const j = await r.json();
@@ -28653,14 +28749,14 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
         const clean = txt.replace(/```json|```/g, "").trim();
         const parsed = JSON.parse(clean);
         if (parsed && typeof parsed.intent === "string") {
-          if (diag) diag.legs[name] = "ok";
+          legOutcomes[name] = "ok";
           return parsed;
         }
       } catch (cbErr) { console.error("[Cerebrum] search.js if: const clean = txt.replace(/```json|```/g, '').trim();:", cbErr); }
-      if (diag) diag.legs[name] = "unparsed-" + txt.length;
+      legOutcomes[name] = "unparsed-" + txt.length;
       return null;
     } catch (e) {
-      if (diag) diag.legs[name] = "error-" + ((e && e.name) || "unknown");
+      legOutcomes[name] = "error-" + ((e && e.name) || "unknown");
       return null;
     } finally {
       clearTimeout(t);
@@ -28682,11 +28778,11 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
       OR_VALIDATE
     );
     if (out) {
-      if (diag) diag.legs.groq = "not-fired-first-leg-ok";
+      legOutcomes.groq = "not-fired-first-leg-ok";
       return out;
     }
-  } else if (diag) {
-    diag.legs.openrouter = "not-fired-no-token";
+  } else {
+    legOutcomes.openrouter = "not-fired-no-token";
   }
 
   // Fallback leg (2026-11-29, follow ups lane): the OpenRouter leg
@@ -28702,7 +28798,7 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
   // same prompt and contract. First turns keep the original single
   // leg behavior exactly.
   if (groqToken && recentHistory.length > 0) {
-    return await tryLeg(
+    const groqFirst = await tryLeg(
       "groq",
       "https://api.groq.com/openai/v1/chat/completions",
       {
@@ -28711,8 +28807,39 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
       },
       "openai/gpt-oss-20b"
     );
+    if (groqFirst) return groqFirst;
+    // One bounded retry on a rate limit refusal (2026-11-29,
+    // fragment follow up lane): the instrument's production
+    // readings showed this leg refused with HTTP 429 on every
+    // fragment draw of a spaced set, while the synthesis fleet's
+    // Groq legs answer through the same key between refusals, so
+    // the refusal is a rate limit window, not a dead leg and not
+    // an answer the parse rejects. This leg fires at request
+    // start and its result is not consumed until after intent
+    // classification, so one short wait and one second firing
+    // give the window a fair chance to clear inside the request
+    // without holding anything else up. The first outcome stays
+    // recorded as groqFirst; the recorded groq outcome is the
+    // final one. Routing no longer depends on this leg answering
+    // (the dependent fragment floor at the verdict site carries
+    // the fragment shapes either way); the retry exists so the
+    // resolver's judgment, when it can be had at all, is had.
+    if (legOutcomes.groq === "http-429") {
+      legOutcomes.groqFirst = "http-429";
+      await new Promise((r) => setTimeout(r, 1500));
+      return await tryLeg(
+        "groq",
+        "https://api.groq.com/openai/v1/chat/completions",
+        {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + groqToken,
+        },
+        "openai/gpt-oss-20b"
+      );
+    }
+    return groqFirst;
   }
-  if (diag) diag.legs.groq = groqToken ? "not-fired-no-history" : "not-fired-no-token";
+  legOutcomes.groq = groqToken ? "not-fired-no-history" : "not-fired-no-token";
   return null;
 }
 
@@ -35202,6 +35329,7 @@ async function runSearchPipeline(pctx) {
         intentMeta: null,
         hasNewSubstance: null,
         forceNewSearch: null,
+        fragmentRescue: null,
         isFollowupMode: null,
         branch: null,
         searchForm: null,
@@ -35405,7 +35533,38 @@ async function runSearchPipeline(pctx) {
     if (intent.kind === "new" && intent.backRef === true && !hasNewSubstance && Array.isArray(body.history) && body.history.length > 0) {
       intent.kind = "followup";
     }
-    let forceNewSearch = !asksAboutExistingSources && (!!embeddedNameInFollowup || (hasNewSubstance && !strongFollowupSignal) || wantsMorePapers);
+    // The fragment case (2026-11-29, fragment follow up lane):
+    // the rescue above cannot fire for a bare fragment, because
+    // a fragment carries no back reference for the classifier to
+    // find ("how much should someone take then"), and the
+    // substance check cannot save it either, because the
+    // fragment's angle words count as new substance (and one
+    // production draw, the vitamin D dose fragment, read
+    // substance false and still routed raw on the back reference
+    // condition alone). The instrument's production readings
+    // show the whole shape: classifier new with backRef false,
+    // resolver legs refused on both providers, fresh branch, raw
+    // form, the bare fragment searched, the shelf emptied to a
+    // final list of zero. When the message is a dependent
+    // fragment by the positive test at isDependentFragment
+    // (short, every content word an angle word or a word the
+    // conversation has already used, no new subject arriving),
+    // its meaning is the conversation's subject, so the verdict
+    // is repaired to followup here and the substance override is
+    // stood down for it: the deep branch then searches the
+    // follow up search form, and without held sources the fresh
+    // branch's context injection carries the topic instead. A
+    // named person, an explicit more papers request, and a
+    // question about the held sources keep their own routing
+    // and are excluded here, as they are from the rescue above.
+    let fragmentRescue = false;
+    if (intent.kind === "new" && !embeddedNameInFollowup && !wantsMorePapers && !asksAboutExistingSources
+        && Array.isArray(body.history) && body.history.length > 0
+        && isDependentFragment(query, body.history)) {
+      intent.kind = "followup";
+      fragmentRescue = true;
+    }
+    let forceNewSearch = !asksAboutExistingSources && (!!embeddedNameInFollowup || (hasNewSubstance && !strongFollowupSignal && !fragmentRescue) || wantsMorePapers);
     let isFollowupMode = !forceNewSearch
       && (intent.kind === "followup" || intent.kind === "correction")
       && (prevSources.length > 0 || pinnedSources.length > 0);
@@ -35569,6 +35728,7 @@ async function runSearchPipeline(pctx) {
       followupDiag.intentMeta = intent.meta === true;
       followupDiag.hasNewSubstance = !!hasNewSubstance;
       followupDiag.forceNewSearch = !!forceNewSearch;
+      followupDiag.fragmentRescue = !!fragmentRescue;
       followupDiag.isFollowupMode = !!isFollowupMode;
     }
 

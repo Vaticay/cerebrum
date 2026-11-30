@@ -33,6 +33,39 @@
  *    records the leg ok, the resolver's intent, the proposal and
  *    its audit verdict, and the resolved search form.
  *
+ * The fix (2026-11-29, fragment follow up lane, second half).
+ * The instrument's production readings settled the diagnosis:
+ * both resolver legs read http-429 on every fragment draw of a
+ * spaced set (a rate limit window on the shared key, not a dead
+ * leg and not an unparseable answer), and the classifier half
+ * behaved as diagnosed on every shape. The fix therefore does
+ * not route through the resolver: a dependent fragment (short,
+ * every content word an angle word or a word the conversation
+ * has already used, no new subject arriving) is repaired to a
+ * follow up verdict at the verdict site, the substance override
+ * stands down for it, and the turn searches the follow up form
+ * on the conversation's subject. The Groq resolver leg also
+ * gets one bounded retry on a 429, so its judgment is had when
+ * it can be had at all. These pins hold the repaired story:
+ *
+ *  - The production fragment with the resolver dead now records
+ *    the repair (fragmentRescue true, verdict followup, deep
+ *    branch, follow up form) and serves written. PIN UPDATED
+ *    (2026-11-29): the drill above originally pinned the broken
+ *    routing (verdict new, fresh branch, raw form) as the
+ *    instrument's record of the defect; the record now shows
+ *    the repaired routing, which is the point of the fix.
+ *  - isDependentFragment takes the production fragments and
+ *    refuses the genuine short questions the diagnosis named
+ *    ("does exercise help", "what helps with stress", "what
+ *    causes inflation"), a new subject word, and a long message.
+ *  - With both legs refused, the fragment still routes and
+ *    serves written on the floor alone, and the retry's first
+ *    refusal stays recorded as groqFirst.
+ *  - With the Groq leg refused once and then in contract, the
+ *    retry lands: the leg records ok over a groqFirst of
+ *    http-429 and the resolved form is searched.
+ *
  * Run with: node tests/fragment-followup-nov29.mjs
  */
 
@@ -44,7 +77,7 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const searchSrc = readFileSync(join(root, "functions/api/search.js"), "utf8");
 const {
-  onRequest, createSubrequestLedger,
+  onRequest, createSubrequestLedger, isDependentFragment,
 } = await import(join(root, "functions/api/search.js"));
 
 let passed = 0;
@@ -66,8 +99,16 @@ await test("the instrument is wired in the handler and the projection", () => {
     "the followup stage entry is not pushed");
   assert.ok(searchSrc.includes("if (s.followupDiag) o.followupDiag = s.followupDiag;"),
     "publicStageHealth does not whitelist followupDiag");
-  assert.ok(searchSrc.includes('diag.legs[name] = "http-" + r.status'),
+  // PIN UPDATED (2026-11-29): the legs record into a local
+  // outcomes object the diag aliases, so the Groq leg's retry
+  // can read its own first outcome; the recorded strings are
+  // unchanged.
+  assert.ok(searchSrc.includes('legOutcomes[name] = "http-" + r.status'),
     "the resolver legs do not record their HTTP refusals");
+  assert.ok(searchSrc.includes("isDependentFragment(query, body.history)"),
+    "the dependent fragment floor is not wired at the verdict site");
+  assert.ok(searchSrc.includes('legOutcomes.groqFirst = "http-429"'),
+    "the Groq leg's retry does not preserve its first refusal");
 });
 
 // ── the two turn drill ─────────────────────────────────────────
@@ -136,7 +177,8 @@ function drillDb() {
 }
 
 const drillState = {
-  groqResolverMode: "unparsed", // "unparsed" | "alive"
+  groqResolverMode: "unparsed", // "unparsed" | "alive" | "refused" | "retry-alive"
+  groqResolverCalls: 0,
   retrievalUrls: [],
 };
 
@@ -179,7 +221,18 @@ function installMocks() {
         // before the JSON: a 200 the strict parse must reject.
         if (u.includes("openrouter.ai")) return jsonRes({ error: "rate limited" }, 429);
         if (u.includes("api.groq.com")) {
-          if (drillState.groqResolverMode === "alive") {
+          drillState.groqResolverCalls++;
+          // "refused": the production shape the instrument read
+          // on every draw, both legs http-429.
+          if (drillState.groqResolverMode === "refused") {
+            return jsonRes({ error: "rate limited" }, 429);
+          }
+          // "retry-alive": refused once, then in contract, the
+          // shape the bounded retry exists for.
+          if (drillState.groqResolverMode === "retry-alive" && drillState.groqResolverCalls === 1) {
+            return jsonRes({ error: "rate limited" }, 429);
+          }
+          if (drillState.groqResolverMode === "alive" || drillState.groqResolverMode === "retry-alive") {
             return chatRes(JSON.stringify({
               intent: "followup_deeper",
               needs_search: true,
@@ -298,14 +351,25 @@ await test("drill: the fragment follow up's routing story is recorded leg by leg
     assert.equal(d.resolverIntent, null, "a dead resolver recorded an intent");
     assert.equal(d.resolvedProposed, false, "a dead resolver recorded a proposal");
     assert.equal(d.auditOk, null, "with no proposal the audit verdict should read null");
-    assert.equal(d.intentKind, "new", "the fragment's classifier verdict is not recorded as new: " + d.intentKind);
+    // PIN UPDATED (2026-11-29): the assertions below originally
+    // pinned the broken routing the instrument was built to
+    // record (verdict new, forceNewSearch true, fresh branch,
+    // raw form, the bare fragment searched). The fix repairs
+    // exactly that routing, so the record now shows the repair:
+    // the classifier's own verdict still reads as it did (the
+    // diag's intentKind is the verdict after the handler's
+    // repairs, which is the routing the turn actually took).
+    assert.equal(d.intentKind, "followup", "the fragment's verdict is not recorded as repaired to followup: " + d.intentKind);
     assert.equal(d.intentBackRef, false, "the fragment carries a back reference the classifier did not see");
     assert.equal(d.hasNewSubstance, true, "the substance override is not recorded");
-    assert.equal(d.forceNewSearch, true, "forceNewSearch is not recorded");
-    assert.equal(d.isFollowupMode, false, "the fragment turn entered follow up mode");
-    assert.equal(d.branch, "fresh", "the fragment did not take the fresh branch: " + d.branch);
-    assert.equal(d.searchForm, "raw", "the fragment's search form is not the raw fragment: " + d.searchForm);
-    assert.equal(d.searchQuery, "how much should someone take then", "the searched string is not the bare fragment: " + d.searchQuery);
+    assert.equal(d.fragmentRescue, true, "the dependent fragment repair is not recorded");
+    assert.equal(d.forceNewSearch, false, "forceNewSearch still fires over the repair");
+    assert.equal(d.isFollowupMode, true, "the fragment turn did not enter follow up mode");
+    assert.equal(d.branch, "deep-followup", "the fragment did not take the deep branch: " + d.branch);
+    assert.equal(d.searchForm, "followup-form", "the fragment's search form is not the follow up form: " + d.searchForm);
+    assert.equal(d.searchQuery, "how much should someone take then melatonin sleep", "the searched string is not the follow up form on the conversation's subject: " + d.searchQuery);
+    assert.equal(t2.synthesisMode, "ai",
+      "with the routing repaired and the resolver dead the follow up served " + t2.synthesisMode + " instead of a written answer; answer head: " + String(t2.answer || "").slice(0, 200));
     assert.ok(d.shelf && typeof d.shelf.cited === "number", "the shelf outcome is not recorded: " + JSON.stringify(d.shelf));
     assert.ok(typeof d.synthesisMode === "string", "the shipped mode is not recorded");
   } finally {
@@ -341,6 +405,108 @@ await test("drill: with the Groq leg answering in contract, the story records th
       "the searched string is not the resolved query: " + d.searchQuery);
     assert.equal(t2.synthesisMode, "ai",
       "with the resolver alive the follow up served " + t2.synthesisMode + " instead of a written answer; answer head: " + String(t2.answer || "").slice(0, 200));
+  } finally {
+    drillState.groqResolverMode = "unparsed";
+    mocks.restore();
+  }
+});
+
+await test("the dependence test takes the production fragments and refuses real new questions", () => {
+  const melatoninHistory = [
+    { role: "user", content: "does melatonin actually help you sleep" },
+    { role: "assistant", content: "Adults who took melatonin fell asleep faster than adults who took a placebo, and melatonin improved total sleep time across the trial weeks." },
+  ];
+  const creatineHistory = [
+    { role: "user", content: "does creatine actually build muscle" },
+    { role: "assistant", content: "Creatine increased lean mass and strength in the training trials reviewed." },
+  ];
+  const vitaminDHistory = [
+    { role: "user", content: "does vitamin d help with tiredness" },
+    { role: "assistant", content: "The trials found small effects of vitamin D on fatigue scores." },
+  ];
+  // The production fragment shapes: dose, timing, safety,
+  // frequency, each naming no subject of its own.
+  assert.equal(isDependentFragment("how much should someone take then", melatoninHistory), true, "the melatonin dose fragment is not dependent");
+  assert.equal(isDependentFragment("what time of day works best", melatoninHistory), true, "the melatonin timing fragment is not dependent");
+  assert.equal(isDependentFragment("how much should I take a day", vitaminDHistory), true, "the vitamin D dose fragment (pure framing) is not dependent");
+  assert.equal(isDependentFragment("what dose do people use", creatineHistory), true, "the creatine dose fragment is not dependent");
+  assert.equal(isDependentFragment("any risks for teenagers", creatineHistory), true, "the creatine safety fragment is not dependent");
+  // The caution shapes from the diagnosis: genuine short
+  // questions share the fragments' empty analysis signature, so
+  // the test must refuse them on their subject word, and it does.
+  assert.equal(isDependentFragment("does exercise help", melatoninHistory), false, "a real new question about exercise was taken as dependent");
+  assert.equal(isDependentFragment("what helps with stress", melatoninHistory), false, "a real new question about stress was taken as dependent");
+  assert.equal(isDependentFragment("what causes inflation", melatoninHistory), false, "a real new question about inflation was taken as dependent");
+  assert.equal(isDependentFragment("how much does a tesla cost", melatoninHistory), false, "a new subject (tesla) was taken as dependent");
+  assert.equal(isDependentFragment("does melatonin help with anxiety", melatoninHistory), false, "a new angle on a new subject (anxiety) was taken as dependent");
+  assert.equal(isDependentFragment("how much Vitamin D should I take", melatoninHistory), false, "a capitalized new subject was taken as dependent");
+  // The structural gates: no conversation, no dependence; a
+  // long message is a question, not a fragment.
+  assert.equal(isDependentFragment("how much should someone take then", []), false, "a fragment with no history was taken as dependent");
+  assert.equal(isDependentFragment("how much should someone take then if they have been using it for a while already", melatoninHistory), false, "a long message was taken as dependent");
+});
+
+await test("drill: with both resolver legs refused, the fragment still routes on the floor and serves written", async () => {
+  const mocks = installMocks();
+  try {
+    const env = drillEnv(mocks);
+    drillState.groqResolverMode = "refused";
+    drillState.groqResolverCalls = 0;
+    const t1 = await ask(env, { query: "does melatonin actually help you sleep", settings: { factCheck: true } });
+    assert.equal(t1.synthesisMode, "ai", "the first turn did not serve written: " + t1.synthesisMode);
+
+    const history = [
+      { role: "user", content: "does melatonin actually help you sleep" },
+      { role: "assistant", content: t1.answer, sources: t1.sources || [] },
+    ];
+    const t2 = await ask(env, {
+      query: "how much should someone take then",
+      history,
+      settings: { factCheck: true },
+    });
+    const d = followupDiagOf(t2);
+    assert.ok(d, "the follow up turn carries no followup entry");
+    assert.equal(d.resolver.legs.openrouter, "http-429", "the OpenRouter leg outcome is not its refusal: " + JSON.stringify(d.resolver.legs));
+    assert.equal(d.resolver.legs.groq, "http-429", "the Groq leg outcome after the retry is not its refusal: " + JSON.stringify(d.resolver.legs));
+    assert.equal(d.resolver.legs.groqFirst, "http-429", "the retry's first refusal is not preserved: " + JSON.stringify(d.resolver.legs));
+    assert.ok(drillState.groqResolverCalls >= 2, "the Groq leg did not fire a second time after its refusal: " + drillState.groqResolverCalls);
+    assert.equal(d.fragmentRescue, true, "the dependent fragment repair did not fire");
+    assert.equal(d.branch, "deep-followup", "the fragment did not take the deep branch: " + d.branch);
+    assert.equal(d.searchForm, "followup-form", "the fragment's search form is not the follow up form: " + d.searchForm);
+    assert.equal(t2.synthesisMode, "ai",
+      "with the resolver refused outright the follow up served " + t2.synthesisMode + " instead of a written answer; answer head: " + String(t2.answer || "").slice(0, 200));
+  } finally {
+    drillState.groqResolverMode = "unparsed";
+    mocks.restore();
+  }
+});
+
+await test("drill: the Groq leg's bounded retry lands when the window clears", async () => {
+  const mocks = installMocks();
+  try {
+    const env = drillEnv(mocks);
+    drillState.groqResolverMode = "retry-alive";
+    drillState.groqResolverCalls = 0;
+    const t1 = await ask(env, { query: "does melatonin actually help you sleep", settings: { factCheck: true } });
+    assert.equal(t1.synthesisMode, "ai", "the first turn did not serve written: " + t1.synthesisMode);
+
+    const history = [
+      { role: "user", content: "does melatonin actually help you sleep" },
+      { role: "assistant", content: t1.answer, sources: t1.sources || [] },
+    ];
+    const t2 = await ask(env, {
+      query: "how much should someone take then",
+      history,
+      settings: { factCheck: true },
+    });
+    const d = followupDiagOf(t2);
+    assert.ok(d, "the follow up turn carries no followup entry");
+    assert.equal(d.resolver.legs.groqFirst, "http-429", "the first refusal is not preserved: " + JSON.stringify(d.resolver.legs));
+    assert.equal(d.resolver.legs.groq, "ok", "the Groq leg outcome after the retry is not ok: " + JSON.stringify(d.resolver.legs));
+    assert.equal(d.resolverIntent, "followup_deeper", "the resolver intent is not recorded: " + d.resolverIntent);
+    assert.equal(d.searchForm, "resolved", "the searched form is not the resolved query: " + d.searchForm);
+    assert.equal(t2.synthesisMode, "ai",
+      "with the retry landed the follow up served " + t2.synthesisMode + " instead of a written answer; answer head: " + String(t2.answer || "").slice(0, 200));
   } finally {
     drillState.groqResolverMode = "unparsed";
     mocks.restore();
