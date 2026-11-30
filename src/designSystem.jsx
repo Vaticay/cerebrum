@@ -171,6 +171,13 @@ export function Icon({ name, size = 18, className, style }) {
     // topic isn't saving it, it's asking to be told when it changes.
     case "bell": return <svg {...common}><path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 01-3.4 0" /></svg>;
     case "check": return <svg {...common}><path d="M20 6L9 17l-5-5" /></svg>;
+    // Checker door wave, 2026-11-29: the step checker's own glyph.
+    // Three worked lines, the last of them crossed by a check: a
+    // line being checked, in the Broken Line's own terms. The
+    // sidebar named this row "scale", a case this family never
+    // had, so the row rendered an empty slot at every width while
+    // every sibling destination carried a mark.
+    case "stepcheck": return <svg {...common}><path d="M4 6h8M4 12h6M4 18h8" /><path d="M13.5 15.6l2.4 2.4 4.6-5.6" /></svg>;
     // v28: the toolbar's Copy button used to borrow "check" (a checkmark)
     // because it always had a visible "Copy answer" text label to carry the
     // actual meaning. Icon-only buttons can't lean on a label like that, so

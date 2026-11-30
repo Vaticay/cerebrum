@@ -258,12 +258,17 @@ await test("margin sentences name the fault in the exact words the surface rende
   assert.equal(faultSentence(signFlip), "The constant 6 crossed the equals sign and kept its sign.");
 
   const dropped = checkSequence(toInputs(mendedProblem)).results[3];
-  assert.equal(faultSentence(dropped), "The constant negative 10 is missing from this line.");
+  /* PIN UPDATED 2026-11-29 (checker words wave): the margin
+     sentences were rewritten in plain words, steps for lines and
+     citing papers for citing sentences. Intent intact: the
+     sentence names the specific fault in the exact words the
+     surface renders. */
+  assert.equal(faultSentence(dropped), "The constant negative 10 is missing from this step.");
 
   const c = claimCases.find((x) => x.id === "sugar-raises");
   const claimResult = checkClaimStep(createStep({ ...c.step, position: 1 }), evidenceBank[c.id]);
   collect(claimResult);
-  assert.equal(faultSentence(claimResult), "The citing sentences contradict this claim.");
+  assert.equal(faultSentence(claimResult), "The citing papers contradict this claim.");
 
   const held = checkSequence(toInputs(cleanProblem)).results[1];
   assert.equal(faultSentence(held), "", "a step that holds gets no sentence");

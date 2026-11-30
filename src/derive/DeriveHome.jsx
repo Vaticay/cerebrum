@@ -12,7 +12,13 @@ import {
  * catch). A seed signal from the desk (Paste worked steps) starts
  * a blank derivation instead. Work reports from the surface are
  * folded into the store, which is what puts broken steps on the
- * review ladder and the derivation on the desk. */
+ * review ladder and the derivation on the desk.
+ *
+ * Checker door wave, 2026-11-29: the surface's head offers the
+ * same two starts the foot of this page offers, in the same
+ * words, so they are passed down as callbacks. They run through
+ * startWorking, so the replace confirmation guards them exactly
+ * as it guards the foot links. */
 
 export default function DeriveHome({ theme = "light", seedSignal = 0, startRequest = null }) {
   const [store, setStore] = useState(() => {
@@ -93,6 +99,8 @@ export default function DeriveHome({ theme = "light", seedSignal = 0, startReque
         problem={doc}
         theme={theme}
         onWork={onWork}
+        onStartBlank={() => startWorking(blankDerivation)}
+        onStartChain={() => startWorking(chainSeedDerivation)}
       />
       <div style={{ maxWidth: 1120, margin: "0 auto", padding: "0 48px 56px", display: "flex", gap: 26, flexWrap: "wrap" }}>
         <button
@@ -100,24 +108,24 @@ export default function DeriveHome({ theme = "light", seedSignal = 0, startReque
           onClick={() => startWorking(blankDerivation)}
           style={{ background: "none", border: "none", padding: 0, cursor: "pointer", fontSize: 15, textDecoration: "underline", textUnderlineOffset: 3, color: "inherit", fontFamily: "inherit" }}
         >
-          Start a blank working
+          Start blank steps
         </button>
         <button
           type="button"
           onClick={() => startWorking(chainSeedDerivation)}
           style={{ background: "none", border: "none", padding: 0, cursor: "pointer", fontSize: 15, textDecoration: "underline", textUnderlineOffset: 3, color: "inherit", fontFamily: "inherit" }}
         >
-          Start a claim chain
+          Start from a claim
         </button>
         <button
           type="button"
           onClick={toggleDone}
           style={{ background: "none", border: "none", padding: 0, cursor: "pointer", fontSize: 15, textDecoration: "underline", textUnderlineOffset: 3, color: "inherit", fontFamily: "inherit" }}
         >
-          {doc.done ? "Reopen this working" : "Mark this working done"}
+          {doc.done ? "Reopen these steps" : "Mark these steps done"}
         </button>
         {doc.done ? (
-          <span style={{ fontSize: 15, color: "inherit" }}>This working is done. It reads as done on the desk.</span>
+          <span style={{ fontSize: 15, color: "inherit" }}>These steps are done. They show as done on your desk.</span>
         ) : null}
       </div>
     </>
@@ -130,5 +138,5 @@ function confirmReplace(doc) {
     : false;
   if (!written) return true;
   if (typeof window === "undefined" || typeof window.confirm !== "function") return true;
-  return window.confirm("Replace the working on this page? Its lines will be cleared. Broken steps already on the review ladder stay there.");
+  return window.confirm("Start over? The steps on this page will be cleared. Any broken steps already saved for review stay saved.");
 }

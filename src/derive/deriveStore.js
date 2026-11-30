@@ -106,7 +106,7 @@ export function blankDerivation(now = Date.now()) {
   return {
     id: "derive-" + now.toString(36),
     form: "algebra",
-    title: "Untitled working",
+    title: "Untitled steps",
     prompt: "",
     steps: [
       storedStep({ kind: "algebra line", statement: "", justification: "" }, 0, null),

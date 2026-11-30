@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import "../design/tokens.css";
+import { Icon } from "../designSystem.jsx";
 
 /* Tutor Desk home, Broken Line rebuild with the panel round two cuts
    applied (panel-round2-verdict-nov24.md). Governing spec:
@@ -325,21 +326,30 @@ function AskInput({ ask, onAsk }) {
    into the checker with the reader's own material. Two choices,
    one per mode, each starting a fresh working and opening it.
    It renders only when the host wires it, so the fixture driven
-   renders keep their pinned shape. */
+   renders keep their pinned shape.
+   Checker door wave, 2026-11-29: both choices carry the step
+   checker glyph, the same mark the sidebar row and the command
+   palette carry, so the desk's door reads as the same place. */
 function NewWork({ onNewWork }) {
   if (!onNewWork) return null;
   return (
     <div className="blProjects">
       <p className="blSectionLabel">New work</p>
       <p className="blMaterial" style={{ margin: "0 0 12px" }}>
-        Start a working of your own in the step checker. Bring steps you are writing, or a claim and the paper it came from.
+        Start steps of your own in the step checker, or check a claim against the paper it came from.
       </p>
       <div className="blActions" style={{ marginTop: 0 }}>
         <button type="button" className="blQuiet" onClick={() => onNewWork("algebra")}>
-          Algebra steps
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 9 }}>
+            <Icon name="stepcheck" size={16} />
+            <span>Algebra steps</span>
+          </span>
         </button>
         <button type="button" className="blQuiet" onClick={() => onNewWork("claim")}>
-          Claim against a paper
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 9 }}>
+            <Icon name="stepcheck" size={16} />
+            <span>Check a claim</span>
+          </span>
         </button>
       </div>
     </div>

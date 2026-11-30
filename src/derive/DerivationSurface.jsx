@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import "../design/tokens.css";
+import { Icon } from "../designSystem.jsx";
 import {
   createStep,
   applyResult,
@@ -53,6 +54,22 @@ import { propagateChain } from "./propagate.mjs";
  * the fault sentence, and the head of the page carries one purpose
  * line and one short line under each mode saying what it does. The
  * mechanic above is unchanged.
+ *
+ * Checker door wave, 2026-11-29: the surface names itself. The
+ * owner, phone in hand on the live site, reported the checker had
+ * no icon and no clear way to use it. The icon half is the glyph
+ * drawn in designSystem.jsx; this half is the way in. An eyebrow
+ * at the head of every working carries that glyph and the words
+ * Step checker, the name the sidebar, the palette, and the desk
+ * all use, because the page opened on a problem title and never
+ * said where the reader was. The starter working offers its two
+ * starts at the head of the page, in the same words the foot of
+ * the page uses, instead of only below the whole working. A blank
+ * working says its lines are waiting, holds the cursor in the
+ * first line, and the first line says what goes in it. The claim
+ * form says in one line that its lines are the reader's to write
+ * over, because it opens filled with the worked example and read
+ * as a result. Nothing about the checking changed.
  */
 
 const CSS = `
@@ -68,6 +85,8 @@ const CSS = `
 }
 .dv *{box-sizing:border-box}
 .dv .dv-wrap{max-width:1120px;margin:0 auto;padding:64px 48px 88px}
+.dv .dv-eyebrow{display:flex;align-items:center;gap:9px;font-family:var(--mono);font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-soft);margin:0 0 16px}
+.dv .dv-startrow{display:flex;gap:26px;margin-top:12px;flex-wrap:wrap}
 .dv h1{font-family:var(--serif);font-size:40px;line-height:1.15;font-weight:500;margin:0;letter-spacing:0}
 .dv .dv-purpose{font-size:17px;line-height:1.55;color:var(--ink-soft);margin:14px 0 0;max-width:64ch}
 .dv .dv-modes{display:flex;gap:36px;margin:30px 0 0;border-bottom:1px solid var(--hairline);padding-bottom:14px;flex-wrap:wrap}
@@ -110,6 +129,7 @@ const CSS = `
 .dv textarea.dv-stmt{flex:1;min-width:0;font-family:var(--mono);font-size:18px;color:var(--ink);
   background:transparent;border:none;outline:none;padding:2px 0;resize:none;overflow:hidden;field-sizing:content}
 .dv input.dv-stmt:focus{box-shadow:inset 0 -2px 0 var(--accent)}
+.dv input.dv-stmt::placeholder{color:var(--ink-faint)}
 .dv .dv-stmt-static{flex:1;font-family:var(--mono);font-size:18px;padding:2px 0}
 .dv input.dv-just{width:100%;font-family:var(--font);font-size:15px;color:var(--ink-soft);
   background:transparent;border:none;outline:none;padding:1px 0 0;margin-top:4px}
@@ -162,6 +182,20 @@ const CSS = `
 }
 `;
 
+/* The surface's name, worn at the head of every working
+ * (checker door wave, 2026-11-29): the checker glyph and the
+ * words Step checker, the name every door into this surface
+ * uses. The workings name their problems in the heading; this
+ * line names the place. */
+function CheckerEyebrow() {
+  return (
+    <p className="dv-eyebrow">
+      <Icon name="stepcheck" size={17} />
+      <span>Step checker</span>
+    </p>
+  );
+}
+
 /* The break, as it renders: the line stops, the margin speaks, the
  * line resumes out of true below. The margin holds one sentence
  * naming the fault, the hint that opens the tutor card one layer
@@ -179,11 +213,11 @@ function BreakRow({ result, reveal, onReveal, onDispute, disputed, offset }) {
           <div className="dv-gapactions">
             {card && reveal < 3 && (
               <button type="button" className="dv-hintbtn" onClick={onReveal}>
-                {reveal === 0 ? "Show a hint" : reveal === 1 ? "Why does it break" : "What is the next move"}
+                {reveal === 0 ? "Show a hint" : reveal === 1 ? "Why is it wrong" : "What is the next move"}
               </button>
             )}
             <button type="button" className="dv-disputebtn" onClick={onDispute}>
-              Dispute
+              Dispute this check
             </button>
           </div>
         )}
@@ -228,21 +262,20 @@ function EvidenceCounts({ data, evidence }) {
   if (ev.counts) {
     const total = ev.counts.supporting + ev.counts.contradicting + ev.counts.mentioning;
     text =
-      total + (total === 1 ? " citing sentence" : " citing sentences") +
-      " held. Supporting " + ev.counts.supporting +
-      ". Contradicting " + ev.counts.contradicting +
-      ". Mentioning " + ev.counts.mentioning + ".";
-    if (ev.status === "collecting") text += " The store is still collecting more.";
+      total + (total === 1 ? " sentence" : " sentences") +
+      " from papers that cite this one. " + ev.counts.supporting + " support the claim. " +
+      ev.counts.contradicting + " go against it. " + ev.counts.mentioning + " only mention it.";
+    if (ev.status === "collecting") text += " More are still being collected.";
   } else if (ev.status === "empty") {
-    text = "No citing sentences held. The store has read this paper and holds none.";
+    text = "No sentences from citing papers yet. This paper has been read, and none were found.";
   } else if (ev.status === "unavailable") {
-    text = "No citing sentences held. The store cannot read this paper yet.";
+    text = "No sentences from citing papers yet. This paper cannot be read yet.";
   } else {
-    text = "No citing sentences held yet. The store is still collecting them.";
+    text = "No sentences from citing papers yet. They are still being collected.";
   }
   return (
     <p className="dv-note">
-      <span className="dv-tag">Held</span>
+      <span className="dv-tag">Evidence</span>
       {text}
     </p>
   );
@@ -337,7 +370,7 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
         state: st.state,
         reason: st.reason,
         fault: st.state === "broken" && steps[i] && steps[i].kind === "claim"
-          ? "The citing sentences contradict this claim."
+          ? "The citing papers contradict this claim."
           : "",
         inheritedFrom: st.inheritedFrom,
       })),
@@ -355,7 +388,7 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
 
   const firstBroken = states.findIndex((st) => st.state === "broken");
   const shiftOffset = firstBroken >= 0 ? states[firstBroken].offset : 0;
-  const kindLabel = (s) => (s.kind === "claim" ? "Claim" : s.kind === "note" ? "Note" : "Worked step");
+  const kindLabel = (s) => (s.kind === "claim" ? "Claim" : s.kind === "note" ? "Note" : "Step");
   const restsLabel = (s) => {
     if (!Array.isArray(s.restsOn) || !s.restsOn.length) return "";
     const target = steps.find((t) => t.id === s.restsOn[0]);
@@ -367,14 +400,15 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
     <div className="dv" data-theme={theme}>
       <style>{CSS}</style>
       <div className="dv-wrap">
+        <CheckerEyebrow />
         <h1>{problem.title}</h1>
         <p className="dv-purpose">
-          One claim, and the work that rests on it. The claim is read against the sentences that cite its paper, and the lines under it stand or break with that reading.
+          One claim, and the steps built on it. The claim is checked against what other papers say about its paper. If the claim fails, the steps built on it are marked too.
         </p>
         {problem.starter ? (
           <p className="dv-note" style={{ marginTop: 10 }}>
-            <span className="dv-tag">Starter</span>
-            This chain was placed here as a starting point. Every line on it is yours to rewrite, including the claim and its paper.
+            <span className="dv-tag">Example</span>
+            This is an example. Every step on it is yours to change, including the claim and its paper.
           </p>
         ) : null}
 
@@ -435,7 +469,7 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
                   {s.kind === "claim" && claimData === null && (
                     <p className="dv-note">
                       <span className="dv-tag">Checking</span>
-                      Reading the sentences that cite this paper.
+                      Reading what other papers say about this paper.
                     </p>
                   )}
                   {s.kind === "claim" && claimData && claimData.failed && (
@@ -470,7 +504,7 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
                           className="dv-disputebtn"
                           onClick={() => setDisputed((prev) => ({ ...prev, [i]: true }))}
                         >
-                          Dispute
+                          Dispute this check
                         </button>
                       </div>
                     )}
@@ -512,7 +546,7 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
   );
 }
 
-export default function DerivationSurface({ problem = plantedProblem, demo = null, theme = "light", onWork = null }) {
+export default function DerivationSurface({ problem = plantedProblem, demo = null, theme = "light", onWork = null, onStartBlank = null, onStartChain = null }) {
   const [mode, setMode] = useState(demo && demo.mode ? demo.mode : "algebra");
   const [steps, setSteps] = useState(() => problem.steps.map((s) => ({ ...s })));
   const [reveal, setReveal] = useState({});
@@ -572,6 +606,13 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
     () => (results ? unverifiedAfterBreak(results) : null),
     [results]
   );
+
+  /* A blank working (checker door wave, 2026-11-29): every line
+   * empty and not the starter. It gets a waiting first line and
+   * one line of its own at the head, so the opening state reads
+   * as a place to write rather than an empty page. */
+  const isBlankWorking = !problem.starter && steps.length > 0 &&
+    steps.every((s) => !String(s.statement || "").trim());
 
   /* Claim checks run on the server (integration chore, freeze
    * checklist): the endpoint reads the statements store and runs
@@ -846,30 +887,51 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
     <div className="dv" data-theme={theme} data-drawing={drawing}>
       <style>{CSS}</style>
       <div className="dv-wrap">
+        <CheckerEyebrow />
         <h1>{mode === "algebra" ? problem.title : "Check a claim against its paper"}</h1>
         <p className="dv-purpose">
           {mode === "algebra"
-            ? "Write your working one line at a time. Every line is checked against the line above it, and the rule in the margin breaks at the first line that does not follow."
-            : "Write a claim and the paper it came from. The sentences that cite its paper decide whether it stands, and the rule breaks if they contradict it."}
+            ? "Type your steps, one per line. Each step is checked against the step above it. The first step that goes wrong is marked, and the reason sits right next to it."
+            : "Type a claim and the paper it came from. Other papers have cited that paper since, and what they say about it decides whether the claim holds up."}
         </p>
         {mode === "algebra" && problem.prompt ? (
           <p className="dv-purpose" style={{ color: "var(--ink)", marginTop: 10 }}>{problem.prompt}</p>
         ) : null}
         {mode === "algebra" && problem.starter ? (
           <p className="dv-note" style={{ marginTop: 10 }}>
-            <span className="dv-tag">Starter</span>
-            This working was placed here to show the checker at work. Its third line is wrong on purpose. Edit any line and it becomes yours.
+            <span className="dv-tag">Example</span>
+            This is an example, here so you can see how the checker works. Step 3 is wrong on purpose. Change any step and the example becomes your own.
+          </p>
+        ) : null}
+        {mode === "algebra" && problem.starter && (onStartBlank || onStartChain) ? (
+          <div className="dv-startrow">
+            {onStartBlank ? (
+              <button type="button" className="dv-load" onClick={onStartBlank}>
+                Start blank steps
+              </button>
+            ) : null}
+            {onStartChain ? (
+              <button type="button" className="dv-load" onClick={onStartChain}>
+                Start from a claim
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {mode === "algebra" && isBlankWorking ? (
+          <p className="dv-note" style={{ marginTop: 10 }}>
+            <span className="dv-tag">Your steps</span>
+            These steps are yours. Type one step per line, or paste a whole set of steps and it splits into one step per line.
           </p>
         ) : null}
 
         <div className="dv-modes" role="group" aria-label="Checker mode">
           <button type="button" className="dv-mode" aria-pressed={mode === "algebra"} onClick={() => setMode("algebra")}>
             <span className="dv-mode-name"><span className="dv-mode-no">01</span>Algebra steps</span>
-            <span className="dv-mode-sub">Each line checked against the one above it.</span>
+            <span className="dv-mode-sub">Each step checked against the step above it.</span>
           </button>
           <button type="button" className="dv-mode" aria-pressed={mode === "claim"} onClick={() => setMode("claim")}>
-            <span className="dv-mode-name"><span className="dv-mode-no">02</span>Claim against a paper</span>
-            <span className="dv-mode-sub">Read against the sentences that cite its paper.</span>
+            <span className="dv-mode-name"><span className="dv-mode-no">02</span>Check a claim</span>
+            <span className="dv-mode-sub">What other papers say about its paper decides whether it stands.</span>
           </button>
         </div>
 
@@ -928,6 +990,8 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                           className="dv-stmt"
                           value={s.statement}
                           aria-label={"Step " + (i + 1) + " statement"}
+                          placeholder={s.statement ? undefined : i === 0 ? "Type a step, or paste your steps" : "Type a step"}
+                          autoFocus={isBlankWorking && i === 0}
                           onChange={(e) => setStepField(i, "statement", e.target.value)}
                           onPaste={(e) => pasteSteps(e, i)}
                           spellCheck={false}
@@ -986,6 +1050,10 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
 
         {mode === "claim" && (
           <>
+            <p className="dv-note" style={{ marginTop: 18 }}>
+              <span className="dv-tag">Your claim</span>
+              The claim and the paper start as an example. Type yours over them. Whatever you leave in the two lines is what gets checked.
+            </p>
             <div className="dv-steps">
               <div className={"dv-row" + (claimResult ? " dv-checked" : "") + (claimBroken ? " dv-broken-row" : "")}>
                 <div className="dv-marginsp" />
@@ -1026,7 +1094,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                   {!claimData && (
                     <p className="dv-note">
                       <span className="dv-tag">Checking</span>
-                      Reading the sentences that cite this paper.
+                      Reading what other papers say about this paper.
                     </p>
                   )}
                   {claimData && claimData.failed && (
@@ -1102,8 +1170,8 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
             </div>
 
             <p className="dv-note" style={{ marginTop: 26 }}>
-              <span className="dv-tag">Worked examples</span>
-              Two claims kept as examples. Open one to load it into the form above, or write your own claim and its paper there.
+              <span className="dv-tag">Examples</span>
+              Two examples. Tap one to load it into the form above, or write your own claim and its paper there.
             </p>
             <div className="dv-claims">
               {claimCases.map((c) => (

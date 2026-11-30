@@ -44,7 +44,7 @@ function capitalise(text) {
 export function faultSentence(result) {
   if (!result || result.state !== "broken") return "";
   if (result.domain === "claim") {
-    return "The citing sentences contradict this claim.";
+    return "The citing papers contradict this claim.";
   }
   const term = result.errorTerm || "a term";
   switch (result.errorKind) {
@@ -53,13 +53,13 @@ export function faultSentence(result) {
         ? capitalise(term) + " crossed the equals sign and kept its sign."
         : "The sign on " + term + " flipped.";
     case "term dropped":
-      return capitalise(term) + " is missing from this line.";
+      return capitalise(term) + " is missing from this step.";
     case "one side only":
       return "Only the " + (result.errorSide || "one") + " side changed.";
     case "arithmetic slip":
-      return "The arithmetic slipped.";
+      return "The arithmetic in this step is wrong.";
     default:
-      return "This line does not follow from the one above.";
+      return "This step does not follow from the step above.";
   }
 }
 
@@ -85,7 +85,7 @@ export function unverifiedAfterBreak(results) {
     return {
       state: "cannot check",
       reason:
-        "Step " + (brokenIdx + 1) + " in this working does not hold, so this line is unverified and has not been checked.",
+        "Step " + (brokenIdx + 1) + " above is wrong, so this step is unverified and has not been checked.",
     };
   });
 }

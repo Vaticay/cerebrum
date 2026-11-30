@@ -191,8 +191,8 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
       const when = o.dueAt ? new Date(o.dueAt).toLocaleDateString("en-GB", { day: "numeric", month: "long" }) : "";
       return "Checked just now. Still broken. " + (o.fault || "The fault is the same as before.") + (when ? " It comes back around on " + when + "." : "");
     }
-    if (o.kind === "mended") return "Checked just now. Mended. This line holds now, and the working keeps the scar where it broke.";
-    if (o.kind === "cannot check") return "Checked just now. This line cannot be checked as written. " + (o.reason || "");
+    if (o.kind === "mended") return "Checked just now. Fixed. This step holds now, and the steps keep a scar where it broke.";
+    if (o.kind === "cannot check") return "Checked just now. This step cannot be checked as written. " + (o.reason || "");
     return "The check did not come back, so nothing was recorded. The step stays due.";
   };
   const outcomeList = Object.values(recheckOutcomes);
@@ -400,29 +400,29 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
       {(dueSteps.length > 0 || outcomeList.length > 0) && (
         <div style={{ marginTop: 34 }}>
           <p style={eyebrow}>BROKEN STEPS, BACK AROUND</p>
-          <p style={{ ...serif, fontSize: 16, lineHeight: 1.6, color: P.ink2, margin: "0 0 14px" }}>These lines broke when they were last checked, and the ladder put them back on the bench. Recheck one here and the ladder moves: still broken, it comes back around later with the fresh fault named; mended, its record closes and the working keeps the scar. Opening the working counts as nothing until a check runs.</p>
+          <p style={{ ...serif, fontSize: 16, lineHeight: 1.6, color: P.ink2, margin: "0 0 14px" }}>These steps broke the last time they were checked. They are here so you can check them again. If a step is still broken, it comes back later with the fault written out fresh. If it holds now, it is marked fixed and the steps keep a scar where it broke. Just opening the steps does not count. A step moves only when a check runs.</p>
           <div style={{ display: "grid", gap: 10 }}>
             {dueSteps.map((rec) => (
               <div key={rec.key} style={{ border: "1px solid " + P.line, borderRadius: RADIUS.sm, padding: "14px 16px", background: P.panel || P.bg }}>
-                <span style={{ fontSize: 13, color: ink }}>{rec.title || "Step checker working"}</span>
+                <span style={{ fontSize: 13, color: ink }}>{rec.title || "Steps from the step checker"}</span>
                 <span style={{ display: "block", fontFamily: "var(--cb-mono, monospace)", fontSize: 16, marginTop: 4 }}>{rec.statement}</span>
-                <span style={{ display: "block", fontSize: 14, color: P.ink2, marginTop: 4 }}>{rec.fault || "This line broke when it was last checked."}</span>
+                <span style={{ display: "block", fontSize: 14, color: P.ink2, marginTop: 4 }}>{rec.fault || "This step broke when it was last checked."}</span>
                 <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 12 }}>
                   {rec.inWorking && (
                     <button onClick={() => recheckStep(rec)} disabled={recheckingKey === rec.key} style={goldBtn}>
                       {recheckingKey === rec.key ? "Checking this step now" : "Recheck this step"}
                     </button>
                   )}
-                  {onNavigate && <button onClick={() => onNavigate("derive")} style={quietBtn}>Open the working</button>}
+                  {onNavigate && <button onClick={() => onNavigate("derive")} style={quietBtn}>Open the steps</button>}
                 </div>
               </div>
             ))}
             {outcomeList.map((o) => (
               <div key={"outcome-" + o.key} style={{ border: "1px solid " + P.line, borderRadius: RADIUS.sm, padding: "14px 16px", background: P.raised || P.bg }}>
-                <span style={{ fontSize: 13, color: ink }}>{o.title || "Step checker working"}</span>
+                <span style={{ fontSize: 13, color: ink }}>{o.title || "Steps from the step checker"}</span>
                 <span style={{ display: "block", fontFamily: "var(--cb-mono, monospace)", fontSize: 16, marginTop: 4 }}>{o.statement}</span>
                 <span style={{ display: "block", fontSize: 14, color: P.ink2, marginTop: 4 }}>{outcomeLine(o)}</span>
-                {o.kind === "still broken" && onNavigate && <button onClick={() => onNavigate("derive")} style={{ ...quietBtn, marginTop: 12 }}>Open the working to mend it</button>}
+                {o.kind === "still broken" && onNavigate && <button onClick={() => onNavigate("derive")} style={{ ...quietBtn, marginTop: 12 }}>Open the steps to fix it</button>}
               </div>
             ))}
           </div>

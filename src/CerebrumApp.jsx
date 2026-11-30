@@ -21724,7 +21724,7 @@ const Sidebar = React.memo(function Sidebar({ P, accent, at, S, view, onNavigate
     { heading: "Work", items: [
       ["document", "Documents", "bookOpen"],
       ["studio", "Diagrams", "flowchart"],
-      ["derive", "Step checker", "scale"],
+      ["derive", "Step checker", "stepcheck"],
       ["investigations", "Answers", "trail"],
       ["library", "Library", "bookmark"],
       ["refcheck", "Reference Check", "shield"],
@@ -25817,7 +25817,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
     { label: "New search", hint: kbdLabel("J"), run: () => newSession() },
     { label: "Make a diagram in Diagram Studio", run: () => { setCmdOpen(false); setView("studio"); setStudioResetNonce((n) => n + 1); } },
     { label: "Open your library", hint: kbdLabel("B"), run: () => { setCmdOpen(false); setView("library"); } },
-    { label: "Open the step checker", run: () => { setCmdOpen(false); setView("derive"); } },
+    { label: "Open the step checker", icon: "stepcheck", run: () => { setCmdOpen(false); setView("derive"); } },
     { label: "Open your investigations", run: () => { setCmdOpen(false); setView("investigations"); } },
     // Collections' header button is desktop-only (there's no room for it in
     // the mobile header), but this palette is available on every viewport —

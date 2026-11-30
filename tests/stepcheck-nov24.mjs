@@ -472,7 +472,13 @@ await test("kinds outside the slice return cannot check plainly", async () => {
     const step = createStep({ kind, statement: "some working", justification: "a reason" });
     const result = checkStep(step, {});
     assert.equal(result.state, "cannot check", kind + " should be cannot check");
-    assert.ok(result.reason.includes("outside the first slice"), kind + " reason should say so plainly");
+    /* PIN UPDATED 2026-11-29 (checker words wave): the reason
+       dropped the insider phrase "outside the first slice" for
+       plain words a first time user understands. Intent intact:
+       the reason says plainly that this kind cannot be checked
+       yet and names what can. */
+    assert.ok(result.reason.includes("cannot check a step of kind") && result.reason.includes("So far it checks"),
+      kind + " reason should say so plainly");
   }
 });
 
@@ -491,7 +497,12 @@ await test("a supported verdict requires a recorded justification", async () => 
   const bare = createStep({ kind: "algebra line", statement: "3x = 15", justification: "" });
   const result = checkStep(bare, { previousStep: prev });
   assert.equal(result.state, "cannot check");
-  assert.ok(result.reason.toLowerCase().includes("justification"));
+  /* PIN UPDATED 2026-11-29 (checker words wave): the reason
+     dropped the insider word "justification" for the plain word
+     the surface's own placeholder uses, the rule or reason for
+     the move. Intent intact: the reason names the missing
+     recorded reason as why the step cannot pass. */
+  assert.ok(result.reason.includes("no reason written under it"));
 });
 
 await test("no dash characters in any generated string", async () => {

@@ -67,27 +67,27 @@ export function propagateChain(steps, claimResult) {
         const claimResult = claimResultForStep;
         entry.state = claimResult.state;
         entry.reason = claimResult.state === "broken"
-          ? "The citing sentences contradict this claim."
+          ? "The citing papers contradict this claim."
           : claimResult.state === "supported"
-            ? "The citing sentences support this claim."
-            : (claimResult.reason || "The citing sentences do not settle this claim.");
+            ? "The citing papers support this claim."
+            : (claimResult.reason || "The citing papers do not settle this claim.");
         entry.offset = entry.state === "broken" ? offsetAtDepth(0) : 0;
       } else {
-        entry.reason = "The citing sentences have not been read yet.";
+        entry.reason = "The citing papers have not been read yet.";
       }
     } else {
       const supportIds = (Array.isArray(step.restsOn) ? step.restsOn : [])
         .filter((id) => byId.has(id));
       const supports = supportIds.map((id) => ({ step: list[byId.get(id)], entry: out[byId.get(id)] }));
       if (!supports.length) {
-        entry.reason = "This line names nothing it rests on, so it cannot be checked.";
+        entry.reason = "This step does not say what it rests on, so it cannot be checked.";
       } else {
         const broken = supports.filter((s) => s.entry.state === "broken");
         const holding = supports.filter((s) => s.entry.state === "supported");
         const doubtful = supports.filter((s) => s.entry.state === "cannot check");
         if (broken.length && holding.length) {
           entry.state = "cannot check";
-          entry.reason = "One line this rests on is broken and another still holds, so this line cannot be checked as written.";
+          entry.reason = "One step this rests on is broken and another still holds, so this step cannot be checked as written.";
           entry.inheritedFrom = broken[0].step.id;
           entry.depth = broken[0].entry.depth + 1;
         } else if (broken.length) {
@@ -97,16 +97,16 @@ export function propagateChain(steps, claimResult) {
           entry.offset = offsetAtDepth(entry.depth);
           entry.reason = "Broken through " + kindName(broken[0].step) + ". " +
             (broken[0].step.kind === "claim"
-              ? "The claim is contradicted by its citing sentences, and this line rests on nothing else."
-              : "That line is broken, and this line rests on nothing else.");
+              ? "The citing papers go against the claim, and this step rests on nothing else."
+              : "That step is broken, and this step rests on nothing else.");
         } else if (doubtful.length) {
           entry.state = "cannot check";
-          entry.reason = "A line this rests on cannot be checked, so this one cannot be checked either.";
+          entry.reason = "A step this rests on cannot be checked, so this one cannot be checked either.";
           entry.inheritedFrom = doubtful[0].step.id;
           entry.depth = doubtful[0].entry.depth + 1;
         } else {
           entry.state = "supported";
-          entry.reason = "Every line this rests on holds.";
+          entry.reason = "Every step this rests on holds.";
           entry.depth = 0;
         }
       }

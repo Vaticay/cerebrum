@@ -99,8 +99,8 @@ export function buildDeskData({ saved = [], history = [], collections = [] } = {
     if (brokenStep) {
       const fault = brokenStep.lastFault || brokenStep.lastReason || "";
       material = "Broken at step " + (brokenIdx + 1) + "." + (fault ? " " + fault : "");
-    } else if (doc.starter) material = "The starter working. Edit any line and it becomes yours.";
-    else material = written ? written.statement : "No lines written yet.";
+    } else if (doc.starter) material = "The example steps. Edit any step and they become yours.";
+    else material = written ? written.statement : "No steps written yet.";
     /* The row's state in one word, as the work actually stands:
        broken while any line stands broken, done when the learner
        closed the working, checked when every written line has

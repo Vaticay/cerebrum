@@ -193,10 +193,15 @@ function plantedStore() {
   const benchSrc = readFileSync(new URL("../src/FieldNotesView.jsx", import.meta.url), "utf8");
   check("the Bench offers the recheck from the due step card",
     benchSrc.includes("Recheck this step") && benchSrc.includes("benchRecheck"));
+  /* PIN UPDATED 2026-11-29 (checker words wave): the door into
+     the steps was renamed in plain words, steps for working, and
+     the opening counts as nothing line was rewritten with it.
+     Intent intact: the Bench keeps the door beside the recheck,
+     and says plainly that opening alone moves nothing. */
   check("the Bench keeps Open the working beside it",
-    benchSrc.includes("Open the working") && benchSrc.includes('onNavigate("derive")'));
+    benchSrc.includes("Open the steps") && benchSrc.includes('onNavigate("derive")'));
   check("the Bench says opening counts as nothing",
-    benchSrc.includes("Opening the working counts as nothing until a check runs."));
+    benchSrc.includes("Just opening the steps does not count. A step moves only when a check runs."));
 }
 
 /* Copy law over the new module, same standard as its siblings. */

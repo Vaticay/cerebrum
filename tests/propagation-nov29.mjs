@@ -259,23 +259,41 @@ for (const wording of [
   const homeSrc = readFileSync(new URL("../src/derive/DeriveHome.jsx", import.meta.url), "utf8");
   const surfaceSrc = readFileSync(new URL("../src/derive/DerivationSurface.jsx", import.meta.url), "utf8");
   const benchSrc = readFileSync(new URL("../src/FieldNotesView.jsx", import.meta.url), "utf8");
+  /* PIN UPDATED 2026-11-29 (checker words wave): the claim mode
+     was renamed from the fragment "Claim against a paper" to the
+     action "Check a claim", on the surface and the desk together.
+     Intent intact: the desk offers New work with the two modes,
+     in the surface's own words. */
   check("the desk offers New work with the two modes",
     deskSrc.includes("New work") && deskSrc.includes("onNewWork") &&
-    deskSrc.includes("Algebra steps") && deskSrc.includes("Claim against a paper"));
+    deskSrc.includes("Algebra steps") && deskSrc.includes("Check a claim"));
   check("the shell wires New work into the derive view",
     appSrc.includes("handleDeskNewWork") && appSrc.includes("startRequest={deriveStartRequest}"));
   check("desk rows render their state word", deskSrc.includes("blState"));
-  check("the checker can close a working", homeSrc.includes("Mark this working done"));
+  /* PIN UPDATED 2026-11-29 (checker words wave): the close
+     control was renamed in plain words, steps for working.
+     Intent intact: the checker can close the steps on the page. */
+  check("the checker can close a working", homeSrc.includes("Mark these steps done"));
   check("steps can be removed and pasted lines land one per step",
     surfaceSrc.includes("Remove step") && surfaceSrc.includes("pasteSteps"));
   check("the surface marks lines under a break unverified",
     surfaceSrc.includes("Unverified") && surfaceSrc.includes("unverifiedAfterBreak"));
+  /* PIN UPDATED 2026-11-29 (checker words wave): the counts
+     line was rewritten in plain words, sentences from papers
+     that cite this one, under an Evidence tag instead of Held.
+     Intent intact: the claim surfaces state what is held for
+     the paper, stance by stance. */
   check("claim surfaces state what the store holds",
-    surfaceSrc.includes("EvidenceCounts") && surfaceSrc.includes("citing sentence"));
+    surfaceSrc.includes("EvidenceCounts") && surfaceSrc.includes("from papers that cite this one") &&
+    surfaceSrc.includes("support the claim"));
   check("no Against label remains on the claim surfaces", !surfaceSrc.includes("Against:"));
+  /* PIN UPDATED 2026-11-29 (checker words wave): the way back
+     button was renamed in plain words, steps for working.
+     Intent intact: the bench presents due broken steps with a
+     way back into them. */
   check("the bench presents due broken steps with a way back",
     benchSrc.includes("BROKEN STEPS, BACK AROUND") && benchSrc.includes("dueBrokenSteps") &&
-    benchSrc.includes("Open the working"));
+    benchSrc.includes("Open the steps"));
 }
 
 /* Settings: the derive store in the workspace document. */
@@ -315,8 +333,14 @@ if (settings) {
   const appSrc = readFileSync(new URL("../src/CerebrumApp.jsx", import.meta.url), "utf8");
   const benchSrc = readFileSync(new URL("../src/FieldNotesView.jsx", import.meta.url), "utf8");
   const surfaceSrc = readFileSync(new URL("../src/derive/DerivationSurface.jsx", import.meta.url), "utf8");
+  /* PIN UPDATED 2026-11-29 (checker door wave): the row named the
+     icon "scale", a case the Icon family never had, so the entry
+     rendered an empty slot while every sibling carried a glyph.
+     The row now names "stepcheck", the glyph drawn for it in
+     designSystem.jsx. Intent intact: the sidebar carries a Step
+     checker entry wired to the derive view, icon included. */
   check("the sidebar carries a Step checker entry wired to the derive view",
-    appSrc.includes('["derive", "Step checker", "scale"]'));
+    appSrc.includes('["derive", "Step checker", "stepcheck"]'));
   check("the command palette carries a step checker command",
     appSrc.includes('"Open the step checker"'));
   check("the Library offers Import papers in its empty state actions",
@@ -325,8 +349,11 @@ if (settings) {
     benchSrc.includes("useIsMobile()") && benchSrc.includes('"76px"'));
   check("the checker renders the problem statement in algebra mode",
     surfaceSrc.includes('mode === "algebra" && problem.prompt'));
+  /* PIN UPDATED 2026-11-29 (checker words wave): the in flight
+     line was rewritten in plain words. Intent intact: a claim
+     check in flight and a failed one both say so. */
   check("a claim check in flight and a failed one both say so",
-    surfaceSrc.includes("Reading the sentences that cite this paper.") &&
+    surfaceSrc.includes("Reading what other papers say about this paper.") &&
     surfaceSrc.includes("The check did not come back, so nothing was decided about this claim."));
   check("the desk heading carries its apostrophe",
     readFileSync(new URL("../src/desk/deskData.js", import.meta.url), "utf8").includes("Today's work"));

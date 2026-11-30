@@ -145,8 +145,8 @@ function tokenize(side) {
     .replace(/÷/g, "/")
     .replace(/\s+/g, "")
     .toLowerCase();
-  if (s.includes("^")) throw new CannotCheck("Powers are outside this first slice of the checker.");
-  if (/[^0-9a-z.+*\/()\-]/.test(s)) throw new CannotCheck("This line uses symbols the checker cannot read yet.");
+  if (s.includes("^")) throw new CannotCheck("This checker cannot read powers yet.");
+  if (/[^0-9a-z.+*\/()\-]/.test(s)) throw new CannotCheck("This step uses symbols the checker cannot read yet.");
   const raw = [];
   let i = 0;
   while (i < s.length) {
@@ -202,14 +202,14 @@ function parseSide(side, ctx) {
       const right = parseFactor();
       if (op === "*") {
         if (!fzero(left.a) && !fzero(right.a)) {
-          throw new CannotCheck("Multiplying two parts that both contain the variable is outside this first slice of the checker.");
+          throw new CannotCheck("This step multiplies two parts that both contain the variable. The checker cannot read that yet.");
         }
         left = fzero(left.a)
           ? { a: fmul(right.a, left.b), b: fmul(right.b, left.b) }
           : { a: fmul(left.a, right.b), b: fmul(left.b, right.b) };
       } else {
-        if (!fzero(right.a)) throw new CannotCheck("Dividing by a part that contains the variable is outside this first slice of the checker.");
-        if (fzero(right.b)) throw new CannotCheck("This line divides by zero, so it cannot be checked.");
+        if (!fzero(right.a)) throw new CannotCheck("This step divides by a part that contains the variable. The checker cannot read that yet.");
+        if (fzero(right.b)) throw new CannotCheck("This step divides by zero, so it cannot be checked.");
         left = { a: fdiv(left.a, right.b), b: fdiv(left.b, right.b) };
       }
     }
@@ -218,13 +218,13 @@ function parseSide(side, ctx) {
 
   function parseFactor() {
     const tok = next();
-    if (!tok) throw new CannotCheck("This line ends in the middle of an expression, so it cannot be checked.");
+    if (!tok) throw new CannotCheck("This step ends in the middle of an expression, so it cannot be checked.");
     if (tok.t === "-") { const f = parseFactor(); return { a: fneg(f.a), b: fneg(f.b) }; }
     if (tok.t === "+") return parseFactor();
     if (tok.t === "num") return { a: F0, b: numberToFraction(tok.v) };
     if (tok.t === "var") {
       if (ctx.variable && ctx.variable !== tok.v) {
-        throw new CannotCheck("This line uses more than one variable, which is outside this first slice of the checker.");
+        throw new CannotCheck("This step uses more than one variable. The checker reads one variable at a time.");
       }
       ctx.variable = tok.v;
       return { a: F1, b: F0 };
@@ -232,14 +232,14 @@ function parseSide(side, ctx) {
     if (tok.t === "(") {
       const inner = parseExpr();
       const close = next();
-      if (!close || close.t !== ")") throw new CannotCheck("This line has a bracket that never closes, so it cannot be checked.");
+      if (!close || close.t !== ")") throw new CannotCheck("This step has a bracket that never closes, so it cannot be checked.");
       return inner;
     }
-    throw new CannotCheck("This line could not be read as a linear expression.");
+    throw new CannotCheck("This step could not be read. The checker reads simple equations in one variable.");
   }
 
   const form = parseExpr();
-  if (pos !== toks.length) throw new CannotCheck("This line could not be read as a linear expression.");
+  if (pos !== toks.length) throw new CannotCheck("This step could not be read. The checker reads simple equations in one variable.");
   return form;
 }
 
@@ -248,12 +248,12 @@ export function parseEquationLine(statement) {
   const text = String(statement || "").trim();
   const parts = text.split("=");
   if (parts.length !== 2 || !parts[0].trim() || !parts[1].trim()) {
-    throw new CannotCheck("This step is not written as one equation with one equals sign, so it cannot be checked as an algebra line.");
+    throw new CannotCheck("This step is not one equation with one equals sign, so it cannot be checked.");
   }
   const ctx = { variable: null };
   const L = parseSide(parts[0], ctx);
   const R = parseSide(parts[1], ctx);
-  if (!ctx.variable) throw new CannotCheck("This line has no variable in it, so there is no algebra step to check.");
+  if (!ctx.variable) throw new CannotCheck("This step has no variable in it, so there is no algebra to check.");
   return { variable: ctx.variable, L, R };
 }
 
@@ -400,15 +400,15 @@ function identifyError(prev, curr) {
 }
 
 function witnessText(w, variable) {
-  if (!w) return "The two lines do not have the same solution.";
+  if (!w) return "The two steps do not give the same answer.";
   const at = "At " + (variable || "x") + " equals " + formatFraction(w.x) + ", ";
   if (w.prevHolds) {
-    return at + "the line above holds with both sides equal to " + formatFraction(w.prevLeft) +
-      ", while this line gives " + formatFraction(w.currLeft) + " on the left and " +
+    return at + "the step above holds with both sides equal to " + formatFraction(w.prevLeft) +
+      ", while this step gives " + formatFraction(w.currLeft) + " on the left and " +
       formatFraction(w.currRight) + " on the right.";
   }
-  return at + "this line holds with both sides equal to " + formatFraction(w.currLeft) +
-    ", while the line above gives " + formatFraction(w.prevLeft) + " on the left and " +
+  return at + "this step holds with both sides equal to " + formatFraction(w.currLeft) +
+    ", while the step above gives " + formatFraction(w.prevLeft) + " on the left and " +
     formatFraction(w.prevRight) + " on the right.";
 }
 
@@ -427,39 +427,39 @@ export function buildTutorCard(step, result) {
     const sentence = result.citingContext && result.citingContext.sentence
       ? String(result.citingContext.sentence).slice(0, 240)
       : "";
-    question = "What do the citing sentences actually say about this paper?";
-    why = "The citing sentences held for this paper contradict the claim." +
-      (sentence ? " One reads: " + sentence : "");
-    nextMove = "Rewrite the claim so it matches what the citing papers say, or find a paper whose citing sentences support it.";
+    question = "What do the papers that cite this paper actually say?";
+    why = "Papers that cite this one go against the claim." +
+      (sentence ? " One of them reads: " + sentence : "");
+    nextMove = "Rewrite the claim so it matches what the citing papers say, or choose a paper the citing papers back up.";
   } else if (result.errorKind === "sign flip" && result.errorTerm) {
-    question = "What sign should " + result.errorTerm + " carry in this line?";
-    why = witnessText(result.witnessRaw, result.witnessVariable) + " The slip is the sign on " + result.errorTerm + ".";
+    question = "What sign should " + result.errorTerm + " carry in this step?";
+    why = witnessText(result.witnessRaw, result.witnessVariable) + " The mistake is the sign on " + result.errorTerm + ".";
     nextMove = result.errorMoved
-      ? "Rewrite this line from the line above, flipping the sign of " + result.errorTerm + " as it moves across the equals sign, then carry on."
-      : "Rewrite this line from the line above with the sign of " + result.errorTerm + " flipped back, then carry on.";
+      ? "Rewrite this step from the step above. As " + result.errorTerm + " moves across the equals sign, its sign flips. Then carry on."
+      : "Rewrite this step from the step above with the sign of " + result.errorTerm + " flipped back. Then carry on.";
   } else if (result.errorKind === "term dropped" && result.errorTerm) {
-    question = "Where did " + result.errorTerm + " from the line above go in this line?";
-    why = witnessText(result.witnessRaw, result.witnessVariable) + " That term is missing here, so the two lines no longer say the same thing.";
-    nextMove = "Put " + result.errorTerm + " back into this line, then check the line against the one above again.";
+    question = "Where did " + result.errorTerm + " from the step above go in this step?";
+    why = witnessText(result.witnessRaw, result.witnessVariable) + " That term is missing here, so the two steps no longer say the same thing.";
+    nextMove = "Put " + result.errorTerm + " back into this step, then read the step against the one above again.";
   } else if (result.errorKind === "one side only") {
     question = "If one side of an equation changes, what must happen to the other side to keep the equation balanced?";
-    why = witnessText(result.witnessRaw, result.witnessVariable) + " Only the " + (result.errorSide || "one") + " side changed between the two lines.";
-    nextMove = "Apply the same change to the other side of this line, or undo the change, then check again.";
+    why = witnessText(result.witnessRaw, result.witnessVariable) + " Only the " + (result.errorSide || "one") + " side changed from the step above.";
+    nextMove = "Do the same change to the other side of this step, or undo the change. Then check again.";
   } else if (result.errorKind === "arithmetic slip") {
-    question = "Can you redo the number work in this line from the line above, one operation at a time?";
+    question = "Can you redo the arithmetic in this step from the step above, one move at a time?";
     why = witnessText(result.witnessRaw, result.witnessVariable);
-    nextMove = "Recompute this line slowly from the line above and fix the number that changed.";
+    nextMove = "Work this step out again, slowly, from the step above, and fix the number that changed.";
   } else {
-    question = "Does this line still have exactly the same solution as the line above?";
+    question = "Does this step still give exactly the same answer as the step above?";
     why = witnessText(result.witnessRaw, result.witnessVariable);
-    nextMove = "Go back to the line above and make one change at a time until this line follows from it.";
+    nextMove = "Go back to the step above and change one thing at a time until this step follows from it.";
   }
 
   return {
     question,
     why,
     nextMove,
-    dispute: { available: true, label: "My work is correct, dispute this check" },
+    dispute: { available: true, label: "This step is right, dispute this check" },
   };
 }
 
@@ -475,7 +475,7 @@ function finalize(step, result) {
       ...result,
       state: "cannot check",
       rule: result.rule,
-      reason: "This step carries no recorded justification yet. Add the rule or reason for the move, then check again.",
+      reason: "This step has no reason written under it yet. Write the rule or reason for the move, then check again.",
     };
   }
   if (result.state === "broken" && !result.tutorCard) {
@@ -494,7 +494,7 @@ function cannotCheck(reason, method) {
 
 function checkAlgebraStep(step, previousStep) {
   if (!previousStep || !String(previousStep.statement || "").trim()) {
-    return cannotCheck("There is no line above this step to check it against.", "deterministic rule");
+    return cannotCheck("There is no step above this one to check it against.", "deterministic rule");
   }
   let prev;
   let curr;
@@ -502,7 +502,7 @@ function checkAlgebraStep(step, previousStep) {
     prev = parseEquationLine(previousStep.statement);
   } catch (e) {
     if (e instanceof CannotCheck) {
-      return cannotCheck("The line above could not be read as a linear equation, so this line cannot be checked against it.", "deterministic rule");
+      return cannotCheck("The step above could not be read as an equation, so this step cannot be checked against it.", "deterministic rule");
     }
     throw e;
   }
@@ -513,7 +513,7 @@ function checkAlgebraStep(step, previousStep) {
     throw e;
   }
   if (prev.variable !== curr.variable) {
-    return cannotCheck("This line uses a different variable from the line above, so the two cannot be checked against each other.", "deterministic rule");
+    return cannotCheck("This step uses a different variable from the step above, so the two cannot be checked against each other.", "deterministic rule");
   }
 
   if (linesEquivalent(prev, curr)) {
@@ -522,7 +522,7 @@ function checkAlgebraStep(step, previousStep) {
       domain: "algebra",
       method: "deterministic rule",
       rule: "equivalent linear equations keep the same solution",
-      reason: "This line is equivalent to the line above: both sides differ by the same rearrangement, so the solution is unchanged.",
+      reason: "This step is the step above rearranged, so it gives the same answer.",
     });
   }
 
@@ -613,7 +613,7 @@ export function checkClaimStep(step, evidence) {
   if (counts.supporting === 0 && counts.contradicting === 0 && counts.mentioning === 0) {
     return finalize(step, {
       ...base,
-      ...cannotCheck("No citing sentences are held for this paper yet, so the claim cannot be checked against it.", "statements pipeline"),
+      ...cannotCheck("No paper that cites this one has been read yet, so there is nothing to check the claim against.", "statements pipeline"),
       counts,
     });
   }
@@ -623,7 +623,7 @@ export function checkClaimStep(step, evidence) {
       ...base,
       state: "supported",
       rule: "supporting citing sentences with none contradicting",
-      reason: "Held citing sentences support this claim and none contradict it.",
+      reason: "The sentences found in papers that cite this one support the claim, and none go against it.",
       citingContext: firstOf("supporting"),
     });
   }
@@ -633,7 +633,7 @@ export function checkClaimStep(step, evidence) {
       ...base,
       state: "broken",
       rule: "contradicting citing sentences with none supporting",
-      reason: "Held citing sentences contradict this claim and none support it.",
+      reason: "The sentences found in papers that cite this one go against the claim, and none support it.",
       citingContext: firstOf("contradicting"),
     };
     result.tutorCard = buildTutorCard(step, result);
@@ -644,8 +644,8 @@ export function checkClaimStep(step, evidence) {
     return finalize(step, {
       ...base,
       ...cannotCheck(
-        "Citing sentences point both ways on this claim: " + counts.supporting + " supporting and " +
-        counts.contradicting + " contradicting are held. The reception is split, so this checker will not call it either way.",
+        "Papers that cite this one point both ways on this claim: " + counts.supporting + " sentences support it and " +
+        counts.contradicting + " go against it. The checker will not call it either way.",
         "statements pipeline"
       ),
       counts,
@@ -656,7 +656,7 @@ export function checkClaimStep(step, evidence) {
   return finalize(step, {
     ...base,
     ...cannotCheck(
-      "Citing papers mention this work, but none of the held sentences support or contradict the claim, so it cannot be checked from reception alone.",
+      "Papers cite this one, but none of their sentences support the claim or go against it, so the claim cannot be checked this way.",
       "statements pipeline"
     ),
     counts,
@@ -705,7 +705,7 @@ export function checkStep(step, context = {}) {
     return checkClaimStep(s, claimEvidenceFor(s, context));
   }
   return cannotCheck(
-    "Steps of kind " + (kind || "unknown") + " are outside the first slice of the checker. Only algebra lines and claims against a paper can be checked so far.",
+    "This checker cannot check a step of kind " + (kind || "unknown") + " yet. So far it checks algebra steps and claims against a paper.",
     "none"
   );
 }
@@ -732,6 +732,22 @@ export function checkSequence(steps, context = {}) {
   list.forEach((raw, idx) => {
     const step = createStep({ ...raw, position: raw.position != null ? raw.position : idx + 1 });
     let result;
+    /* Unwritten lines stay silent (checker words wave, 2026-11-29).
+     * An algebra line with nothing written in it is not judged at
+     * all: it comes back unchecked with no reason, and it does not
+     * become the line above for the next step. Before this, a blank
+     * working opened with Cannot check notes scolding its empty
+     * lines, and a written step after an empty one was checked
+     * against the empty line and failed for having nothing above
+     * it. The reading of a written line is unchanged: the first
+     * written line is the starting line, and every written line
+     * after it is checked against the last written line above it. */
+    if (normalizeKind(step.kind) === "algebra line" && !String(step.statement || "").trim()) {
+      result = { state: "unchecked", method: "none", rule: null, reason: "" };
+      results.push(result);
+      outSteps.push(applyResult(step, result));
+      return;
+    }
     if (normalizeKind(step.kind) === "algebra line" && previousWritten === null) {
       try {
         parseEquationLine(step.statement);
@@ -740,7 +756,7 @@ export function checkSequence(steps, context = {}) {
           domain: "algebra",
           method: "deterministic rule",
           rule: "starting line taken as given",
-          reason: "This is the starting line of the working, taken as given. Every line after it is checked against the line above it.",
+          reason: "This is the first step, so it is taken as given. Every step after it is checked against the step above it.",
         });
       } catch (e) {
         if (e instanceof CannotCheck) result = cannotCheck(e.message, "deterministic rule");
