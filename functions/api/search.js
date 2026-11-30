@@ -17283,6 +17283,16 @@ export function publicStageHealth(stageHealth) {
       // left at the flip. Present only when the block ran.
       if (s.citationDiag) o.citationDiag = s.citationDiag;
     }
+    if (s.name === "followup") {
+      // Fragment follow up instrumentation (2026-11-29): the
+      // routing story of a history carrying turn rides its
+      // "followup" entry the same way citationDiag rides the
+      // synthesis entry: resolver leg outcomes, the classifier
+      // and substance verdicts, the branch and search form
+      // chosen, and the shelf outcome. Present only on turns
+      // that carried history and reached the search branches.
+      if (s.followupDiag) o.followupDiag = s.followupDiag;
+    }
     return o;
   });
 }
@@ -28507,8 +28517,25 @@ export function followupSearchForm(query, prevQ) {
   return own;
 }
 
-async function llmResolveQuery(query, history, prevSources, token, ledger = null, groqToken = "") {
+async function llmResolveQuery(query, history, prevSources, token, ledger = null, groqToken = "", diag = null) {
   const recentHistory = (history || []).slice(-8);
+  // Follow up path instrumentation (2026-11-29, fragment follow up
+  // lane): when the handler passes a diag object, each leg records
+  // its own outcome on it (fired and answered, fired and refused
+  // with its HTTP status, fired and unparsed with the content
+  // length, fired and errored, or never fired and why). On
+  // 2026-11-29 the resolver field read null on every production
+  // draw, first turns and follow ups alike, and the null could not
+  // separate "no key at the call site" from "the leg answered in a
+  // shape the parse rejects": those cases fix differently, so the
+  // legs now name their own. Shapes and counts only, in the
+  // citationDiag posture: this records, it does not decide.
+  if (diag) {
+    diag.legs = {};
+    diag.openrouterTokenPresent = !!token;
+    diag.groqTokenPresent = !!groqToken;
+    diag.historyTurns = recentHistory.length;
+  }
   const historyText = recentHistory
     .map((t) => {
       const role = t.role === "user" ? "User" : "Cerebrum";
@@ -28541,7 +28568,7 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
   // whole operation timeout discipline as the original OpenRouter
   // only implementation (2026-09-12: no early clearTimeout . the
   // timeout covers the whole operation).
-  const tryLeg = async (url, headers, model) => {
+  const tryLeg = async (name, url, headers, model) => {
     const c = new AbortController();
     const t = setTimeout(() => c.abort(), 4000);
     try {
@@ -28557,16 +28584,25 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
         }),
         signal: c.signal,
       });
-      if (!r.ok) { await r.text().catch(() => {}); return null; }
+      if (!r.ok) {
+        await r.text().catch(() => {});
+        if (diag) diag.legs[name] = "http-" + r.status;
+        return null;
+      }
       const j = await r.json();
       const txt = (j?.choices?.[0]?.message?.content || "").trim();
       try {
         const clean = txt.replace(/```json|```/g, "").trim();
         const parsed = JSON.parse(clean);
-        if (parsed && typeof parsed.intent === "string") return parsed;
+        if (parsed && typeof parsed.intent === "string") {
+          if (diag) diag.legs[name] = "ok";
+          return parsed;
+        }
       } catch (cbErr) { console.error("[Cerebrum] search.js if: const clean = txt.replace(/```json|```/g, '').trim();:", cbErr); }
+      if (diag) diag.legs[name] = "unparsed-" + txt.length;
       return null;
-    } catch {
+    } catch (e) {
+      if (diag) diag.legs[name] = "error-" + ((e && e.name) || "unknown");
       return null;
     } finally {
       clearTimeout(t);
@@ -28577,6 +28613,7 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
     // 2026-09-12: was OR_PRIMARY (550B) . same header-only timeout bug
     // as selfReason; the 550B trickled bodies past the 4s timeout.
     const out = await tryLeg(
+      "openrouter",
       "https://openrouter.ai/api/v1/chat/completions",
       {
         "Content-Type": "application/json",
@@ -28586,7 +28623,12 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
       },
       OR_VALIDATE
     );
-    if (out) return out;
+    if (out) {
+      if (diag) diag.legs.groq = "not-fired-first-leg-ok";
+      return out;
+    }
+  } else if (diag) {
+    diag.legs.openrouter = "not-fired-no-token";
   }
 
   // Fallback leg (2026-11-29, follow ups lane): the OpenRouter leg
@@ -28603,6 +28645,7 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
   // leg behavior exactly.
   if (groqToken && recentHistory.length > 0) {
     return await tryLeg(
+      "groq",
       "https://api.groq.com/openai/v1/chat/completions",
       {
         "Content-Type": "application/json",
@@ -28611,6 +28654,7 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
       "openai/gpt-oss-20b"
     );
   }
+  if (diag) diag.legs.groq = groqToken ? "not-fired-no-history" : "not-fired-no-token";
   return null;
 }
 
@@ -35070,10 +35114,52 @@ async function runSearchPipeline(pctx) {
         ? prevAssistantForResolver.sources
         : [];
 
+    // Follow up path instrumentation (2026-11-29, fragment follow
+    // up lane): on any turn that carries history, one diag object
+    // records the whole routing story of the turn: whether history
+    // arrived and what the previous turn held, which resolver legs
+    // fired and what each returned (filled by llmResolveQuery into
+    // resolverDiag, by reference), the audit verdict on any
+    // resolved proposal, the classifier and substance verdicts,
+    // which branch ran and which search form it searched, and the
+    // shelf outcome at serve. It rides a stageHealth entry named
+    // "followup", whitelisted in publicStageHealth the way
+    // citationDiag rides the synthesis entry: present only when
+    // the turn carried history, which is itself the first reading.
+    // Shapes, verdicts, and counts only: no answer text, and no
+    // query text beyond the search form this run itself searched,
+    // which the search record already carries. This records, it
+    // does not decide.
+    const resolverDiag = {};
+    let followupDiag = null;
+    if (Array.isArray(body.history) && body.history.length > 0) {
+      followupDiag = {
+        resolver: resolverDiag,
+        prevSourcesHeld: prevSourcesForResolver.length,
+        resolverIntent: null,
+        resolvedProposed: false,
+        auditOk: null,
+        intentKind: null,
+        intentBackRef: null,
+        intentMeta: null,
+        hasNewSubstance: null,
+        forceNewSearch: null,
+        isFollowupMode: null,
+        branch: null,
+        searchForm: null,
+        searchQuery: null,
+        deepSearchFound: null,
+        shelf: null,
+        responseKind: null,
+        synthesisMode: null,
+      };
+    }
+
     // 1. LLM Query Resolver . understands what the user actually means
     const resolverPromise = llmResolveQuery(
       query, body.history || [], prevSourcesForResolver, openRouterKey(env), ledger,
-      (env && (env.GROQ_KEY || env.GROQ_API_KEY)) || ""
+      (env && (env.GROQ_KEY || env.GROQ_API_KEY)) || "",
+      resolverDiag
     ).catch(() => null);
 
     // 2. Self-Reasoning Chain . decomposes complex queries
@@ -35413,6 +35499,21 @@ async function runSearchPipeline(pctx) {
       }
     }
 
+    // The routing story up to the branch, recorded at the one
+    // point where every input to it is final (fragment follow up
+    // instrumentation, 2026-11-29).
+    if (followupDiag) {
+      followupDiag.resolverIntent = resolverResult ? (resolverResult.intent || null) : null;
+      followupDiag.resolvedProposed = !!resolvedProposal;
+      followupDiag.auditOk = resolvedQueryAudit ? !!resolvedQueryAudit.ok : null;
+      followupDiag.intentKind = intent.kind || null;
+      followupDiag.intentBackRef = intent.backRef === true;
+      followupDiag.intentMeta = intent.meta === true;
+      followupDiag.hasNewSubstance = !!hasNewSubstance;
+      followupDiag.forceNewSearch = !!forceNewSearch;
+      followupDiag.isFollowupMode = !!isFollowupMode;
+    }
+
     let gResult;
     // NEXT-GEN pipeline state (declared early: retrieval uses stageHealth
     // and ambiguity well before the synthesis section below).
@@ -35462,6 +35563,13 @@ async function runSearchPipeline(pctx) {
           }))
         : null
     );
+    // The follow up entry joins stageHealth here, before either
+    // branch runs; the branch and outcome fields fill in by
+    // reference as the run proceeds (fragment follow up
+    // instrumentation, 2026-11-29).
+    if (followupDiag) {
+      stageHealth.push({ name: "followup", ok: true, followupDiag });
+    }
     if (isFollowupMode) {
       // ════════════════════════════════════════════════════════════════
       // DEEP FOLLOW-UP SEARCH v4
@@ -35528,6 +35636,12 @@ async function runSearchPipeline(pctx) {
       // trace lane).
       searchQuery = deepQuery;
 
+      if (followupDiag) {
+        followupDiag.branch = "deep-followup";
+        followupDiag.searchForm = resolvedSearchQuery ? "resolved" : (deepQuery !== query ? "followup-form" : "raw");
+        followupDiag.searchQuery = deepQuery;
+      }
+
       // Launch a parallel deep search for NEW sources (15 second timeout)
       let deepPapers = [];
       try {
@@ -35550,6 +35664,8 @@ async function runSearchPipeline(pctx) {
         // Deep search timed out or failed . continue with reused sources only
         deepPapers = [];
       }
+
+      if (followupDiag) followupDiag.deepSearchFound = deepPapers.length;
 
       // Merge: add new papers that aren't duplicates of what we already have
       for (const p of deepPapers) {
@@ -35587,6 +35703,12 @@ async function runSearchPipeline(pctx) {
       // to the user's raw message.
       searchQuery = resolvedSearchQuery || query;
 
+      if (followupDiag) {
+        followupDiag.branch = "fresh";
+        followupDiag.searchForm = resolvedSearchQuery ? "resolved" : "raw";
+        followupDiag.searchQuery = searchQuery;
+      }
+
       // If user is asking for MORE papers, use the ORIGINAL topic as the search query.
       // An audited resolved form outranks this merge too (2026-10-23, L1-5):
       // the resolver's source request form already names the topic.
@@ -35599,6 +35721,10 @@ async function runSearchPipeline(pctx) {
             .trim();
           if (currentTopicWords.length > 5) {
             searchQuery = searchQuery + " " + currentTopicWords;
+          }
+          if (followupDiag) {
+            followupDiag.searchForm = "more-papers";
+            followupDiag.searchQuery = searchQuery;
           }
         }
       }
@@ -35642,6 +35768,10 @@ async function runSearchPipeline(pctx) {
           const missingContext = [...new Set(topicTerms)].filter((w) => !currentWords.has(w));
           if (missingContext.length > 0 && missingContext.length <= 6) {
             searchQuery = query + " " + missingContext.join(" ");
+            if (followupDiag) {
+              followupDiag.searchForm = "context-injection";
+              followupDiag.searchQuery = searchQuery;
+            }
           }
         }
       }
@@ -43217,6 +43347,21 @@ async function runSearchPipeline(pctx) {
       if (shippedSplit.indexMap.has(c.idxB)) next.idxB = shippedSplit.indexMap.get(c.idxB);
       return next;
     });
+
+    // The follow up story closes at assembly with the shelf
+    // outcome and the shipped mode (fragment follow up
+    // instrumentation, 2026-11-29).
+    if (followupDiag) {
+      followupDiag.shelf = {
+        gathered: canonicalCounts.gathered ?? null,
+        deduped: canonicalCounts.deduped ?? null,
+        shelf: canonicalCounts.shelf ?? null,
+        finalList: canonicalCounts.finalList ?? null,
+        cited: canonicalCounts.cited ?? null,
+      };
+      followupDiag.responseKind = responseKind;
+      followupDiag.synthesisMode = extractiveOK ? "extractive" : aiOK ? "ai" : "none";
+    }
 
     return new Response(
       JSON.stringify({
