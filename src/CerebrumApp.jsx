@@ -1428,7 +1428,7 @@ function WatchTopicButton({ q, P, accent, user, onChanged }) {
         title={on ? `You're watching "${topic}"` : `Get told when new papers on "${topic}" are indexed`}
         style={{ minHeight: 44,
           display: "inline-flex", alignItems: "center", gap: 8,
-          padding: "8px 15px", borderRadius: RADIUS.viewport, cursor: state === "saving" ? "default" : "pointer",
+          padding: "8px 15px", borderRadius: 0, cursor: state === "saving" ? "default" : "pointer",
           fontSize: FONT_SIZES.caption, fontWeight: 500, fontFamily: "var(--cb-font)",
           background: on ? withAlpha(accent, 0.12) : "transparent",
           color: on ? accentInk(P, accent) : P.ink2,
@@ -9145,7 +9145,7 @@ function AnswerStateCard({ kicker, title, body, actions = [], tone = "neutral", 
      pills for compact filters/statuses, and these are neither. */
   const btnBase = {
     minHeight: 44, display: "inline-flex", alignItems: "center",
-    padding: "12px 16px", borderRadius: RADIUS.sm, cursor: "pointer",
+    padding: "12px 16px", borderRadius: 0, cursor: "pointer",
     fontSize: FONT_SIZES.caption, fontWeight: 500, fontFamily: "var(--cb-font)",
     transition: "border-color 150ms ease, background 150ms ease",
   };
@@ -9163,7 +9163,11 @@ function AnswerStateCard({ kicker, title, body, actions = [], tone = "neutral", 
       <div style={{ fontSize: FONT_SIZES.subhead, fontWeight: 500, color: P.ink, fontFamily: "var(--cb-font)", letterSpacing: TYPE.heading.letterSpacing, marginBottom: body ? 8 : 0, lineHeight: 1.35 }}>
         {title}
       </div>
-      {body && <div style={{ fontSize: FONT_SIZES.label, color: P.ink2, lineHeight: 1.65, maxWidth: 600 }}>{body}</div>}
+      {/* Search redesign (2026-11-29): the body of a state card is a
+          sentence the user must read to know what they are looking
+          at (the honest labels live here), so it sets at the body
+          size, not the label size it carried. */}
+      {body && <div style={{ fontSize: FONT_SIZES.body, color: P.ink2, lineHeight: 1.6, maxWidth: 640 }}>{body}</div>}
       {children}
       {actions.length > 0 && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 16 }}>
@@ -9203,7 +9207,7 @@ function QueryRetryForm({ P, accent, onAsk, id }) {
         aria-label="Try a different query"
         style={{
           flex: 1, minWidth: 0, background: "transparent", border: `1px solid ${P.line2}`,
-          borderRadius: RADIUS.md, padding: "8px 12px", fontSize: 16, color: P.ink,
+          borderRadius: 0, padding: "8px 12px", fontSize: 16, color: P.ink,
           fontFamily: "var(--cb-font)", outline: "none",
         }}
       />
@@ -11012,7 +11016,7 @@ function DiscoveryChips({ t, P, accent, onSaveInvestigation, onCreateDiagram, on
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
         {chips.map((c) => (
           <UIButton P={P} variant="ghost" key={c.key} onClick={c.onClick}
-            style={{ minHeight: 44, padding: "8px 16px", fontSize: FONT_SIZES.label, fontWeight: 500, background: withAlpha(accent, 0.08), color: accentInk(P, accent), border: `1px solid ${withAlpha(accent, 0.25)}`, borderRadius: RADIUS.viewport, cursor: "pointer", fontFamily: "var(--cb-font)", display: "inline-flex", alignItems: "center", gap: 8 }}>
+            style={{ minHeight: 44, padding: "8px 16px", fontSize: FONT_SIZES.label, fontWeight: 500, background: withAlpha(accent, 0.08), color: accentInk(P, accent), border: `1px solid ${withAlpha(accent, 0.25)}`, borderRadius: 0, cursor: "pointer", fontFamily: "var(--cb-font)", display: "inline-flex", alignItems: "center", gap: 8 }}>
             <Icon name={c.icon} size={14} /> {c.label}
           </UIButton>
         ))}
@@ -11659,7 +11663,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
         {done && !synthFailed && !connFailed && sources.length > 0 && (
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 14, marginBottom: 2 }}>
             <span style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>View:</span>
-            <div role="tablist" aria-label="Answer view" onKeyDown={tabListKeyDown} style={{ display: "inline-flex", border: `1px solid ${P.line}`, borderRadius: RADIUS.viewport, overflow: "hidden" }}>
+            <div role="tablist" aria-label="Answer view" onKeyDown={tabListKeyDown} style={{ display: "inline-flex", border: `1px solid ${P.line}`, borderRadius: 0, overflow: "hidden" }}>
               {[["prose", "Prose"], ["table", "Table"]].map(([id, label]) => (
                 <button key={id} type="button" role="tab" className="cb-ar-segbtn" aria-selected={evidenceView === id}
                   id={viewTabUid + "-tab-" + id} aria-controls={viewTabUid + "-panel"} tabIndex={evidenceView === id ? 0 : -1}
@@ -16171,12 +16175,15 @@ function AnswerSection({ eyebrow, title, right, children, P, accent, style, quie
         <div style={{ fontSize: FONT_SIZES.subhead, fontWeight: 500, color: P.ink, margin: "-6px 0 12px", letterSpacing: TYPE.heading.letterSpacing, fontFamily: "var(--cb-font)", lineHeight: 1.35 }}>{title}</div>
       )}
       {/* Composition wave, 2026-10-26: the tray variant sets a section
-          on its own surfaced panel, lifted on the palette shadow, so a
-          long answer reads as parts with trays of evidence under their
-          own headings instead of one continuous ledger. The eyebrow
-          stays outside the tray as the section's heading register. */}
+          on its own surfaced panel, so a long answer reads as parts
+          with trays of evidence under their own headings instead of
+          one continuous ledger. The eyebrow stays outside the tray as
+          the section's heading register. Search redesign,
+          2026-11-29: the tray is squared and shadowless, the register
+          panel form the Desk and checker use; the surface step and
+          the hairline carry it, not a radius and a lift. */}
       {tray ? (
-        <div className="cb-ar-tray" style={{ background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.xl, padding: "18px 20px", boxShadow: SHADOW.sm(P) }}>
+        <div className="cb-ar-tray" style={{ background: P.surface, border: `1px solid ${P.line}`, borderRadius: 0, padding: "18px 20px", boxShadow: "none" }}>
           {children}
         </div>
       ) : children}
@@ -21168,7 +21175,13 @@ function makeStyles(P, accent, at, isMobile = false, density = "comfortable") {
     aiTag: { fontSize: FONT_SIZES.caption, color: P.faint, fontWeight: 500, letterSpacing: TRACKING.tight, fontFamily: "var(--cb-font)" },
     loading: { display: "flex", alignItems: "center", gap: 12, color: P.ink2, fontSize: FONT_SIZES.body, padding: "16px 0 0" },
     spinner: { width: 16, height: 16, border: `2px solid ${P.line2}`, borderTopColor: accent, borderRadius: "50%", display: "inline-block", animation: "cbspin 0.8s linear infinite" },
-    followShell: { display: "flex", alignItems: "center", gap: 8, background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.md, padding: isMobile ? "none" : "12px 12px 12px 22px", boxShadow: P.shadowSm, transition: "border-color 280ms ease, box-shadow 280ms ease", marginTop: 24 },
+    /* Search redesign (2026-11-29): the follow up shell is a squared
+       hairline instrument like the Desk's fields, no radius and no
+       shadow; the phone padding is a real value now (the string
+       "none" it carried was honored by no browser). The Ask key
+       inside keeps its filled pill form, the owner's correct fix of
+       2026-11-02, pinned in the register gate. */
+    followShell: { display: "flex", alignItems: "center", gap: 8, background: P.surface, border: `1px solid ${P.line}`, borderRadius: 0, padding: isMobile ? "10px 12px" : "12px 12px 12px 22px", boxShadow: "none", transition: "border-color 280ms ease", marginTop: 24 },
     relatedWrap: { marginTop: 32, paddingTop: 28, borderTop: `1px solid ${P.line}` },
     relatedLabel: { fontSize: FONT_SIZES.caption, fontWeight: 500, letterSpacing: TRACKING.tight, color: P.ink2, marginBottom: 16, fontFamily: "var(--cb-font)", display: "flex", alignItems: "center", gap: 8 },
     relatedList: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 10 },
@@ -21176,7 +21189,7 @@ function makeStyles(P, accent, at, isMobile = false, density = "comfortable") {
       display: "flex", alignItems: "center", justifyContent: "space-between",
       gap: 12, textAlign: "left", padding: "16px 18px",
       fontSize: FONT_SIZES.label, background: P.surface, color: P.ink2,
-      border: glassBorder, borderRadius: RADIUS.lg,
+      border: glassBorder, borderRadius: 0,
       cursor: "pointer", fontFamily: font,
       transition: "background-color 280ms ease, border-color 280ms ease, box-shadow 280ms ease, transform 280ms var(--cb-ease)", letterSpacing: TYPE.heading.letterSpacing,
       lineHeight: 1.45,
@@ -21214,12 +21227,12 @@ function makeStyles(P, accent, at, isMobile = false, density = "comfortable") {
     srcHead: { display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 13, fontWeight: 500, color: P.ink, marginBottom: 16, letterSpacing: 0, fontFamily: "var(--cb-font)" },
     srcCount: { fontSize: 13, fontWeight: 500, color: P.faint, background: "transparent", padding: 0, borderRadius: 0, fontFamily: "var(--cb-font)" },
     srcActions: { display: "flex", gap: 6, marginBottom: 12 },
-    srcFilterInput: { width: "100%", padding: "9px 12px", fontSize: 16, border: glassBorder, background: P.bg, color: P.ink, borderRadius: RADIUS.md, outline: "none", fontFamily: "var(--cb-font)", marginBottom: 10 },
-    sortTabs: { display: "flex", gap: 2, background: P.bg, padding: 3, borderRadius: RADIUS.md, marginBottom: 14, border: `1px solid ${P.line}` },
-    sortTab: { flex: 1, padding: "6px", fontSize: FONT_SIZES.caption, background: "transparent", color: P.ink2, border: "none", borderRadius: RADIUS.md, cursor: "pointer", fontFamily: "var(--cb-font)", fontWeight: 500, transition: "background-color 280ms ease, color 280ms ease" },
+    srcFilterInput: { width: "100%", padding: "9px 12px", fontSize: 16, border: glassBorder, background: P.bg, color: P.ink, borderRadius: 0, outline: "none", fontFamily: "var(--cb-font)", marginBottom: 10 },
+    sortTabs: { display: "flex", gap: 2, background: P.bg, padding: 3, borderRadius: 0, marginBottom: 14, border: `1px solid ${P.line}` },
+    sortTab: { flex: 1, padding: "6px", fontSize: FONT_SIZES.caption, background: "transparent", color: P.ink2, border: "none", borderRadius: 0, cursor: "pointer", fontFamily: "var(--cb-font)", fontWeight: 500, transition: "background-color 280ms ease, color 280ms ease" },
     sortTabActive: { background: P.line, color: P.ink, boxShadow: "none", fontWeight: 500 },
     srcGroupLabel: { fontSize: FONT_SIZES.caption, fontWeight: 500, letterSpacing: TRACKING.tight, color: accentInk(P, accent), margin: "16px 0 8px", paddingBottom: 6, borderBottom: `1px solid ${P.line}`, fontFamily: "var(--cb-font)" },
-    sBtn: { flex: 1, fontSize: FONT_SIZES.caption, padding: "8px", background: P.bg, color: P.ink2, border: glassBorder, borderRadius: RADIUS.md, cursor: "pointer", fontFamily: "var(--cb-font)", fontWeight: 500 },
+    sBtn: { flex: 1, fontSize: FONT_SIZES.caption, padding: "8px", background: P.bg, color: P.ink2, border: glassBorder, borderRadius: 0, cursor: "pointer", fontFamily: "var(--cb-font)", fontWeight: 500 },
     sBtnP: { flex: 1, fontSize: FONT_SIZES.caption, padding: "8px", background: P.ink, color: P.bg, border: "none", borderRadius: RADIUS.md, cursor: "pointer", fontWeight: 500, fontFamily: "var(--cb-font)" },
     savedNote: { fontSize: FONT_SIZES.caption, color: accentInk(P, accent), marginBottom: 12, fontFamily: "var(--cb-font)" },
     zBox: { background: P.bg, border: glassBorder, borderRadius: RADIUS.md, padding: 12, marginBottom: 12, display: "flex", flexDirection: "column", gap: 8 },
@@ -26603,6 +26616,28 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   the example questions rotating in its
                   placeholder text.
 
+               Redesign, 2026-11-29 (the search page pass, the
+               owner's order that the search page gets the full
+               redesign too): the dock is gone. The owner's
+               standing complaint about this stage was the vast
+               empty middle under the greeting, and his restyle
+               conditions were that the page fill its screen and
+               that people know how to use it. The stage now
+               composes as one way in, in reading order: the top
+               line over a hairline, the greeting unit, one plain
+               line saying what the product does with the
+               databases proof under it, the composer directly
+               under the line, the Try asking examples as a ruled
+               list under the composer, and Last time last. The
+               composer keeps its clear of the bottom bar
+               property by position in flow, not by docking: it
+               is never the column's last element, and the mobile
+               bottom padding below still carries 96px plus the
+               safe area inset. The cut list below stands for
+               everything it names except the two items this
+               redesign restores on the owner's conditions: the
+               one plain line and the Try asking list.
+
                Cut from this surface, per the concept's cut list:
                the shelf plaques and the shelf section, the
                History button as a button, the Try asking list,
@@ -26621,16 +26656,18 @@ function App({ profileHandle = null, initialView = null } = {}) {
                thread (see homeStage). The first submit yields to
                the existing thread layout.
                ══════════════════════════════════════════════════════ */
-            /* The docked composer and the bottom bar (2026-10-29,
-               Home B): the old home's Continue row overlapped the
-               fixed bottom bar in the owner's phone photo. Here
-               the composer is the column's last in flow element,
-               the column is a flex column that fills the stage,
-               and the mobile bottom padding below still carries
-               96px plus env(safe-area-inset-bottom), so the
-               docked composer and any in flow dialog box rest
-               clear of the bar on any phone. Nothing on this
-               surface is positioned over the bottom chrome. */
+            /* The composer and the bottom bar (2026-10-29,
+               Home B; recomposed 2026-11-29, see the stage
+               comment above): the old home's Continue row
+               overlapped the fixed bottom bar in the owner's
+               phone photo. The composer is an in flow element
+               mid column, the column is a flex column that
+               fills the stage, and the mobile bottom padding
+               below still carries 96px plus
+               env(safe-area-inset-bottom), so the composer and
+               any in flow dialog box rest clear of the bar on
+               any phone. Nothing on this surface is positioned
+               over the bottom chrome. */
             <Reveal style={{ flex: 1, minWidth: 0, width: "100%", display: "flex", flexDirection: "column", alignItems: "center", padding: isMobile ? "72px 0 calc(96px + env(safe-area-inset-bottom))" : "26px 0 56px", position: "relative" }} deps={[started, deckHasContent]} y={14} stagger={0.06} duration={0.9} descend={false}>
               {/* The home ground (Wave Zero, 2026-11-02): the
                   door's own atmosphere, mounted unconditionally
@@ -26647,7 +26684,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
               <IntroAtmosphere animationMode={animationMode} speed={animSpeed} still={stageReducedMotion || animationMode === "off"} />
               <input ref={imageInputRef} type="file" accept="image/*" onChange={onImagePicked} style={{ display: "none" }} />
               <div className="cb-homeb-column" style={{
-                width: "100%", minWidth: 0, maxWidth: LAYOUT.answer, padding: isMobile ? "0" : "0 24px",
+                width: "100%", minWidth: 0, maxWidth: LAYOUT.answer, padding: isMobile ? "0 18px" : "0 24px",
                 display: "flex", flexDirection: "column", flex: 1, position: "relative",
                 /* Wave Zero (2026-11-02): the column is
                    transparent in every palette and the
@@ -26661,8 +26698,10 @@ function App({ profileHandle = null, initialView = null } = {}) {
                 "--cb-ink": homeSurface.ink.ink, "--cb-ink2": homeSurface.ink.ink72, "--cb-faint": homeSurface.ink.ink55,
                 "--cb-line": homeSurface.line, "--cb-line2": homeSurface.line, "--cb-acc": homeSurface.gold,
               }}>
-                {/* 1. The top line. */}
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
+                {/* 1. The top line, over the hairline that
+                    structures the page, the way the Desk's top
+                    row rules off its head. */}
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, borderBottom: `1px solid ${homeSurface.line}`, paddingBottom: 14 }}>
                   <span style={{ fontFamily: "var(--cb-serif)", fontSize: FONT_SIZES.section, fontWeight: 500, lineHeight: 1.2, color: homeSurface.ink.ink }}>Cerebrum</span>
                   <button type="button" onClick={() => setView("investigations")} className="cb-stage-textbtn"
                     style={{ fontSize: FONT_SIZES.label, color: homeSurface.ink.ink72 }}>
@@ -26685,7 +26724,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   gridTemplateColumns: "auto minmax(0, 1fr)",
                   alignItems: "center",
                   columnGap: isMobile ? SP.md : SP.lg, rowGap: SP.md,
-                  marginTop: isMobile ? SP.xl : SP.xxl,
+                  marginTop: isMobile ? SP.xl : 44,
                 }}>
                   <NovaLive size={isMobile ? 66 : 84} surface="search-home" bubbleVariant="flow" />
                   <div style={{
@@ -26698,33 +26737,28 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   </div>
                 </div>
 
-                {/* 3. Last time: her memory of the user's work,
-                    one tap back into it, through the ledger's own
-                    opener. Absent when there is no history. */}
-                {stageLastEntry && stageLastQText && (
-                  <div style={{ marginTop: SP.xxl }}>
-                    <button type="button" onClick={() => openHistoryItem(stageLastEntry)}
-                      style={{
-                        display: "flex", alignItems: "center", gap: 14, width: "100%",
-                        textAlign: "left", background: "none", border: "none",
-                        padding: "6px 0", cursor: "pointer", minHeight: 48,
-                      }}>
-                      <span style={{ flex: 1, minWidth: 0 }}>
-                        <span style={{ display: "block", fontSize: FONT_SIZES.caption, fontWeight: 500, color: homeSurface.ink.ink55, fontFamily: "var(--cb-font)", marginBottom: 4 }}>Last time</span>
-                        <span style={{
-                          display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden",
-                          fontFamily: "var(--cb-serif)", fontSize: FONT_SIZES.subhead, lineHeight: 1.4, color: homeSurface.ink.ink,
-                        }}>{stageLastQText}</span>
-                      </span>
-                    </button>
-                  </div>
-                )}
+                {/* 3. The one plain line (restored 2026-11-29,
+                    the search redesign): what the product does,
+                    in the words the pre Home B stage carried and
+                    the panel held up, with the databases proof
+                    under it as the quiet text button that opens
+                    the sources dialog. A first time user should
+                    not have to guess what the field is for. */}
+                <div style={{ marginTop: SP.xl, maxWidth: "62ch" }}>
+                  <p style={{ margin: 0, fontSize: FONT_SIZES.body, lineHeight: 1.6, color: homeSurface.ink.ink72, fontFamily: "var(--cb-font)" }}>
+                    Ask a question and get an answer from the research papers, with the sources attached.
+                  </p>
+                  <button type="button" onClick={() => setProvenanceOpen(true)}
+                    style={{ background: "none", border: "none", padding: "6px 0 0", cursor: "pointer", fontSize: FONT_SIZES.label, color: homeSurface.ink.ink55, fontFamily: "var(--cb-font)", textAlign: "left" }}>
+                    Answers from {SCHOLARLY_SOURCES.length} scholarly databases, every claim linked.
+                  </button>
+                </div>
 
-                {/* 4. The composer, docked at the bottom of the
-                    column: the auto top margin is the dock, and
-                    the wide empty middle above it is deliberate,
-                    the room the conversation grows into. */}
-                <div style={{ marginTop: "auto", paddingTop: SP.xxl }}>
+                {/* 4. The composer, directly under the plain
+                    line (2026-11-29): the greeting, the line,
+                    and the field read as one way in. The dock
+                    and its empty middle are gone. */}
+                <div style={{ marginTop: SP.xl }}>
                   {attachedImage && (
                     <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10, padding: "6px 12px 6px 6px", background: "transparent", border: `1px solid ${homeSurface.line}`, borderRadius: RADIUS.md, maxWidth: "fit-content" }}>
                       <img src={attachedImage} alt="Attached" style={{ width: 32, height: 32, borderRadius: RADIUS.md, objectFit: "cover" }} />
@@ -26745,6 +26779,54 @@ function App({ profileHandle = null, initialView = null } = {}) {
                     evidenceFilter={evidenceFilter} setEvidenceFilter={setEvidenceFilter} sfx={sfx}
                   />
                 </div>
+
+                {/* 5. Try asking (restored 2026-11-29, the
+                    search redesign): the example questions as a
+                    ruled list under the composer, the register's
+                    row language, a tap fills the composer and
+                    focuses it, the behavior the surface had
+                    before Home B cut the list. It yields while
+                    the user is typing their own question. */}
+                {!input.trim() && stageInquiries.length > 0 && (
+                  <div style={{ marginTop: 36 }}>
+                    <div style={{ fontFamily: "var(--cb-mono)", fontSize: 12, letterSpacing: "0.14em", textTransform: "uppercase", color: homeSurface.ink.ink55, marginBottom: 4 }}>Try asking</div>
+                    {stageInquiries.map((ex, i) => (
+                      <button key={i} type="button"
+                        onClick={() => { setInput(ex.q); inputRef.current && inputRef.current.focus(); }}
+                        style={{
+                          display: "flex", alignItems: "center", gap: 14, width: "100%",
+                          textAlign: "left", background: "none", border: "none",
+                          borderTop: `1px solid ${homeSurface.line}`,
+                          padding: "13px 0", cursor: "pointer", minHeight: 48,
+                        }}>
+                        <span style={{ flex: 1, minWidth: 0, fontFamily: "var(--cb-serif)", fontSize: FONT_SIZES.subhead, lineHeight: 1.35, color: homeSurface.ink.ink72 }}>{ex.q}</span>
+                        <span aria-hidden="true" style={{ color: homeSurface.gold, fontSize: FONT_SIZES.subhead, flexShrink: 0 }}>→</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* 6. Last time: her memory of the user's work,
+                    one tap back into it, through the ledger's own
+                    opener. Absent when there is no history. */}
+                {stageLastEntry && stageLastQText && (
+                  <div style={{ marginTop: SP.xxl }}>
+                    <button type="button" onClick={() => openHistoryItem(stageLastEntry)}
+                      style={{
+                        display: "flex", alignItems: "center", gap: 14, width: "100%",
+                        textAlign: "left", background: "none", border: "none",
+                        padding: "6px 0", cursor: "pointer", minHeight: 48,
+                      }}>
+                      <span style={{ flex: 1, minWidth: 0 }}>
+                        <span style={{ display: "block", fontSize: FONT_SIZES.caption, fontWeight: 500, color: homeSurface.ink.ink55, fontFamily: "var(--cb-font)", marginBottom: 4 }}>Last time</span>
+                        <span style={{
+                          display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden",
+                          fontFamily: "var(--cb-serif)", fontSize: FONT_SIZES.subhead, lineHeight: 1.4, color: homeSurface.ink.ink,
+                        }}>{stageLastQText}</span>
+                      </span>
+                    </button>
+                  </div>
+                )}
               </div>
               {provenanceOpen && <SourcesDialog P={P} accent={accent} onClose={() => setProvenanceOpen(false)} />}
             </Reveal>
@@ -29126,22 +29208,22 @@ body.cb-motion-off .cb-inbox-pop-in { animation: none !important; }
 .cb-ask-field {
   position: relative;
   display: flex; align-items: center;
-  border: 1px solid var(--cb-line2); border-radius: var(--cb-r-lg);
+  border: 1px solid var(--cb-line2); border-radius: 0;
   /* Solid palette background at full strength: this field carries the
      question text and sits over the home film, and the standing rule is
      that text bearing surfaces are opaque. The 82 percent color-mix it
-     replaces let the film show through the words. Look modernization,
-     2026-10-26: the field now also carries the md token shadow so the
-     composer reads as a placed object on the stage, radius from the
-     token scale. */
+     replaces let the film show through the words. Search redesign,
+     2026-11-29: the field is squared and shadowless, the Desk and
+     checker instrument form, and focus speaks in the register's
+     outline rather than a glow ring and a lift. */
   background: var(--cb-bg);
-  box-shadow: var(--cb-sh-md);
-  transition: border-color 280ms ease, box-shadow 280ms ease, transform 280ms var(--cb-ease);
+  box-shadow: none;
+  transition: border-color 280ms ease;
 }
 .cb-ask-field:focus-within {
   border-color: color-mix(in srgb, var(--cb-acc) 65%, transparent);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--cb-acc) 16%, transparent);
-  transform: translateY(-1px);
+  outline: 2px solid color-mix(in srgb, var(--cb-acc) 70%, transparent);
+  outline-offset: 2px;
 }
 /* ── Shared input focus language (2026-10-07) ──
    Every text input in the product speaks the composer's dialect: a 4px
@@ -29186,7 +29268,7 @@ body.cb-motion-off .cb-inbox-pop-in { animation: none !important; }
 .cb-ask-tool {
   width: 44px; height: 44px;
   display: inline-flex; align-items: center; justify-content: center;
-  background: none; border: 0; border-radius: var(--cb-r-md); cursor: pointer;
+  background: none; border: 0; border-radius: 0; cursor: pointer;
   color: var(--cb-ink2);
   transition: color 280ms ease, background 280ms ease;
 }
@@ -29223,7 +29305,7 @@ body.cb-motion-off .cb-inbox-pop-in { animation: none !important; }
   min-height: 44px; padding: 0 20px; margin-left: 4px;
   border: 1px solid color-mix(in srgb, var(--cb-acc) 42%, transparent);
   background: color-mix(in srgb, var(--cb-acc) 15%, transparent);
-  border-radius: var(--cb-r-md); cursor: pointer;
+  border-radius: 0; cursor: pointer;
   color: var(--cb-ask-ink, var(--cb-ink));
   font-family: var(--cb-font); font-size: 15px; font-weight: 500;
   display: inline-flex; align-items: center; justify-content: center;
@@ -29264,16 +29346,30 @@ body.cb-motion-off .cb-inbox-pop-in { animation: none !important; }
 .cb-ask--stage { max-width: none; }
 .cb-ask--stage .cb-ask-field {
   /* Same solid ground as the standard field (see .cb-ask-field).
-     2026-10-26: the md token shadow rides along, as there. */
+     Search redesign, 2026-11-29: squared and shadowless with the
+     base field; the register outline carries the focus state. */
   background: var(--cb-bg);
   min-height: 48px;
-  box-shadow: var(--cb-sh-md);
+  box-shadow: none;
   transition: border-color 150ms ease-out;
 }
 .cb-ask--stage .cb-ask-field:focus-within {
   border-color: var(--cb-acc);
-  box-shadow: var(--cb-sh-md);
+  box-shadow: none;
+  outline: 2px solid color-mix(in srgb, var(--cb-acc) 70%, transparent);
+  outline-offset: 2px;
   transform: none;
+}
+/* Phone (search redesign, 2026-11-29): the field wraps, so the
+   question takes the full first row and the tools sit under it at
+   the right. Before this, the tools shared the question's row and
+   a 390px field left the question a narrow column that stacked
+   its placeholder word by word. */
+@media (max-width: 720px) {
+  .cb-ask-field { flex-wrap: wrap; }
+  .cb-ask-inputwrap { flex: 1 1 100%; }
+  .cb-ask-tools { margin-left: auto; padding: 4px 6px 8px 0; }
+  .cb-ask--stage .cb-ask-tools { padding: 0 6px 8px 0; }
 }
 .cb-ask--stage .cb-ask-input {
   /* Size and leading inherit the one composer rule above (audit M11). */
@@ -31343,21 +31439,23 @@ button.cb-cite { min-height: 0; min-width: 0; }
 .cb-ev-bad { color: #e5484d; }
 .cb-ev-warn { color: #d9a520; }
 
-/* ── Query strip: the question as an instrument label ────────────────────
-   Replaces the serif hero card and its film legibility gradient. A hairline
-   top rule, a mono QUERY tag, the question in strong sans, one mono
-   metadata line. Still and precise. */
+/* ── Query strip: the question as the answer's heading ───────────────────
+   A hairline top rule, a mono QUERY tag, the question, one metadata
+   line. Search redesign, 2026-11-29: the question sets in the
+   editorial serif at title size, the heading voice the Desk and
+   checker speak, so the answer reads as a printed page under its
+   title instead of an instrument readout over serif prose. */
 .cb-query {
   border-top: 1px solid var(--cb-line, rgba(128,128,128,0.22));
-  padding: 18px 0 0; margin: 0 auto 4px 0; max-width: 1080px; margin-right: auto;
+  padding: 20px 0 0; margin: 0 auto 4px 0; max-width: 1080px; margin-right: auto;
 }
 .cb-query-label {
   font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase;
   margin-bottom: 10px;
 }
 .cb-query-text {
-  font-family: var(--cb-font); font-size: 22px; font-weight: 500;
-  line-height: 1.3; letter-spacing: 0; margin: 0 0 12px;
+  font-family: var(--cb-serif); font-size: 28px; font-weight: 500;
+  line-height: 1.25; letter-spacing: 0; margin: 0 0 12px;
   overflow-wrap: anywhere;
 }
 .cb-query-meta {
@@ -31367,7 +31465,7 @@ button.cb-cite { min-height: 0; min-width: 0; }
   font-size: 13px; font-family: var(--cb-font);
 }
 @media (max-width: 720px) {
-  .cb-query-text { font-size: 18px; }
+  .cb-query-text { font-size: 22px; }
 }
 
 /* ── Instrument section plates: the answer's own headings ────────────────
@@ -31379,16 +31477,19 @@ button.cb-cite { min-height: 0; min-width: 0; }
   /* Look modernization, 2026-10-26: answer section headings take
      the new section voice, 26px at strong weight with tightened
      tracking, so a long answer gains real hierarchy between its
-     sections instead of one gray wall with signposts. */
-  font-family: var(--cb-font);
-  font-size: 26px; font-weight: var(--cb-fw-strong); letter-spacing: -0.014em;
+     sections instead of one gray wall with signposts. Search
+     redesign, 2026-11-29: the headings take the editorial serif,
+     the register's heading voice, at the same size, so the
+     answer's own heads and its question title speak one voice. */
+  font-family: var(--cb-serif);
+  font-size: 26px; font-weight: 500; letter-spacing: 0;
   text-transform: none; white-space: normal; margin-bottom: 16px;
   color: var(--cb-ink);
 }
 .cb-sect-sub {
-  font-family: var(--cb-font);
-  margin: 36px 0 14px; font-size: 18px; font-weight: var(--cb-fw-strong);
-  letter-spacing: -0.008em; text-transform: none;
+  font-family: var(--cb-serif);
+  margin: 36px 0 14px; font-size: 19px; font-weight: 500;
+  letter-spacing: 0; text-transform: none;
 }
 
 /* ── Depth wave, 2026-10-26: the answer's sections are groups ────────

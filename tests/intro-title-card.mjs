@@ -853,7 +853,7 @@ await test("the stage keeps one centred column inside the standard shell", () =>
   assert.ok(!appSrc.includes("marginLeft: isMobile || homeStage ? 0"), "stage still zeroes the sidebar offset");
 });
 
-await test("the stage is Home B: the quiet column, her bust and serif greeting, Last time, the docked composer", () => {
+await test("the stage is the quiet column: her bust and serif greeting, the plain line, the composer in flow, Try asking, Last time", () => {
   /* Corrected contract (2026-10-13 evening, Dusty's photo verdict):
      the plate order this test used to pin (the eyebrow, the serif
      manifesto headline, the marketing paragraph under the composer,
@@ -870,7 +870,21 @@ await test("the stage is Home B: the quiet column, her bust and serif greeting, 
      the Continue row that earlier versions of this pin required
      are gone on purpose, and the pin now guards their absence
      in the stage block. The column still holds the thread
-     width, LAYOUT.answer, from stage into thread. */
+     width, LAYOUT.answer, from stage into thread.
+     PIN UPDATED 2026-11-29 (search redesign, the owner's order
+     that the search page gets the full redesign too, under his
+     restyle conditions that the page fill its screen and that
+     people know how to use it): the Home B dock and its cut list
+     are superseded in three named places. The composer is no
+     longer docked at the bottom of the column; it stands in
+     flow under the greeting. The one plain line and the
+     databases proof return as body size guidance (not the serif
+     headline sentence and not a pitch; the absence guards on
+     the hero forms below stand), and the Try asking list
+     returns as ruled rows under the composer. Everything else
+     this pin guards stands exactly as it stood: no masthead,
+     no headline sentence, no Continue row, no shelf, no deck,
+     no numbered examples, no slogans. */
   const stage = appSrc.slice(
     appSrc.indexOf("The home stage: the empty search home"),
     appSrc.indexOf("<div style={{ ...S.workspace,")
@@ -878,11 +892,13 @@ await test("the stage is Home B: the quiet column, her bust and serif greeting, 
   assert.ok(stage.length > 1000, "stage block not found");
   assert.ok(stage.includes("maxWidth: LAYOUT.answer"), "stage column is not the thread measure");
   /* Her presence, Home B (2026-10-29, the owner's pick, The
-     Quiet Column, superseding Nova's room the same day): the
-     top line with the wordmark and the one word History, her
-     bust small beside the greeting set in the reading serif,
-     the Last time line that reopens the most recent question,
-     and the composer docked at the bottom of the column. */
+     Quiet Column, superseding Nova's room the same day), as
+     recomposed by the 2026-11-29 search redesign: the top line
+     with the wordmark and the one word History, her bust small
+     beside the greeting set in the reading serif, the plain
+     line and the databases proof under the greeting, the
+     composer in flow under the line, the Try asking rows, and
+     the Last time line that reopens the most recent question. */
   assert.ok(stage.includes("cb-homeb-column"), "the Home B column is missing from the stage");
   assert.ok(stage.includes('className="cb-stage-textbtn"'), "the top line's quiet History word is missing");
   assert.ok(stage.includes('<NovaLive size={isMobile ? 66 : 84} surface="search-home" bubbleVariant="flow" />'), "her bust does not stand small beside the greeting in the flow mount");
@@ -890,7 +906,7 @@ await test("the stage is Home B: the quiet column, her bust and serif greeting, 
   assert.ok(appSrc.includes("NOVA_HOME_GREETINGS"), "her home greeting bank is missing");
   assert.ok(stage.includes(">Last time<"), "the Last time line is missing from the stage");
   assert.ok(stage.includes("openHistoryItem(stageLastEntry)"), "the Last time tap does not reopen the thread through the ledger's opener");
-  assert.ok(stage.includes('marginTop: "auto"'), "the composer is not docked at the bottom of the column");
+  assert.ok(!stage.includes('marginTop: "auto"'), "the composer is docked at the bottom of the column again; the redesign stands it in flow");
   /* The Nova's room furniture, absent on purpose: the full
      size stage figure, the shelf plaques and their section,
      the permanent greeting bubble, and the deck panel. */
@@ -906,9 +922,16 @@ await test("the stage is Home B: the quiet column, her bust and serif greeting, 
   assert.ok(!stage.includes("cb-stage-masthead"), "the stage masthead came back");
   assert.ok(!stage.includes("cb-stage-wordmark"), "the stage wordmark came back");
   assert.ok(!stage.includes("Ask a question and get an answer with the sources attached."), "the serif headline sentence is back on the stage");
-  assert.ok(!stage.includes("from the research papers, with the sources attached"), "the flagged headline wording survives on the stage");
-  assert.ok(!stage.includes("setProvenanceOpen(true)"), "the proof line's opener is back on the stage");
-  assert.ok(!stage.includes("scholarly databases, every claim linked"), "the proof line's wording is back on the stage");
+  /* PIN UPDATED 2026-11-29 (search redesign): the plain line and
+     the proof return as body size guidance under the greeting,
+     in the full sentence the pre Home B stage carried. The guard
+     flips from absence to presence for these two strings; the
+     hero forms they once were (the serif headline sentence
+     above, the pitch) stay guarded absent by the checks around
+     this one. */
+  assert.ok(stage.includes("Ask a question and get an answer from the research papers, with the sources attached."), "the plain line is missing from the stage");
+  assert.ok(stage.includes("setProvenanceOpen(true)"), "the proof line's opener is missing from the stage");
+  assert.ok(stage.includes("scholarly databases, every claim linked"), "the proof line's wording is missing from the stage");
   assert.ok(!stage.includes(">Continue<"), "the Continue row is back on the stage");
   assert.ok(!stage.includes(">Ask again<"), "the Continue row's re ask action is back on the stage");
   assert.ok(!stage.includes(">Keep going<"), "the stray Keep going label survives on the stage");
@@ -927,7 +950,12 @@ await test("the stage is Home B: the quiet column, her bust and serif greeting, 
   assert.ok(appSrc.includes("Every kind of study counts, from work in cells and animals to trials in people. Nothing is filtered out."), "the plain all tier blurb is missing");
   assert.ok(appSrc.includes("hideBlurb"), "the stage filter's quiet mode is not wired");
   assert.ok(!stage.includes("Continue investigation"), "the plate continue label survives");
-  assert.ok(!stage.includes(">Try asking<"), "the Try asking list is back on the stage; its questions rotate in the composer placeholder now");
+  /* PIN UPDATED 2026-11-29 (search redesign): the Try asking
+     list returns as ruled rows under the composer, on the
+     owner's condition that people know how to use the page;
+     the placeholder rotation stands alongside it. The guard
+     flips from absence to presence. */
+  assert.ok(stage.includes(">Try asking<"), "the Try asking list is missing from the stage");
   assert.ok(!stage.includes("Specimen inquiries"), "the specimen label survives");
   assert.ok(!stage.includes("0{i + 1}"), "the examples are still numbered");
   /* Pin updated 2026-10-22 (simplify audit SH7): the footer claim

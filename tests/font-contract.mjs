@@ -234,7 +234,16 @@ await test("the stage column fits the space beside the sidebar at laptop widths"
   const containerPad = Number(padMatch[1]);
   const columnLine = appSrc.split("\n").find((l) => l.includes("maxWidth: LAYOUT.answer") && l.includes("\"0 24px\""));
   assert.ok(columnLine, "the stage column line was not found");
-  const stagePadMatch = columnLine.match(/"0 (\d+)px"/);
+  /* PIN UPDATED 2026-11-29 (search redesign ship wave, the
+     parent's call recorded in the lane report): the redesign made
+     the stage column padding responsive (isMobile ? "0 18px" :
+     "0 24px", the 18 being the fix for Nova's figure clipping at
+     the phone's screen edge), so the first padding value on the
+     line is now the mobile half and this check read 18 where it
+     guards the laptop width fit. The desktop value it guards is
+     unchanged at 24; the reading now takes the desktop branch of
+     the pair, the branch this fit arithmetic runs on. */
+  const stagePadMatch = columnLine.match(/: "0 (\d+)px"/);
   assert.ok(stagePadMatch, "the stage side padding was not found");
   assert.equal(Number(stagePadMatch[1]), 24);
   const containerCapMatch = appSrc.match(/\{\s*\.\.\.S\.container, maxWidth: (\d+) \}/);
