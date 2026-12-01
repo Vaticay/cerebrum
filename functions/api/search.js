@@ -8077,6 +8077,44 @@ function booleanRungMembers(rung) {
     .filter(Boolean);
 }
 
+/* Crossref concept query (2026-12-01, MNP method wave two,
+ * target 3): Crossref is a plain keyword engine, so the
+ * structured boolean's AND never reaches it, and the rung's
+ * bare terms are the question's own words, not the
+ * literature's. Probed live: the bare "sugar hyper kids"
+ * returns five citable papers and none of them is about sugar
+ * and hyperactivity in children, while one term per AND group
+ * of the boolean, each taken as the group's first single word
+ * member longer than the head, "sucrose hyperactivity
+ * children", returns five citable papers and all five are on
+ * the question, the direct sugar challenge studies among
+ * them. The same construction on the MNP2 boolean returns
+ * one citable method paper where the bare string returns
+ * none. The render rule the pick reads is the boolean's own:
+ * head first, phrases before single word members, cap 7, so
+ * the first single word longer than the head is the group's
+ * expanded form. A group whose head is a phrase keeps the
+ * phrase, a group with no longer single keeps its head, and
+ * a boolean with no AND chain (the loose OR fallback, a
+ * single term) returns null, so the caller keeps the bare
+ * rung string. Pure over its input. */
+export function crossrefConceptQuery(booleanQuery) {
+  const q = String(booleanQuery || "").trim();
+  if (!q) return null;
+  const groups = splitTopLevelBoolean(q, "AND");
+  if (groups.length < 2) return null;
+  const picks = [];
+  for (const group of groups) {
+    const members = booleanRungMembers(group);
+    if (!members.length) continue;
+    const head = members[0];
+    const single = members.slice(1).find((m) => m.indexOf(" ") === -1 && m.length > head.length);
+    picks.push(single || head);
+  }
+  if (picks.length < 2) return null;
+  return picks.join(" ");
+}
+
 // Screen the authored structured query. Returns { ok, failedRungs }
 // where failedRungs names each top level AND rung whose every
 // member is filler only — a requirement no paper can be asked to
@@ -30543,12 +30581,19 @@ async function gatherPapersBody(rawQuery, opts) {
     // so the leg's attempt budgeting always sees the deadline
     // the runner settles against.
     const epmcAsk = { deadlineMs: _retrievalDeadlineMs };
+    // Crossref concept query (2026-12-01, MNP method wave two,
+    // target 3): on rung 1 Crossref receives one expanded term
+    // per AND group of the structured boolean instead of the
+    // rung's bare terms, which are the question's own words
+    // (see crossrefConceptQuery). Later rungs keep the bare
+    // rung terms, which are the loosening the ladder is for.
+    const crossrefQuery = useBoolean ? crossrefConceptQuery(booleanQuery) : null;
     const pairs = [
       { name: "europePMC", fetch: () => europePMC(boolQ, 12, ledger, { structuredQuery: booleanQuery, deadlineMs: epmcAsk.deadlineMs }), epmcAsk },
       { name: "pubmed", fetch: () => pubmed(pubmedQ, 12, ncbiKey, ledger, { structuredQuery: booleanQuery }) },
       { name: "openAlex", fetch: () => openAlex(bare, 12, openAlexKey, ledger) },
       ...(bareCommon ? [{ name: "openAlexCommon", fetch: () => openAlex(bareCommon, 12, openAlexKey, ledger) }] : []),
-      { name: "crossref", fetch: () => crossref(bare, 10, ledger, { deadlineMs: crossrefAsk.deadlineMs }) },
+      { name: "crossref", fetch: () => crossref(crossrefQuery || bare, 10, ledger, { deadlineMs: crossrefAsk.deadlineMs }) },
       { name: "arxiv", fetch: () => arxiv(arx, 8, ledger) },
       { name: "semanticScholar", fetch: () => semanticScholar(bare, 10, s2Key, ledger) },
       { name: "doaj", fetch: () => doaj(bare, 8, ledger) },
@@ -30606,10 +30651,28 @@ async function gatherPapersBody(rawQuery, opts) {
       try { return Promise.resolve(p.fetch()); }
       catch (e) { return Promise.reject(e); }
     };
+    // The headroom test prices the whole rung, not the pair
+    // count (2026-12-01, MNP method wave two, target 3): the
+    // old margin was pairs.length (15 first calls), so a rung
+    // whose headroom covered the fifteen first calls fired
+    // everything at once and the multi call fetchers' follow
+    // ons raced the tail's first calls for the last grants.
+    // The Nov 24 sugar trace is that race: the headroom
+    // covered the first calls, Europe PMC's later formulations
+    // were refused, PubMed returned exactly one paper, and the
+    // shelf filled with Crossref junk. The margin is now the
+    // priced total (20: europePMC 3, pubmed 4, 1 for every
+    // other fetcher), so a rung sequences the trio first
+    // whenever the headroom cannot fund the first calls AND
+    // their follow ons together. The clinical flag still
+    // sequences on its own; the funding plan itself is
+    // untouched (first calls by count, as the suites pin).
     let headroomShort = false;
     if (ledger) {
-      try { headroomShort = ledger.retrievalCapHit(pairs.length); }
-      catch { headroomShort = false; }
+      try {
+        const pricedTotal = pairs.reduce((n, p) => n + fanoutPairCost(p.name), 0);
+        headroomShort = ledger.retrievalCapHit(pricedTotal);
+      } catch { headroomShort = false; }
     }
     const sequenceFirst = !!(fanoutResult && fanoutResult.clinical) || headroomShort;
     const available = retrievalHeadroomOf(ledger);
@@ -31111,6 +31174,283 @@ async function gatherPapersBody(rawQuery, opts) {
       foldSourceOutcomes(outcomes);
     } catch { /* recording must never break retrieval */ }
   };
+
+  // ═══════════════════════════════════════════════════════════════
+  // FOUNDATIONAL LANE (2026-10-14, wave nine): on a mechanism
+  // shape or a method only shape, one extra search built from
+  // the question's core system terms plus the shape's own
+  // vocabulary, aimed at the papers that FIRST described the
+  // mechanism or the method. Later waves added the famous
+  // health shape, the paired comparison shape, and (2026-10-29,
+  // sleep diagnosis lane) the restriction exposure shape, whose
+  // legs carry its restriction phrase group as a boolean
+  // instead of the plain string — see the shape's own block at
+  // isRestrictionExposureShape for the record behind it. The measured failure it answers:
+  // the ordinary ladder retrieves the system abundantly and
+  // the foundational primaries not at all (Jinek 2012 absent
+  // from every live run of the crispr cutting question), so a
+  // results count gate would never fire this lane . the shelf
+  // was full, it was full of the wrong era. The lane's query
+  // says so in the engines' own terms: the core system (the
+  // organism term when one resolved, then the top ranked
+  // terms) plus mechanism vocabulary (mechanism, cleavage,
+  // structure, guide) for mechanism shapes, or method
+  // vocabulary (assay, determination, measurement, method) for
+  // method only shapes. Three single call fetchers carry it:
+  // Europe PMC, OpenAlex, and Semantic Scholar.
+  //
+  // FUNDING TRADE, stated plainly (2026-10-14, wave nine): the
+  // lane fires BEFORE the clause fanout below, so on a capped
+  // ledger the ledger's room gate cuts clauses (each priced
+  // SUBREQUEST_RUNG_COST) rather than the lane. This is
+  // deliberate: a clause fanout widens coverage of a question
+  // whose foundational papers are still missing, and coverage
+  // of the wrong papers is the failure being fixed . the first
+  // description papers fund first, clauses take what remains.
+  //
+  // Two shaping notes the evidence forced (2026-10-14, wave
+  // nine, same day): the shapes are detected on rawQuery, not
+  // surfaceQuery — the surface form strips the question's
+  // framing words (how, does) as stopwords, which are exactly
+  // the words both detectors key on, so a surface detection
+  // never fired in the handler at all. And the cascade yield
+  // arms on the shape, not only on an empty shelf: by the time
+  // retrieval reaches this block the ladder and the fallback
+  // nets have usually spent the retrieval allowance to its
+  // ceiling, so the room gate alone would trim the lane on
+  // precisely the capped runs it exists for. For this shape a
+  // full shelf with no foundational paper in it is the same
+  // outcome the yield exists to prevent — an answer the budget
+  // cannot fix — so the yield passes the lane through the
+  // retrieval ceiling the way it passes an empty shelf's first
+  // attempt. The invocation total cap still binds every grant.
+  // ═══════════════════════════════════════════════════════════════
+  //
+  // Moved before the ladder (2026-12-01, MNP method wave two,
+  // target 1): the shape detection and the lane body are one
+  // closure, runFoundationalLane, called before the ladder for
+  // method shapes and at the old site below for every other
+  // shape. Nothing inside the body changed; only its position
+  // and the call sites did. The yield note above still holds
+  // for the shapes that run at the old site; a method shape
+  // runs first, so its yield arm reads an empty shelf and an
+  // unspent ceiling and the plain room gate decides.
+  const mechanismShape = isMechanismShapeQuery(rawQuery);
+  const methodShape = detectMeasurementIntent(rawQuery);
+  // Wave ten (item 5): famous health questions get the lane
+  // too, with the vocabulary of the designs that answer them,
+  // so cohort studies and systematic reviews are in the pool
+  // before the clause fanout spends on commentary.
+  const healthShape = isFamousHealthShapeQuery(rawQuery);
+  // 2026-10-22 (search diagnosis): the paired omics comparison
+  // shape gets the lane too — see pairedOmicsComparison. Its
+  // core terms are the pair itself, ahead of the ranked terms:
+  // the lane's citation sorted legs only surface the paired
+  // literature when both subjects are required together, and
+  // the ranked top three demonstrably spent the founding
+  // method case's slots on generic words.
+  const comparisonPair = pairedOmicsComparison(rawQuery);
+  const comparisonShape = !!comparisonPair;
+  // Restriction exposure shape (2026-10-29, sleep diagnosis
+  // lane): a stated regimen of restriction gets the lane too —
+  // see the shape's own block at isRestrictionExposureShape.
+  // Its legs differ from the other shapes' (below): the lane's
+  // plain string query demonstrably drowns on common word
+  // topics, where Europe PMC's loose match plus citation order
+  // returns the most cited papers that mention the words
+  // anywhere (probed live 2026-10-29: the plain lane string for
+  // the sleep case returned heart association statistics
+  // updates), so this shape's query is the restriction phrase
+  // group as a boolean, carried by the two boolean engines.
+  const exposureShape = isRestrictionExposureShape(rawQuery, dynLookup);
+  const exposureBoolean = exposureShape ? restrictionExposureBoolean(rawQuery, dynLookup) : null;
+
+  const runFoundationalLane = async () => {
+    if (mechanismShape || methodShape || healthShape || comparisonShape || exposureShape) {
+      const laneCoreTerms = [];
+      const laneSeen = new Set();
+      const lanePush = (term) => {
+        const t = String(term || "").replace(/"/g, "").trim();
+        const key = t.toLowerCase();
+        if (t && !laneSeen.has(key)) { laneSeen.add(key); laneCoreTerms.push(t); }
+      };
+      if (organismTerm) lanePush(organismTerm);
+      if (comparisonPair) for (const t of comparisonPair) lanePush(t);
+      // 2026-10-22 (search diagnosis): the comparison shape's
+      // lane query is the pair plus its ratio vocabulary and
+      // nothing else. The ranked fill demonstrably spends slots
+      // on the question's scaffolding ("order", from "in order
+      // to"), and every lane leg ANDs its whole query string, so
+      // one scaffolding word in the fill silently narrows the
+      // citation sorted legs away from the paired literature.
+      if (!comparisonPair) for (const t of ranked.slice(0, 3)) lanePush(t);
+      // Method first (2026-11-30, MNP2): a question that is both
+      // shapes is a measurement question asking for the method,
+      // and the mechanism vocabulary starved it of the method
+      // literature ("how much work that fungus chemical is doing"
+      // searched mechanism, cleavage, structure, guide and never
+      // the assay vocabulary). Health, comparison, and exposure
+      // keep their relative order behind it.
+      const laneVocabulary = methodShape
+        ? ["assay", "determination", "measurement", "method"]
+        : mechanismShape
+          ? ["mechanism", "cleavage", "structure", "guide"]
+          : healthShape
+            ? ["systematic review", "meta-analysis", "cohort"]
+            : comparisonShape
+              ? ["ratio"]
+              : exposureShape
+                ? (restrictionExposurePhrases(rawQuery, dynLookup) || [])
+                : ["assay", "determination", "measurement", "method"];
+      const laneQuery = [...laneCoreTerms, ...laneVocabulary].join(" ").trim();
+      if (laneQuery) {
+        const totalBeforeLane = results.reduce(
+          (n, r) => n + (r.status === "fulfilled" ? (r.value || []).length : 0), 0
+        );
+        let yieldLane = beginCascadeYield(totalBeforeLane, SUBREQUEST_FOUNDATIONAL_LANE_COST);
+        if (!yieldLane && ledger && !cascadeYieldSpent
+          && ledger.retrievalCapHit(SUBREQUEST_FOUNDATIONAL_LANE_COST)) {
+          cascadeYieldSpent = true;
+          ledger.setRetrievalYield(true);
+          yieldLane = true;
+        }
+        if (_budgetLeft() && (yieldLane || roomOrTrim("foundational-lane", SUBREQUEST_FOUNDATIONAL_LANE_COST))) {
+          // Wave twelve (item 2): every lane leg sorts by citations.
+          // The lane exists to find the field's first descriptions,
+          // and first descriptions are the most cited matches for
+          // the lane's vocabulary, not the most recent or the most
+          // keyword dense. Probed live on 2026-10-14 with the
+          // CRISPR lane query: Europe PMC's default order returned
+          // a first page of 2026 papers with zero citations and the
+          // 2012 founding paper nowhere in it, while CITED desc
+          // returned that paper first; OpenAlex relevance order
+          // likewise ranked recent reviews above it. The general
+          // fanout keeps its relevance order untouched — only the
+          // lane asks for citation order.
+          // Wave fifteen (2026-10-14): the founding form legs.
+          // The primary query above demonstrably never returns
+          // the papers the lane exists for (see the v50 cache
+          // entry and foundationalFormQuery): its expansion and
+          // its shape vocabulary are words the first descriptions
+          // never used, and both engines match the loaded query
+          // against title and abstract. The same two citation
+          // sorted legs therefore fire again over the unexpanded
+          // system name alone, where the founding paper is
+          // indexed; probed live, it returns second on both
+          // engines under that form, with abstract and citation
+          // count intact, so no enrichment is needed downstream.
+          // The lane's gate price does not change (see the price
+          // comment at SUBREQUEST_FOUNDATIONAL_LANE_COST): the
+          // founding legs bring the typical composition to the
+          // five single calls the price has always carried.
+          const foundingForm = foundationalFormQuery(rawQuery, dynLookup);
+          // Restriction exposure legs (2026-10-29, sleep diagnosis
+          // lane): the phrase group boolean on the two engines
+          // that parse one. Europe PMC reads it in citation order
+          // (the study this lane exists for ranked second there
+          // under the group, and outside the first hundred under
+          // every relevance ordered form probed); PubMed reads it
+          // in its own relevance order, which ranked the same
+          // study first. OpenAlex keeps the lane's plain string
+          // form (the recorded lane query: core terms plus the
+          // phrases) in citation order, like every other shape.
+          // The composition stays inside the lane's priced three
+          // to five calls.
+          const laneCalls = exposureShape && exposureBoolean ? [
+            europePMC(exposureBoolean, 12, ledger, { sort: "CITED desc" }),
+            pubmed(exposureBoolean, 12, ncbiKey, ledger, { structuredQuery: exposureBoolean }),
+            openAlex(laneQuery, 12, openAlexKey, ledger, { sort: "cited_by_count:desc" }),
+          ] : [
+            europePMC(laneQuery, 12, ledger, { sort: "CITED desc" }),
+            openAlex(laneQuery, 12, openAlexKey, ledger, { sort: "cited_by_count:desc" }),
+            semanticScholar(laneQuery, 10, s2Key, ledger, { sort: "citationCount:desc" }),
+          ];
+          // The lane's source names, built alongside the calls
+          // (2026-11-02, search fix wave, Lane D) so the recording
+          // below can never drift from the composition: the
+          // optional legs append in the same order the calls do.
+          const laneNames = exposureShape && exposureBoolean
+            ? ["europePMC", "pubmed", "openAlex"]
+            : ["europePMC", "openAlex", "semanticScholar"];
+          if (methodShape) {
+            // 2026-10-21 (search diagnosis): the method leg. The
+            // dedicated method literature for the lane's founding
+            // case — the manganese peroxidase determination papers —
+            // is not indexed in Europe PMC or PubMed at all (title
+            // and DOI lookups return zero), and Semantic Scholar
+            // and OpenAlex relevance order bury it under production
+            // papers. Crossref holds it and ranks it first, but
+            // only for a subject first determination phrasing:
+            // probed directly on 2026-10-21, "manganese peroxidase
+            // determination assay activity measurement" returned
+            // "Improvements in the determination of manganese
+            // peroxidase activity" first and the 1994 MBTH/DMBA
+            // assay paper second, while the lane's own core term
+            // query (specificity ranked: assay, activity,
+            // peroxidase — the subject's discriminating word never
+            // reaches its top three) returns generic peroxidase
+            // papers from every index. So the leg's query is the
+            // question's named subject phrase — the longest multi
+            // word concept group member the question itself
+            // contains, "manganese peroxidase" for the founding
+            // case — plus the determination vocabulary, falling
+            // back to the lane query when the question names no
+            // grouped subject phrase. One single call leg, method
+            // shape only, tagged like every lane paper.
+            const subjectPhrase = methodSubjectPhrase(rawQuery);
+            const methodQuery = subjectPhrase
+              ? subjectPhrase + " determination assay activity measurement"
+              : laneQuery;
+            laneCalls.push(crossref(methodQuery, 12, ledger, { deadlineMs: _retrievalDeadlineMs }));
+            laneNames.push("crossref");
+          }
+          if (foundingForm) {
+            laneCalls.push(
+              europePMC(foundingForm, 12, ledger, { sort: "CITED desc" }),
+              openAlex(foundingForm, 12, openAlexKey, ledger, { sort: "cited_by_count:desc" }),
+            );
+            laneNames.push("europePMC", "openAlex");
+          }
+          const laneResults = await _settle(laneCalls);
+          // Tag the lane's papers: the record of which papers the
+          // foundational search brought in rides the record
+          // copies the way the NL net's tag does (_nlNet above).
+          for (const r of laneResults) {
+            if (r.status === "fulfilled" && Array.isArray(r.value)) {
+              for (const p of r.value) {
+                try {
+                  if (p && typeof p === "object") p._foundationalLane = true;
+                } catch { /* the tag is best effort; the papers still count */ }
+              }
+            }
+          }
+          results = results.concat(laneResults);
+          recordRoundResults(laneResults, laneNames);
+          diag.foundationalLane = {
+            query: laneQuery,
+            foundingQuery: foundingForm || null,
+            shape: methodShape ? "method" : mechanismShape ? "mechanism" : healthShape ? "health" : comparisonShape ? "comparison" : exposureShape ? "exposure" : "method",
+            count: laneResults.reduce(
+              (n, r) => n + (r.status === "fulfilled" ? (r.value || []).length : 0), 0),
+          };
+          if (yieldLane) diag.cascadeYield = "foundational-lane";
+        }
+        endCascadeYield(yieldLane);
+      }
+    }
+  };
+
+  // Method shape runs the lane first (2026-12-01, MNP method
+  // wave two, target 1): on the saved live draws the lane
+  // never ran for any fresh phrasing, because the ladder and
+  // the fallbacks spent the retrieval allowance before the
+  // lane's room gate was reached. The lane's own legs are the
+  // ones that return the method papers, so for a measurement
+  // question it runs before the general fanout, while its
+  // priced cost (6) still fits the headroom (overhead 11 +
+  // 6 = 17 under the 24 ceiling). Every other shape keeps
+  // the lane at its old position below.
+  if (methodShape) await runFoundationalLane();
   for (let i = 0; i < rungs.length && i < MAX_LADDER_RUNGS; i++) {
     // Subrequest ledger gate (2026-10-13): the primary rung always
     // fires . it is the retrieval the answer stands on. A loosening
@@ -31166,7 +31506,11 @@ async function gatherPapersBody(rawQuery, opts) {
     // above it stays for the callers that still read it.
     if (onTopicOf(accumulated) >= RETRIEVAL_CITABLE_FLOOR || !_budgetLeft()) break;
   }
-  results = accumulated;
+  // Lane first papers survive the ladder (2026-12-01, MNP
+  // method wave two, target 1): a method question's lane
+  // already holds papers in results when the ladder starts,
+  // and assigning the ladder's accumulation would drop them.
+  results = results.concat(accumulated);
 
   // FINAL FALLBACK: if no rung returned enough, try the raw user query
   // verbatim. Some engines (especially Semantic Scholar and Europe PMC) have
@@ -31521,257 +31865,12 @@ async function gatherPapersBody(rawQuery, opts) {
   }
   endCascadeYield(yieldRelaxed);
 
-  // ═══════════════════════════════════════════════════════════════
-  // FOUNDATIONAL LANE (2026-10-14, wave nine): on a mechanism
-  // shape or a method only shape, one extra search built from
-  // the question's core system terms plus the shape's own
-  // vocabulary, aimed at the papers that FIRST described the
-  // mechanism or the method. Later waves added the famous
-  // health shape, the paired comparison shape, and (2026-10-29,
-  // sleep diagnosis lane) the restriction exposure shape, whose
-  // legs carry its restriction phrase group as a boolean
-  // instead of the plain string — see the shape's own block at
-  // isRestrictionExposureShape for the record behind it. The measured failure it answers:
-  // the ordinary ladder retrieves the system abundantly and
-  // the foundational primaries not at all (Jinek 2012 absent
-  // from every live run of the crispr cutting question), so a
-  // results count gate would never fire this lane . the shelf
-  // was full, it was full of the wrong era. The lane's query
-  // says so in the engines' own terms: the core system (the
-  // organism term when one resolved, then the top ranked
-  // terms) plus mechanism vocabulary (mechanism, cleavage,
-  // structure, guide) for mechanism shapes, or method
-  // vocabulary (assay, determination, measurement, method) for
-  // method only shapes. Three single call fetchers carry it:
-  // Europe PMC, OpenAlex, and Semantic Scholar.
-  //
-  // FUNDING TRADE, stated plainly (2026-10-14, wave nine): the
-  // lane fires BEFORE the clause fanout below, so on a capped
-  // ledger the ledger's room gate cuts clauses (each priced
-  // SUBREQUEST_RUNG_COST) rather than the lane. This is
-  // deliberate: a clause fanout widens coverage of a question
-  // whose foundational papers are still missing, and coverage
-  // of the wrong papers is the failure being fixed . the first
-  // description papers fund first, clauses take what remains.
-  //
-  // Two shaping notes the evidence forced (2026-10-14, wave
-  // nine, same day): the shapes are detected on rawQuery, not
-  // surfaceQuery — the surface form strips the question's
-  // framing words (how, does) as stopwords, which are exactly
-  // the words both detectors key on, so a surface detection
-  // never fired in the handler at all. And the cascade yield
-  // arms on the shape, not only on an empty shelf: by the time
-  // retrieval reaches this block the ladder and the fallback
-  // nets have usually spent the retrieval allowance to its
-  // ceiling, so the room gate alone would trim the lane on
-  // precisely the capped runs it exists for. For this shape a
-  // full shelf with no foundational paper in it is the same
-  // outcome the yield exists to prevent — an answer the budget
-  // cannot fix — so the yield passes the lane through the
-  // retrieval ceiling the way it passes an empty shelf's first
-  // attempt. The invocation total cap still binds every grant.
-  // ═══════════════════════════════════════════════════════════════
-  const mechanismShape = isMechanismShapeQuery(rawQuery);
-  const methodShape = detectMeasurementIntent(rawQuery);
-  // Wave ten (item 5): famous health questions get the lane
-  // too, with the vocabulary of the designs that answer them,
-  // so cohort studies and systematic reviews are in the pool
-  // before the clause fanout spends on commentary.
-  const healthShape = isFamousHealthShapeQuery(rawQuery);
-  // 2026-10-22 (search diagnosis): the paired omics comparison
-  // shape gets the lane too — see pairedOmicsComparison. Its
-  // core terms are the pair itself, ahead of the ranked terms:
-  // the lane's citation sorted legs only surface the paired
-  // literature when both subjects are required together, and
-  // the ranked top three demonstrably spent the founding
-  // method case's slots on generic words.
-  const comparisonPair = pairedOmicsComparison(rawQuery);
-  const comparisonShape = !!comparisonPair;
-  // Restriction exposure shape (2026-10-29, sleep diagnosis
-  // lane): a stated regimen of restriction gets the lane too —
-  // see the shape's own block at isRestrictionExposureShape.
-  // Its legs differ from the other shapes' (below): the lane's
-  // plain string query demonstrably drowns on common word
-  // topics, where Europe PMC's loose match plus citation order
-  // returns the most cited papers that mention the words
-  // anywhere (probed live 2026-10-29: the plain lane string for
-  // the sleep case returned heart association statistics
-  // updates), so this shape's query is the restriction phrase
-  // group as a boolean, carried by the two boolean engines.
-  const exposureShape = isRestrictionExposureShape(rawQuery, dynLookup);
-  const exposureBoolean = exposureShape ? restrictionExposureBoolean(rawQuery, dynLookup) : null;
-  if (mechanismShape || methodShape || healthShape || comparisonShape || exposureShape) {
-    const laneCoreTerms = [];
-    const laneSeen = new Set();
-    const lanePush = (term) => {
-      const t = String(term || "").replace(/"/g, "").trim();
-      const key = t.toLowerCase();
-      if (t && !laneSeen.has(key)) { laneSeen.add(key); laneCoreTerms.push(t); }
-    };
-    if (organismTerm) lanePush(organismTerm);
-    if (comparisonPair) for (const t of comparisonPair) lanePush(t);
-    // 2026-10-22 (search diagnosis): the comparison shape's
-    // lane query is the pair plus its ratio vocabulary and
-    // nothing else. The ranked fill demonstrably spends slots
-    // on the question's scaffolding ("order", from "in order
-    // to"), and every lane leg ANDs its whole query string, so
-    // one scaffolding word in the fill silently narrows the
-    // citation sorted legs away from the paired literature.
-    if (!comparisonPair) for (const t of ranked.slice(0, 3)) lanePush(t);
-    // Method first (2026-11-30, MNP2): a question that is both
-    // shapes is a measurement question asking for the method,
-    // and the mechanism vocabulary starved it of the method
-    // literature ("how much work that fungus chemical is doing"
-    // searched mechanism, cleavage, structure, guide and never
-    // the assay vocabulary). Health, comparison, and exposure
-    // keep their relative order behind it.
-    const laneVocabulary = methodShape
-      ? ["assay", "determination", "measurement", "method"]
-      : mechanismShape
-        ? ["mechanism", "cleavage", "structure", "guide"]
-        : healthShape
-          ? ["systematic review", "meta-analysis", "cohort"]
-          : comparisonShape
-            ? ["ratio"]
-            : exposureShape
-              ? (restrictionExposurePhrases(rawQuery, dynLookup) || [])
-              : ["assay", "determination", "measurement", "method"];
-    const laneQuery = [...laneCoreTerms, ...laneVocabulary].join(" ").trim();
-    if (laneQuery) {
-      const totalBeforeLane = results.reduce(
-        (n, r) => n + (r.status === "fulfilled" ? (r.value || []).length : 0), 0
-      );
-      let yieldLane = beginCascadeYield(totalBeforeLane, SUBREQUEST_FOUNDATIONAL_LANE_COST);
-      if (!yieldLane && ledger && !cascadeYieldSpent
-        && ledger.retrievalCapHit(SUBREQUEST_FOUNDATIONAL_LANE_COST)) {
-        cascadeYieldSpent = true;
-        ledger.setRetrievalYield(true);
-        yieldLane = true;
-      }
-      if (_budgetLeft() && (yieldLane || roomOrTrim("foundational-lane", SUBREQUEST_FOUNDATIONAL_LANE_COST))) {
-        // Wave twelve (item 2): every lane leg sorts by citations.
-        // The lane exists to find the field's first descriptions,
-        // and first descriptions are the most cited matches for
-        // the lane's vocabulary, not the most recent or the most
-        // keyword dense. Probed live on 2026-10-14 with the
-        // CRISPR lane query: Europe PMC's default order returned
-        // a first page of 2026 papers with zero citations and the
-        // 2012 founding paper nowhere in it, while CITED desc
-        // returned that paper first; OpenAlex relevance order
-        // likewise ranked recent reviews above it. The general
-        // fanout keeps its relevance order untouched — only the
-        // lane asks for citation order.
-        // Wave fifteen (2026-10-14): the founding form legs.
-        // The primary query above demonstrably never returns
-        // the papers the lane exists for (see the v50 cache
-        // entry and foundationalFormQuery): its expansion and
-        // its shape vocabulary are words the first descriptions
-        // never used, and both engines match the loaded query
-        // against title and abstract. The same two citation
-        // sorted legs therefore fire again over the unexpanded
-        // system name alone, where the founding paper is
-        // indexed; probed live, it returns second on both
-        // engines under that form, with abstract and citation
-        // count intact, so no enrichment is needed downstream.
-        // The lane's gate price does not change (see the price
-        // comment at SUBREQUEST_FOUNDATIONAL_LANE_COST): the
-        // founding legs bring the typical composition to the
-        // five single calls the price has always carried.
-        const foundingForm = foundationalFormQuery(rawQuery, dynLookup);
-        // Restriction exposure legs (2026-10-29, sleep diagnosis
-        // lane): the phrase group boolean on the two engines
-        // that parse one. Europe PMC reads it in citation order
-        // (the study this lane exists for ranked second there
-        // under the group, and outside the first hundred under
-        // every relevance ordered form probed); PubMed reads it
-        // in its own relevance order, which ranked the same
-        // study first. OpenAlex keeps the lane's plain string
-        // form (the recorded lane query: core terms plus the
-        // phrases) in citation order, like every other shape.
-        // The composition stays inside the lane's priced three
-        // to five calls.
-        const laneCalls = exposureShape && exposureBoolean ? [
-          europePMC(exposureBoolean, 12, ledger, { sort: "CITED desc" }),
-          pubmed(exposureBoolean, 12, ncbiKey, ledger, { structuredQuery: exposureBoolean }),
-          openAlex(laneQuery, 12, openAlexKey, ledger, { sort: "cited_by_count:desc" }),
-        ] : [
-          europePMC(laneQuery, 12, ledger, { sort: "CITED desc" }),
-          openAlex(laneQuery, 12, openAlexKey, ledger, { sort: "cited_by_count:desc" }),
-          semanticScholar(laneQuery, 10, s2Key, ledger, { sort: "citationCount:desc" }),
-        ];
-        // The lane's source names, built alongside the calls
-        // (2026-11-02, search fix wave, Lane D) so the recording
-        // below can never drift from the composition: the
-        // optional legs append in the same order the calls do.
-        const laneNames = exposureShape && exposureBoolean
-          ? ["europePMC", "pubmed", "openAlex"]
-          : ["europePMC", "openAlex", "semanticScholar"];
-        if (methodShape) {
-          // 2026-10-21 (search diagnosis): the method leg. The
-          // dedicated method literature for the lane's founding
-          // case — the manganese peroxidase determination papers —
-          // is not indexed in Europe PMC or PubMed at all (title
-          // and DOI lookups return zero), and Semantic Scholar
-          // and OpenAlex relevance order bury it under production
-          // papers. Crossref holds it and ranks it first, but
-          // only for a subject first determination phrasing:
-          // probed directly on 2026-10-21, "manganese peroxidase
-          // determination assay activity measurement" returned
-          // "Improvements in the determination of manganese
-          // peroxidase activity" first and the 1994 MBTH/DMBA
-          // assay paper second, while the lane's own core term
-          // query (specificity ranked: assay, activity,
-          // peroxidase — the subject's discriminating word never
-          // reaches its top three) returns generic peroxidase
-          // papers from every index. So the leg's query is the
-          // question's named subject phrase — the longest multi
-          // word concept group member the question itself
-          // contains, "manganese peroxidase" for the founding
-          // case — plus the determination vocabulary, falling
-          // back to the lane query when the question names no
-          // grouped subject phrase. One single call leg, method
-          // shape only, tagged like every lane paper.
-          const subjectPhrase = methodSubjectPhrase(rawQuery);
-          const methodQuery = subjectPhrase
-            ? subjectPhrase + " determination assay activity measurement"
-            : laneQuery;
-          laneCalls.push(crossref(methodQuery, 12, ledger, { deadlineMs: _retrievalDeadlineMs }));
-          laneNames.push("crossref");
-        }
-        if (foundingForm) {
-          laneCalls.push(
-            europePMC(foundingForm, 12, ledger, { sort: "CITED desc" }),
-            openAlex(foundingForm, 12, openAlexKey, ledger, { sort: "cited_by_count:desc" }),
-          );
-          laneNames.push("europePMC", "openAlex");
-        }
-        const laneResults = await _settle(laneCalls);
-        // Tag the lane's papers: the record of which papers the
-        // foundational search brought in rides the record
-        // copies the way the NL net's tag does (_nlNet above).
-        for (const r of laneResults) {
-          if (r.status === "fulfilled" && Array.isArray(r.value)) {
-            for (const p of r.value) {
-              try {
-                if (p && typeof p === "object") p._foundationalLane = true;
-              } catch { /* the tag is best effort; the papers still count */ }
-            }
-          }
-        }
-        results = results.concat(laneResults);
-        recordRoundResults(laneResults, laneNames);
-        diag.foundationalLane = {
-          query: laneQuery,
-          foundingQuery: foundingForm || null,
-          shape: methodShape ? "method" : mechanismShape ? "mechanism" : healthShape ? "health" : comparisonShape ? "comparison" : exposureShape ? "exposure" : "method",
-          count: laneResults.reduce(
-            (n, r) => n + (r.status === "fulfilled" ? (r.value || []).length : 0), 0),
-        };
-        if (yieldLane) diag.cascadeYield = "foundational-lane";
-      }
-      endCascadeYield(yieldLane);
-    }
-  }
+  // The foundational lane's body lives in runFoundationalLane,
+  // defined before the ladder loop above. Every shape except
+  // method runs it here, at its old position; a method question
+  // already ran it before the ladder (2026-12-01, MNP method
+  // wave two, target 1).
+  if (!methodShape) await runFoundationalLane();
   // Method lane outcome (2026-11-02, search fix wave, Lane E
   // fix 2): a detected method question whose foundational lane
   // never ran — no lane query could be built, or the budget
