@@ -304,8 +304,20 @@ await test("no standard true row in the audit has an empty reason list", () => {
     "standard true rows with empty reasons remain: " + JSON.stringify(bare.map((e) => e.title)));
 });
 
+// PIN UPDATED (2026-11-30, MNP2 method rescue lane): the count
+// rises from 3 to 5 because the lane corrected the mechanism
+// reading of MNP2 itself. "How much work" is a quantity ask,
+// not a process ask, so the question no longer reads as a
+// mechanism shape, and the mechanism only tail discipline no
+// longer bars the two application only papers on this shelf
+// (the antifungal treatments paper and the probiotics paper:
+// both engage two judged concepts and are application only).
+// They now clear the standard, pass the floor, and join the
+// binding emptied set. The binding still binds (all five are
+// tier 0), the run still serves no results, and the audit still
+// names the cause; only the honestly counted number moves.
 await test("the no results line counts the binding emptied papers under their own cause", () => {
-  assert.ok(/3 papers cleared the citation standard but were withheld by the method tier binding on a measurement question/.test(String(mnp2.answer || "")),
+  assert.ok(/5 papers cleared the citation standard but were withheld by the method tier binding on a measurement question/.test(String(mnp2.answer || "")),
     "the answer's accounting does not name the method tier binding count: " + String(mnp2.answer || "").slice(0, 600));
 });
 

@@ -7056,6 +7056,32 @@ function termSpecificity(term) {
   return Math.min(1, score);
 }
 
+// termIsBoostReliant(term) (2026-11-30, MNP2): the anchor race's
+// own rule, lifted to module level so the citation gate can read
+// it too. A term whose specificity standing comes ONLY from the
+// short word boost (short, not in COMMON_SHORT_WORDS, and
+// carrying no independent topic evidence: no concept group, no
+// synonym entry, no digit, no scientific morphology) is boost
+// reliant, and a boost reliant word is not a topic anchor on its
+// own. The race learned this on plain language questions, where
+// everyday short words score 0.75 and take the slots while the
+// words the question is actually about score less. MNP2 is the
+// same shape at the gate: "lab" scores 0.65 and "doing" 0.75 on
+// the boost alone, above "fungus" at 0.5, so the specificity bar
+// the title exception uses cannot separate the question's topic
+// from its setting and its action framing. This predicate can.
+// It mirrors the race's local boostReliant definition exactly;
+// the two copies name the same rule.
+function termIsBoostReliant(term) {
+  const t = String(term || "");
+  return t.length <= 5
+    && !COMMON_SHORT_WORDS.has(t)
+    && !CONCEPT_LOOKUP.has(t)
+    && !SYNONYMS[t]
+    && !/\d/.test(t)
+    && !/(ase|ome|itis|osis|genic|troph|phyll|plast|cyte|blast|lysis|philic|phobic)$/.test(t);
+}
+
 // ── Structural centrality (2026-10-23, logic audit L1-7) ─────
 // termSpecificity scores a word by its length, suffix, and
 // table presence. That proxy used to be the single ranking
@@ -9977,7 +10003,19 @@ const WHY_MECHANISM_PROCESS_WORDS = new Set([
 export function isMechanismShapeQuery(query) {
   const lc = String(query || "").toLowerCase().replace(/\s+/g, " ").trim();
   if (!lc) return false;
-  if (new RegExp("\\bhow\\b[^?]*\\b(?:" + MECHANISM_PROCESS_VERB_RE + ")\\b").test(lc)) return true;
+  // Quantity ask (2026-11-30, MNP2): "how do people tell how
+  // much work that fungus chemical is doing" asks how the work
+  // is MEASURED, and the measurement resolver reads it that
+  // way ("how much work or activity"); the "work" in it is the
+  // quantity, not the process verb the detector's "works?"
+  // alternative names. Blank the quantity word after "how
+  // much" before the how plus process verb test, so the
+  // quantity word cannot complete it. Only the word is
+  // blanked, not the span: a question that also carries a real
+  // process verb past it ("how much work does the heart do to
+  // pump blood") still fires on that verb.
+  const lcQtyBlanked = lc.replace(/(\bhow much\b[^?]*?)\b(?:work|activity|active|enzyme|reaction|growth|change)\b/, "$1 ");
+  if (new RegExp("\\bhow\\b[^?]*\\b(?:" + MECHANISM_PROCESS_VERB_RE + ")\\b").test(lcQtyBlanked)) return true;
   if (/\bmechanism of\b/.test(lc)) return true;
   if (/^(?:how|what|why)\b/.test(lc) && /\bmechanism\b/.test(lc)) return true;
   // Why form (2026-11-02, Wave 1A, fever cluster D4): a question
@@ -20736,6 +20774,15 @@ export function citationGateStandard(query, dynLookup) {
     // conceptGateContext), or the discipline silently drops
     // at exactly the layers that bind citations.
     mechanismShape: isMechanismShapeQuery(query),
+    // Measurement intent (2026-11-30, MNP2): carried on the
+    // standard so the central concepts branch below can apply
+    // its method rescue (a method paper engaging one real
+    // judged concept clears on a measurement question). The
+    // same threading rule applies: every reconstruction of a
+    // standard for paperClearsCitationGate must thread this
+    // field through, or the rescue silently drops at exactly
+    // the layers that bind citations.
+    measurementIntent: detectMeasurementIntent(query),
   };
   // One judged set per question (2026-10-23, logic audit
   // L3-11): computed once here and recorded on the standard.
@@ -21039,6 +21086,54 @@ export function paperClearsCitationGate(paper, standard) {
               break;
             }
             if (allEngaged) verdict = true;
+          }
+        } catch { /* the standard's own verdict stands */ }
+      }
+      /* METHOD RESCUE (2026-11-30, MNP2): on a measurement
+       * question, a method paper that engages one real judged
+       * concept is the answer literature even when the
+       * question's generic wording gives it only one concept
+       * to engage: the method itself is the second engagement.
+       * The specimen is the bank probe "in the lab, how do
+       * people tell how much work that fungus chemical is
+       * doing", whose judged concepts are lab, fungus, doing:
+       * the 1946 fungus respiration bio-assay method paper
+       * engages fungus in its title and nothing else, and the
+       * two concept rule barred it forever. The rescue demands
+       * all three of its own guards: the question must carry
+       * measurement intent, the paper must be a method paper
+       * by the tier the method machinery already judges
+       * (paperMethodTier above 0), and the engaged concept
+       * must be a real topic anchor, while the depth
+       * requirement stands exactly as the main verdict reads
+       * it (abstract engagement, or title engagement for
+       * abstract less papers). A real topic anchor is a
+       * concept carrying the specificity the title exception
+       * uses (0.5) that is NOT boost reliant: the specificity
+       * bar alone cannot separate the topic from the setting,
+       * because the short word boost lifts "lab" to 0.65 and
+       * "doing" to 0.75, above "fungus" at 0.5, so a method
+       * paper engaging only the lab would clear on the bar
+       * alone and generic lab assay papers would flood every
+       * "in the lab" measurement question. The binding
+       * downstream is untouched: the rescue only admits
+       * method papers, and the binding only empties sets with
+       * zero method papers, so the two compose. A method
+       * paper engaging no judged concept at all (the
+       * peroxidase activity assay against MNP2) stays out,
+       * and a non measurement question (INV1) never reaches
+       * this branch. */
+      if (!verdict && useSet.length >= 2) {
+        try {
+          if (std.measurementIntent && paperMethodTier(paper) > 0 && depthEngaged) {
+            const realEngaged = useSet.some((c) => {
+              if (!c) return false;
+              const term = String(c.term || "");
+              if (termSpecificity(term) < 0.5 || termIsBoostReliant(term)) return false;
+              const rec = gateRecordFor(c);
+              return !!(rec && (rec.inTitle || rec.inAbstract));
+            });
+            if (realEngaged) verdict = true;
           }
         } catch { /* the standard's own verdict stands */ }
       }
@@ -21400,7 +21495,7 @@ export function paperIsCitable(paper, idx, gateCtx) {
   if (groups.length === 0 && centralTerms.length === 0 && centralConcepts.length === 0) return unscored ? false : (paperGateScore(p) ?? -1) >= TOPICAL_GATE_FLOOR;
   if (idx && ctx.existenceIdx && idx === ctx.existenceIdx) return true;
   if (anchorCarriesPaper(p, ctx)) return true;
-  return paperClearsCitationGate(p, { groups, centralTerms, subjectGroup: ctx.subjectGroup || null, centralConcepts, mechanismShape: !!ctx.mechanismShape });
+  return paperClearsCitationGate(p, { groups, centralTerms, subjectGroup: ctx.subjectGroup || null, centralConcepts, mechanismShape: !!ctx.mechanismShape, measurementIntent: !!ctx.measurementIntent });
 }
 
 export function conceptGateContext(papers, query, dynLookup) {
@@ -21419,7 +21514,7 @@ export function conceptGateContext(papers, query, dynLookup) {
       if (support && support.idx) existenceIdx = support.idx;
     } catch { /* best effort, mirroring the gate */ }
   }
-  return { groups, centralTerms: standard.centralTerms, subjectGroup: standard.subjectGroup || null, centralConcepts: standard.centralConcepts || [], mechanismShape: standard.mechanismShape, anchorNeedles, existenceIdx };
+  return { groups, centralTerms: standard.centralTerms, subjectGroup: standard.subjectGroup || null, centralConcepts: standard.centralConcepts || [], mechanismShape: standard.mechanismShape, measurementIntent: standard.measurementIntent, anchorNeedles, existenceIdx };
 }
 
 /* The citable floor every retrieval continuation decision now
@@ -22146,7 +22241,7 @@ export function conceptGateKeeps(paper, idx, gateCtx) {
   // The anchor satisfies one concept only (2026-10-23, L3-10),
   // the same narrowed carry paperIsCitable applies.
   if (anchorCarriesPaper(p, ctx)) return true;
-  return paperClearsCitationGate(p, { groups: ctx.groups || [], centralTerms: ctx.centralTerms || [], subjectGroup: ctx.subjectGroup || null, centralConcepts: Array.isArray(ctx.centralConcepts) ? ctx.centralConcepts : [], mechanismShape: !!ctx.mechanismShape });
+  return paperClearsCitationGate(p, { groups: ctx.groups || [], centralTerms: ctx.centralTerms || [], subjectGroup: ctx.subjectGroup || null, centralConcepts: Array.isArray(ctx.centralConcepts) ? ctx.centralConcepts : [], mechanismShape: !!ctx.mechanismShape, measurementIntent: !!ctx.measurementIntent });
 }
 
 // The extractive evidence prune: the papers an extractive answer
@@ -31523,15 +31618,24 @@ async function gatherPapersBody(rawQuery, opts) {
     // one scaffolding word in the fill silently narrows the
     // citation sorted legs away from the paired literature.
     if (!comparisonPair) for (const t of ranked.slice(0, 3)) lanePush(t);
-    const laneVocabulary = mechanismShape
-      ? ["mechanism", "cleavage", "structure", "guide"]
-      : healthShape
-        ? ["systematic review", "meta-analysis", "cohort"]
-        : comparisonShape
-          ? ["ratio"]
-          : exposureShape
-            ? (restrictionExposurePhrases(rawQuery, dynLookup) || [])
-            : ["assay", "determination", "measurement", "method"];
+    // Method first (2026-11-30, MNP2): a question that is both
+    // shapes is a measurement question asking for the method,
+    // and the mechanism vocabulary starved it of the method
+    // literature ("how much work that fungus chemical is doing"
+    // searched mechanism, cleavage, structure, guide and never
+    // the assay vocabulary). Health, comparison, and exposure
+    // keep their relative order behind it.
+    const laneVocabulary = methodShape
+      ? ["assay", "determination", "measurement", "method"]
+      : mechanismShape
+        ? ["mechanism", "cleavage", "structure", "guide"]
+        : healthShape
+          ? ["systematic review", "meta-analysis", "cohort"]
+          : comparisonShape
+            ? ["ratio"]
+            : exposureShape
+              ? (restrictionExposurePhrases(rawQuery, dynLookup) || [])
+              : ["assay", "determination", "measurement", "method"];
     const laneQuery = [...laneCoreTerms, ...laneVocabulary].join(" ").trim();
     if (laneQuery) {
       const totalBeforeLane = results.reduce(
@@ -31659,7 +31763,7 @@ async function gatherPapersBody(rawQuery, opts) {
         diag.foundationalLane = {
           query: laneQuery,
           foundingQuery: foundingForm || null,
-          shape: mechanismShape ? "mechanism" : healthShape ? "health" : comparisonShape ? "comparison" : exposureShape ? "exposure" : "method",
+          shape: methodShape ? "method" : mechanismShape ? "mechanism" : healthShape ? "health" : comparisonShape ? "comparison" : exposureShape ? "exposure" : "method",
           count: laneResults.reduce(
             (n, r) => n + (r.status === "fulfilled" ? (r.value || []).length : 0), 0),
         };
