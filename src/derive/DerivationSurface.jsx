@@ -454,13 +454,15 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
                       ) : null}
                       <div className="dv-stepline" style={{ marginTop: 4 }}>
                         <span className="dv-no" aria-hidden="true" />
-                        <input
+                        <textarea
                           className="dv-stmt"
-                          style={{ fontSize: 16 }}
+                          rows={1}
+                          style={{ fontSize: 16, overflowWrap: "anywhere" }}
                           value={s.source ? s.source.doi : ""}
                           aria-label="Paper DOI"
                           placeholder="Paper DOI"
                           onChange={(e) => setClaimDoi(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
                           spellCheck={false}
                         />
                       </div>
@@ -1065,8 +1067,10 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                 <div className="dv-main">
                   <div className="dv-stepline">
                     <span className={"dv-no" + (claimBroken ? " dv-broken-no" : "")}>01</span>
-                    <input
+                    <textarea
                       className="dv-stmt"
+                      rows={Math.max(1, Math.ceil((claimForm.statement || "").length / 60))}
+                      style={{ lineHeight: 1.5 }}
                       value={claimForm.statement}
                       aria-label="Your claim"
                       placeholder="The claim, in your own words"
@@ -1081,13 +1085,15 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                   ) : null}
                   <div className="dv-stepline" style={{ marginTop: 4 }}>
                     <span className="dv-no" aria-hidden="true" />
-                    <input
+                    <textarea
                       className="dv-stmt"
-                      style={{ fontSize: 16 }}
+                      rows={1}
+                      style={{ fontSize: 16, overflowWrap: "anywhere" }}
                       value={claimForm.doi}
                       aria-label="Paper DOI"
                       placeholder="Paper DOI"
                       onChange={(e) => setClaimField("doi", e.target.value)}
+                      onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
                       spellCheck={false}
                     />
                   </div>
