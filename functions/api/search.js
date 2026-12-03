@@ -9900,6 +9900,198 @@ export function detectMeasurementIntent(query) {
   return resolveMeasurementIntent(query).measurement;
 }
 
+// ── MEASUREMENT VOCABULARY ATTACHMENT (2026-12-03, MNP wave
+// four, scope C) ─────────────────────────────────────────────
+// The diagnosis: on a measurement question asked in plain
+// everyday words, the expansion proposes no method vocabulary
+// at all. The model leg asks for alternates only for concepts
+// already present, and its instruments door is the only route
+// by which method words could enter; on the MNP2 draw the
+// model proposed no instruments list. The deterministic
+// fallback has no measurement intent input and no method
+// vocabulary table, so it cannot mint the words either. The
+// boolean then carries no method rung, and the lane query
+// carries generic core terms beside the method vocabulary
+// instead of the subject the papers use.
+// The fix attaches the vocabulary the papers actually use to
+// the question's own measurement intent term, in the gather,
+// after dynLookup is built from the model groups plus the
+// fallback groups. The attachment rides the gather's
+// dynLookup map only, so buildStructuredQuery, the lane, and
+// the relevance scorer read it in the same request, while
+// dynGroups stays plain and diag llmExpanded keeps the
+// shipped expansion for the citation gate. The attach point
+// must be the gather site after the merge, not the fallback
+// builder: the fallback builder never sees the model groups,
+// and buildDynLookup would replace a model group for the same
+// term with the fallback group.
+// The vocabulary is the papers' own words for the act of
+// measuring: activity, assay, determination, measurement,
+// method. It is a fixed deterministic list, not a per question
+// invention: no hardcoded question strings, no hardcoded DOIs.
+
+// The vocabulary attached to the intent term.
+export const MEASUREMENT_INTENT_VOCABULARY = [
+  "activity", "assay", "determination", "measurement", "method",
+];
+
+// The determination verbs a plain measurement ask carries
+// when it names no operative noun. The asking verbs tell and
+// know are deliberately absent: "how do people tell" is the
+// ask framing, not the act being measured, and the intent
+// term must be the act ("doing" in the MNP2 specimen). Bare
+// "do", "does", and "work" are absent for the same reason:
+// "do" is the auxiliary in front of the act, and "work" is
+// the quantity word after "how much", not the verb. The list
+// is closed and small on purpose: a verb outside it returns
+// no intent term, and the attachment is then a safe no op.
+const MEASUREMENT_INTENT_ACTION_VERBS = new Set([
+  "measure", "measures", "measured", "measuring",
+  "assay", "assays", "assayed", "assaying",
+  "determine", "determines", "determined", "determining",
+  "quantify", "quantifies", "quantified", "quantifying",
+  "estimate", "estimates", "estimated", "estimating",
+  "detect", "detects", "detected", "detecting",
+  "assess", "assesses", "assessed", "assessing",
+  "evaluate", "evaluates", "evaluated", "evaluating",
+  "monitor", "monitors", "monitored", "monitoring",
+  "check", "checks", "checked", "checking",
+  "test", "tests", "tested", "testing",
+  "watch", "watches", "watched", "watching",
+  "observe", "observes", "observed", "observing",
+  "look", "looks", "looked", "looking",
+  "doing", "working", "works", "worked",
+]);
+
+// The question's measurement intent term: the operative noun
+// present in the question, from STRUCTURAL_OPERATIVE_NOUNS,
+// else the determination action verb present, else null.
+// MNP2 returns doing, F1 and F2 return test, F3 returns
+// check, MNP1 returns measured. A question with neither
+// returns null, and the attachment is then a no op.
+export function measurementIntentTerm(query) {
+  const words = String(query || "").toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/[\s-]+/).filter(Boolean);
+  for (const w of words) {
+    if (STRUCTURAL_OPERATIVE_NOUNS.has(w)) return w;
+  }
+  for (const w of words) {
+    if (MEASUREMENT_INTENT_ACTION_VERBS.has(w)) return w;
+  }
+  return null;
+}
+
+// Attach the measurement vocabulary to the intent term's
+// set in dynLookup only, method words first so they survive
+// buildStructuredQuery's seven member cap. The group's
+// existing members keep their order behind the method words;
+// a term with no set gains one carrying the vocabulary. The
+// attachment deliberately never touches dynGroups: diag
+// llmExpanded is built from the groups, and the citation
+// gate reads its lookup from that record, so the gate keeps
+// the shipped expansion and its discipline exactly. Measured
+// 2026-12-03: the gate benefit the design claimed is
+// redundant, a fungus method paper already clears through
+// the rescue, while the attachment would let a lab only
+// method paper clear the main two concept verdict, so the
+// gate stays blind to it. The scorer reads the gather's
+// dynLookup, so the attachment still carries the quality
+// floor benefit the fungal method papers need. Returns the
+// intent term, or null when the question has none. Never
+// throws: the gather must never break on an attachment.
+export function attachMeasurementVocabulary(query, dynLookup) {
+  try {
+    const term = measurementIntentTerm(query);
+    if (!term) return null;
+    if (dynLookup instanceof Map) {
+      const current = dynLookup.get(term);
+      const rest = current ? [...current].filter((m) => String(m).toLowerCase() !== term) : [];
+      dynLookup.set(term, new Set([term, ...MEASUREMENT_INTENT_VOCABULARY, ...rest]));
+    }
+    return term;
+  } catch { return null; }
+}
+
+// The expanded subject the method lane spends (2026-12-03,
+// MNP wave four, scope C): for each non boost reliant
+// central concept, its dynLookup alternates, with boost
+// reliant core terms dropped. The intent term's own concept
+// is skipped: its vocabulary is already the lane vocabulary,
+// and spending it would duplicate the method words and drag
+// the action verbs back in. Each concept spends at most five
+// members, term first, and the core stops at eight terms, so
+// the lane query stays a spendable string: MNP2 spends the
+// fungus alternates alone (chemical is not a central concept,
+// and the boost reliant lab and doing are dropped), which is
+// the string the Crossref probe returned fungal method papers
+// for. A concept with no resolved set spends its bare term.
+// Returns an array of plain terms, never quoted: the lane
+// query is a loose string, and the engines read its words
+// loosely, exactly as the existing lane vocabulary does.
+export function methodLaneCoreTerms(query, dynLookup) {
+  const out = [];
+  const seen = new Set();
+  const push = (t) => {
+    const s = String(t || "").replace(/"/g, "").trim();
+    if (!s) return;
+    const key = s.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(s);
+  };
+  let concepts = [];
+  try { concepts = questionCentralConcepts(query, dynLookup) || []; } catch { concepts = []; }
+  let intentTerm = null;
+  try { intentTerm = measurementIntentTerm(query); } catch { intentTerm = null; }
+  for (const c of concepts) {
+    if (out.length >= 8) break;
+    const term = c && c.term ? String(c.term).toLowerCase() : "";
+    if (!term) continue;
+    if (intentTerm && term === intentTerm) continue;
+    try { if (termIsBoostReliant(term)) continue; } catch { continue; }
+    let members = null;
+    try { members = conceptSetFor(term, dynLookup); } catch { members = null; }
+    const spend = members && members.size > 0 ? [...members] : [term];
+    for (const m of spend.slice(0, 5)) {
+      if (out.length >= 8) break;
+      push(m);
+    }
+  }
+  return out;
+}
+
+// Whether the method lane spends the expanded subject
+// (2026-12-03, MNP wave four, scope C): true when the
+// ranked top three carries a boost reliant term, the poison
+// the expanded core exists to remove. When the top three is
+// clean, the proven ranked fill stands untouched, which is
+// what keeps the MNP1 control byte identical.
+export function methodLaneUsesExpandedCore(topThree) {
+  try {
+    return Array.isArray(topThree) && topThree.some((t) => termIsBoostReliant(t));
+  } catch { return false; }
+}
+
+// The method leg's query (2026-12-03, MNP wave four, scope
+// C): the subject phrase path is exactly as shipped, the
+// question's named subject phrase plus the determination
+// vocabulary. When the question names no grouped subject
+// phrase, the leg no longer falls back to the lane query:
+// it builds from the expanded subject plus the determination
+// vocabulary instead, so MNP2 spends the string the Crossref
+// probe returned the two tier 2 fungal method papers for,
+// and F3 spends a fungus, enzyme, wood subject string
+// instead of the generic lane query. When the expanded core
+// is empty too, the lane query stands as the last fallback.
+export function methodLegQuery(rawQuery, laneQuery, dynLookup) {
+  try {
+    const subjectPhrase = methodSubjectPhrase(rawQuery);
+    if (subjectPhrase) return subjectPhrase + " determination assay activity measurement";
+    const core = methodLaneCoreTerms(rawQuery, dynLookup);
+    if (core.length > 0) return core.join(" ") + " assay determination measurement";
+  } catch { /* the lane query stands */ }
+  return laneQuery;
+}
+
 // MECHANISM SHAPE (2026-10-14, wave nine): a mechanism question
 // asks HOW a process happens . what binds what, what changes,
 // what is cut, built, released, or detected, and in what order.
@@ -29991,6 +30183,29 @@ async function gatherPapersBody(rawQuery, opts) {
       dynLookup = buildDynLookup(dynGroups);
     }
   } catch { /* coverage must never break the gather */ }
+  // MEASUREMENT VOCABULARY ATTACHMENT (2026-12-03, MNP wave
+  // four, scope C): on a measurement question, hang the
+  // method vocabulary on the question's own intent term in
+  // the gather's dynLookup only, never on dynGroups. The
+  // boolean, the lane, the method leg, and the relevance
+  // scorer all read the gather's lookup in this request, so
+  // they see the method words. The groups stay plain, so
+  // diag llmExpanded and the citation gate, whose lookup is
+  // built from that record, keep the shipped expansion and
+  // its discipline exactly. This runs after the merge and
+  // before the lemmatized alias loop, so the aliases point at
+  // the attached set. When there is no lookup yet it is built
+  // from the groups first, and when there are no groups at
+  // all a fresh map carries the minted set.
+  try {
+    if (detectMeasurementIntent(surfaceQuery)) {
+      if (!dynLookup) {
+        if (Array.isArray(dynGroups) && dynGroups.length > 0) dynLookup = buildDynLookup(dynGroups);
+        else dynLookup = new Map();
+      }
+      attachMeasurementVocabulary(surfaceQuery, dynLookup);
+    }
+  } catch { /* the attachment is an addition, never a requirement */ }
   // Surface keys, lemmatized aliases (wave seven): the lookup
   // above is keyed by surface terms, but the relevance scorer
   // below matches with lemmatized terms (its own stemmer) and
@@ -31283,7 +31498,23 @@ async function gatherPapersBody(rawQuery, opts) {
       // to"), and every lane leg ANDs its whole query string, so
       // one scaffolding word in the fill silently narrows the
       // citation sorted legs away from the paired literature.
-      if (!comparisonPair) for (const t of ranked.slice(0, 3)) lanePush(t);
+      // (2026-12-03, MNP wave four, scope C): on a method
+      // shape question the ranked fill spends its slots the
+      // same way when the top terms are boost reliant ("lab
+      // fungus doing" for MNP2), and the citation sorted legs
+      // then return generic method papers. The expanded subject
+      // replaces the fill only then: when the ranked top three
+      // carries no boost reliant term, the proven fill stands
+      // untouched, which is what keeps the MNP1 control byte
+      // identical.
+      if (!comparisonPair) {
+        const topThree = ranked.slice(0, 3);
+        if (methodShape && methodLaneUsesExpandedCore(topThree)) {
+          for (const t of methodLaneCoreTerms(rawQuery, dynLookup)) lanePush(t);
+        } else {
+          for (const t of topThree) lanePush(t);
+        }
+      }
       // Method first (2026-11-30, MNP2): a question that is both
       // shapes is a measurement question asking for the method,
       // and the mechanism vocabulary starved it of the method
@@ -31397,10 +31628,7 @@ async function gatherPapersBody(rawQuery, opts) {
             // back to the lane query when the question names no
             // grouped subject phrase. One single call leg, method
             // shape only, tagged like every lane paper.
-            const subjectPhrase = methodSubjectPhrase(rawQuery);
-            const methodQuery = subjectPhrase
-              ? subjectPhrase + " determination assay activity measurement"
-              : laneQuery;
+            const methodQuery = methodLegQuery(rawQuery, laneQuery, dynLookup);
             laneCalls.push(crossref(methodQuery, 12, ledger, { deadlineMs: _retrievalDeadlineMs }));
             laneNames.push("crossref");
           }

@@ -204,21 +204,25 @@ await test("the method lane not run failure state still follows the lane", () =>
 });
 
 // ── 4. Target 2 verdict: the method leg keeps its fallback ──
+// PIN UPDATED 2026-12-03 (MNP wave four, scope C, Dusty picked
+// C 2026-12-03): the wave two verdict below is superseded. The
+// method leg no longer falls back to the lane query when the
+// question names no subject phrase; it builds its query from
+// the expanded subject plus determination vocabulary, through
+// methodLegQuery, and falls back to the lane query only when
+// the expanded core is empty. The subject phrase path is
+// unchanged. The exact strings are pinned in the wave four
+// suite (tests/mnp-method-wave4.mjs, Group 5).
 
-await test("the method leg falls back to the lane query, not a topic built query", () => {
-  // Instrumented verdict (probes 2026-12-01, judged by the
-  // shipped gate with each question's live expansion groups):
-  // the topic built fallback returns 0 citable for MNP2 where
-  // the lane query returns 2 citable method papers, and no
-  // topic built form returns an on topic method paper for F3.
-  // Target 2 was not built; the fallback stands as the lane
-  // query.
-  assert.ok(searchSrc.includes("const methodQuery = subjectPhrase"),
-    "the method leg's query starts from the named subject phrase");
-  assert.ok(searchSrc.includes(": laneQuery;"),
-    "the method leg falls back to the lane query when the question names no subject phrase");
-  assert.ok(!searchSrc.includes("methodTopicQuery"),
-    "no topic built method leg query exists in the tree");
+await test("the method leg builds from the expanded subject when the question names no subject phrase", () => {
+  assert.ok(searchSrc.includes("const methodQuery = methodLegQuery(rawQuery, laneQuery, dynLookup);"),
+    "the method leg's query does not come from the wave four builder");
+  assert.ok(searchSrc.includes("if (subjectPhrase) return subjectPhrase + \" determination assay activity measurement\";"),
+    "the method leg's subject phrase path changed");
+  assert.ok(searchSrc.includes("if (core.length > 0) return core.join(\" \") + \" assay determination measurement\";"),
+    "the method leg does not build from the expanded subject when the question names no subject phrase");
+  assert.ok(searchSrc.includes("return laneQuery;"),
+    "the method leg no longer falls back to the lane query when the expanded core is empty");
 });
 
 console.log("\nmnp-method-wave2-nov30: " + passed + " passed, " + failures.length + " failed");
