@@ -61,8 +61,10 @@
 import { strict as assert } from "node:assert";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const searchSrc = readFileSync(join(root, "functions/api/search.js"), "utf8");
 
 const {
   measurementIntentTerm,
@@ -72,6 +74,7 @@ const {
   methodLegQuery,
   methodSubjectPhrase,
   detectMeasurementIntent,
+  canonicalQueryForms,
   buildStructuredQuery,
   buildDynLookup,
   buildDeterministicFallbackGroups,
@@ -207,6 +210,20 @@ await test("the invented guard and the mechanism control have no intent term", (
 await test("the asking verbs tell and know never become the intent term", () => {
   assert.equal(measurementIntentTerm("how do people tell how much work the enzyme is doing"), "doing", "tell became the intent term");
   assert.equal(measurementIntentTerm("how do you know if the enzyme is working"), "working", "know became the intent term");
+});
+await test("the canonical surface form strips the intent wording, so the attach gates on the raw query", () => {
+  // Regression pin (live acceptance draw 2026-12-03): the first
+  // shipped build gated the attachment on the canonical surface
+  // form, which for MNP2 is only the bare content terms, so the
+  // intent resolver returned false and the attachment never ran
+  // live, while the lane, gated on the raw query, fired. The
+  // gather must gate the attachment on the raw query, the same
+  // input methodShape reads.
+  assert.equal(canonicalQueryForms(MNP2).surface, "lab people fungus chemical doing", "the MNP2 surface form is not the bare content terms");
+  assert.equal(detectMeasurementIntent(canonicalQueryForms(MNP2).surface), false, "the surface form carries measurement intent");
+  assert.equal(detectMeasurementIntent(MNP2), true, "the raw MNP2 question carries no measurement intent");
+  assert.ok(searchSrc.includes("if (detectMeasurementIntent(rawQuery)) {"), "the attachment does not gate on the raw query");
+  assert.ok(searchSrc.includes("attachMeasurementVocabulary(rawQuery, dynLookup);"), "the attachment does not read the raw query");
 });
 
 // ═══════════════════════════════════════════════════════════════

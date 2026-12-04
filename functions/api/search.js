@@ -30196,14 +30196,21 @@ async function gatherPapersBody(rawQuery, opts) {
   // before the lemmatized alias loop, so the aliases point at
   // the attached set. When there is no lookup yet it is built
   // from the groups first, and when there are no groups at
-  // all a fresh map carries the minted set.
+  // all a fresh map carries the minted set. The gate reads the
+  // RAW query, never the canonical surface form: the surface
+  // form is the bare content terms ("lab people fungus
+  // chemical doing"), stripped of the wording the intent
+  // resolver keys on, so gating on it leaves the attachment
+  // dead on exactly the plain questions it exists for. The
+  // lane gates on the raw query too (methodShape), so the two
+  // stay in step.
   try {
-    if (detectMeasurementIntent(surfaceQuery)) {
+    if (detectMeasurementIntent(rawQuery)) {
       if (!dynLookup) {
         if (Array.isArray(dynGroups) && dynGroups.length > 0) dynLookup = buildDynLookup(dynGroups);
         else dynLookup = new Map();
       }
-      attachMeasurementVocabulary(surfaceQuery, dynLookup);
+      attachMeasurementVocabulary(rawQuery, dynLookup);
     }
   } catch { /* the attachment is an addition, never a requirement */ }
   // Surface keys, lemmatized aliases (wave seven): the lookup
