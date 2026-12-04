@@ -82,6 +82,8 @@ const {
   citationGateStandard,
   paperClearsCitationGate,
   paperMethodTier,
+  topicOverlapFilter,
+  programmaticValidationPasses,
 } = await import(join(root, "functions/api/search.js"));
 
 let passed = 0;
@@ -111,7 +113,14 @@ const EMPTY_CORE = "how does it work";
 
 const METHOD_WORDS = ["activity", "assay", "determination", "measurement", "method"];
 
-// Model groups as the wave three live draw reported them for MNP2.
+// Model groups as the live acceptance draw reported them for
+// MNP2 on 2026-12-04 (the fix build's draw, llmExpansion).
+const MNP2_LIVE_GROUPS = [
+  { term: "lab people", alternates: ["lab staff", "laboratory personnel", "experimentalists"] },
+  { term: "fungus", alternates: ["fungi", "mold", "yeast", "mycelium", "microfungi"] },
+  { term: "chemical", alternates: ["compound", "reagent", "substance", "agent", "molecule"] },
+  { term: "doing", alternates: ["performing", "conducting", "executing", "carrying out", "implementing"] },
+];
 const MNP2_MODEL_GROUPS = [
   { term: "lab", alternates: ["laboratory", "labs"] },
   { term: "fungus", alternates: ["mushroom", "yeast", "mycelium", "basidiomycete", "ascomycete"] },
@@ -417,6 +426,24 @@ await test("INV1 control: no measurement intent and no attachment", () => {
   assert.equal(detectMeasurementIntent(INV1), false, "the invented guard carries measurement intent");
   assert.equal(methodSubjectPhrase(INV1), null, "the invented guard names a subject phrase");
   assert.equal(measurementIntentTerm(INV1), null, "the invented guard returns an intent term");
+});
+
+// Group 8. The validation filter counts the method vocabulary
+// on a measurement question (2026-12-04, follow up to the
+// gather attachment). The chitin paper died at the filter in
+// the live acceptance draw touching only the fungus group; with
+// the vocabulary counted as a doing touch it touches two groups
+// and reaches the gate it already clears.
+await test("Group 8: the validation filter counts the method vocabulary", () => {
+  const dyn = buildDynLookup(JSON.parse(JSON.stringify(MNP2_LIVE_GROUPS)));
+  assert.equal(topicOverlapFilter(MNP2, [CHITIN], dyn).length, 1, "chitin survives topicOverlapFilter on MNP2");
+  assert.equal(topicOverlapFilter(MNP2, [TURGOR], dyn).length, 1, "turgor survives topicOverlapFilter on MNP2");
+  assert.equal(programmaticValidationPasses(MNP2, [CHITIN], dyn).length, 1, "chitin survives the full validation passes on MNP2");
+  assert.equal(programmaticValidationPasses(MNP2, [TURGOR], dyn).length, 1, "turgor survives the full validation passes on MNP2");
+  assert.equal(topicOverlapFilter(CTRL, [CHITIN], dyn).length, 0, "on a mechanism question the chitin paper gains no doing touch");
+  const plain = buildDynLookup(JSON.parse(JSON.stringify(MNP2_LIVE_GROUPS)));
+  const std = citationGateStandard(MNP2, plain);
+  assert.equal(paperClearsCitationGate(LAB_ONLY_SHORT, std), false, "the gate still refuses the lab only paper; the filter admits, the gate decides");
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

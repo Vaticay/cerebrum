@@ -13433,11 +13433,53 @@ export function topicOverlapFilter(rawQuery, papers, dynLookup) {
       }
       return idx;
     };
+    // MEASUREMENT VOCABULARY (2026-12-03, MNP wave four, scope
+    // C, follow up to the gather attachment): on a measurement
+    // question, the intent term's concept carries the method
+    // vocabulary (activity, assay, determination, measurement,
+    // method), the same words the gather attaches to that term's
+    // lookup set. The citation gate admits a method paper
+    // engaging one real concept through its rescue, so a filter
+    // that counts only the plain action verbs would drop exactly
+    // the papers the gate would admit, breaking this filter's own
+    // promise to mirror the gate's standard (live acceptance
+    // draw 2026-12-04: the chitin determination paper reached
+    // the shelf and cleared the gate in isolation, but died here
+    // touching only the fungus group). The touch counting below
+    // therefore unions the method vocabulary into the intent
+    // term's group set. The gate itself is untouched: it still
+    // reads the plain lookup and its rescue, so a paper this
+    // filter now admits still has to clear the gate to be cited.
+    let intentTerm = null;
+    let intentTouchSet = null;
+    try {
+      intentTerm = measurementIntentTerm(rawQuery);
+      if (intentTerm && detectMeasurementIntent(rawQuery)) {
+        for (const g of resolvedGroups) {
+          const base = gateConceptSetFor(g);
+          if (base && typeof base.has === "function" && base.has(intentTerm)) {
+            intentTouchSet = new Set([...base, ...MEASUREMENT_INTENT_VOCABULARY]);
+            break;
+          }
+        }
+      }
+    } catch { intentTerm = null; intentTouchSet = null; }
     const groupTouches = (p, gs) => {
       const idx = hayIndexFor(p);
       // Typed gate sets (2026-10-23, L1-8), same as the gate's
       // own counting, so this filter and the gate stay in lockstep.
-      return gs.filter((g) => groupTouchesIndex(idx, gateConceptSetFor(g))).length;
+      // On a measurement question the intent term's group reads
+      // through the augmented set above, which unions the method
+      // vocabulary into that one group's touch set.
+      return gs.filter((g) => {
+        if (intentTouchSet && intentTerm) {
+          const base = gateConceptSetFor(g);
+          if (base && typeof base.has === "function" && base.has(intentTerm)) {
+            return groupTouchesIndex(idx, intentTouchSet);
+          }
+        }
+        return groupTouchesIndex(idx, gateConceptSetFor(g));
+      }).length;
     };
     // WAVE EIGHT (2026-10-14, Job 1b): the concept path. The
     // citation standard counts CENTRAL CONCEPTS, and a concept
