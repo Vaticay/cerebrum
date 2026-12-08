@@ -5580,14 +5580,19 @@ function VerdictReadout({ t, P }) {
 
 /* ── ConsensusMeter: how the studies lean (from Consensus) ─────────────────
    For yes/no questions only ("Does X cause Y?", "Is X effective for Y?").
-   Renders a quiet horizontal meter: green segment (studies leaning yes),
-   gray (mixed/unclear), clay (leaning no). Segment width is proportional to
-   the study-type-weighted count (RCT > observational), so a systematic
-   review moves the needle more than a case report.
+   Renders a quiet horizontal meter in the stance ledger's own words, one
+   segment per bucket: support the direction, qualify it, contest it, no
+   clear signal. Segment width is proportional to the study-type-weighted
+   count (RCT > observational), so a systematic review moves the needle
+   more than a case report.
 
-   Stance comes from the existing venn classification: agree → yes,
-   disagree → no, middle + unclear → mixed. This is information, not a
-   verdict — no alarm colors, no badge, no "Contested" language.
+   Stance comes from the existing venn classification: agree → support the
+   direction, middle → qualify it, disagree → contest it, the rest → no
+   clear signal. The old yes / mixed / no words lumped the qualify and no
+   clear signal buckets into one "mixed" segment, so the meter read "2
+   mixed" where the header and the ledger read "2 qualify it" for the
+   same papers (AR-01, 2026-12-07). This is information, not a verdict —
+   no alarm colors, no badge, no "Contested" language.
 
    This meter is a DIFFERENT measure from the plain counts in the header
    line above it: the bar is weighted by study type, so it can lean
@@ -5617,8 +5622,8 @@ function ConsensusMeter({ t, P }) {
   const q = (t && (t.q || t.question)) || "";
   if (!isYesNoQuestion(q)) return null;
   // Weak tier: no summary was built, so there is no question for studies to
-  // lean on. A full-gray "all mixed" bar would imply the studies were read
-  // against the question — they were not. Hide.
+  // lean on. A full-gray "all no clear signal" bar would imply the studies
+  // were read against the question — they were not. Hide.
   if ((t && t.answerTier === "weak")
     || /^##\s*couldn't find a direct answer/i.test(String((t && t.answer) || ""))) return null;
   let venn;
@@ -5628,38 +5633,49 @@ function ConsensusMeter({ t, P }) {
   const sources = Array.isArray(t.sources) ? t.sources : [];
   if (sources.length === 0) return null;
   const agreeSet = new Set(venn.agree || []);
+  const middleSet = new Set(venn.middle || []);
   const disagreeSet = new Set(venn.disagree || []);
-  let yesW = 0, noW = 0, mixedW = 0;
-  let yesN = 0, noN = 0, mixedN = 0;
+  let supportW = 0, qualifyW = 0, contestW = 0, unclearW = 0;
+  let supportN = 0, qualifyN = 0, contestN = 0, unclearN = 0;
   sources.forEach((s, idx) => {
     const n = idx + 1;
     const w = meterWeightFor(s);
-    if (agreeSet.has(n)) { yesW += w; yesN += 1; }
-    else if (disagreeSet.has(n)) { noW += w; noN += 1; }
-    else { mixedW += w; mixedN += 1; }
+    if (agreeSet.has(n)) { supportW += w; supportN += 1; }
+    else if (middleSet.has(n)) { qualifyW += w; qualifyN += 1; }
+    else if (disagreeSet.has(n)) { contestW += w; contestN += 1; }
+    else { unclearW += w; unclearN += 1; }
   });
-  const totalW = yesW + noW + mixedW;
+  const totalW = supportW + qualifyW + contestW + unclearW;
   if (totalW === 0) return null;
-  const yesPct = (yesW / totalW) * 100;
-  const noPct = (noW / totalW) * 100;
-  const mixedPct = Math.max(0, 100 - yesPct - noPct);
+  const supportPct = (supportW / totalW) * 100;
+  const qualifyPct = (qualifyW / totalW) * 100;
+  const contestPct = (contestW / totalW) * 100;
+  const unclearPct = Math.max(0, 100 - supportPct - qualifyPct - contestPct);
   const green = STANCE_TOKENS.support;
   const clay = STANCE_TOKENS.contest;
   const gray = STANCE_TOKENS.neutral;
   const label = { fontSize: FONT_SIZES.caption, color: P.faint, fontVariantNumeric: "tabular-nums" };
+  // Legend words match the header and the ledger exactly, and empty
+  // buckets are left out, as both of those surfaces do.
+  const legendParts = [];
+  if (supportN > 0) legendParts.push({ key: "sup", color: green, opacity: 1, text: `${supportN} support${supportN === 1 ? "s" : ""} the direction` });
+  if (qualifyN > 0) legendParts.push({ key: "qual", color: gray, opacity: 0.55, text: `${qualifyN} qualif${qualifyN === 1 ? "ies" : "y"} it` });
+  if (contestN > 0) legendParts.push({ key: "con", color: clay, opacity: 1, text: `${contestN} contest${contestN === 1 ? "s" : ""} it` });
+  if (unclearN > 0) legendParts.push({ key: "unc", color: gray, opacity: 0.25, text: `${unclearN} no clear signal` });
   return (
     <div style={{ maxWidth: 720, margin: "0 0 24px 0", padding: 0 }} aria-label="How the studies lean">
       <div style={{ fontSize: FONT_SIZES.label, color: P.ink2, marginBottom: 8 }}>How the studies lean</div>
       <div style={{ display: "flex", height: 4, borderRadius: RADIUS.viewport, overflow: "hidden", background: P.line }} role="img"
-        aria-label={`${yesN} studies lean yes, ${mixedN} are mixed, ${noN} lean no`}>
-        {yesPct > 0 && <div style={{ width: `${yesPct}%`, background: green }} />}
-        {mixedPct > 0 && <div style={{ width: `${mixedPct}%`, background: gray, opacity: 0.55 }} />}
-        {noPct > 0 && <div style={{ width: `${noPct}%`, background: clay }} />}
+        aria-label={legendParts.map((p) => p.text).join(", ")}>
+        {supportPct > 0 && <div style={{ width: `${supportPct}%`, background: green }} />}
+        {qualifyPct > 0 && <div style={{ width: `${qualifyPct}%`, background: gray, opacity: 0.55 }} />}
+        {contestPct > 0 && <div style={{ width: `${contestPct}%`, background: clay }} />}
+        {unclearPct > 0 && <div style={{ width: `${unclearPct}%`, background: gray, opacity: 0.25 }} />}
       </div>
-      <div style={{ display: "flex", gap: 16, marginTop: 6, ...label }}>
-        <span><span style={{ display: "inline-block", width: 7, height: 7, borderRadius: RADIUS.viewport, background: green, marginRight: 5 }} />{yesN} yes</span>
-        <span><span style={{ display: "inline-block", width: 7, height: 7, borderRadius: RADIUS.viewport, background: gray, opacity: 0.55, marginRight: 5 }} />{mixedN} mixed</span>
-        <span><span style={{ display: "inline-block", width: 7, height: 7, borderRadius: RADIUS.viewport, background: clay, marginRight: 5 }} />{noN} no</span>
+      <div style={{ display: "flex", gap: 16, marginTop: 6, flexWrap: "wrap", ...label }}>
+        {legendParts.map((p) => (
+          <span key={p.key}><span style={{ display: "inline-block", width: 7, height: 7, borderRadius: RADIUS.viewport, background: p.color, opacity: p.opacity, marginRight: 5 }} />{p.text}</span>
+        ))}
       </div>
       <div style={{ ...label, marginTop: 6, lineHeight: 1.5 }}>
         The bar is weighted by study type, so a systematic review counts more than a case report. The numbers are plain paper counts.
@@ -11697,6 +11713,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
             )}
             {/* Reading level indicator: tells users the Simplify toggle exists */}
             {done && !synthFailed && t.answer && t.answer.length > 200 && (
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
               <button type="button" onClick={doSimplify} title={readingLevel === "plain" ? "Show the original answer" : "Rewrite one reading level simpler (" + (readingLevel === "graduate" ? "undergrad" : "plain") + " next)"}
                 style={{
                   minHeight: 44, display: "inline-flex", alignItems: "center", gap: 6,
@@ -11708,6 +11725,24 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
                   Reading level: {SIMPLIFY_LABELS[readingLevel]}{simplifying ? "…" : ""}
                 </span>
               </button>
+              {/* AR-05 (2026-12-07): Graduate is the tripwire. The label alone
+                  reads as a verdict; when it reads Graduate the Simplify
+                  path is offered in plain words beside it, not only as a
+                  tooltip on the label. Tapping it runs the same doSimplify
+                  step the label and the answer menu already offer. */}
+              {readingLevel === "graduate" && (
+                <button type="button" onClick={doSimplify}
+                  style={{
+                    minHeight: 44, display: "inline-flex", alignItems: "center",
+                    fontSize: FONT_SIZES.caption, fontWeight: 500, fontFamily: "var(--cb-font)",
+                    color: accentInk(P, accent), background: "transparent",
+                    border: "none", cursor: "pointer", padding: "3px 4px",
+                    textDecoration: "underline", textUnderlineOffset: 4,
+                  }}>
+                  Make it simpler
+                </button>
+              )}
+              </span>
             )}
             {/* Pro quota nudge: when the backend gated AI synthesis (free cap
                 hit, or signed out), the footnote says why and where to go —
@@ -12208,7 +12243,12 @@ function Beta2Announcement({ P, accent, at, onClose, onTryLearn }) {
     { title: "One intro clip is gone", body: "A background clip that should never have shipped was still playing behind the door. It is out, and every remaining clip has been checked frame by frame." },
   ];
   return (
-    <Dialog label="Public Beta 2" onClose={onClose}
+    /* AR-02 (2026-12-07): historyLayer is false on purpose. This
+       announcement opens over the answer the reader just opened, and
+       dismissing it must close in place: with a history layer, the
+       dialog close restamped the entry and the collapse step walked
+       back past the answer view to the Desk. No layer, no step. */
+    <Dialog label="Public Beta 2" onClose={onClose} historyLayer={false}
       zIndex={Z.dialogStep} width={440}
       panelStyle={{ background: P.bg, borderRadius: RADIUS.md, padding: 28, boxShadow: "none", border: `1px solid ${P.line}`, outline: "none", fontFamily: "var(--cb-font)" }}
     >
@@ -16173,7 +16213,7 @@ function AnswerSection({ eyebrow, title, right, children, P, accent, style, quie
       {quiet ? (
         /* Pass 5: the evidence-area sections (map, venn, compare) use the
            quiet instrument kicker instead of the letterspaced caps eyebrow. */
-        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
+        <div className="cb-eyebrow" style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
           <span className="cb-kicker" style={{ whiteSpace: "nowrap" }}>{eyebrow}</span>
           <span aria-hidden="true" style={{ flex: 1, height: 1, background: P.line, minWidth: 24 }} />
           {right && <span className="cb-eyebrow-right" style={{ flexShrink: 0 }}>{right}</span>}
@@ -19513,7 +19553,7 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10, marginBottom: 14 }}>
           <div style={{ minWidth: 0 }}>
             <div style={{ ...docEyebrow, marginBottom: 4 }}>The document</div>
-            <div style={{ fontSize: FONT_SIZES.body, fontWeight: 500, color: P.ink, fontFamily: "var(--cb-font)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{hasDoc ? docDisplayTitle : "Nothing open yet"}</div>
+            <div style={{ fontSize: FONT_SIZES.body, fontWeight: 500, color: P.ink, fontFamily: "var(--cb-font)", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", lineHeight: 1.4 }}>{hasDoc ? docDisplayTitle : "Nothing open yet"}</div>
             {hasDoc && !renaming && (
               <button type="button" onClick={() => setRenaming(true)}
                 style={{ minHeight: 44, background: "none", border: "none", cursor: "pointer", padding: "4px 0", fontSize: FONT_SIZES.caption, fontWeight: 500, color: P.faint, fontFamily: "var(--cb-font)" }}>
@@ -19537,7 +19577,7 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
             )}
           </div>
           <span style={{ flexShrink: 0, fontSize: FONT_SIZES.caption, fontWeight: 500, fontFamily: "var(--cb-font)", padding: "4px 11px", borderRadius: RADIUS.pill, color: summary ? (analysisStale ? statusWarn(P) : statusGood(P)) : accentInk(P, accent), background: summary ? (analysisStale ? withAlpha(STATUS.warn, 0.12) : withAlpha(STATUS.good, 0.12)) : withAlpha(accent, 0.1), border: `1px solid ${summary ? (analysisStale ? withAlpha(STATUS.warn, 0.3) : withAlpha(STATUS.good, 0.3)) : withAlpha(accent, 0.25)}` }}>
-            {analyzing ? "Reading…" : summary ? (analysisStale ? "Edited since analysis" : summary.model === "extractive" ? "Basic extract" : summary.partial ? "Partially analyzed" : "Analyzed") : hasDoc ? "Ready to inspect" : "Waiting"}
+            {analyzing ? "Reading…" : summary ? (analysisStale ? "Edited since analysis" : summary.model === "extractive" ? "Basic extract" : summary.partial ? "Partially analyzed" : "Analyzed") : hasDoc ? "Ready to inspect" : docIdentOnly ? "Waiting" : "Nothing open"}
           </span>
         </div>
         {/* Persistence honesty: a save that failed, and a stored copy
@@ -24642,7 +24682,15 @@ function App({ profileHandle = null, initialView = null } = {}) {
     const ctxAction = !imageToSend ? contextAction(question) : null;
     setContextBusy(!imageToSend && !!ctxAction);
     if (!mutedRef.current) Sfx.click();
-    setInput(""); setAttachedImage(null); setAttachedImageName(""); setBusy(true); setVideosLocated(false); setError(""); setErrorDetail(""); setErrorKind(""); setErrorTitle(""); setCmdOpen(false); if (isMobile) setMobilePanel(false);
+    setInput(""); setAttachedImage(null); setAttachedImageName(""); setBusy(true); setVideosLocated(false);
+    /* AR-04 (2026-12-07): an automatic retry runs behind the error panel,
+       it does not replace it. Clearing the error here hid the panel for
+       the whole retry, and a first failure with no turns flipped the
+       view back to the home stage, where no panel rendered at all, so a
+       hard backend failure showed nothing for minutes while the retry
+       loop kept firing. A manual ask still clears the panel. */
+    if (!opts.fromAutoRetry) { setError(""); setErrorDetail(""); setErrorKind(""); setErrorTitle(""); }
+    setCmdOpen(false); if (isMobile) setMobilePanel(false);
     /* Nova hears the search start (2026-10-15): her thinking face rides
        the progress room until the outcome emit below lands her. */
     emitSearchNova("start");
@@ -26814,6 +26862,25 @@ function App({ profileHandle = null, initialView = null } = {}) {
                     evidenceFilter={evidenceFilter} setEvidenceFilter={setEvidenceFilter} sfx={sfx}
                   />
                 </div>
+
+                {/* AR-04 (2026-12-07): a failed first search lands back on
+                    this stage (started is false with no turns), and the
+                    error panel only lived in the thread branch, so a hard
+                    backend failure showed nothing at all while the retries
+                    kept firing behind the scenes. The panel stands here,
+                    under the composer, with the question restored in the
+                    field, and it stays up while the automatic retries run.
+                    Same panel, same recovery actions as the thread. */}
+                {error && !busy && (
+                  <div style={{ marginTop: 24 }}>
+                    <SearchErrorPanel P={registerP} accent={REGISTER_GOLD}
+                      errorKind={errorKind} errorTitle={errorTitle} error={error} errorDetail={errorDetail}
+                      onRetry={() => { setError(""); setErrorDetail(""); setErrorKind(""); setErrorTitle(""); ask(lastAskRef.current?.q ?? input, lastAskRef.current?.opts || {}); }}
+                      onSimplify={() => { const q = lastAskRef.current?.q ?? input; const simple = simplifyQueryText(q); setError(""); setErrorDetail(""); setErrorKind(""); setErrorTitle(""); ask(simple || q); }}
+                      onDocumentMode={() => { setError(""); setErrorDetail(""); setErrorKind(""); setErrorTitle(""); setView("document"); }}
+                      canSimplify={!!simplifyQueryText(lastAskRef.current?.q ?? input)} />
+                  </div>
+                )}
 
                 {/* 5. Try asking (restored 2026-11-29, the
                     search redesign): the example questions as a
@@ -31324,11 +31391,17 @@ body.cb-motion-subtle .lv-pulse { animation: none; }
   .cb-jumpnav .cb-jumpmore-btn { padding-left: 8px !important; padding-right: 8px !important; }
 
   /* 3b · Section eyebrows (Evidence "Bibliography · N / Videos · N" tabs):
-     the tab control drops to its own full-width row — labels never clip. */
+     the tab control drops to its own full-width row — labels never clip.
+     The quiet AnswerSection header carries the same cb-eyebrow class, so
+     this rule reaches it too (AR-03, 2026-12-07: the quiet header had no
+     class, so the tabs were laid out off viewport at 390px instead of
+     stacking). */
   .cb-eyebrow { flex-wrap: wrap; row-gap: 10px; }
   .cb-eyebrow-right { flex: 1 1 100%; }
   .cb-eyebrow-right .cb-seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .cb-eyebrow-right .cb-seg::-webkit-scrollbar { display: none; }
+  .cb-eyebrow-right .cb-tabrow { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .cb-eyebrow-right .cb-tabrow::-webkit-scrollbar { display: none; }
 
   /* 4 · Citation format controls: tidy wrap instead of viewport overflow;
      action buttons never break mid-label ("COPY ALL" stays one line). */

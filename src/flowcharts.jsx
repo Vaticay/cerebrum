@@ -49,6 +49,14 @@ export function Dialog({
   width = 560, zIndex = 220, drawer = false,
   panelStyle = {}, scrimStyle = {},
   dismissable = true, initialFocus = null, panelClassName = "cb-modal",
+  // historyLayer (AR-02, 2026-12-07): when false the dialog owns no
+  // history entry, so dismissing it moves no browser history at all.
+  // The Beta 2 announcement opens over the answer the reader just
+  // opened; with a layer, its close restamped the entry and the
+  // collapse step walked back past the answer view to the Desk.
+  // A dialog that needs no back-to-close behavior passes false and
+  // closes in place on state alone. Escape still closes it.
+  historyLayer = true,
   // Optional Escape override: called instead of onClose when the dialog is
   // topmost (e.g. DiagramStudio dismisses its export menu first).
   onEscape = null,
@@ -85,7 +93,7 @@ export function Dialog({
        same click that closed the dialog can never be reverted
        by the close itself, and neither path can loop. */
     if (dismissable) {
-      historyNav.pushLayer("dialog", id, () => { onCloseRef.current(); });
+      if (historyLayer) historyNav.pushLayer("dialog", id, () => { onCloseRef.current(); });
     }
 
     // Initial focus into the dialog: an explicit ref wins, then the
@@ -136,7 +144,7 @@ export function Dialog({
     return () => {
       document.removeEventListener("keydown", onKey);
       cancelAnimationFrame(raf);
-      if (dismissable) historyNav.closeLayer("dialog", id);
+      if (dismissable && historyLayer) historyNav.closeLayer("dialog", id);
       const i = cbDialogStack.findIndex((r) => r.id === id);
       if (i >= 0) cbDialogStack.splice(i, 1);
       cbDialogUnlockScroll();

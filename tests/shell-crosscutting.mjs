@@ -348,7 +348,7 @@ await test("view, thread, and dialog all register history layers", () => {
   assert.match(inboxSrc, /historyNav\.requestBack\("thread", String\(activeId\)\)/, "the thread back arrow does not go through history");
   assert.match(flowSrc, /historyNav\.pushLayer\("dialog", id/, "Dialog pushes no layer");
   assert.match(flowSrc, /historyNav\.closeLayer\("dialog", id\)/, "Dialog does not close its layer on unmount");
-  assert.match(flowSrc, /if \(dismissable\) \{\s*historyNav\.pushLayer/, "a nondismissable dialog can push a layer and trap back");
+  assert.match(flowSrc, /if \(dismissable\) \{[^}]*historyNav\.pushLayer/, "a nondismissable dialog can push a layer and trap back");
 });
 
 await test("the Dialog panel never fades through translucency", () => {
