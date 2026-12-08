@@ -931,7 +931,7 @@ await test("the stage is the quiet column: her bust and serif greeting, the plai
      this one. */
   assert.ok(stage.includes("Ask a question and get an answer from the research papers, with the sources attached."), "the plain line is missing from the stage");
   assert.ok(stage.includes("setProvenanceOpen(true)"), "the proof line's opener is missing from the stage");
-  assert.ok(stage.includes("scholarly databases, every claim linked"), "the proof line's wording is missing from the stage");
+  assert.ok(stage.includes("scholarly corpora, every claim linked"), "the proof line's wording is missing from the stage");
   assert.ok(!stage.includes(">Continue<"), "the Continue row is back on the stage");
   assert.ok(!stage.includes(">Ask again<"), "the Continue row's re ask action is back on the stage");
   assert.ok(!stage.includes(">Keep going<"), "the stray Keep going label survives on the stage");

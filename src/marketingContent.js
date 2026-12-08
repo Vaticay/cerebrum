@@ -15,16 +15,18 @@
  *   titles of roughly 38 to 49 chars.
  * - The lede becomes the meta description and must be 140 to 160 chars
  *   (also enforced by the test).
- * - Database counts derive from functions/lib/product.js SOURCE_COUNT
+ * - Database counts derive from functions/lib/product.js CORPUS_COUNT
  *   (imported below); never type the number into copy. The count is
- *   the fanout slot count: one entry per source a search queries in
- *   parallel, preprint index included (see scripts/check.mjs).
+ *   the distinct corpora behind the fanout slots, not the slot count:
+ *   several slots query the same corpus over different slices, so the
+ *   fourteen slots reach eleven corpora (see functions/lib/product.js
+ *   and scripts/check.mjs).
  * - The slogan below is Dusty's, word for word. Never reword it; only the
  *   labeling/styling around it may change.
  */
 export const SLOGAN = "Ask a real research question. Every claim traces to a paper you can open.";
 
-import { SOURCE_COUNT } from "../functions/lib/product.js";
+import { CORPUS_COUNT } from "../functions/lib/product.js";
 
 const SOFTWARE_APP_BASE = {
   softwareApp: true,
@@ -37,7 +39,7 @@ export const MARKETING_PAGES = {
     ...SOFTWARE_APP_BASE,
     eyebrow: "Features",
     title: "Search, read, and map the scientific literature",
-    lede: `Cerebrum searches ${SOURCE_COUNT} scholarly databases in parallel and answers with citations you can check. Searching and AI answers are free, with no account needed.`,
+    lede: `Cerebrum searches ${CORPUS_COUNT} scholarly corpora in parallel and answers with citations you can check. Searching and AI answers are free, with no account needed.`,
     blocks: [
       {
         h: "What happens when you ask",
@@ -125,7 +127,7 @@ export const MARKETING_PAGES = {
       },
       {
         q: "Where do the answers come from?",
-        a: `From ${SOURCE_COUNT} open scholarly databases, including PubMed, Europe PMC, OpenAlex, Semantic Scholar, Crossref, arXiv, and bioRxiv, searched in parallel. Every claim in an answer links to a real paper you can open.`,
+        a: `From ${CORPUS_COUNT} scholarly corpora, including PubMed, Europe PMC, OpenAlex, Semantic Scholar, Crossref, arXiv, and bioRxiv, searched in parallel. Every claim in an answer links to a real paper you can open.`,
       },
       {
         q: "Do I need an account?",

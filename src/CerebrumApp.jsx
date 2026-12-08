@@ -64,7 +64,7 @@ import { getDeepLinkQuery } from "./deepLink.js";
 import { staticFieldCss } from "./cerebrumField.js";
 /* The one list of databases, shared with the search handler. See the note
    where DATABASES is derived from it. */
-import { SCHOLARLY_SOURCES } from "../functions/lib/product.js";
+import { CORPUS_COUNT, SCHOLARLY_SOURCES } from "../functions/lib/product.js";
 import {
   sanitizeFunnel,
   funnelStages,
@@ -3081,7 +3081,7 @@ function looksLikeMechanismQuestion(q) {
    Honesty rules, enforced by construction:
    - Numbers are measured, never guessed. The per-database count rides
      the finding_papers stream frames ("9 of 15 databases answered"), or
-     the real total ("Searching 15 databases in parallel") before the
+     the real total ("Searching 11 scholarly corpora in parallel") before the
      first progress frame lands. Since 2026-10-15 the active stage also
      carries its elapsed time, stamped client side when the stage frame
      arrived (stream.stageSince): a long synthesis used to sit on one
@@ -22182,7 +22182,7 @@ function ConsentGate({ P, accent, at, user, hasAcceptedBefore, onAccepted }) {
                   style={{ width: 18, height: 18, minHeight: 18, marginTop: 2, accentColor: accent, cursor: "pointer", flexShrink: 0 }}
                 />
                 <span style={{ fontSize: FONT_SIZES.label, color: P.ink, lineHeight: 1.6 }}>
-                  I have read and agree to the {link("/terms", "Terms of Service")}, the {link("/privacy", "Privacy Policy")}, and the {link("/disclosures", "Disclosures")}, and I understand that Cerebrum's answers are AI-generated and are not professional advice.
+                  I have read and agree to the {link("/terms", "Terms of Service")}, the {link("/privacy", "Privacy Policy")}, and the {link("/disclosures", "Disclosures")}, and I understand that Cerebrum's answers are written by AI and are not professional advice.
                 </span>
               </label>
             </div>
@@ -26233,7 +26233,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
   ].filter(Boolean).join(" ");
 
   return (
-    <div style={{...S.page, "--cb-accent": accent, "--cb-accent-ink": accentInk(P, accent), "--cb-stance-conflict": stanceInk(P, STANCE_TOKENS.retracted), "--cb-stance-qualify": stanceInk(P, STANCE_TOKENS.concern), "--cb-solid-bg": P.bg, "--cb-surface": P.surface}} className={a11yClasses}>
+    <div style={{...S.page, "--cb-acc": REGISTER_GOLD, "--cb-accent": accent, "--cb-accent-ink": accentInk(P, accent), "--cb-stance-conflict": stanceInk(P, STANCE_TOKENS.retracted), "--cb-stance-qualify": stanceInk(P, STANCE_TOKENS.concern), "--cb-solid-bg": P.bg, "--cb-surface": P.surface}} className={a11yClasses}>
       {/* Nova's app wide Easter egg: mounted once, renders nothing
           unless she is visiting (src/NovaEgg.jsx). */}
       <NovaEgg />
@@ -26507,7 +26507,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
               paddingRight: "env(safe-area-inset-right, 0px)",
             }}>
               {[
-                { key: "search", label: "Home", icon: "search" },
+                { key: "desk", label: "Home", icon: "search" },
                 { key: "library", label: "Library", icon: "bookmark" },
                 { key: "learn", label: "Nova", icon: "cortex", glyph: true },
                 { key: "new", label: "New search", icon: "plus", fab: true },
@@ -26750,7 +26750,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   </p>
                   <button type="button" onClick={() => setProvenanceOpen(true)}
                     style={{ background: "none", border: "none", padding: "6px 0 0", cursor: "pointer", fontSize: FONT_SIZES.label, color: homeSurface.ink.ink55, fontFamily: "var(--cb-font)", textAlign: "left" }}>
-                    Answers from {SCHOLARLY_SOURCES.length} scholarly databases, every claim linked.
+                    Answers from {CORPUS_COUNT} scholarly corpora, every claim linked.
                   </button>
                 </div>
 
@@ -28410,7 +28410,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
    defines its own in the same treatment. Mouse and touch focus keep the
    clean look via :focus-visible. */
 *:focus-visible {
-  outline: 2px solid var(--cb-acc, #7c9a82) !important;
+  outline: 2px solid var(--cb-acc, #c89a3a) !important;
   outline-offset: 2px !important;
   border-radius: 2px;
 }
@@ -29172,7 +29172,7 @@ body.cb-motion-off .cb-inbox-pop-in { animation: none !important; }
 
 /* ── The masthead: one mark, the name, one line ── */
 .cb-mast {
-  --cb-acc: #d9a441;
+  --cb-acc: #c89a3a;
   display: flex; flex-direction: column; align-items: center;
   text-align: center;
   margin: 0 auto 22px;

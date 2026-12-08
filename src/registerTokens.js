@@ -221,7 +221,7 @@ export function resolveSurface(view, palette = null) {
       ink: { ...REGISTER_INK },
       line: REGISTER_LINE,
       gold: REGISTER_GOLD,
-      goldRole: "text, rule, and the single send word only, never a fill",
+      goldRole: "text, rule, and the single send word, plus gold fills on primary actions: the Ask submit and the mobile New search fab",
       measure: null,
       hybrid: null,
     };

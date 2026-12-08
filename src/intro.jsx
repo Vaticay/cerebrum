@@ -249,7 +249,7 @@ const FILM_MODIFICATIONS =
   "this dark and costs several times the decode. The cinematic grade (desaturated, contrast " +
   "raised, brightness reduced) is baked into the files rather than applied as a live filter, " +
   "so playback never pays a per-frame shader cost. Portrait clips keep their own orientation " +
-  "rather than being stretched. No clip is re-timed or reversed, and no frames are composited " +
+  "rather than being stretched. No clip is retimed or reversed, and no frames are composited " +
   "between clips.";
 
 function FilmCreditsDialog({ onClose, accent }) {
@@ -292,7 +292,7 @@ function FilmCreditsDialog({ onClose, accent }) {
         <div style={{ display: "flex", flexDirection: "column" }}>
           {FILM_CREDITS.map((c) => (
             <div key={c.n} style={{
-              display: "grid", gridTemplateColumns: "26px 1fr", gap: 12,
+              display: "grid", gridTemplateColumns: "80px 1fr", gap: 12,
               padding: "11px 0", borderTop: "1px solid " + FP.line,
             }}>
               <span style={{

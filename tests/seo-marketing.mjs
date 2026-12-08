@@ -24,7 +24,7 @@ const searchSrc = await readFile(join(root, "functions/api/search.js"), "utf8");
 const appSrc = await readFile(join(root, "src/CerebrumApp.jsx"), "utf8");
 const llmsTxt = await readFile(join(root, "public/llms.txt"), "utf8");
 const { INFO_SLUGS, classifyRoute } = await import(join(root, "src/routeClassify.js"));
-const { SCHOLARLY_SOURCES, SOURCE_COUNT } = await import(join(root, "functions/lib/product.js"));
+const { SCHOLARLY_SOURCES, SOURCE_COUNT, CORPUS_COUNT } = await import(join(root, "functions/lib/product.js"));
 
 let passed = 0;
 let failed = 0;
@@ -99,15 +99,17 @@ t("sitemap.xml lists all five marketing URLs", async () => {
 });
 
 t("database-count claims match the sanctioned number", () => {
-  // Updated 2026-10-14 (wave eight round three, Job 1): the
-  // canonical list dropped Zenodo (the fanout never called it),
-  // so the sanctioned count is 14 — the number of fetchers the
-  // search actually runs.
+  // Updated 2026-12-07 (huge audit wave 1, D-ASK-01/PES-10): the
+  // count a reader sees is the distinct corpora behind the fanout
+  // slots, never the slot count. SOURCE_COUNT stays 14, the number
+  // of fetchers the search actually runs; CORPUS_COUNT is 11.
   assert.equal(SOURCE_COUNT, 14, `SOURCE_COUNT is ${SOURCE_COUNT}, copy says 14`);
+  assert.equal(CORPUS_COUNT, 11, `CORPUS_COUNT is ${CORPUS_COUNT}, copy says 11`);
   const copy = JSON.stringify(MARKETING_PAGES);
-  const claims = [...copy.matchAll(/(\d+)\s+open scholarly databases/g)].map((m) => Number(m[1]));
-  assert.ok(claims.length > 0, "no database-count claim found in marketing copy");
-  for (const n of claims) assert.equal(n, SOURCE_COUNT, `copy claims ${n} databases`);
+  const claims = [...copy.matchAll(/(\d+)\s+scholarly corpora/g)].map((m) => Number(m[1]));
+  assert.ok(claims.length > 0, "no corpus-count claim found in marketing copy");
+  for (const n of claims) assert.equal(n, CORPUS_COUNT, `copy claims ${n} corpora`);
+  assert.ok(!/(\d+)\s+open scholarly databases/.test(copy), "marketing copy still ships the slot count as a database count");
 });
 
 t("the canonical source list is the search fanout, slot for slot", () => {
@@ -124,16 +126,19 @@ t("the canonical source list is the search fanout, slot for slot", () => {
 });
 
 t("legal copy count claims derive from the same canonical list", () => {
+  // Updated 2026-12-07 (huge audit wave 1, D-ASK-01/PES-10): the
+  // numbered claims a reader sees are corpora (CORPUS_COUNT, 11);
+  // the one remaining slot phrasing ("queries 14 sources") names
+  // the parallel queries, not databases.
   const copy = JSON.stringify(LEGAL_PAGES);
-  const claims = [
-    ...[...copy.matchAll(/(\d+)\s+open scholarly databases/g)].map((m) => Number(m[1])),
-    ...[...copy.matchAll(/queries (\d+) sources/g)].map((m) => Number(m[1])),
-  ];
-  assert.ok(claims.length >= 3, `expected at least 3 legal count claims, found ${claims.length}`);
-  for (const n of claims) assert.equal(n, SOURCE_COUNT, `legal copy claims ${n} databases`);
+  const corpusClaims = [...copy.matchAll(/(\d+)\s+scholarly corpora/g)].map((m) => Number(m[1]));
+  assert.ok(corpusClaims.length >= 3, `expected at least 3 legal corpus-count claims, found ${corpusClaims.length}`);
+  for (const n of corpusClaims) assert.equal(n, CORPUS_COUNT, `legal copy claims ${n} corpora`);
+  const slotClaims = [...copy.matchAll(/queries (\d+) sources/g)].map((m) => Number(m[1]));
+  for (const n of slotClaims) assert.equal(n, SOURCE_COUNT, `legal copy claims ${n} sources`);
   const faq = LEGAL_PAGES.about.faq.find((f) => f.q === "Which databases does Cerebrum search?");
   assert.ok(faq, "About FAQ lost its database list answer");
-  assert.ok(faq.a.startsWith(`${SOURCE_COUNT} open scholarly sources`),
+  assert.ok(faq.a.startsWith(`${CORPUS_COUNT} scholarly corpora`),
     `database FAQ does not lead with the canonical count: ${faq.a.slice(0, 80)}`);
   for (const s of SCHOLARLY_SOURCES) {
     if (s.id === "preprints") continue;

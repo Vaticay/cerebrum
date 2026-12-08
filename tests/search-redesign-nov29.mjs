@@ -61,8 +61,8 @@ const homeBlock = appSrc.slice(
 await test("the home stage carries the one plain line and the databases proof", () => {
   assert.ok(homeBlock.includes("Ask a question and get an answer from the research papers, with the sources attached."),
     "the plain line is missing from the home stage");
-  assert.ok(homeBlock.includes("scholarly databases, every claim linked."),
-    "the databases proof line is missing from the home stage");
+  assert.ok(homeBlock.includes("scholarly corpora, every claim linked."),
+    "the corpora proof line is missing from the home stage");
   assert.ok(homeBlock.includes("setProvenanceOpen(true)"),
     "the databases line no longer opens the sources dialog");
 });

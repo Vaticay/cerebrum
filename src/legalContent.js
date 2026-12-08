@@ -19,17 +19,20 @@
 export const LEGAL_VERSION = "2026-10-18";
 export const LEGAL_UPDATED = "18 October 2026";
 
-/* The scholarly database count stated on these pages comes from the
+/* The scholarly corpus count stated on these pages comes from the
  * one canonical source list, never typed by hand: functions/lib/
  * product.js lists the sources the search fanout queries in
  * parallel (one entry per fanout slot), and the copy below derives
- * its number and its names from that list. The definition that won:
- * a counted source is one slot in the parallel fanout, which is what
- * the search actually queries. Under it the preprint slot is one
- * source (Europe PMC's preprint index); medRxiv is content reached
+ * its number from the distinct corpora behind those slots
+ * (CORPUS_COUNT), never from the slot count. Several slots query
+ * the same corpus over different slices, so the fourteen slots
+ * reach eleven corpora. Under it the preprint slot is one slot
+ * (Europe PMC's preprint index); medRxiv is content reached
  * through that index, not a slot of its own, so no surface may reach
- * the total by counting bioRxiv and medRxiv as two slots. */
-import { SCHOLARLY_SOURCES, SOURCE_COUNT } from "../functions/lib/product.js";
+ * the total by counting bioRxiv and medRxiv as two slots. The names
+ * in the database list below still come from the slot list, so the
+ * names and the count cannot drift from the code. */
+import { CORPUS_COUNT, SCHOLARLY_SOURCES, SOURCE_COUNT } from "../functions/lib/product.js";
 
 /* The database list answer for the About FAQ, built from the
  * canonical list so the names and the count cannot drift from the
@@ -53,15 +56,15 @@ export const PAGES = {
        * sentences, factual, and self-contained: these sentences are written
        * to be quoted. */
       faq: [
-        { q: "What is Cerebrum?", a: `Cerebrum is a free scientific literature search engine. You ask a research question and it returns an answer assembled from ${SOURCE_COUNT} open scholarly databases, with every claim linked to a real paper you can open.` },
+        { q: "What is Cerebrum?", a: `Cerebrum is a free scientific literature search engine. You ask a research question and it returns an answer assembled from ${CORPUS_COUNT} scholarly corpora, with every claim linked to a real paper you can open.` },
         { q: "Is Cerebrum free?", a: "Yes. Searching and AI answers are free, no account needed, up to 50 AI answers every 5 days." },
-        { q: "Which databases does Cerebrum search?", a: `${SOURCE_COUNT} open scholarly sources, queried in parallel: ${DATABASE_LIST_TEXT}.` },
+        { q: "Which databases does Cerebrum search?", a: `${CORPUS_COUNT} scholarly corpora, reached through ${SOURCE_COUNT} parallel queries: ${DATABASE_LIST_TEXT}.` },
         { q: "How is Cerebrum different from Google Scholar?", a: "Google Scholar returns a list of papers to sift through yourself. Cerebrum queries its databases in parallel, scores the results for relevance, and writes a summary constrained by what the retrieved papers actually say, with every citation linked to a real DOI. And if nothing relevant is found, it says so instead of inventing sources." },
         { q: "Do I need an account to use Cerebrum?", a: "Searching works without an account, AI answers included, and your work stays in your own browser. A free account carries your 50 AI answers under your name and adds 3 document reads and 1 saved diagram every 5 days, because document reads and saved diagrams need an account. It also exists so your saved articles and history follow you to another device." },
         { q: "Is my search private?", a: "Cerebrum runs no advertising, no tracking pixels, and no third party analytics, and it does not sell personal information. Your question is sent to Cerebrum's server to run the search, and onward to the scholarly databases and the language model provider that generates the summary." },
         { q: "Can I trust Cerebrum's answers?", a: "Every answer is an AI generated summary of retrieved records, so verify anything you rely on against the cited primary sources. The model can misread abstracts, conflate findings, or misattribute results. Cerebrum is a starting point for a literature search, not a substitute for reading the papers, and never a source of medical, legal, or financial advice." },
         { q: "Does Cerebrum include preprints?", a: "Yes, deliberately: important work often appears on preprint servers first. Preprints from arXiv, bioRxiv, and medRxiv are labeled as such, because they have not been through peer review and should be weighted accordingly." },
-        { q: "How do I find scientific papers with AI?", a: `Type your question in plain language, with no boolean operators, no field codes, and no query syntax to learn. Cerebrum runs it against ${SOURCE_COUNT} open scholarly databases in parallel and writes a summary constrained by what the retrieved papers actually say, with every claim linked to a real paper you can open.` },
+        { q: "How do I find scientific papers with AI?", a: `Type your question in plain language, with no boolean operators, no field codes, and no query syntax to learn. Cerebrum runs it against ${CORPUS_COUNT} scholarly corpora in parallel and writes a summary constrained by what the retrieved papers actually say, with every claim linked to a real paper you can open.` },
         { q: "Can I use Cerebrum for a literature review?", a: "Yes. Mapping the literature on a question is what it is built for. Ask your review question in plain language and Cerebrum assembles an evidence led summary across the databases, every claim numbered to its source so you can verify each one against the primary paper. Treat it as a starting map, not a substitute for reading the papers yourself." },
         { q: "How is Cerebrum different from an AI chatbot?", a: "A general chatbot answers from its training data and can invent citations that look real. Cerebrum only summarizes papers it actually retrieved in that search, every claim links to a paper you can open, and when nothing relevant is found it says so instead of guessing." },
       ] },

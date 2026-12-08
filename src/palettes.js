@@ -52,15 +52,14 @@ const PALETTES = {
   // #63543f, about 5.4 to about 6.5 to 1 on its ground.
   Mid:   { dark: true,  bg: "#22242a", surface: "#2c2f37", raised: "#383c46", ink: "#f0efe9", ink2: "#b9bcc4", faint: "#b4b8c0", line: "rgba(255,255,255,0.08)", line2: "rgba(255,255,255,0.14)", shadow: "0 24px 54px rgba(0,0,0,0.32)", shadowSm: "0 6px 18px rgba(0,0,0,0.22)", grain: 0, skel: "linear-gradient(90deg, #2c2f37 25%, #383c46 50%, #2c2f37 75%)" },
   /* Light — designed as its own material, not as dark mode inverted.
-     Archival paper rather than white: a warm, slightly cool-shadowed stock
-     at #f1f0ec, the colour of a journal offprint. Ink is graphite (#22252a)
-     with a blue-grey cast rather than the old warm brown, because printed
-     scientific text is cool and warm ink at this size reads as sepia.
-     Borders are silver — a real hairline you can see — instead of a 7%
-     wash that vanished on any screen not at full brightness. The shadows
-     are wider and weaker than dark mode's: paper on a desk has a diffuse
-     shadow, not a drop shadow. Grain stays, and slightly stronger, because
-     it is what keeps large pale surfaces from looking like a blank div. */
+     Archival paper rather than white: a warm cream ground at
+     #f6f1e7, near white raised, warm brown ink at #211c14. Borders
+     are a warm brown wash — a real hairline you can see — instead of
+     a 7% wash that vanished on any screen not at full brightness. The
+     shadows are wider and weaker than dark mode's: paper on a desk has
+     a diffuse shadow, not a drop shadow. Grain stays, and slightly
+     stronger, because it is what keeps large pale surfaces from
+     looking like a blank div. */
   // Look modernization, 2026-10-26: Light warms from cool gray
   // stock to true paper (warm cream ground, near white raised) with
   // warm brown ink, matching the editorial direction. The opaque
