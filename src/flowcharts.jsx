@@ -1388,6 +1388,11 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
               Open a diagram you saved
             </button>
           </div>
+          {!latestAnswer && (
+            <div style={{ fontSize: FONT_SIZES.body, color: P.faint, lineHeight: 1.5 }}>
+              Ask a question first, then start from its answer.
+            </div>
+          )}
           {sourceTab === "paper" && (
             eligiblePapers.length === 0 ? (
               <div className="cb-ds-detail" style={{ fontSize: FONT_SIZES.body, color: P.faint, lineHeight: 1.5 }}>
@@ -1472,8 +1477,8 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
       )}
 
       {/* Main area */}
-      <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", flexWrap: "wrap", gap: 14, alignItems: "stretch" }}>
-        <div className={dsPanelD2} style={{ order: isMobile ? 3 : 1, flex: "1 1 auto", minWidth: 0, background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 14, boxShadow: P.shadowSm, backgroundImage: `radial-gradient(${P.line2} 1px, transparent 1.2px)`, backgroundSize: "22px 22px" }}>
+      <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", flexWrap: isMobile ? "wrap" : "nowrap", gap: 14, alignItems: "stretch" }}>
+        <div className={dsPanelD2} style={{ order: isMobile ? 3 : 1, flex: "1 1 auto", minWidth: 0, maxWidth: isMobile ? "none" : "calc(100% - 374px)", background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 14, boxShadow: P.shadowSm, backgroundImage: `radial-gradient(${P.line2} 1px, transparent 1.2px)`, backgroundSize: "22px 22px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
             <button type="button" onClick={fitZoom} style={smallBtnStyle}>Fit whole diagram</button>
             <button type="button" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.3, Math.round((z - 0.1) * 100) / 100))} style={smallBtnStyle}>Zoom out</button>
@@ -1592,7 +1597,6 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
                       placeholder="Write this step in a few words"
                       style={{ ...fieldStyle, flex: "1 1 auto", minWidth: 0, fontSize: 16, background: P.surface }}
                     />
-                    {!isMobile && kindSelect}
                   </div>
                   <input
                     value={step.detail}
@@ -1608,7 +1612,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
                     </div>
                   )}
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                    {isMobile && kindSelect}
+                    {kindSelect}
                     <button type="button" onClick={() => moveStep(step.id, -1)} disabled={readOnly || i === 0} aria-label={`Move step ${i + 1} up`} style={{ ...smallBtnStyle, opacity: readOnly || i === 0 ? 0.5 : 1 }}>
                       Move up
                     </button>

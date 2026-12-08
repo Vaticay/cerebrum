@@ -41,6 +41,19 @@ function capitalise(text) {
   return t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
 }
 
+/* The witness numbers, when the checker found one (wave five,
+ * 2026-12-07): the margin sentence is the one the reader sees
+ * without clicking, so for arithmetic the fault is the numbers,
+ * and they belong in the sentence itself. result.reason already
+ * carries the witness text ("At x equals 5, the step above holds
+ * with both sides equal to 20 ..."); when it does, it rides
+ * along after the short fault lead. When there is no witness the
+ * lead stands alone. Verdicts are untouched: this is copy only. */
+function witnessClause(result) {
+  const r = typeof result.reason === "string" ? result.reason : "";
+  return r.indexOf("At ") === 0 ? " " + r : "";
+}
+
 export function faultSentence(result) {
   if (!result || result.state !== "broken") return "";
   if (result.domain === "claim") {
@@ -55,11 +68,11 @@ export function faultSentence(result) {
     case "term dropped":
       return capitalise(term) + " is missing from this step.";
     case "one side only":
-      return "Only the " + (result.errorSide || "one") + " side changed.";
+      return "Only the " + (result.errorSide || "one") + " side changed." + witnessClause(result);
     case "arithmetic slip":
-      return "The arithmetic in this step is wrong.";
+      return "The arithmetic in this step is wrong." + witnessClause(result);
     default:
-      return "This step does not follow from the step above.";
+      return "This step does not follow from the step above." + witnessClause(result);
   }
 }
 

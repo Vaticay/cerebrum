@@ -52,14 +52,28 @@ export default function DeriveHome({ theme = "light", seedSignal = 0, startReque
     if (next !== storeRef.current) {
       storeRef.current = next;
       saveDeriveStore(next);
+      /* Wave five, 2026-12-07 (D2): the store used to update only
+         its ref and localStorage here, so the surface kept
+         rendering the starter flag it mounted with even after
+         the saved flag had flipped. The state update lets the
+         live surface follow the stored flag in the same render
+         as the edit. The surface keeps its own steps state, so
+         this never resets the work in progress. */
+      setStore(next);
     }
   }, []);
+
+  /* Which mode the surface is in, reported by the surface (wave
+   * five, 2026-12-07, D7): the foot offers "Mark these steps
+   * done" only in algebra mode with a written step. */
+  const [surfaceMode, setSurfaceMode] = useState("algebra");
 
   const startWorking = (make) => {
     if (!confirmReplace(storeRef.current.doc)) return;
     const next = { ...storeRef.current, doc: make() };
     storeRef.current = next;
     setStore(next);
+    setSurfaceMode("algebra");
     saveDeriveStore(next);
   };
 
@@ -92,6 +106,13 @@ export default function DeriveHome({ theme = "light", seedSignal = 0, startReque
 
   const doc = store.doc;
   if (!doc) return null;
+  /* D7: "Mark these steps done" is an algebra mode affordance
+     for a working with something written. It stays hidden on a
+     blank working, in claim mode, and on a chain working. A
+     working already marked done keeps its Reopen button. */
+  const hasWrittenStep = Array.isArray(doc.steps) &&
+    doc.steps.some((s) => s && String(s.statement || "").trim());
+  const showMarkDone = (doc.form === "algebra" && surfaceMode === "algebra" && hasWrittenStep) || doc.done;
   return (
     <>
       <DerivationSurface
@@ -99,6 +120,7 @@ export default function DeriveHome({ theme = "light", seedSignal = 0, startReque
         problem={doc}
         theme={theme}
         onWork={onWork}
+        onMode={setSurfaceMode}
         onStartBlank={() => startWorking(blankDerivation)}
         onStartChain={() => startWorking(chainSeedDerivation)}
       />
@@ -117,13 +139,15 @@ export default function DeriveHome({ theme = "light", seedSignal = 0, startReque
         >
           Start from a claim
         </button>
-        <button
-          type="button"
-          onClick={toggleDone}
-          style={{ background: "none", border: "none", padding: 0, cursor: "pointer", fontSize: 15, textDecoration: "underline", textUnderlineOffset: 3, color: "inherit", fontFamily: "inherit" }}
-        >
-          {doc.done ? "Reopen these steps" : "Mark these steps done"}
-        </button>
+        {showMarkDone ? (
+          <button
+            type="button"
+            onClick={toggleDone}
+            style={{ background: "none", border: "none", padding: 0, cursor: "pointer", fontSize: 15, textDecoration: "underline", textUnderlineOffset: 3, color: "inherit", fontFamily: "inherit" }}
+          >
+            {doc.done ? "Reopen these steps" : "Mark these steps done"}
+          </button>
+        ) : null}
         {doc.done ? (
           <span style={{ fontSize: 15, color: "inherit" }}>These steps are done. They show as done on your desk.</span>
         ) : null}

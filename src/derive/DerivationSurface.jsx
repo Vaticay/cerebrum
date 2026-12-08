@@ -101,7 +101,7 @@ const CSS = `
 .dv .dv-load{font-size:15px;color:var(--ink-soft);text-decoration:underline;text-underline-offset:3px}
 .dv .dv-steps{margin-top:26px}
 .dv .dv-row{display:flex;align-items:stretch}
-.dv .dv-marginsp{flex:0 0 264px}
+.dv .dv-marginsp{flex:0 0 264px;padding:19px 18px 16px 0;display:flex;flex-direction:column}
 .dv .dv-rulecell{flex:none;width:30px;position:relative;transition:transform 120ms linear}
 .dv .dv-rulecell::before{content:"";position:absolute;left:14px;top:0;bottom:0;width:2px;background:var(--rule-quiet);
   transform:scaleY(0);transform-origin:top center;transition:transform 120ms linear}
@@ -114,7 +114,7 @@ const CSS = `
 .dv .dv-remove{font-size:13.5px;color:var(--ink-faint);text-decoration:underline;text-underline-offset:3px}
 .dv .dv-rulecell.dv-dashed::before{width:0;background:none;border-left:2px dashed var(--ink-faint)}
 .dv .dv-rulecell.dv-gapcell::before{display:none}
-.dv .dv-scar{position:absolute;left:13px;top:0;width:4px;height:14px;background:var(--ink)}
+.dv .dv-scar{position:absolute;left:6px;top:2px;width:18px;height:4px;border-radius:2px;background:var(--ink)}
 .dv .dv-gapcap{position:absolute;left:14px;width:2px;height:12px;background:var(--rust);transition:transform 120ms linear}
 .dv .dv-gapcap.dv-top{top:0}
 .dv .dv-gapcap.dv-bottom{bottom:0}
@@ -131,9 +131,10 @@ const CSS = `
 .dv input.dv-stmt:focus{box-shadow:inset 0 -2px 0 var(--accent)}
 .dv input.dv-stmt::placeholder{color:var(--ink-faint)}
 .dv .dv-stmt-static{flex:1;font-family:var(--mono);font-size:18px;padding:2px 0}
-.dv input.dv-just{width:100%;font-family:var(--font);font-size:15px;color:var(--ink-soft);
-  background:transparent;border:none;outline:none;padding:1px 0 0;margin-top:4px}
-.dv input.dv-just::placeholder{color:var(--ink-faint)}
+.dv input.dv-just,.dv textarea.dv-just{width:100%;font-family:var(--font);font-size:15px;color:var(--ink-soft);
+  background:transparent;border:none;outline:none;padding:1px 0 0}
+.dv textarea.dv-just{resize:none;overflow:hidden;field-sizing:content;line-height:1.5}
+.dv input.dv-just::placeholder,.dv textarea.dv-just::placeholder{color:var(--ink-faint)}
 .dv .dv-note{font-size:15px;color:var(--ink-soft);margin-top:6px;max-width:64ch}
 .dv .dv-note .dv-tag{font-family:var(--mono);font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-soft);margin-right:10px}
 .dv .dv-breakrow{display:flex;align-items:stretch;flex-wrap:wrap}
@@ -166,12 +167,17 @@ const CSS = `
 }
 @media (max-width:700px){
   .dv .dv-marginsp{display:none}
+  .dv .dv-row{flex-wrap:wrap}
+  .dv .dv-row .dv-rulecell{order:1}
+  .dv .dv-row .dv-main{order:2}
+  .dv .dv-marginsp.dv-margin-meta{display:flex;flex:1 1 100%;order:3;padding:2px 0 0 52px}
   .dv .dv-breakrow .dv-rulecell{order:1}
   .dv .dv-breaknote{order:2;flex:1 1 auto;padding:12px 0 16px 12px}
   .dv .dv-breakmain{order:3;flex:0 0 100%;padding:0 0 16px 42px}
 }
 @media (max-width:560px){
   .dv .dv-wrap{padding:76px 18px 64px}
+  .dv .dv-marginsp.dv-margin-meta{padding-left:44px}
   .dv h1{font-size:30px}
   .dv .dv-purpose{font-size:16px}
   .dv .dv-modes{gap:22px}
@@ -208,7 +214,7 @@ function BreakRow({ result, reveal, onReveal, onDispute, disputed, offset }) {
       <div className="dv-breaknote">
         <p className="dv-fault">{faultSentence(result)}</p>
         {disputed ? (
-          <p className="dv-disputednote">Disputed. Both readings stay on record.</p>
+          <p className="dv-disputednote">Disputed. The dispute stays on this working and nothing else happens.</p>
         ) : (
           <div className="dv-gapactions">
             {card && reveal < 3 && (
@@ -337,8 +343,8 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [claimKey]);
 
-  const claimResult = claimData ? claimData.result : null;
-  const claimEvidence = claimData && claimData.evidence
+  const claimResult = claimStep && claimData ? claimData.result : null;
+  const claimEvidence = claimStep && claimData && claimData.evidence
     ? claimData.evidence
     : { status: "collecting", counts: null, items: [] };
   const states = useMemo(() => propagateChain(steps, claimResult), [steps, claimResult]);
@@ -386,6 +392,69 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
     setSteps((prev) => prev.map((s, j) => (j === claimIdx ? { ...s, source: { doi: value, title: "" } } : s)));
   };
 
+  /* Step tools, the same set algebra mode offers (wave five,
+   * 2026-12-07): remove, add, and reorder. Edges ride on step
+   * ids, so a reorder keeps them and a removal drops the edges
+   * that pointed at the removed step. Records keyed by position
+   * move with their lines, the way algebra mode shifts them. */
+  const removeChainStep = (i) => {
+    const removedId = steps[i] ? steps[i].id : null;
+    setSteps((prev) =>
+      prev
+        .filter((_, j) => j !== i)
+        .map((s) => ({
+          ...s,
+          restsOn: Array.isArray(s.restsOn) ? s.restsOn.filter((id) => id !== removedId) : s.restsOn,
+        }))
+    );
+    const shift = (obj) => {
+      const next = {};
+      for (const k of Object.keys(obj || {})) {
+        const n = Number(k);
+        if (n < i) next[n] = obj[k];
+        else if (n > i) next[n - 1] = obj[k];
+      }
+      return next;
+    };
+    setDisputed((prev) => shift(prev));
+    setScars((cur) => cur.filter((s) => s !== i).map((s) => (s > i ? s - 1 : s)));
+  };
+  const moveChainStep = (i, dir) => {
+    const j = i + dir;
+    if (j < 0 || j >= steps.length) return;
+    setSteps((prev) => {
+      const next = [...prev];
+      const t = next[i];
+      next[i] = next[j];
+      next[j] = t;
+      return next;
+    });
+    const swap = (obj) => {
+      const next = { ...(obj || {}) };
+      const a = next[i];
+      const b = next[j];
+      if (b === undefined) delete next[i];
+      else next[i] = b;
+      if (a === undefined) delete next[j];
+      else next[j] = a;
+      return next;
+    };
+    setDisputed((prev) => swap(prev));
+    setScars((cur) => cur.map((s) => (s === i ? j : s === j ? i : s)));
+  };
+  const addChainStep = () => {
+    setSteps((prev) => [
+      ...prev,
+      {
+        id: "chainstep" + Date.now().toString(36) + prev.length,
+        kind: "worked step",
+        statement: "",
+        justification: "",
+        restsOn: prev.length ? [prev[prev.length - 1].id] : [],
+      },
+    ]);
+  };
+
   const firstBroken = states.findIndex((st) => st.state === "broken");
   const shiftOffset = firstBroken >= 0 ? states[firstBroken].offset : 0;
   const kindLabel = (s) => (s.kind === "claim" ? "Claim" : s.kind === "note" ? "Note" : "Step");
@@ -421,7 +490,12 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
             const rows = [];
             rows.push(
               <div className={"dv-row dv-checked" + (isBroken ? " dv-broken-row" : "")} key={"row" + i}>
-                <div className="dv-marginsp" />
+                <div className="dv-marginsp dv-margin-meta">
+                  <p className="dv-note" style={{ marginTop: 0 }}>
+                    <span className="dv-tag">{kindLabel(s)}</span>
+                    {restsLabel(s)}
+                  </p>
+                </div>
                 <div
                   className={"dv-rulecell dv-drawn" + (isCannot ? " dv-dashed" : "")}
                   style={shifted ? { transform: "translateX(" + shiftOffset + "px)" } : undefined}
@@ -429,10 +503,6 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
                   {scars.includes(i) && <span className="dv-scar" />}
                 </div>
                 <div className="dv-main">
-                  <p className="dv-note" style={{ marginTop: 0 }}>
-                    <span className="dv-tag">{kindLabel(s)}</span>
-                    {restsLabel(s)}
-                  </p>
                   <div className="dv-stepline">
                     <span className={"dv-no" + (isBroken ? " dv-broken-no" : "")}>
                       {String(i + 1).padStart(2, "0")}
@@ -489,6 +559,38 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
                   {s.kind === "claim" && (
                     <EvidenceCounts data={claimData} evidence={claimEvidence} />
                   )}
+                  <div className="dv-steptools">
+                    {i > 0 && (
+                      <button
+                        type="button"
+                        className="dv-remove"
+                        aria-label={"Move step " + (i + 1) + " up"}
+                        onClick={() => moveChainStep(i, -1)}
+                      >
+                        Move up
+                      </button>
+                    )}
+                    {i < steps.length - 1 && (
+                      <button
+                        type="button"
+                        className="dv-remove"
+                        aria-label={"Move step " + (i + 1) + " down"}
+                        onClick={() => moveChainStep(i, 1)}
+                      >
+                        Move down
+                      </button>
+                    )}
+                    {steps.length > 1 && (
+                      <button
+                        type="button"
+                        className="dv-remove"
+                        aria-label={"Remove step " + (i + 1)}
+                        onClick={() => removeChainStep(i)}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             );
@@ -498,7 +600,7 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
                   <div className="dv-breaknote">
                     <p className="dv-fault">{st.reason}</p>
                     {disputed[i] ? (
-                      <p className="dv-disputednote">Disputed. Both readings stay on record.</p>
+                      <p className="dv-disputednote">Disputed. The dispute stays on this working and nothing else happens.</p>
                     ) : (
                       <div className="dv-gapactions">
                         <button
@@ -521,6 +623,12 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
             }
             return rows;
           })}
+        </div>
+
+        <div className="dv-addrow">
+          <button type="button" className="dv-add" onClick={addChainStep}>
+            Add a step
+          </button>
         </div>
 
         {claimEvidence.items.length > 0 && (
@@ -548,8 +656,16 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
   );
 }
 
-export default function DerivationSurface({ problem = plantedProblem, demo = null, theme = "light", onWork = null, onStartBlank = null, onStartChain = null }) {
+export default function DerivationSurface({ problem = plantedProblem, demo = null, theme = "light", onWork = null, onMode = null, onStartBlank = null, onStartChain = null }) {
   const [mode, setMode] = useState(demo && demo.mode ? demo.mode : "algebra");
+  /* The host hears which mode the surface is in (wave five,
+   * 2026-12-07): the foot of the page offers "Mark these steps
+   * done" only in algebra mode, and the mode lives here. */
+  const onModeRef = useRef(onMode);
+  useEffect(() => { onModeRef.current = onMode; });
+  useEffect(() => {
+    if (onModeRef.current) onModeRef.current(mode);
+  }, [mode]);
   const [steps, setSteps] = useState(() => problem.steps.map((s) => ({ ...s })));
   const [reveal, setReveal] = useState({});
   /* Disputes and scars are records on the working, not session
@@ -933,7 +1049,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
           </button>
           <button type="button" className="dv-mode" aria-pressed={mode === "claim"} onClick={() => setMode("claim")}>
             <span className="dv-mode-name"><span className="dv-mode-no">02</span>Check a claim</span>
-            <span className="dv-mode-sub">What other papers say about its paper decides whether it stands.</span>
+            <span className="dv-mode-sub">What other papers say about the paper the claim came from decides whether it stands. Reference Check checks a draft's references.</span>
           </button>
         </div>
 
@@ -972,7 +1088,17 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                     }
                     key={"row" + i}
                   >
-                    <div className="dv-marginsp" />
+                    <div className="dv-marginsp dv-margin-meta">
+                      <textarea
+                        className="dv-just"
+                        rows={1}
+                        value={s.justification}
+                        placeholder="The rule or reason for this move"
+                        aria-label={"Step " + (i + 1) + " justification"}
+                        onChange={(e) => setStepField(i, "justification", e.target.value)}
+                        spellCheck={false}
+                      />
+                    </div>
                     <div
                       className={
                         "dv-rulecell" +
@@ -999,14 +1125,6 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                           spellCheck={false}
                         />
                       </div>
-                      <input
-                        className="dv-just"
-                        value={s.justification}
-                        placeholder="The rule or reason for this move"
-                        aria-label={"Step " + (i + 1) + " justification"}
-                        onChange={(e) => setStepField(i, "justification", e.target.value)}
-                        spellCheck={false}
-                      />
                       {isUnverified && displayStates && (
                         <p className="dv-note">
                           <span className="dv-tag">Unverified</span>

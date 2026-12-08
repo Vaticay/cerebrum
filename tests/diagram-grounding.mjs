@@ -234,8 +234,8 @@ assert.ok(studioSrc.includes('touchAction: "none"') && studioSrc.includes('onCan
 assert.ok(studioSrc.includes('overscrollBehavior: "contain"'), 'the canvas frame does not hand scroll to the page');
 assert.ok(studioSrc.includes('acrossTooSmall'), 'an Across diagram under the readable text size warns');
 assert.ok(studioSrc.includes('isMobile ? "down"'), 'phones default to Down direction');
-assert.ok(studioSrc.includes('{isMobile && kindSelect}') && studioSrc.includes('{!isMobile && kindSelect}'),
-  'narrow step rows move the kind select to the second line');
+assert.ok(studioSrc.includes('{kindSelect}') && !studioSrc.includes('{!isMobile && kindSelect}') && !studioSrc.includes('{isMobile && kindSelect}'),
+  'the kind select sits below the label at every width, so the label gets the full row');
 assert.ok(studioSrc.includes('ds-step-') && studioSrc.includes('scrollIntoView'), 'selecting a node brings its editor row into view on phones');
 // 2026-10-28 (phase 2 fitted polish): the studio target floor rose
 // from 44 to 48 across buttons, small buttons, fields, and the

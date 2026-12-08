@@ -96,7 +96,7 @@ export const deskEmpty = {
       hintLabel: "Show a hint",
       hint: "What cancels the plus six on both sides?",
       disputeLabel: "Dispute",
-      disputedNote: "Disputed. Both readings stay on record.",
+      disputedNote: "Disputed. The dispute stays on this working and nothing else happens.",
     },
   },
 };

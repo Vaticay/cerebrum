@@ -14316,7 +14316,7 @@ function ReferenceCheckView({ P, accent, at, isMobile = false }) {
       P={P} accent={accent} isMobile={isMobile} wide
       title="Reference Check"
       count={results ? results.length : null}
-      description="Paste the references from a draft, one per line. Each DOI is checked three ways: whether it resolves and names the paper it should, whether the paper carries a retraction or another editorial notice, and how later papers have received it. Results are ordered by editorial concern, most concerning first. A check covers up to 60 references at a time."
+      description="Paste the references from a draft, one per line. Each DOI is checked three ways: whether it resolves and names the paper it should, whether the paper carries a retraction or another editorial notice, and how later papers have received it. Results are ordered by editorial concern, most concerning first. A check covers up to 60 references at a time. This checks a draft's references. The Step checker checks one claim against the papers that cite its paper."
       actions={actions}
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
