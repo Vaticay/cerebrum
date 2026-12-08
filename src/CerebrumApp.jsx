@@ -21392,9 +21392,9 @@ function CommandPalette({ open, onClose, P, accent, query, setQuery, groups, act
      flat keyboard index (cmdActive) walks groups in render order, so the
      running counter below must match paletteGroups.flatMap exactly. */
   let flatIdx = -1;
-  const kbdStyle = { fontFamily: "var(--cb-font)", fontSize: FONT_SIZES.caption, color: P.faint, border: `1px solid ${P.line}`, borderRadius: RADIUS.sm, padding: "2px 7px", flexShrink: 0 };
+  const kbdStyle = { fontFamily: "var(--cb-font)", fontSize: FONT_SIZES.caption, color: P.faint, border: `1px solid ${P.line}`, borderRadius: 0, padding: "2px 7px", flexShrink: 0 };
   return (
-    <ModalChrome label="Command palette" P={P} accent={accent} onClose={onClose} zIndex={Z.dialog} width={640}
+    <ModalChrome label="Command palette" P={P} accent={accent} onClose={onClose} zIndex={Z.dialog} width={640} square
       eyebrow="Command" title={null}>
       <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "2px 2px 16px", borderBottom: `1px solid ${P.line}`, marginBottom: 6 }}>
         <Icon name="search" size={17} style={{ color: P.faint, flexShrink: 0 }} />
@@ -21412,7 +21412,7 @@ function CommandPalette({ open, onClose, P, accent, query, setQuery, groups, act
               const idx = flatIdx;
               return (
                 <UIButton P={P} variant="ghost" key={g.title + "::" + ii} onClick={item.run} onMouseEnter={() => setActive(idx)}
-                  style={{ minHeight: 44, width: "100%", display: "flex", alignItems: "center", gap: 12, padding: "12px 12px", fontSize: FONT_SIZES.label, color: P.ink, background: active === idx ? withAlpha(accent, 0.1) : "transparent", border: "none", borderRadius: RADIUS.md, cursor: "pointer", fontFamily: "var(--cb-font)", textAlign: "left" }}>
+                  style={{ minHeight: 44, width: "100%", display: "flex", alignItems: "center", gap: 12, padding: "12px 12px", fontSize: FONT_SIZES.label, color: P.ink, background: active === idx ? withAlpha(accent, 0.1) : "transparent", border: "none", borderRadius: 0, cursor: "pointer", fontFamily: "var(--cb-font)", textAlign: "left" }}>
                   {idx < 9
                     ? <kbd style={kbdStyle} aria-hidden="true">{idx + 1}</kbd>
                     : <span style={{ color: accent, fontFamily: "var(--cb-font)" }} aria-hidden="true">→</span>}
@@ -21756,10 +21756,16 @@ const Sidebar = React.memo(function Sidebar({ P, accent, at, S, view, onNavigate
       ["learn", "Nova", "glyph"],
       ...(user ? [["people", "People", "people"]] : []),
     ] },
-    ...(user ? [{ heading: "Yours", items: [
+    /* "Yours" is no longer signed in only (huge audit Dec 07,
+       wave 3): the phone tab bar always lists Inbox, and a guest
+       on desktop had no way in. Inbox shows for guests too; the
+       navigate handler already opens the sign in sheet for a
+       guest instead of the inbox, the same way the phone tab
+       does. Plan stays a signed in row. */
+    { heading: "Yours", items: [
       ["inbox", "Inbox", "mail"],
-      ["usage", "Plan", "gauge"],
-    ] }] : []),
+      ...(user ? [["usage", "Plan", "gauge"]] : []),
+    ] },
   ];
 
   /* Design character pass, 2026-10-28: hover was an 8 percent accent
@@ -27720,19 +27726,32 @@ function App({ profileHandle = null, initialView = null } = {}) {
             {/* 2026-10-19 (audit M39): the template gallery lives here,
                 on the Investigations page above the ledger, where the
                 work it starts is recorded. The Profile tab is the record
-                only and no longer carries a second copy. */}
-            <TemplateGallery
-              P={P} accent={accent} at={at} isMobile={isMobile}
-              isPro={proStatus?.tier === "pro" || !!user?.isPro}
-              onStart={startTemplateInvestigation} onOpenPro={openPro}
-            />
+                only and no longer carries a second copy.
+                Huge audit Dec 07, wave 3: with no history the gallery
+                used to sit above the empty state, so a free guest met
+                four Pro cards first and "No answers yet" below the
+                fold. The empty state comes first now; the gallery
+                follows it, under its own "Start from a template"
+                heading. With history the order is unchanged. */}
             {history.length === 0 ? (
-              <WorkspaceEmpty P={P} accent={accent} icon="trail"
-                title="No answers yet"
-                body="Ask a research question and the answer is kept here, with the papers it turned up."
-                action={<UIButton P={P} accent={accent} at={at} variant="primary" onClick={() => setView("search")}>Ask something</UIButton>} />
+              <>
+                <WorkspaceEmpty P={P} accent={accent} icon="trail"
+                  title="No answers yet"
+                  body="Ask a research question and the answer is kept here, with the papers it turned up."
+                  action={<UIButton P={P} accent={accent} at={at} variant="primary" onClick={() => setView("search")}>Ask something</UIButton>} />
+                <TemplateGallery
+                  P={P} accent={accent} at={at} isMobile={isMobile}
+                  isPro={proStatus?.tier === "pro" || !!user?.isPro}
+                  onStart={startTemplateInvestigation} onOpenPro={openPro}
+                />
+              </>
             ) : (
               <>
+                <TemplateGallery
+                  P={P} accent={accent} at={at} isMobile={isMobile}
+                  isPro={proStatus?.tier === "pro" || !!user?.isPro}
+                  onStart={startTemplateInvestigation} onOpenPro={openPro}
+                />
                 {(history.length > 6 || historyQuery) && (
                   <div style={{ marginBottom: 16 }}>
                     <UIField P={P} accent={accent} value={historyQuery} onChange={setHistoryQuery}

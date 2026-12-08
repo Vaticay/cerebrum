@@ -84,6 +84,8 @@ const CSS = `
   font-family:var(--blSans);color:var(--blInk)}
 .blRow:last-child{border-bottom:1px solid var(--blHair)}
 .blRow:focus-visible{outline:2px solid var(--blAccent);outline-offset:2px}
+.blKind{font-family:var(--blMono);font-size:12px;letter-spacing:1.6px;text-transform:uppercase;color:var(--blInk2);display:block;margin-bottom:6px}
+.blLegend{font-size:15px;line-height:1.55;color:var(--blInk2);margin:12px 0 0;max-width:64ch}
 .blNum{flex:0 0 40px;font-family:var(--blMono);font-size:13px;letter-spacing:1.2px;color:var(--blInk2);padding-top:5px}
 .blNumCurrent{color:var(--blAccent)}
 .blRowBody{flex:1 1 auto;min-width:0}
@@ -178,6 +180,18 @@ function QueueRow({ item, index, onOpenItem }) {
       segRef.current.style.height = rowRef.current.offsetHeight + "px";
     }
   });
+  /* The marks, named in words (huge audit Dec 07, wave 3): the
+     bright number and the solid bar were visual only, and so was the
+     notched bar on a carried row, so nothing on the page said what
+     any of them meant. Each row now carries its kind and, where it
+     applies, the word for its mark: Current for the bright number,
+     Carried over for the notched rule, Example for the shipped
+     starter steps. */
+  const KIND_LABEL = { review: "Review", derivation: "Steps", reading: "Saved", exam: "Asked twice" };
+  const kindParts = [];
+  if (KIND_LABEL[item.kind]) kindParts.push(KIND_LABEL[item.kind]);
+  if (item.example) kindParts.push("Example");
+  const kindText = kindParts.join(" · ");
   const materialClass =
     "blMaterial" + (item.kind === "derivation" ? " blMaterialMono" : "");
   return (
@@ -201,6 +215,13 @@ function QueueRow({ item, index, onOpenItem }) {
           {pad2(index + 1)}
         </span>
         <span className="blRowBody">
+          {(kindText || item.current || item.carried) ? (
+            <span className="blKind">
+              {kindText}
+              {item.current ? (<><span aria-hidden="true">{kindText ? " · " : ""}</span><span style={{ color: "var(--blAccent)" }}>Current</span></>) : null}
+              {item.carried ? (<><span aria-hidden="true">{kindText || item.current ? " · " : ""}</span>Carried over</>) : null}
+            </span>
+          ) : null}
           <span
             className={
               "blTitle" +
@@ -441,6 +462,7 @@ export default function TutorDesk({ data, onOpenItem, onAsk, onIntakeAction, onO
             <>
               <h1 className="blHead">{data.heading}</h1>
               {data.purpose ? <p className="blPurpose">{data.purpose}</p> : null}
+              <p className="blLegend">A bright number and a solid bar mark the work that needs you now. A bar with a notch marks work carried over from an earlier day.</p>
               <AwaySection lines={data.away} />
               <div className="blQueue" style={{ position: "relative" }}>
                 {queue.map((item, index) => (

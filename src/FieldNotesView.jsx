@@ -36,8 +36,8 @@
  */
 
 import React, { useState, useEffect, useMemo } from "react";
-import { RADIUS } from "./designSystem.jsx";
-import { accentInk, useIsMobile } from "./appUtils.js";
+import { useIsMobile } from "./appUtils.js";
+import { REGISTER_GROUND, REGISTER_SURFACE, REGISTER_RAISED, REGISTER_EDGE, REGISTER_LINE, REGISTER_INK, REGISTER_GOLD } from "./registerTokens.js";
 import { NovaLive, emitNovaActivity, loadNovaQuirks, saveNovaQuirks, recordNovaVisit } from "./LearnView.jsx";
 import { FIELD_NOTE_THREADS, fieldNoteEntries, entryIsToday, notebookForFleet, scheduleEntryReview, threadProgress } from "./fieldNotes.js";
 import { benchFacts, benchOpeningLines, makeSessionRecord, sessionDateLabel, BENCH_TAGLINE, BENCH_LAST_VISIT_KEY, BENCH_SESSIONS_KEY } from "./bench.js";
@@ -65,7 +65,14 @@ function todayKey(d = new Date()) {
 }
 
 export default function FieldNotesView({ P, accent, at, onNavigate }) {
-  const ink = accentInk(P, accent);
+  /* The Bench is a Register surface now (huge audit Dec 07, wave 3):
+     the door's ground, surface steps, ink family, hairline, and one
+     gold, with the register edge (no border, no radius, no shadow)
+     on every card, pill, and button. The palette props stay in the
+     signature because the caller passes them, but nothing in this
+     view reads a palette ground or ink any more, so the Bench sits
+     in the same room as the Desk and the checker under every
+     palette, the way the Register class rule requires. */
   const online = useOnlineStatus();
   const entries = useMemo(() => fieldNoteEntries(FIELD_NOTE_THREADS), []);
   const [screen, setScreen] = useState({ name: "home" });
@@ -196,6 +203,24 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
     return "The check did not come back, so nothing was recorded. The step stays due.";
   };
   const outcomeList = Object.values(recheckOutcomes);
+  /* Mended steps, kept visible (huge audit Dec 07, wave 3): the
+     outcome card used to promise a scar in words only. Ladder
+     records closed as mended in the last seven days list here with
+     the same scar mark the outcome card carries, so a mend stays
+     on the bench after the session that made it. Records mended by
+     a recheck in this visit stay on their outcome card and are not
+     repeated here. */
+  const mendedList = useMemo(() => {
+    try {
+      const ladder = (deriveStore && deriveStore.ladder) || {};
+      const now = Date.now();
+      const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+      return Object.values(ladder)
+        .filter((rec) => rec && rec.mendedAt && now - rec.mendedAt <= WEEK_MS && !recheckOutcomes[rec.key])
+        .sort((a, b) => (b.mendedAt || 0) - (a.mendedAt || 0))
+        .slice(0, 3);
+    } catch { return []; }
+  }, [deriveStore, recheckOutcomes]);
   const todayEntry = entries[0];
   const streak = useMemo(() => {
     const set = new Set(days);
@@ -248,14 +273,23 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
      figure under the bar. The mode comes from the resize aware
      hook, the only sanctioned viewport read. */
   const phoneTop = useIsMobile();
-  const shell = { maxWidth: 980, margin: "0 auto", padding: (phoneTop ? "76px" : "28px") + " 20px 64px", color: P.ink };
+  /* The page ground is the register ground under every palette,
+     and the reading column stays centred inside it. */
+  const shell = { background: REGISTER_GROUND, color: REGISTER_INK.ink, minHeight: "100vh" };
+  const col = { maxWidth: 980, margin: "0 auto", padding: (phoneTop ? "76px" : "28px") + " 20px 64px" };
   const goldBtn = {
-    border: "1px solid " + accent, borderRadius: RADIUS.sm, padding: "10px 18px",
-    fontSize: 14, fontWeight: 500, cursor: "pointer", fontFamily: "var(--cb-font)", color: P.ink,
-    background: P.raised || P.bg,
+    ...REGISTER_EDGE, padding: "10px 18px",
+    fontSize: 14, fontWeight: 500, cursor: "pointer", fontFamily: "var(--cb-font)", color: REGISTER_GOLD,
+    background: REGISTER_RAISED,
   };
-  const quietBtn = { background: P.panel || P.bg, color: P.ink, border: "1px solid " + P.line, borderRadius: RADIUS.sm, padding: "10px 18px", fontSize: 14, cursor: "pointer", fontFamily: "var(--cb-font)" };
-  const eyebrow = { fontSize: 13, letterSpacing: "0.08em", color: ink, margin: "0 0 12px", fontWeight: 500 };
+  const quietBtn = { ...REGISTER_EDGE, background: REGISTER_SURFACE, color: REGISTER_INK.ink, padding: "10px 18px", fontSize: 14, cursor: "pointer", fontFamily: "var(--cb-font)" };
+  const eyebrow = { fontSize: 14, letterSpacing: "0.08em", color: REGISTER_GOLD, margin: "0 0 12px", fontWeight: 500 };
+  /* Her scar mark (huge audit Dec 07, wave 3): the Desk's scarred
+     rule segment in the register gold, a solid bar with a notch
+     where the line once broke. It marks a mended step on the
+     outcome card and in the mended list, the visible scar the
+     copy already promises. */
+  const scarMark = { display: "inline-block", width: 22, height: 5, flexShrink: 0, background: "linear-gradient(to right, " + REGISTER_GOLD + " 0 40%, transparent 40% 60%, " + REGISTER_GOLD + " 60% 100%)" };
 
   /* Her one question, spoken at the bench. She asks, you call it,
    * she reacts. The choices are lines she offers out loud, set as
@@ -271,7 +305,7 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
           <div style={{ flex: "1 1 300px", minWidth: 0 }}>
             <p style={eyebrow}>SHE ASKS ONE THING</p>
             <p style={{ ...serif, fontSize: 20, lineHeight: 1.5, margin: 0 }}>{entry.question.prompt}</p>
-            <p style={{ fontSize: 14, color: P.ink2, margin: "10px 0 0" }}>Call it before you peek at the outcome. She remembers what you said, and so does the ladder.</p>
+            <p style={{ fontSize: 16, color: REGISTER_INK.ink72, margin: "10px 0 0" }}>Call it before you peek at the outcome. She remembers what you said, and so does the ladder.</p>
           </div>
         </div>
         <div style={{ marginTop: 14 }}>
@@ -281,8 +315,8 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
             return (
               <button key={i} onClick={() => answer(entry, i, isReview)} disabled={revealed}
                 style={{
-                  display: "block", width: "100%", textAlign: "left", color: isRight ? ink : P.ink,
-                  background: "transparent", border: "none", borderBottom: "1px solid " + P.line,
+                  display: "block", width: "100%", textAlign: "left", color: isRight ? REGISTER_GOLD : REGISTER_INK.ink,
+                  background: "transparent", border: "none", borderBottom: "1px solid " + REGISTER_LINE,
                   padding: "13px 4px", fontSize: 16, lineHeight: 1.5,
                   cursor: revealed ? "default" : "pointer", fontFamily: "var(--cb-font)",
                   fontWeight: isPick || isRight ? 500 : 400,
@@ -294,8 +328,8 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
           })}
         </div>
         {revealed && (
-          <div style={{ marginTop: 18, background: P.panel || P.bg, border: "1px solid " + P.line, borderRadius: RADIUS.sm, padding: "16px 18px" }}>
-            <p style={{ fontSize: 15, fontWeight: 500, margin: "0 0 8px", color: ink }}>{picked === entry.question.correct ? "Right. That one sticks." : "Not yet. Look at it this way."}</p>
+          <div style={{ marginTop: 18, background: REGISTER_SURFACE, ...REGISTER_EDGE, padding: "16px 18px" }}>
+            <p style={{ fontSize: 15, fontWeight: 500, margin: "0 0 8px", color: REGISTER_GOLD }}>{picked === entry.question.correct ? "Correct. The ladder records it." : "Not yet. Look at it this way."}</p>
             <p style={{ ...serif, fontSize: 16, lineHeight: 1.6, margin: 0 }}>{entry.question.feedback}</p>
             {isReview && (
               <button onClick={() => openEntry(entry.id)} style={{ ...quietBtn, marginTop: 14 }}>Open the bench note</button>
@@ -313,10 +347,11 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
     const recLabel = sessionDateLabel(rec);
     return (
       <div style={shell}>
+        <div style={col}>
         <button onClick={goHome} style={{ ...quietBtn, marginBottom: 22 }}>Back to the bench</button>
-        <p style={{ fontSize: 13, letterSpacing: "0.08em", color: ink, margin: "0 0 8px", fontWeight: 500 }}>{isReview ? "BACK ON THE BENCH · " + entry.threadTitle.toUpperCase() : "AT THE BENCH · " + entry.threadTitle.toUpperCase()}</p>
+        <p style={{ fontSize: 14, letterSpacing: "0.08em", color: REGISTER_GOLD, margin: "0 0 8px", fontWeight: 500 }}>{isReview ? "BACK ON THE BENCH · " + entry.threadTitle.toUpperCase() : "AT THE BENCH · " + entry.threadTitle.toUpperCase()}</p>
         <h1 style={{ ...serif, fontSize: 32, fontWeight: 500, lineHeight: 1.2, margin: "0 0 10px" }}>{entry.title}</h1>
-        <p style={{ fontSize: 14, color: P.ink2, margin: "0 0 18px" }}>
+        <p style={{ fontSize: 16, color: REGISTER_INK.ink72, margin: "0 0 18px" }}>
           {isReview
             ? (recLabel ? "We examined this together on " + recLabel + ". She kept it warm. Try the question before you open the note again." : "This one came back around on her ladder. Try the question before you open the note again.")
             : "Her bench note, dated " + entry.dateLabel + ". She wrote it as she read, and she will walk it with you."}
@@ -330,6 +365,7 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
             </div>
           </>
         )}
+        </div>
       </div>
     );
   }
@@ -338,41 +374,55 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
   const onBench = facts.onBench || todayEntry;
   return (
     <div style={shell}>
-      <div style={{ display: "flex", gap: 28, alignItems: "center", flexWrap: "wrap" }}>
-        <span style={{ flexShrink: 0 }}>
-          <NovaLive state="greeting" size={264} framing="full" surface="nova-home" reviewDue={due.length} />
+      <div style={col}>
+      {/* Her greeting bubble at phone width (huge audit Dec 07,
+          wave 3): the header bubble hangs absolutely below her
+          figure, and at 390px the text column wraps under the
+          figure, so the bubble landed on top of the title and
+          tagline and ran off the left edge mid word. At phone
+          width she speaks through the flow bubble instead: the
+          header is a grid with her figure, the title block, and
+          her line on their own rows, so the quip sits below the
+          title and tagline in flow and nothing is ever positioned
+          over the heading. Desktop keeps the shipped header
+          bubble beside the title. */}
+      <div style={phoneTop
+        ? { display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gridTemplateAreas: "\"bust\" \"text\" \"bubble\"", rowGap: 10 }
+        : { display: "flex", gap: 28, alignItems: "center", flexWrap: "wrap" }}>
+        <span style={phoneTop ? { display: "contents" } : { flexShrink: 0 }}>
+          <NovaLive state="greeting" size={264} framing="full" surface="nova-home" reviewDue={due.length} bubbleVariant={phoneTop ? "flow" : undefined} />
         </span>
-        <div style={{ flex: "1 1 320px", minWidth: 0 }}>
+        <div style={phoneTop ? { gridArea: "text", minWidth: 0 } : { flex: "1 1 320px", minWidth: 0 }}>
           <h1 style={{ ...serif, fontSize: 42, fontWeight: 500, margin: 0, lineHeight: 1.1 }}>The Bench</h1>
-          <p style={{ fontSize: 14, color: ink, margin: "6px 0 0" }}>{BENCH_TAGLINE}</p>
+          <p style={{ fontSize: 16, color: REGISTER_GOLD, margin: "6px 0 0" }}>{BENCH_TAGLINE}</p>
           {opening.map((line, i) => (
-            <p key={i} style={{ ...serif, fontSize: 17, lineHeight: 1.6, color: i === 0 ? P.ink : P.ink2, margin: "12px 0 0" }}>{line}</p>
+            <p key={i} style={{ ...serif, fontSize: 17, lineHeight: 1.6, color: i === 0 ? REGISTER_INK.ink : REGISTER_INK.ink72, margin: "12px 0 0" }}>{line}</p>
           ))}
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 18 }}>
-            <span style={{ border: "1px solid " + P.line, borderRadius: RADIUS.pill, padding: "7px 13px", fontSize: 13, background: P.panel || P.bg }}>Streak · {streak} {streak === 1 ? "day" : "days"}</span>
-            <span style={{ border: "1px solid " + P.line, borderRadius: RADIUS.pill, padding: "7px 13px", fontSize: 13, background: P.panel || P.bg }}>Examined · {readIds.length} of {entries.length}</span>
+            {streak > 0 && <span style={{ ...REGISTER_EDGE, padding: "7px 13px", fontSize: 14, background: REGISTER_SURFACE }}>Streak · {streak} {streak === 1 ? "day" : "days"}</span>}
+            <span style={{ ...REGISTER_EDGE, padding: "7px 13px", fontSize: 14, background: REGISTER_SURFACE }}>Examined · {readIds.length} of {entries.length}</span>
             {due.length > 0 && <span style={{
-              border: "1px solid " + accent, borderRadius: RADIUS.pill, padding: "7px 13px", fontSize: 13,
-              background: P.raised || P.bg,
+              ...REGISTER_EDGE, padding: "7px 13px", fontSize: 14, color: REGISTER_GOLD,
+              background: REGISTER_RAISED,
             }}>Back around · {due.length}</span>}
           </div>
         </div>
       </div>
 
       {notebook.paused && (
-        <div style={{ marginTop: 22, background: P.panel || P.bg, border: "1px solid " + P.line, borderRadius: RADIUS.sm, padding: "14px 16px" }}>
+        <div style={{ marginTop: 22, background: REGISTER_SURFACE, ...REGISTER_EDGE, padding: "14px 16px" }}>
           <p style={{ ...serif, fontSize: 16, margin: 0 }}>{notebook.notice}</p>
         </div>
       )}
 
       {onBench && (
-        <div style={{ marginTop: 34, borderTop: "1px solid " + P.line, paddingTop: 24 }}>
+        <div style={{ marginTop: 34, borderTop: "1px solid " + REGISTER_LINE, paddingTop: 24 }}>
           <p style={eyebrow}>ON THE BENCH</p>
           <div style={{ display: "flex", gap: 22, flexWrap: "wrap", alignItems: "flex-start" }}>
             <div style={{ flex: "1 1 340px", minWidth: 0 }}>
-              <p style={{ fontSize: 13, color: ink, margin: "0 0 6px" }}>{onBench.dateLabel} · {onBench.threadTitle}</p>
+              <p style={{ fontSize: 14, color: REGISTER_GOLD, margin: "0 0 6px" }}>{onBench.dateLabel} · {onBench.threadTitle}</p>
               <h2 style={{ ...serif, fontSize: 26, fontWeight: 500, lineHeight: 1.25, margin: "0 0 10px" }}>{onBench.title}</h2>
-              <p style={{ ...serif, fontSize: 16, lineHeight: 1.6, color: P.ink2, margin: 0 }}>{onBench.body.split(". ").slice(0, 2).join(". ")}.</p>
+              <p style={{ ...serif, fontSize: 16, lineHeight: 1.6, color: REGISTER_INK.ink72, margin: 0 }}>{onBench.body.split(". ").slice(0, 2).join(". ")}.</p>
             </div>
             <div style={{ display: "grid", gap: 10 }}>
               <button onClick={() => (facts.onBenchWhy === "review" ? openReview(onBench.id) : openEntry(onBench.id))} style={goldBtn}>Examine it together</button>
@@ -387,26 +437,37 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
           <p style={eyebrow}>COMING BACK AROUND</p>
           <div style={{ display: "grid", gap: 10 }}>
             {due.map(({ entry }) => (
-              <button key={entry.id} onClick={() => openReview(entry.id)} style={{ textAlign: "left", background: P.panel || P.bg, border: "1px solid " + P.line, borderRadius: RADIUS.sm, padding: "14px 16px", cursor: "pointer", color: P.ink, fontFamily: "var(--cb-font)" }}>
-                <span style={{ fontSize: 13, color: ink }}>{entry.dateLabel} · {entry.threadTitle}</span>
+              /* The due entry already on the bench (huge audit Dec 07,
+                 wave 3): it appears as the specimen above, so its card
+                 here collapses to one line marked on the bench now
+                 instead of repeating the same entry a second time. */
+              entry.id === (onBench && onBench.id) ? (
+                <button key={entry.id} onClick={() => openReview(entry.id)} style={{ textAlign: "left", background: REGISTER_SURFACE, ...REGISTER_EDGE, padding: "12px 16px", cursor: "pointer", color: REGISTER_INK.ink, fontFamily: "var(--cb-font)", fontSize: 16 }}>
+                  <span style={{ ...serif }}>{entry.title}</span>
+                  <span style={{ color: REGISTER_INK.ink72 }}> · on the bench now</span>
+                </button>
+              ) : (
+              <button key={entry.id} onClick={() => openReview(entry.id)} style={{ textAlign: "left", background: REGISTER_SURFACE, ...REGISTER_EDGE, padding: "14px 16px", cursor: "pointer", color: REGISTER_INK.ink, fontFamily: "var(--cb-font)" }}>
+                <span style={{ fontSize: 14, color: REGISTER_GOLD }}>{entry.dateLabel} · {entry.threadTitle}</span>
                 <span style={{ display: "block", ...serif, fontSize: 18, marginTop: 4 }}>{entry.title}</span>
-                <span style={{ display: "block", fontSize: 14, color: P.ink2, marginTop: 4 }}>She puts it back on the bench. Try before you open it.</span>
+                <span style={{ display: "block", fontSize: 16, color: REGISTER_INK.ink72, marginTop: 4 }}>She puts it back on the bench. Try before you open it.</span>
               </button>
+              )
             ))}
           </div>
         </div>
       )}
 
-      {(dueSteps.length > 0 || outcomeList.length > 0) && (
+      {(dueSteps.length > 0 || outcomeList.length > 0 || mendedList.length > 0) && (
         <div style={{ marginTop: 34 }}>
           <p style={eyebrow}>BROKEN STEPS, BACK AROUND</p>
-          <p style={{ ...serif, fontSize: 16, lineHeight: 1.6, color: P.ink2, margin: "0 0 14px" }}>These steps broke the last time they were checked. They are here so you can check them again. If a step is still broken, it comes back later with the fault written out fresh. If it holds now, it is marked fixed and the steps keep a scar where it broke. Just opening the steps does not count. A step moves only when a check runs.</p>
+          <p style={{ ...serif, fontSize: 16, lineHeight: 1.6, color: REGISTER_INK.ink72, margin: "0 0 14px" }}>These steps broke the last time they were checked. They are here so you can check them again. If a step is still broken, it comes back later with the fault written out fresh. If it holds now, it is marked fixed and the steps keep a scar where it broke. Just opening the steps does not count. A step moves only when a check runs.</p>
           <div style={{ display: "grid", gap: 10 }}>
             {dueSteps.map((rec) => (
-              <div key={rec.key} style={{ border: "1px solid " + P.line, borderRadius: RADIUS.sm, padding: "14px 16px", background: P.panel || P.bg }}>
-                <span style={{ fontSize: 13, color: ink }}>{rec.title || "Steps from the step checker"}</span>
+              <div key={rec.key} style={{ ...REGISTER_EDGE, padding: "14px 16px", background: REGISTER_SURFACE }}>
+                <span style={{ fontSize: 14, color: REGISTER_GOLD }}>{rec.title || "Steps from the step checker"}</span>
                 <span style={{ display: "block", fontFamily: "var(--cb-mono, monospace)", fontSize: 16, marginTop: 4 }}>{rec.statement}</span>
-                <span style={{ display: "block", fontSize: 14, color: P.ink2, marginTop: 4 }}>{rec.fault || "This step broke when it was last checked."}</span>
+                <span style={{ display: "block", fontSize: 16, color: REGISTER_INK.ink72, marginTop: 4 }}>{rec.fault || "This step broke when it was last checked."}</span>
                 <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 12 }}>
                   {rec.inWorking && (
                     <button onClick={() => recheckStep(rec)} disabled={recheckingKey === rec.key} style={goldBtn}>
@@ -418,14 +479,35 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
               </div>
             ))}
             {outcomeList.map((o) => (
-              <div key={"outcome-" + o.key} style={{ border: "1px solid " + P.line, borderRadius: RADIUS.sm, padding: "14px 16px", background: P.raised || P.bg }}>
-                <span style={{ fontSize: 13, color: ink }}>{o.title || "Steps from the step checker"}</span>
+              <div key={"outcome-" + o.key} style={{ ...REGISTER_EDGE, padding: "14px 16px", background: REGISTER_RAISED }}>
+                {o.kind === "mended" && (
+                  <span style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                    <span aria-hidden="true" style={scarMark} />
+                    <span style={{ fontSize: 14, color: REGISTER_GOLD }}>Mended</span>
+                  </span>
+                )}
+                <span style={{ fontSize: 14, color: REGISTER_GOLD }}>{o.title || "Steps from the step checker"}</span>
                 <span style={{ display: "block", fontFamily: "var(--cb-mono, monospace)", fontSize: 16, marginTop: 4 }}>{o.statement}</span>
-                <span style={{ display: "block", fontSize: 14, color: P.ink2, marginTop: 4 }}>{outcomeLine(o)}</span>
+                <span style={{ display: "block", fontSize: 16, color: REGISTER_INK.ink72, marginTop: 4 }}>{outcomeLine(o)}</span>
+                {o.moved && o.moved.length > 0 && (
+                  <span style={{ display: "block", fontSize: 16, color: REGISTER_INK.ink72, marginTop: 8 }}>{o.moved.map((m) => (m.kind === "mended" ? "This check also closed " + m.statement + "." : "This check also found " + m.statement + " broken.")).join(" ")}</span>
+                )}
                 {o.kind === "still broken" && onNavigate && <button onClick={() => onNavigate("derive")} style={{ ...quietBtn, marginTop: 12 }}>Open the steps to fix it</button>}
               </div>
             ))}
           </div>
+          {mendedList.length > 0 && (
+            <div style={{ marginTop: 16 }}>
+              <p style={eyebrow}>MENDED</p>
+              {mendedList.map((rec) => (
+                <div key={rec.key} style={{ display: "flex", gap: 10, alignItems: "baseline", padding: "10px 0", borderTop: "1px solid " + REGISTER_LINE }}>
+                  <span aria-hidden="true" style={scarMark} />
+                  <span style={{ fontFamily: "var(--cb-mono, monospace)", fontSize: 16, minWidth: 0 }}>{rec.statement}</span>
+                  <span style={{ fontSize: 14, color: REGISTER_INK.ink72, flexShrink: 0 }}>Mended {rec.mendedAt ? new Date(rec.mendedAt).toLocaleDateString("en-GB", { day: "numeric", month: "long" }) : ""}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -434,7 +516,7 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
           <p style={eyebrow}>HER SHELF</p>
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
             {completedThreads.map((t) => (
-              <span key={t.id} style={{ border: "1px solid " + P.line, borderRadius: RADIUS.pill, padding: "8px 14px", fontSize: 14, background: P.panel || P.bg }}>{t.shelfObject} · {t.title}</span>
+              <span key={t.id} style={{ ...REGISTER_EDGE, padding: "8px 14px", fontSize: 14, background: REGISTER_SURFACE }}>{t.shelfObject} · {t.title}</span>
             ))}
           </div>
         </div>
@@ -442,7 +524,7 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
 
       <div style={{ marginTop: 38 }}>
         <p style={eyebrow}>BENCH NOTES</p>
-        <p style={{ ...serif, fontSize: 16, lineHeight: 1.6, color: P.ink2, margin: "0 0 14px" }}>The dated entries are her bench notes now, the Field Notes she wrote as she read. They are the record of sittings at this bench, not the visit itself. Open one and she will examine it with you.</p>
+        <p style={{ ...serif, fontSize: 16, lineHeight: 1.6, color: REGISTER_INK.ink72, margin: "0 0 14px" }}>Nova writes up each sitting as a dated note. Open one and she will examine it with you.</p>
         <div style={{ display: "grid", gap: 12 }}>
           {entries.map((entry, i) => {
             const rec = sessions[entry.id] || null;
@@ -450,15 +532,14 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
             return (
               <button key={entry.id} onClick={() => openEntry(entry.id)} style={{
                 textAlign: "left",
-                border: "1px solid " + (i === 0 ? accent : P.line),
-                borderRadius: RADIUS.sm, padding: "16px 18px", cursor: "pointer", color: P.ink, fontFamily: "var(--cb-font)",
-                background: i === 0 ? (P.raised || P.bg) : P.panel || P.bg,
+                ...REGISTER_EDGE, padding: "16px 18px", cursor: "pointer", color: REGISTER_INK.ink, fontFamily: "var(--cb-font)",
+                background: i === 0 ? REGISTER_RAISED : REGISTER_SURFACE,
               }}>
-                <span style={{ fontSize: 13, color: ink }}>{i === 0 && entryIsToday(entry) ? "Today · " : ""}{entry.dateLabel} · {entry.threadTitle}</span>
+                <span style={{ fontSize: 14, color: REGISTER_GOLD }}>{i === 0 && entryIsToday(entry) ? "Today · " : ""}{entry.dateLabel} · {entry.threadTitle}</span>
                 <span style={{ display: "block", ...serif, fontSize: 21, fontWeight: 500, marginTop: 5 }}>{entry.title}</span>
-                <span style={{ display: "block", fontSize: 16, color: P.ink2, marginTop: 5, lineHeight: 1.5 }}>{entry.body.split(". ")[0]}.</span>
-                <span style={{ display: "block", fontSize: 13, color: ink, marginTop: 8 }}>
-                  {rec && rec.answeredAt ? "Session · " + (recLabel || entry.dateLabel) + (rec.correct ? " · that one stuck" : " · still loose, it will come back around")
+                <span style={{ display: "block", fontSize: 16, color: REGISTER_INK.ink72, marginTop: 5, lineHeight: 1.5 }}>{entry.body.split(". ")[0]}.</span>
+                <span style={{ display: "block", fontSize: 14, color: REGISTER_GOLD, marginTop: 8 }}>
+                  {rec && rec.answeredAt ? "Session · " + (recLabel || entry.dateLabel) + (rec.correct ? " · answered right" : " · still loose, it will come back around")
                     : readIds.includes(entry.id) ? "Read · one question answered"
                     : "Not examined yet · one question waiting"}
                 </span>
@@ -474,14 +555,15 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
           {FIELD_NOTE_THREADS.map((t) => {
             const prog = threadProgress(t, readIds);
             return (
-              <div key={t.id} style={{ border: "1px solid " + P.line, borderRadius: RADIUS.sm, padding: "14px 16px", background: P.panel || P.bg }}>
+              <div key={t.id} style={{ ...REGISTER_EDGE, padding: "14px 16px", background: REGISTER_SURFACE }}>
                 <span style={{ ...serif, fontSize: 18, fontWeight: 500 }}>{t.title}</span>
-                <span style={{ display: "block", fontSize: 14, color: P.ink2, marginTop: 4 }}>{t.intro}</span>
-                <span style={{ display: "block", fontSize: 13, color: ink, marginTop: 7 }}>{prog.done} of {prog.total} entries examined{prog.complete ? " · " + t.shelfObject + " is on her shelf" : " · finishes with " + t.shelfObject.toLowerCase()}</span>
+                <span style={{ display: "block", fontSize: 16, color: REGISTER_INK.ink72, marginTop: 4 }}>{t.intro}</span>
+                <span style={{ display: "block", fontSize: 14, color: REGISTER_GOLD, marginTop: 7 }}>{prog.done} of {prog.total} entries examined{prog.complete ? " · " + t.shelfObject + " is on her shelf" : " · finishes with " + t.shelfObject.toLowerCase()}</span>
               </div>
             );
           })}
         </div>
+      </div>
       </div>
     </div>
   );

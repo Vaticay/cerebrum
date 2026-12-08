@@ -199,5 +199,35 @@ export function benchRecheck(store, key, claimResults = null, now = Date.now()) 
     outcome.rung = closed ? closed.rung : rec.rung;
     outcome.dueAt = closed ? closed.dueAt : null;
   }
+  /* The fold moves more than the clicked record (huge audit Dec 07,
+   * wave 3): applyWork closes every ladder record whose step no
+   * longer stands broken, and opens a record for any step that
+   * newly breaks, so one recheck can silently close other due
+   * records. The outcome names every other record the fold moved,
+   * so the Bench can list them instead of leaving the reader to
+   * find the quiet closures. The clicked record is the outcome
+   * itself and is never listed here. */
+  outcome.moved = movedLadderRecords(store.ladder, next.ladder, key);
   return { store: next, outcome };
+}
+
+/* Every ladder record the fold moved, other than the clicked one.
+ * A record the fold closed reads mended; a record the fold opened
+ * for a newly broken step reads broken. Rung and due date moves on
+ * other records do not happen in the fold, so they are not listed. */
+function movedLadderRecords(before, after, clickedKey) {
+  const out = [];
+  const keys = new Set([...Object.keys(before || {}), ...Object.keys(after || {})]);
+  for (const k of keys) {
+    if (k === clickedKey) continue;
+    const oldRec = (before || {})[k];
+    const newRec = (after || {})[k];
+    if (!newRec) continue;
+    if (newRec.mendedAt && !(oldRec && oldRec.mendedAt)) {
+      out.push({ key: k, statement: newRec.statement || "", title: newRec.title || "", kind: "mended" });
+    } else if (!newRec.mendedAt && !oldRec) {
+      out.push({ key: k, statement: newRec.statement || "", title: newRec.title || "", kind: "broken" });
+    }
+  }
+  return out;
 }

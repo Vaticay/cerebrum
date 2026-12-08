@@ -1672,7 +1672,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
     </div>
   );
 }
-function ChromeHeader({ eyebrow, title, onClose, accent, label, drawer = false, P = null }) {
+function ChromeHeader({ eyebrow, title, onClose, accent, label, drawer = false, square = false, P = null }) {
   // P provided (drawers and themed centered panels) → theme-aware
   // ink; otherwise the dark instrument treatment of media surfaces.
   const ink = P ? P.ink : "#f2f4f2";
@@ -1705,7 +1705,7 @@ function ChromeHeader({ eyebrow, title, onClose, accent, label, drawer = false, 
            the chrome's look. */
         style={{
           border: "none", background: "transparent",
-          color: subInk, cursor: "pointer", borderRadius: RADIUS.sm,
+          color: subInk, cursor: "pointer", borderRadius: square ? 0 : RADIUS.sm,
           width: 44, height: 44, display: "inline-flex", alignItems: "center",
           justifyContent: "center", flexShrink: 0, padding: 0,
         }}
@@ -1714,7 +1714,7 @@ function ChromeHeader({ eyebrow, title, onClose, accent, label, drawer = false, 
           style={{
             border: `1px solid ${P ? P.line : "rgba(255,255,255,0.12)"}`,
             background: P ? "transparent" : "rgba(255,255,255,0.05)",
-            borderRadius: RADIUS.sm, width: 30, height: 30, display: "inline-flex",
+            borderRadius: square ? 0 : RADIUS.sm, width: 30, height: 30, display: "inline-flex",
             alignItems: "center", justifyContent: "center", fontSize: 16,
             lineHeight: 1, fontFamily: "var(--cb-font)",
             transition: "background 150ms ease",
@@ -1727,7 +1727,7 @@ function ChromeHeader({ eyebrow, title, onClose, accent, label, drawer = false, 
   );
 }
 
-function ModalChrome({ label, eyebrow, title, actions, onClose, accent, zIndex = 220, width = 640, ticks = false, tall = false, drawer = false, media = false, P = null, children }) {
+function ModalChrome({ label, eyebrow, title, actions, onClose, accent, zIndex = 220, width = 640, ticks = false, tall = false, drawer = false, media = false, square = false, P = null, children }) {
   // Panels that carry text follow the active palette: drawers read
   // P.bg, centered panels read P.surface, both with the palette's own
   // ink and line. Only media surfaces keep the deliberate dark
@@ -1755,12 +1755,17 @@ function ModalChrome({ label, eyebrow, title, actions, onClose, accent, zIndex =
       } : {
         ...(tall ? { height: "min(760px, 86dvh)" } : {}),
         background: panelBg,
-        border: `1px solid ${panelBorder}`, borderRadius: RADIUS.lg,
+        /* The register edge (huge audit Dec 07, wave 3): a caller
+           that opts into square gets no border, no radius, no
+           shadow, the way the Register class rule states it. The
+           default keeps the shipped rounded panel, so the other
+           ModalChrome callers are untouched. */
+        ...(square ? { border: "none", borderRadius: 0 } : { border: `1px solid ${panelBorder}`, borderRadius: RADIUS.lg }),
         boxShadow: "none",
         padding: "24px 22px 22px", color: panelInk, fontFamily: "var(--cb-font)",
       }}
     >
-      <ChromeHeader eyebrow={eyebrow} title={title} onClose={onClose} accent={accent} label={label || title} drawer={drawer} P={drawer || themed ? P : null} />
+      <ChromeHeader eyebrow={eyebrow} title={title} onClose={onClose} accent={accent} label={label || title} drawer={drawer} square={square} P={drawer || themed ? P : null} />
       {actions && <div style={{ margin: "6px 0 14px" }}>{actions}</div>}
       <div style={{ minHeight: 0, flex: 1, display: "flex", flexDirection: "column" }}>{children}</div>
     </Dialog>

@@ -144,7 +144,7 @@ export function benchOpeningLines(facts) {
   const lines = [];
   if (facts.firstVisit) {
     lines.push("First time at my bench. Mind the glassware. Everything on it is real, and most of it bites a little.");
-    if (facts.savedCount > 0) lines.push("You already keep " + facts.savedCount + (facts.savedCount === 1 ? " paper" : " papers") + " in your library. Good. A bench with material on it is a bench that can work.");
+    if (facts.savedCount > 0) lines.push("You already keep " + facts.savedCount + (facts.savedCount === 1 ? " paper" : " papers") + " in your library. The bench has material to work with.");
     else if (facts.lastQuestion) lines.push("You have been asking questions out there. Bring the next one in here and we will take it apart properly.");
     else lines.push("Nothing in your library yet, no questions I can see. Fine. We start with what I have been reading.");
   } else {
@@ -163,8 +163,10 @@ export function benchOpeningLines(facts) {
     if (facts.dueCount > 0) lines.push(facts.dueCount === 1 ? "One specimen came back around while you were gone. I kept it warm for you." : facts.dueCount + " specimens came back around while you were gone. Reviews, in my language. We start there.");
   }
   if (facts.onBench) {
-    if (facts.onBenchWhy === "review") lines.push("On the bench today: " + facts.onBench.title + ". You have seen it before. Today you find out what stayed.");
-    else lines.push("On the bench today: " + facts.onBench.title + ". Sit down, this one is stranger than it looks.");
+    const benchDate = facts.onBench.dateLabel || "";
+    const benchWhen = benchDate ? " (" + benchDate + ")" : "";
+    if (facts.onBenchWhy === "review") lines.push("On the bench: " + facts.onBench.title + benchWhen + ". You have seen it before. Now you find out what stayed.");
+    else lines.push("On the bench: " + facts.onBench.title + benchWhen + ". Sit down, this one is stranger than it looks.");
   }
   return lines;
 }

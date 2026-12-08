@@ -124,6 +124,11 @@ export function buildDeskData({ saved = [], history = [], collections = [], away
       state: rowState,
       current: isCurrent && !doc.done,
       carried: !isCurrent && !doc.done && doc.updatedAt < todayStart,
+      /* The shipped example keeps its marker even when the row's
+         line is the break (huge audit Dec 07, wave 3): the break
+         used to replace the starter label, so the fixture read as
+         the reader's own open work. */
+      example: !!doc.starter,
     });
   }
 
