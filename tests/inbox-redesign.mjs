@@ -36,15 +36,18 @@ async function test(name, fn) {
   }
 }
 
-await test("the mute toast says notifications are off, in plain words, in both directions", () => {
-  // Modernization wave (2026-10-24): calls were removed from the
-  // product, so the old toast claiming a call scope described a
-  // feature that no longer exists. The binding mute contract is
-  // unchanged: muting silences that thread's notifications
-  // everywhere, and the server and poll gates below still pin that
-  // behavior. The toast now says exactly that, in plain words.
-  assert.ok(inboxSrc.includes("\"Notifications are off for this conversation.\""), "the mute toast does not say notifications are off");
+await test("the mute toast says calls will not ring, in plain words, in both directions", () => {
+  // Wave 2, M3 (2026-12-07): the Dec 7 audit proved muting silences
+  // call ringing server side (callsignal.js leaves muted recipients
+  // out of the call signal, both client call polls skip muted
+  // threads), while the old toast said only "Notifications are off"
+  // and never named calls. The toast now names the call scope. The
+  // Oct 24 premise that calls were removed from the product is stale
+  // for ringing: incoming calls ring, even though the client never
+  // places a call itself.
+  assert.ok(inboxSrc.includes("\"Muted. Calls from this conversation will not ring.\""), "the mute toast does not say calls will not ring");
   assert.ok(inboxSrc.includes("\"Notifications are on for this conversation.\""), "the unmute toast is missing");
+  assert.ok(!inboxSrc.includes("\"Notifications are off for this conversation.\""), "the old mute toast that never named calls is back");
   assert.ok(!inboxSrc.includes("calls included"), "the mute toast still claims a call scope for a removed feature");
   assert.ok(!inboxSrc.includes("\"Message notifications muted for this conversation.\""), "the message only mute toast is back");
   assert.ok(!inboxSrc.includes("\"Message notifications unmuted for this conversation.\""), "the message only unmute toast is back");
@@ -56,7 +59,8 @@ await test("modernization copy: encrypted preview explains itself, the shelf dro
   assert.ok(!inboxSrc.includes("sharedCounts.audio"), "the shared shelf still counts voice notes");
   assert.ok(inboxSrc.includes("Groups have no admins. Any member can rename the group or remove people."), "group creation does not state the no admins rule plainly");
   assert.ok(inboxSrc.includes("There are no admins. Any member can rename the group or remove people."), "group info does not state the no admins rule plainly");
-  assert.ok(inboxSrc.includes("Notifications are off for this conversation."), "mute toast pin missing");
+  // Wave 2, M3 (2026-12-07): the mute toast now names the call scope.
+  assert.ok(inboxSrc.includes("Muted. Calls from this conversation will not ring."), "mute toast pin missing");
 });
 
 await test("composer is a growing textarea, not a single line input", () => {
@@ -543,8 +547,19 @@ await test("a failed outbox write is surfaced at the composer and checked at sen
 });
 
 await test("the inbox root fills its parent instead of hardcoding the viewport", () => {
+  // Wave 2, H1 (2026-12-07): the root still fills its parent
+  // (height 100%) and never takes the viewport as its height. But
+  // the parent chain proved not to give a definite height on a phone:
+  // a long thread stretched the chain past the viewport and the reply
+  // composer sat at top 863 in an 844 viewport, behind the tab bar.
+  // So on mobile only the root carries a 100dvh maxHeight ceiling
+  // and the thread column a matching one, and the messages pane
+  // scrolls inside the column instead of pushing the composer off
+  // screen. A ceiling is not a height: the root still follows a
+  // shorter container.
   assert.ok(!inboxSrc.includes('height: "100dvh"'), "the inbox root still hardcodes the viewport height");
-  assert.ok(inboxSrc.includes('height: "100%", maxHeight: "100%"'), "the inbox root does not fill its parent");
+  assert.ok(inboxSrc.includes('height: "100%"'), "the inbox root does not fill its parent");
+  assert.ok(inboxSrc.includes('maxHeight: isMobile ? "100dvh"'), "the mobile viewport ceiling is missing");
 });
 
 await test("the app wide notifier writes the thread state it fetched, so badges stay live", () => {

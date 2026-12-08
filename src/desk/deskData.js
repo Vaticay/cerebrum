@@ -159,7 +159,14 @@ export function buildDeskData({ saved = [], history = [], collections = [], away
 
   const projects = (Array.isArray(collections) ? collections : [])
     .filter((c) => c && String(c.name || c.title || "").trim())
-    .map((c) => ({ id: String(c.id || c.name || c.title), name: c.name || c.title }));
+    // 2026-12-07 (Wave 2, L1): the row has a styled count slot
+    // (.blProjectOpen) that no data ever fed, so Desk project rows
+    // showed bare names. The count is the papers in the collection.
+    .map((c) => {
+      const id = String(c.id || c.name || c.title);
+      const count = (Array.isArray(saved) ? saved : []).filter((s) => s && String(s.collectionId) === id).length;
+      return { id, name: c.name || c.title, unfinished: count === 1 ? "1 paper" : `${count} papers` };
+    });
 
   /* Away news (propagation slice one, 2026-11-29): lines built by
      * awayChanges.js from the recorded evidence events, naming what

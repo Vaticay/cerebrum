@@ -12302,7 +12302,11 @@ function CollectionsModal({ P, accent, at, S, saved, collections, onCreateCollec
   const collMeta = (id) => {
     const items = id === "all" ? saved : id === "uncategorized" ? saved.filter((s) => !s.collectionId) : saved.filter((s) => s.collectionId === id);
     const years = items.map((s) => Number(s.year)).filter((y) => Number.isFinite(y) && y > 0);
-    const span = years.length ? `${Math.min(...years)} to ${Math.max(...years)}` : null;
+    const minYear = years.length ? Math.min(...years) : null;
+    const maxYear = years.length ? Math.max(...years) : null;
+    // 2026-12-07 (Wave 2, M6): a collection whose papers all come
+    // from one year reads "2022", never "2022 to 2022".
+    const span = years.length ? (minYear === maxYear ? `${minYear}` : `${minYear} to ${maxYear}`) : null;
     const journalCounts = new Map();
     for (const s of items) {
       const j = s.journal || s.source;
@@ -12334,7 +12338,13 @@ function CollectionsModal({ P, accent, at, S, saved, collections, onCreateCollec
                   <UIButton P={P} accent={accent} at={at} size="sm" variant="ghost" onClick={() => setRenamingId(null)}>Cancel</UIButton>
                 </span>
               ) : (
-                <UIButton P={P} variant="ghost" onClick={() => setActiveId(c.id)} onDoubleClick={() => { if (c.id !== "all" && c.id !== "uncategorized") { setRenamingId(c.id); setRenameValue(c.name); } }} style={{ minHeight: 48, flex: 1, textAlign: "left", padding: "7px 8px", fontSize: FONT_SIZES.label, borderRadius: RADIUS.md, border: "none", cursor: "pointer", background: activeId === c.id ? withAlpha(accent, 0.12) : "transparent", color: activeId === c.id ? accentInk(P, accent) : P.ink2, fontFamily: "var(--cb-font)", transition: "background-color 200ms var(--cb-ease), color 200ms var(--cb-ease)" }}>
+                <UIButton P={P} variant="ghost" onClick={() => setActiveId(c.id)} onDoubleClick={() => { if (c.id !== "all" && c.id !== "uncategorized") { setRenamingId(c.id); setRenameValue(c.name); } }} style={{ minHeight: 48, flex: 1, textAlign: "left", padding: "7px 8px", fontSize: FONT_SIZES.label, borderRadius: RADIUS.md, border: "none", cursor: "pointer", background: activeId === c.id ? withAlpha(accent, 0.12) : "transparent", color: activeId === c.id ? accentInk(P, accent) : P.ink2, fontFamily: "var(--cb-font)", transition: "background-color 200ms var(--cb-ease), color 200ms var(--cb-ease)",
+                  /* 2026-12-07 (Wave 2, M6): the rail span gets its own
+                     line. The button is an inline flex row, so the two
+                     "block" spans inside it sat side by side and the
+                     year crowded the name. Stacked, the year reads
+                     under the name, never beside it. */
+                  flexDirection: "column", alignItems: "flex-start", justifyContent: "center" }}>
                   <span style={{ display: "block" }}>{c.name} <span style={{ opacity: 0.6 }}>({countFor(c.id)})</span></span>
                   {c.id !== "all" && c.id !== "uncategorized" && collMeta(c.id).span && (
                     <span style={{ display: "block", fontSize: FONT_SIZES.caption, fontWeight: 400, marginTop: 2 }}>{collMeta(c.id).span}</span>
@@ -13971,14 +13981,14 @@ function WorkspacePage({ P, accent, isMobile, title, count, description, actions
                 color: P.ink2, background: P.dark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.05)",
                 border: `1px solid ${P.line}`,
                 boxShadow: P.dark ? "none" : "none",
-                padding: "4px 11px", borderRadius: RADIUS.pill, fontVariantNumeric: "tabular-nums",
+                padding: "4px 11px", borderRadius: 0, fontVariantNumeric: "tabular-nums",
               }}>{count}</span>
             )}
             {actions && <div style={{ alignItems: "center", marginLeft: isMobile ? 0 : "auto", display: "flex", gap: 8, flexWrap: "wrap" }}>{actions}</div>}
           </div>
           {description && (
             <p style={{
-              margin: "10px 0 0", maxWidth: 620, fontSize: FONT_SIZES.label,
+              margin: "10px 0 0", maxWidth: 620, fontSize: FONT_SIZES.body,
               color: P.ink2, lineHeight: 1.6, fontFamily: "var(--cb-font)",
             }}>{description}</p>
           )}
@@ -14011,7 +14021,7 @@ function WorkspaceEmpty({ P, accent, icon, title, body, action, isMobile = false
         border: `1px solid ${withAlpha(accent, 0.22)}`,
       }}><Icon name={icon} size={20} /></span>
       <div style={{ position: "relative", fontSize: isMobile ? FONT_SIZES.subhead : 19, fontWeight: 500, color: P.ink, fontFamily: "var(--cb-font)", letterSpacing: TYPE.heading.letterSpacing }}>{title}</div>
-      <div style={{ fontSize: FONT_SIZES.label, color: P.faint, lineHeight: 1.6, marginTop: 8, maxWidth: 400, fontFamily: "var(--cb-font)" }}>{body}</div>
+      <div style={{ fontSize: FONT_SIZES.body, color: P.faint, lineHeight: 1.6, marginTop: 8, maxWidth: 400, fontFamily: "var(--cb-font)" }}>{body}</div>
       {action && <div style={{ marginTop: 18 }}>{action}</div>}
     </div>
   );
@@ -22487,6 +22497,17 @@ function App({ profileHandle = null, initialView = null } = {}) {
   // Shown once (localStorage flag), only when the account has no passkey
   // yet and this browser supports WebAuthn.
   const [passkeyOffer, setPasskeyOffer] = useState(false);
+  // 2026-12-07 (Wave 2, L7): which Settings section is on screen,
+  // reported up by SettingsView, so the passkey card can wait until
+  // the Account tab has been visible a beat instead of landing on
+  // top of its Diagrams meter.
+  const [settingsTab, setSettingsTab] = useState(null);
+  const [accountTabSettled, setAccountTabSettled] = useState(false);
+  useEffect(() => {
+    if (settingsTab !== "account") { setAccountTabSettled(false); return; }
+    const t = setTimeout(() => setAccountTabSettled(true), 4000);
+    return () => clearTimeout(t);
+  }, [settingsTab]);
   const [passkeyRegistering, setPasskeyRegistering] = useState(false);
 
   // base64url for WebAuthn ceremonies (ArrayBuffer <-> string).
@@ -22969,7 +22990,15 @@ function App({ profileHandle = null, initialView = null } = {}) {
       const canPasskey = typeof window !== "undefined" && !!window.PublicKeyCredential;
       if (!dismissed && canPasskey) {
         apiAuth("passkey-status", {}).then((st) => {
-          if (st && st.ok && (!st.credentials || st.credentials.length === 0)) setPasskeyOffer(true);
+          if (st && st.ok && (!st.credentials || st.credentials.length === 0)) {
+            // 2026-12-07 (Wave 2, L7): the offer used to land the
+            // moment sign-in finished, covering the Diagrams meter
+            // on the Account tab before it had been read. It now
+            // waits a beat after sign-in, and the card itself waits
+            // until the Account tab has been visible a beat (see the
+            // settingsTab gate on the card below).
+            setTimeout(() => setPasskeyOffer(true), 6000);
+          }
         }).catch(() => {});
       }
     } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: passkey offer check:", cbErr); }
@@ -26984,7 +27013,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
       )}
       {view === "settings" && (
         <Reveal deps={[view]} style={{ ...S.pageView, background: P.bg }}>
-        <SettingsView key={settingsOpenNonce} {...{ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPaletteName, accentName, setAccentName, customAccent, setCustomAccent, answerLength, setAnswerLength, factCheck, setFactCheck, typewriter, setTypewriter, muted, setMuted, soundMode, setSoundMode, animationMode, setAnimationMode, animSpeed, setAnimSpeed, sfx, setSessions, setSaved, saved, history, setHistory, highContrast, setHighContrast, fontSize, setFontSize, reducedTransparency, setReducedTransparency, autoplay, setAutoplay, dyslexicFont, setDyslexicFont, lineSpacing, setLineSpacing, focusHighlight, setFocusHighlight, citationStyle, setCitationStyle, readingProfile, setReadingProfile, user, onSignOut: signOut, onAccountDeleted, onOpenAuth: (tab) => { setAuthInitialTab(tab); setAuthOpen(true); }, initialTab: settingsInitialTab, close: () => setView("search"), dataDensity, setDataDensity, collections, setCollections, flowcharts, setFlowcharts, profile, setProfile, vaultCtl, proStatus, onOpenPro: openPro, onProChanged: async () => { const u = await apiWhoAmI(); if (u) setUser(u); await refreshPro(); }, onRegisterPasskey: registerPasskey }} />
+        <SettingsView key={settingsOpenNonce} {...{ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPaletteName, accentName, setAccentName, customAccent, setCustomAccent, answerLength, setAnswerLength, factCheck, setFactCheck, typewriter, setTypewriter, muted, setMuted, soundMode, setSoundMode, animationMode, setAnimationMode, animSpeed, setAnimSpeed, sfx, setSessions, setSaved, saved, history, setHistory, highContrast, setHighContrast, fontSize, setFontSize, reducedTransparency, setReducedTransparency, autoplay, setAutoplay, dyslexicFont, setDyslexicFont, lineSpacing, setLineSpacing, focusHighlight, setFocusHighlight, citationStyle, setCitationStyle, readingProfile, setReadingProfile, user, onSignOut: signOut, onAccountDeleted, onOpenAuth: (tab) => { setAuthInitialTab(tab); setAuthOpen(true); }, initialTab: settingsInitialTab, onTabChange: setSettingsTab, close: () => setView("search"), dataDensity, setDataDensity, collections, setCollections, flowcharts, setFlowcharts, profile, setProfile, vaultCtl, proStatus, onOpenPro: openPro, onProChanged: async () => { const u = await apiWhoAmI(); if (u) setUser(u); await refreshPro(); }, onRegisterPasskey: registerPasskey }} />
         </Reveal>
       )}
       {view === "trending" && (
@@ -27082,7 +27111,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                 own kind, labeled in plain words. Exports are not a
                 tab or a category; export receipts are recent
                 activity at the foot of the Papers tab. */}
-            <div role="tablist" aria-label="Library sections" className="cb-lib-tabs" style={{ display: "flex", flexWrap: "wrap", border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, background: P.surface, marginBottom: SP.xl, overflow: "hidden" }}>
+            <div role="tablist" aria-label="Library sections" className="cb-lib-tabs" style={{ display: "flex", flexWrap: "wrap", border: `1px solid ${P.line}`, borderRadius: 0, background: P.surface, marginBottom: SP.xl, overflow: "hidden" }}>
               {[
                 { key: "papers", label: "Papers and answers", count: saved.length + history.length },
                 { key: "maps", label: "Saved diagrams", count: flowcharts.length },
@@ -27385,9 +27414,9 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   <span style={{ fontSize: FONT_SIZES.caption, fontWeight: 500, fontFamily: "var(--cb-font)", color: P.ink2, background: P.dark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.05)", border: `1px solid ${P.line}`, padding: "4px 11px", borderRadius: RADIUS.pill, fontVariantNumeric: "tabular-nums" }}>{exportLog.length}</span>
                 )}
               </div>
-              <p style={{ margin: "0 0 18px", maxWidth: 620, fontSize: FONT_SIZES.label, color: P.ink2, lineHeight: 1.6, fontFamily: "var(--cb-font)" }}>A list of the files this browser has made for you, and any citation files you brought in. Each line gives the file name, what kind of file it is, and when it happened. This list lives in this browser only. It does not follow your account.</p>
+              <p style={{ margin: "0 0 18px", maxWidth: 620, fontSize: FONT_SIZES.body, color: P.ink2, lineHeight: 1.6, fontFamily: "var(--cb-font)" }}>A list of the files this browser has made for you, and any citation files you brought in. Each line gives the file name, what kind of file it is, and when it happened. This list lives in this browser only. It does not follow your account.</p>
               {exportLog.length === 0 ? (
-                <p style={{ margin: 0, fontSize: FONT_SIZES.label, color: P.faint, fontFamily: "var(--cb-font)", lineHeight: 1.6 }}>You have not downloaded or imported anything in this browser yet. When you download your saved papers, an answer, or a Diagram Studio diagram, a line about it will appear here.</p>
+                <p style={{ margin: 0, fontSize: FONT_SIZES.body, color: P.faint, fontFamily: "var(--cb-font)", lineHeight: 1.6 }}>You have not downloaded or imported anything in this browser yet. When you download your saved papers, an answer, or a Diagram Studio diagram, a line about it will appear here.</p>
               ) : (
                 <div role="list" aria-label="Your downloads and imports" style={{ border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, background: P.surface, overflow: "hidden" }}>
                   {exportLog.map((r, i) => (
@@ -27449,7 +27478,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                     the diagram, SVG file downloads it, Remove
                     parks an undo. */}
                 {flowcharts.map((fc, i) => (
-                  <div key={fc.id} role="listitem" className="cb-lib-item cb-lib-card" style={{ display: "flex", flexDirection: "column", background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, boxShadow: SHADOW.xs(P), overflow: "hidden", "--cb-lib-i": Math.min(i, 8) }}>
+                  <div key={fc.id} role="listitem" className="cb-lib-item cb-lib-card" style={{ display: "flex", flexDirection: "column", background: P.surface, border: `1px solid ${P.line}`, borderRadius: 0, boxShadow: "none", overflow: "hidden", "--cb-lib-i": Math.min(i, 8) }}>
                     <button type="button" onClick={() => { sfx(); setFlowchartOpen({ title: fc.title, chartId: fc.id, sources: Array.isArray(fc.sources) ? fc.sources : [] }); }} aria-label={`Open ${fc.title || "untitled diagram"}`}
                       style={{ width: "100%", height: 150, flexShrink: 0, padding: 0, border: "none", borderBottom: `1px solid ${P.line}`, background: P.raised, cursor: "pointer", overflow: "hidden", display: "block" }}>
                       <FcThumb chart={fc} accent={accent} />
@@ -28213,8 +28242,11 @@ function App({ profileHandle = null, initialView = null } = {}) {
       {animationMode !== "off" && <div className="cb-vignette" aria-hidden="true" />}
       <ToastHost P={P} accent={accent} isMobile={isMobile} />
       {/* Passkey graduation: one quiet line after sign-in, never a modal.
-          Dismisses itself on setup or "Not now", and never asks again. */}
-      {passkeyOffer && user && (
+          Dismisses itself on setup or "Not now", and never asks again.
+          2026-12-07 (Wave 2, L7): it also waits until the Account tab
+          has been visible a beat, so it never lands on the Diagrams
+          meter on first view. */}
+      {passkeyOffer && user && (settingsTab !== "account" || accountTabSettled) && (
         <div role="status" style={{
           /* 2026-10-16 layout fix (finding 11): on mobile the passkey card
              and the toast host both anchor at 88px plus inset, clearing

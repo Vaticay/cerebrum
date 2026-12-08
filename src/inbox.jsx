@@ -1639,12 +1639,11 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
   };
 
   // Mute and unmute: muting silences notifications for this
-  // conversation everywhere. The conversation stays in the list
-  // with its unread count. The server leaves muted recipients out
-  // of its message web push, and both of this client's message
-  // polls (the list poll and the open thread poll) leave muted
-  // threads out of their message notifications, announcements,
-  // and sounds. The toast below claims exactly this scope, no more.
+  // conversation everywhere, and muted threads are left out of
+  // call ringing too, server side and in both of this client's
+  // call polls. The conversation stays in the list with its
+  // unread count. The toast below names the call scope, because
+  // "Notifications are off" never said it.
   const toggleThreadMuted = async (tidArg) => {
     const tid = typeof tidArg === "string" ? tidArg : activeId;
     if (!tid || prefBusy) return;
@@ -1660,7 +1659,7 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
       setThreads((prev) => prev.map((t) => (t.id === tid ? { ...t, muted: !!res.muted } : t)));
       setArchivedThreads((prev) => prev.map((t) => (t.id === tid ? { ...t, muted: !!res.muted } : t)));
       setActiveThread((t) => (t && t.id === tid ? { ...t, muted: !!res.muted } : t));
-      toast(res.muted ? "Notifications are off for this conversation." : "Notifications are on for this conversation.");
+      toast(res.muted ? "Muted. Calls from this conversation will not ring." : "Notifications are on for this conversation.");
     } catch (e) {
       toast(e.message || "Couldn't mute that conversation.", { tone: "error" });
     } finally {
@@ -2085,10 +2084,19 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
         the full window (a banner above main, a split layout), the
         inbox follows the container instead of overflowing it by
         exactly the difference. The mobile paddings stay: they clear
-        the app's own fixed chrome, which overlays the parent too. */}
-    <div style={{ height: "100%", maxHeight: "100%", flex: 1, minHeight: 0, display: "flex", flexDirection: isMobile ? "column" : "row", gap: isMobile ? 0 : 16, boxSizing: "border-box", background: P.bg, paddingTop: isMobile ? 56 : 16, paddingRight: isMobile ? 0 : 16, paddingBottom: isMobile ? `calc(72px + env(safe-area-inset-bottom, 0px) + ${keyboardInset}px)` : 16, paddingLeft: isMobile ? 0 : 16 }}>
+        the app's own fixed chrome, which overlays the parent too.
+        2026-12-07 (Wave 2, H1): that parent height is not definite
+        in practice on a phone. A long thread stretched the whole
+        chain past the viewport (the composer sat at top 863 in an
+        844 viewport, behind the tab bar) because nothing in the
+        chain capped it and the messages pane only shrinks inside a
+        column with a definite height. So on mobile the root is also
+        capped at 100dvh and the thread column at 100dvh less the
+        top and bottom chrome, and the messages pane scrolls inside
+        the column instead of pushing the composer off screen. */}
+    <div style={{ height: "100%", maxHeight: isMobile ? "100dvh" : "100%", flex: 1, minHeight: 0, display: "flex", flexDirection: isMobile ? "column" : "row", gap: isMobile ? 0 : 16, boxSizing: "border-box", background: P.bg, paddingTop: isMobile ? 56 : 16, paddingRight: isMobile ? 0 : 16, paddingBottom: isMobile ? `calc(72px + env(safe-area-inset-bottom, 0px) + ${keyboardInset}px)` : 16, paddingLeft: isMobile ? 0 : 16 }}>
       {showList && (
-        <div className="cb-inbox-thread-in" style={{ width: isMobile ? "100%" : 336, flexShrink: 0, borderRight: isMobile ? "none" : undefined, border: isMobile ? "none" : `1px solid ${P.line}`, borderRadius: isMobile ? 0 : RADIUS.xl, background: P.surface, boxShadow: isMobile ? "none" : SHADOW.sm(P), overflow: "hidden", display: "flex", flexDirection: "column", height: "100%" }}>
+        <div className="cb-inbox-thread-in" style={{ width: isMobile ? "100%" : 336, flexShrink: 0, borderRight: isMobile ? "none" : undefined, border: isMobile ? "none" : `1px solid ${P.line}`, borderRadius: 0, background: P.surface, boxShadow: "none", overflow: "hidden", display: "flex", flexDirection: "column", height: "100%" }}>
           <div style={{ padding: `${SP.lg}px ${SP.lg}px ${SP.md}px`, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
               <div style={{ minWidth: 0 }}>
@@ -2096,18 +2104,30 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
                 <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)", marginTop: 3 }}>Your conversations and the papers shared in them</div>
               </div>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-            <button onClick={() => setGroupModalOpen(true)} aria-label="New group" title="New group" style={{ width: 48, height: 48, borderRadius: RADIUS.md, border: "none", cursor: "pointer", background: withAlpha(accent, 0.12), color: accent, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-              <Icon name="network" size={16} />
-            </button>
-            <button onClick={() => { const next = !showArchived; setShowArchived(next); if (next) refreshArchived(); }} aria-label="Archived conversations" title="Archived conversations" aria-pressed={showArchived} style={{ width: 48, height: 48, borderRadius: RADIUS.md, border: "none", cursor: "pointer", background: showArchived ? withAlpha(accent, 0.28) : withAlpha(accent, 0.12), color: accent, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-              <Icon name="folder" size={16} />
-            </button>
-            <button onClick={onCompose} aria-label="New message" title="New message" style={{ width: 48, height: 48, borderRadius: RADIUS.md, border: "none", cursor: "pointer", background: withAlpha(accent, 0.12), color: accent, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-              <Icon name="edit" size={15} />
-            </button>
-            </div>
           </div>
+          {/* 2026-12-07 (Wave 2, M2): the three header controls were
+              bare 48px icons, so nothing on screen said Archived and
+              a first time user could not find archived conversations.
+              The filter is now a labeled All/Archived segment, the
+              other two actions carry their words with them, and the
+              archived view names itself with a heading. The selected
+              segment is a raised neutral fill, never an accent wash:
+              accent is never paint (register gate (c)). */}
+          <div style={{ padding: `0 ${SP.lg}px ${SP.md}px`, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <div role="group" aria-label="Which conversations to show" style={{ display: "flex", flex: "1 1 140px", minWidth: 0, border: `1px solid ${P.line}`, borderRadius: RADIUS.md, overflow: "hidden" }}>
+              <button onClick={() => setShowArchived(false)} aria-pressed={!showArchived} style={{ flex: 1, minHeight: 44, padding: "8px 10px", border: "none", cursor: "pointer", background: !showArchived ? P.raised : "transparent", color: !showArchived ? P.ink : P.ink2, fontSize: FONT_SIZES.label, fontWeight: 500, fontFamily: "var(--cb-font)" }}>All</button>
+              <button onClick={() => { setShowArchived(true); refreshArchived(); }} aria-pressed={showArchived} style={{ flex: 1, minHeight: 44, padding: "8px 10px", border: "none", borderLeft: `1px solid ${P.line}`, cursor: "pointer", background: showArchived ? P.raised : "transparent", color: showArchived ? P.ink : P.ink2, fontSize: FONT_SIZES.label, fontWeight: 500, fontFamily: "var(--cb-font)" }}>Archived</button>
+            </div>
+            <button onClick={() => setGroupModalOpen(true)} aria-label="New group" style={{ minHeight: 44, padding: "8px 12px", borderRadius: RADIUS.md, border: "none", cursor: "pointer", background: withAlpha(accent, 0.12), color: accent, display: "inline-flex", alignItems: "center", gap: 7, fontSize: FONT_SIZES.label, fontWeight: 500, fontFamily: "var(--cb-font)", flexShrink: 0 }}>
+              <Icon name="network" size={15} /> New group
+            </button>
+            <button onClick={onCompose} aria-label="New message" style={{ minHeight: 44, padding: "8px 12px", borderRadius: RADIUS.md, border: "none", cursor: "pointer", background: withAlpha(accent, 0.12), color: accent, display: "inline-flex", alignItems: "center", gap: 7, fontSize: FONT_SIZES.label, fontWeight: 500, fontFamily: "var(--cb-font)", flexShrink: 0 }}>
+              <Icon name="edit" size={14} /> New message
+            </button>
+          </div>
+          {showArchived && (
+            <div style={{ padding: `0 ${SP.lg}px ${SP.md}px`, fontSize: FONT_SIZES.label, fontWeight: 500, color: P.ink, fontFamily: "var(--cb-font)" }}>Archived conversations{archivedThreads.length > 0 ? ` (${archivedThreads.length})` : ""}</div>
+          )}
           {(threads.length > 0 || (showArchived && archivedThreads.length > 0)) && (
             <div style={{ padding: `0 ${SP.lg}px ${SP.md}px` }}>
               <input
@@ -2158,7 +2178,7 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
             {threads.length === 0 && listLoaded && !listFailed && !showArchived && (
               <div style={{ padding: "16px 12px", lineHeight: 1.6 }}>
                 <div style={{ fontSize: FONT_SIZES.label, fontWeight: 500, color: P.ink, marginBottom: 5 }}>No conversations yet</div>
-                <div style={{ fontSize: FONT_SIZES.caption, color: P.faint }}>
+                <div style={{ fontSize: FONT_SIZES.body, color: P.faint }}>
                   Find someone first, then start a conversation with them. People you follow can also start one with you.
                 </div>
                 <button onClick={onCompose} className="cb-press" style={{ minHeight: 44,
@@ -2222,8 +2242,8 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
                     <span style={{ display: "flex", justifyContent: "space-between", gap: 6, alignItems: "baseline" }}>
                       <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
                         {t.unread && <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: "50%", background: accent, flexShrink: 0 }} />}
-                        <span style={{ fontSize: FONT_SIZES.label, fontWeight: 500, color: P.ink, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{t.name}</span>
-                        {t.otherUsername && <span style={{ fontSize: FONT_SIZES.caption, color: P.faint, whiteSpace: "nowrap", flexShrink: 0 }}>@{t.otherUsername}</span>}
+                        <span style={{ fontSize: FONT_SIZES.label, fontWeight: 500, color: P.ink, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", flexShrink: 0 }}>{t.name}</span>
+                        {t.otherUsername && <span style={{ fontSize: FONT_SIZES.caption, color: P.faint, whiteSpace: "nowrap", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>@{t.otherUsername}</span>}
                         {/* E2EE Phase 1.4 — list badge ONLY when the server
                             says encrypted. Same promise as the header badge. */}
                         {t.encrypted && <Icon name="lock" size={11} style={{ color: statusGood(P), flexShrink: 0 }} title="Encrypted" />}
@@ -2321,13 +2341,15 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
         </div>
       )}
 
-      {/* Interiors wave, 2026-10-26: the conversation column gets a
+            {/* Interiors wave, 2026-10-26: the conversation column gets a
           register of its own. The ground is the page tone, the header
           and the shared shelf form a surface band at the top, and the
           composer docks on the ground at the bottom, where the list
-          beside it is one uniform surface panel. */}
+          beside it is one uniform surface panel.
+          2026-12-07 (Wave 2, M4): the column is square cornered with
+          no shadow, per the register edge, like the list beside it. */}
       {showThread && (
-        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", height: "100%", background: P.bg, border: isMobile ? "none" : `1px solid ${P.line}`, borderRadius: isMobile ? 0 : RADIUS.xl, boxShadow: isMobile ? "none" : SHADOW.sm(P), overflow: "hidden" }}>
+        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", height: "100%", maxHeight: isMobile ? `calc(100dvh - 56px - 72px - env(safe-area-inset-bottom, 0px) - ${keyboardInset}px)` : "100%", background: P.bg, border: isMobile ? "none" : `1px solid ${P.line}`, borderRadius: 0, boxShadow: "none", overflow: "hidden" }}>
           {activeThread && activeThread.id === activeId ? (<>
             <div className="cb-inbox-thread-in" style={{ padding: `${SP.md}px ${SP.lg}px`, borderBottom: `1px solid ${P.line}`, background: P.surface, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
@@ -2459,7 +2481,12 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
                 verification real actions without replacing the
                 conversation layout. */}
             <div className="cb-inbox-thread-in" style={{ borderBottom: `1px solid ${P.line}`, padding: `${SP.md}px ${SP.xl}px`, background: P.surface, color: P.ink2, fontFamily: "var(--cb-font)", animationDelay: "80ms" }}>
-              <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+              {/* 2026-12-07 (Wave 2, L6): on a phone the notice text
+                  sat squeezed beside the upgrade link in a cramped
+                  three line stack. On narrow widths the notice is its
+                  own row and the link drops below it. */}
+              <div style={{ display: "flex", gap: 10, alignItems: "flex-start", flexDirection: isMobile ? "column" : "row" }}>
+                <div style={{ display: "flex", gap: 10, alignItems: "flex-start", flex: 1, minWidth: 0 }}>
                 <Icon name="lock" size={15} style={{ color: activeThread.encrypted ? statusGood(P) : P.faint, flexShrink: 0, marginTop: 2 }} />
                 <div style={{ flex: 1, minWidth: 0, fontSize: FONT_SIZES.label, lineHeight: 1.55 }}>
                   {activeThread.kind === "group" ? (
@@ -2483,6 +2510,7 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
                   {activeThread.kind === "dm" && activeThread.encrypted && backupInfo && !backupInfo.at && (
                     <div style={{ marginTop: 4 }}>Recovery is not set up on this device. If you lose this device, your encrypted messages cannot be restored. You can set up a recovery phrase in Settings, under Privacy.</div>
                   )}
+                </div>
                 </div>
                 {activeThread.kind === "dm" && !activeThread.encrypted && (
                   <TrustStripAction color={accentInk(P, accent)} onClick={doUpgradeConversation} disabled={upgradeBusy}>
@@ -2910,7 +2938,7 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
                   }}>Find someone to message</button>
                 </>
               ) : (
-                <div style={{ color: P.faint, fontSize: FONT_SIZES.label, lineHeight: 1.6 }}>Pick a conversation from the list to read it and reply.</div>
+                <div style={{ color: P.faint, fontSize: FONT_SIZES.body, lineHeight: 1.6 }}>Pick a conversation from the list to read it and reply.</div>
               )}
             </div>
           )}

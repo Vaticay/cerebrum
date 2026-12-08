@@ -238,7 +238,7 @@ function ProAccountSection({ P, accent, at, user, proStatus, onOpenPro, Section,
   const proBtn = (label, onClick, disabled) => (
     <UIButton P={P} variant="ghost" onClick={onClick} disabled={disabled} style={{
       padding: "9px 16px", minHeight: 48, fontSize: FONT_SIZES.label, fontWeight: 500,
-      background: PRO.action, color: PRO.actionInk, border: "none", borderRadius: RADIUS.md,
+      background: PRO.action, color: PRO.actionInk, border: "none", borderRadius: 0,
       cursor: disabled ? "default" : "pointer", fontFamily: "var(--cb-font)",
       whiteSpace: "nowrap", flexShrink: 0, opacity: disabled ? 0.6 : 1,
     }}>{label}</UIButton>
@@ -1525,15 +1525,22 @@ function PrivateVaultSettings({ P, accent, sfx, Section, Row, user, saved, setSa
 
 function PrivacySettings({ P, accent, at, sfx, Section, Row, Switch, Picker, user }) {
   const [state, setState] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const [loadNonce, setLoadNonce] = useState(0);
   const [busy, setBusy] = useState("");
 
   useEffect(() => {
     let cancelled = false;
     apiDataGet("profile")
-      .then((res) => { if (!cancelled && res && res.privacy) setState(res.privacy); })
-      .catch(() => {});
+      // 2026-12-07 (Wave 2, L3): a failed fetch, or a profile with
+      // no privacy block, used to leave state null forever and the
+      // section reading "Loading your privacy settings…" with no
+      // error and no retry. It fails closed now, like the watchlist
+      // loader beside it.
+      .then((res) => { if (cancelled) return; if (res && res.privacy) setState(res.privacy); else setFailed(true); })
+      .catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; };
-  }, []);
+  }, [loadNonce]);
 
   const write = async (patch, key) => {
     if (busy) return;
@@ -1563,6 +1570,19 @@ function PrivacySettings({ P, accent, at, sfx, Section, Row, Switch, Picker, use
       return (
         <Section title="Privacy" footer="Sign in to control who can find you.">
           <Row label="Privacy settings live here" desc="Sign in and this becomes your discoverability controls." last />
+        </Section>
+      );
+    }
+    if (failed) {
+      return (
+        <Section title="Privacy">
+          <Row label="Privacy settings did not load" desc="The profile did not answer. Your settings are unchanged." control={(
+            <button onClick={() => { setFailed(false); setLoadNonce((n) => n + 1); }} style={{
+              minHeight: 44, padding: "8px 14px", borderRadius: RADIUS.md, border: `1px solid ${P.line2}`,
+              background: "transparent",
+              color: accent, fontSize: FONT_SIZES.label, fontWeight: 500, fontFamily: "var(--cb-font)", cursor: "pointer", whiteSpace: "nowrap",
+            }}>Try again</button>
+          )} last />
         </Section>
       );
     }
@@ -1724,12 +1744,19 @@ function SystemStatus({ P, accent }) {
   return (
     <div>
       {(rows || []).map((r) => (
-        <div key={r.label} style={{ display: "flex", alignItems: "center", gap: 10, padding: "11px 0", borderBottom: `1px solid ${P.line}` }}>
-          <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: "50%", background: tone(r.state), flexShrink: 0 }} />
-          <span style={{ fontSize: FONT_SIZES.label, color: P.ink, flex: 1 }}>{r.label}</span>
-          <span style={{ fontSize: FONT_SIZES.caption, color: r.state === "ok" ? P.faint : tone(r.state), fontFamily: "var(--cb-font)" }}>
+        // 2026-12-07 (Wave 2, L5): the label used to share one row
+        // with the message, and the label column was too narrow, so
+        // "Calling: network relay", "Trending feed" and "Card imagery"
+        // wrapped mid phrase. The label now sits on its own line
+        // above the message, so it never wraps against it.
+        <div key={r.label} style={{ padding: "11px 0", borderBottom: `1px solid ${P.line}` }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: "50%", background: tone(r.state), flexShrink: 0 }} />
+            <span style={{ fontSize: FONT_SIZES.label, color: P.ink }}>{r.label}</span>
+          </div>
+          <div style={{ fontSize: FONT_SIZES.caption, color: r.state === "ok" ? P.faint : tone(r.state), fontFamily: "var(--cb-font)", marginLeft: 18, marginTop: 3 }}>
             {r.state === "ok" ? "live" : r.detail || r.state}
-          </span>
+          </div>
         </div>
       ))}
       {!rows && <div style={{ fontSize: FONT_SIZES.label, color: P.faint, padding: "12px 0" }}>Checking…</div>}
@@ -2273,9 +2300,14 @@ export function clearWorkspaceAwayState(storage) {
   try { store.removeItem(WORKSPACE_AWAY_KEY); } catch { /* best effort; the clear continues */ }
 }
 
-function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPaletteName, accentName, setAccentName, customAccent, setCustomAccent, answerLength, setAnswerLength, factCheck, setFactCheck, typewriter, setTypewriter, muted, setMuted, soundMode, setSoundMode, animationMode, setAnimationMode, animSpeed, setAnimSpeed, sfx, setSessions, setSaved, saved, history, setHistory, highContrast, setHighContrast, fontSize, setFontSize, reducedTransparency, setReducedTransparency, autoplay, setAutoplay, dyslexicFont, setDyslexicFont, lineSpacing, setLineSpacing, focusHighlight, setFocusHighlight, citationStyle, setCitationStyle, readingProfile, setReadingProfile, user, onSignOut, onAccountDeleted, onOpenAuth, initialTab, close, dataDensity, setDataDensity, collections, setCollections, flowcharts, setFlowcharts, profile, setProfile, vaultCtl, proStatus, onOpenPro, onProChanged, onRegisterPasskey }) {
+function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPaletteName, accentName, setAccentName, customAccent, setCustomAccent, answerLength, setAnswerLength, factCheck, setFactCheck, typewriter, setTypewriter, muted, setMuted, soundMode, setSoundMode, animationMode, setAnimationMode, animSpeed, setAnimSpeed, sfx, setSessions, setSaved, saved, history, setHistory, highContrast, setHighContrast, fontSize, setFontSize, reducedTransparency, setReducedTransparency, autoplay, setAutoplay, dyslexicFont, setDyslexicFont, lineSpacing, setLineSpacing, focusHighlight, setFocusHighlight, citationStyle, setCitationStyle, readingProfile, setReadingProfile, user, onSignOut, onAccountDeleted, onOpenAuth, initialTab, onTabChange, close, dataDensity, setDataDensity, collections, setCollections, flowcharts, setFlowcharts, profile, setProfile, vaultCtl, proStatus, onOpenPro, onProChanged, onRegisterPasskey }) {
   const isMobile = useIsMobile();
   const [tab, setTab] = useState(initialTab || "account");
+  // 2026-12-07 (Wave 2, L7): the app shell times the passkey card
+  // off which Settings section is on screen, so report the tab up
+  // and clear it when Settings closes.
+  useEffect(() => { if (onTabChange) onTabChange(tab); }, [tab, onTabChange]);
+  useEffect(() => () => { if (onTabChange) onTabChange(null); }, [onTabChange]);
   // Wave 3 — the three destructive confirmations used to be inline
   // expanders inside their rows (Delete/Cancel pairs that shifted the
   // whole list down and broke the one-row-one-action anatomy). They are
