@@ -64,7 +64,7 @@ import { getDeepLinkQuery } from "./deepLink.js";
 import { staticFieldCss } from "./cerebrumField.js";
 /* The one list of databases, shared with the search handler. See the note
    where DATABASES is derived from it. */
-import { CORPUS_COUNT, SCHOLARLY_SOURCES } from "../functions/lib/product.js";
+import { CORPUS_COUNT, SOURCE_COUNT, SCHOLARLY_SOURCES } from "../functions/lib/product.js";
 import {
   sanitizeFunnel,
   funnelStages,
@@ -3080,7 +3080,7 @@ function looksLikeMechanismQuestion(q) {
 
    Honesty rules, enforced by construction:
    - Numbers are measured, never guessed. The per-database count rides
-     the finding_papers stream frames ("9 of 15 databases answered"), or
+     the finding_papers stream frames ("9 of 14 sources answered"), or
      the real total ("Searching 11 scholarly corpora in parallel") before the
      first progress frame lands. Since 2026-10-15 the active stage also
      carries its elapsed time, stamped client side when the stage frame
@@ -3154,17 +3154,18 @@ function Dive({ P, accent, q, contextual = false, videosLocated = false, stream 
   const history = (stream && Array.isArray(stream.history)) ? stream.history : [];
   const histFor = (i) => history.find((h) => h.index === i);
 
-  /* The honest count. dbAnswered/dbTotal ride the finding_papers stream
-     frames (real per-rung completions from the backend). Before the first
-     progress frame — or on the single-fetch fallback where stream is
-     null — the real total stands in. */
+  /* The honest count. dbAnswered rides the finding_papers stream frames
+     (real per-rung completions from the backend), counted against the
+     derived slot total. Before the first progress frame — or on the
+     single-fetch fallback where stream is null — the opening line names
+     the corpus count, never the slot count. */
   const dbTotal = stream && stream.dbTotal != null ? stream.dbTotal : SCHOLARLY_SOURCES.length;
   const _dbAnsweredRaw = stream && stream.dbAnswered != null ? stream.dbAnswered : null;
-  // 2026-10-11: Clamp dbAnswered to dbTotal (backend sometimes reports 16 of 15)
-  const dbAnswered = _dbAnsweredRaw != null ? Math.min(_dbAnsweredRaw, dbTotal) : null;
+  // 2026-10-11: Clamp dbAnswered to dbTotal (backend sometimes reports 16 of 15). 2026-12-11: also cap at SOURCE_COUNT, so the progress line can never read more answered than there are sources.
+  const dbAnswered = _dbAnsweredRaw != null ? Math.min(_dbAnsweredRaw, dbTotal, SOURCE_COUNT) : null;
   const countLine = dbAnswered != null
-    ? `${dbAnswered} of ${dbTotal} databases answered`
-    : `Searching ${dbTotal} databases in parallel`;
+    ? `${dbAnswered} of ${SOURCE_COUNT} sources answered`
+    : `Searching ${CORPUS_COUNT} scholarly corpora in parallel`;
 
   const waitingLine = contextual
     ? "Working with the previous answer. No new literature search."
@@ -5928,7 +5929,7 @@ function SearchErrorPanel({ P, accent, errorKind, errorTitle, error, errorDetail
 /* -- AgentTrace retired (search-intro-overhaul) -----------------------------
    Folded into ReadingRoom (defined near the composer): the honest elapsed
    clock, the tiered waiting line, the post-response sourcesQueried
-   breakdown, plus the specimen label, the labelled 15-database
+   breakdown, plus the specimen label, the labelled corpus
    constellation, and the one real milestone (related footage located).
    Nothing rendered AgentTrace with done={true}; the breakdown survives in
    ReadingRoom for any future caller. */
@@ -8925,7 +8926,7 @@ function QueryAutopsy({ turn: t, P, accent, close, onStress = null, busy = false
                 <div>synthesis · <span style={{ color: P.ink }}>{t.impact.llmTokens.toLocaleString()} tokens</span></div>
               )}
               {typeof t.impact.databasesQueried === "number" && (
-                <div>retrieval · <span style={{ color: P.ink }}>{t.impact.databasesQueried} databases queried</span></div>
+                <div>retrieval · <span style={{ color: P.ink }}>{t.impact.databasesQueried} sources queried</span></div>
               )}
             </div>
             <div style={{ ...monoLine, color: P.faint }}>
@@ -11384,7 +11385,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
         {/* Composition wave, 2026-10-26: the head of the answer is
             one readable summary line in plain words, each fact
             carrying its label (asked when, how many papers cited,
-            how much further reading, how many databases searched),
+            how much further reading, how many sources searched),
             at label size in the sans, instead of a coded metadata
             strip at caption size. The counts themselves are the
             honest ones computed above. */}
@@ -11393,7 +11394,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
           <span aria-hidden="true">·</span>
           <span>{citedCount} paper{citedCount === 1 ? "" : "s"} cited{furtherCount > 0 ? ` · ${furtherCount} further reading` : ""}</span>
           {dbOutcomes && dbOutcomes.length > 0 && (
-            <><span aria-hidden="true">·</span><span>{dbOutcomes.filter((x) => x.ok).length} of {dbOutcomes.length} databases searched</span></>
+            <><span aria-hidden="true">·</span><span>{dbOutcomes.filter((x) => x.ok).length} of {dbOutcomes.length} sources searched</span></>
           )}
           {saveState && (
             <><span aria-hidden="true">·</span>
@@ -24791,7 +24792,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
             if (requestVersion !== investigationRequest.current) return;
             /* The Dive: carry the real per-database progress off the
                finding_papers frames so the depth rail can show an honest
-               "N of 15 databases answered" count. Absent on other stages
+               "N of 14 sources answered" count. Absent on other stages
                and on the single-fetch fallback. */
             pushStage({ index, key, label: (SEARCH_STREAM_STAGES[index] || {}).label || key, detail,
               dbAnswered: payload && payload.answered != null ? Number(payload.answered) : undefined,
@@ -26953,7 +26954,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                 })}
                 {busy && showBusy && (<div style={S.turn}>
                   {/* The Reading Room: the question as a specimen label, the
-                      fifteen databases as a labelled constellation the query
+                      the scholarly corpora as a labelled constellation the query
                       is in flight to, the read head (one hairline, one
                       travelling marker, one elapsed readout), one honest
                       waiting line — and the one real milestone, related

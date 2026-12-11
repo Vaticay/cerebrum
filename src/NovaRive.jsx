@@ -138,7 +138,7 @@ export const NOVA_QUIP_BANK = {
   searching: [
     "Into the databases. Hold my beaker. It gets deep down there, and the lighting is terrible.",
     "Looking for the actual data. Invented citations don't get past me; I check everything twice and the footnotes three times.",
-    "Fourteen databases, and somebody has to check every one of them. It's me. It's always me. I wouldn't have it any other way.",
+    "Fourteen sources, and somebody has to check every one of them. It's me. It's always me. I wouldn't have it any other way.",
     "Going in. If I'm not back in a minute, the abstract was longer than the paper and I'm still inside it.",
     "I read the footnotes too. Especially the footnotes. That's where the confessions live.",
     "Somewhere in these results is the real answer, usually hiding behind three opinion pieces wearing its coat.",

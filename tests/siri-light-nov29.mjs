@@ -87,7 +87,7 @@ await test("the stages stay as plain status text with their honest detail", () =
   assert.match(appSrc, /const stages = SEARCH_STREAM_STAGES;/, "stages no longer map the real stream stages");
   assert.match(appSrc, /cb-dive-strata/, "the plain stage list is missing");
   assert.match(appSrc, /cb-dive-check/, "the done check beside a finished stage is missing");
-  assert.match(appSrc, /databases answered/, "the honest database count is gone");
+  assert.match(appSrc, /sources answered/, "the honest database count is gone");
 });
 
 await test("the light settles as the answer lands", () => {

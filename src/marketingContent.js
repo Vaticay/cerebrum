@@ -61,7 +61,7 @@ export const MARKETING_PAGES = {
       },
       {
         h: "Every answer shows its coverage",
-        p: "Under each answer, a short line states what the answer rests on: how many papers were gathered, how many the answer actually cites, how many more sit alongside as further reading, which databases answered, and the years the sources span. When the shelf is thin, the line says so. You can judge an answer before you trust it.",
+        p: "Under each answer, a short line states what the answer rests on: how many papers were gathered, how many the answer actually cites, how many more sit alongside as further reading, which sources answered, and the years the sources span. When the shelf is thin, the line says so. You can judge an answer before you trust it.",
       },
       {
         h: "The Search record",

@@ -5116,7 +5116,7 @@ const CONCEPT_GROUPS = [
   // 1995 meta analysis) was never gathered, because neither
   // of the question's two concepts had a group at all: the
   // deterministic fallback carried "hypers" for hyper and
-  // nothing for sugar, and only 2 of 14 databases answered
+  // nothing for sugar, and only 2 of 14 sources answered
   // that draw. These two groups are the salt pattern beside
   // them: the asker's word first, then the forms the
   // literature itself uses, so one authoring bridges the
@@ -31361,7 +31361,7 @@ async function gatherPapersBody(rawQuery, opts) {
     /* The Dive: report real per-database progress for the loading
        instrument. After each rung, count sources that answered OK in at
        least one attempt. The SSE path re-emits finding_papers with this
-       count so the client can show an honest "N of 14 databases answered"
+       count so the client can show an honest "N of 14 sources answered"
        (the total is the canonical SOURCE_COUNT from product.js)
        instead of a fake progress bar. Fire-and-forget by contract: the
        callback must never slow retrieval, and a throwing callback must
@@ -44276,7 +44276,7 @@ async function runSearchPipeline(pctx) {
             : dbUsed,
         /* Which databases actually answered, and how the question was
          * interpreted. This is genuinely useful to a reader . it is what lets
-         * the UI say "12 of 14 databases responded" instead of implying all
+         * the UI say "12 of 14 sources responded" instead of implying all
          * of them did . so it ships to everyone, but only the parts that
          * describe OUR pipeline. */
         /* Which databases actually answered. `ok` means the source returned a

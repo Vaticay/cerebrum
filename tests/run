@@ -602,7 +602,7 @@ await test("search loader: The Dive, honest stages, no fake progress", async () 
   // count off the finding_papers stream frames.
   assert.ok(!appSrc.includes("cb-dive-clock"), "anxiety clock survived");
   assert.ok(!/Math\.floor\(elapsed \/ 1000\)/.test(appSrc), "elapsed timer survived");
-  assert.match(appSrc, /databases answered/, "honest database count missing");
+  assert.match(appSrc, /sources answered/, "honest database count missing");
   assert.match(searchSrc, /onDbProgress/, "backend does not report per-database progress");
   assert.match(searchSrc, /answered, total/, "progress payload lacks answered/total");
   // The 190-particle canvas is out of the loading path (it stays with the
