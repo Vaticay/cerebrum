@@ -19554,7 +19554,7 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10, marginBottom: 14 }}>
           <div style={{ minWidth: 0 }}>
             <div style={{ ...docEyebrow, marginBottom: 4 }}>The document</div>
-            <div style={{ fontSize: FONT_SIZES.body, fontWeight: 500, color: P.ink, fontFamily: "var(--cb-font)", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", lineHeight: 1.4 }}>{hasDoc ? docDisplayTitle : "Nothing open yet"}</div>
+            <div style={{ fontSize: FONT_SIZES.body, fontWeight: 500, color: P.ink, fontFamily: "var(--cb-font)", overflowWrap: "anywhere", lineHeight: 1.4 }}>{hasDoc ? docDisplayTitle : "Nothing open yet"}</div>
             {hasDoc && !renaming && (
               <button type="button" onClick={() => setRenaming(true)}
                 style={{ minHeight: 44, background: "none", border: "none", cursor: "pointer", padding: "4px 0", fontSize: FONT_SIZES.caption, fontWeight: 500, color: P.faint, fontFamily: "var(--cb-font)" }}>
