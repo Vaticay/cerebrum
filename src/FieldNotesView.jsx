@@ -390,22 +390,14 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
         ? { display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gridTemplateAreas: "\"bust\" \"text\" \"bubble\"", rowGap: 10 }
         : { display: "flex", gap: 28, alignItems: "center", flexWrap: "wrap" }}>
         <span style={phoneTop ? { display: "contents" } : { flexShrink: 0 }}>
-          <NovaLive state="greeting" size={264} framing="full" surface="nova-home" reviewDue={due.length} bubbleVariant={phoneTop ? "flow" : undefined} />
+          <NovaLive state="greeting" size={phoneTop ? 184 : 264} framing="full" surface="nova-home" reviewDue={due.length} bubbleVariant={phoneTop ? "flow" : undefined} />
         </span>
         <div style={phoneTop ? { gridArea: "text", minWidth: 0 } : { flex: "1 1 320px", minWidth: 0 }}>
-          <h1 style={{ ...serif, fontSize: 42, fontWeight: 500, margin: 0, lineHeight: 1.1 }}>The Bench</h1>
+          <h1 style={{ ...serif, fontSize: phoneTop ? 34 : 42, fontWeight: 500, margin: 0, lineHeight: 1.1 }}>The Bench</h1>
           <p style={{ fontSize: 16, color: REGISTER_GOLD, margin: "6px 0 0" }}>{BENCH_TAGLINE}</p>
           {opening.map((line, i) => (
             <p key={i} style={{ ...serif, fontSize: 17, lineHeight: 1.6, color: i === 0 ? REGISTER_INK.ink : REGISTER_INK.ink72, margin: "12px 0 0" }}>{line}</p>
           ))}
-          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 18 }}>
-            {streak > 0 && <span style={{ ...REGISTER_EDGE, borderRadius: 16, border: "1px solid #2e2820", padding: "7px 13px", fontSize: 14, background: "#171410" }}>Streak · {streak} {streak === 1 ? "day" : "days"}</span>}
-            <span style={{ ...REGISTER_EDGE, borderRadius: 16, border: "1px solid #2e2820", padding: "7px 13px", fontSize: 14, background: "#171410" }}>Examined · {readIds.length} of {entries.length}</span>
-            {due.length > 0 && <span style={{
-              ...REGISTER_EDGE, borderRadius: 16, border: "1px solid #2e2820", padding: "7px 13px", fontSize: 14, color: REGISTER_GOLD,
-              background: "#1e1a14",
-            }}>Back around · {due.length}</span>}
-          </div>
         </div>
       </div>
 
@@ -422,11 +414,10 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
             <div style={{ flex: "1 1 340px", minWidth: 0 }}>
               <p style={{ fontSize: 14, color: REGISTER_GOLD, margin: "0 0 6px" }}>{onBench.dateLabel} · {onBench.threadTitle}</p>
               <h2 style={{ ...serif, fontSize: 26, fontWeight: 500, lineHeight: 1.25, margin: "0 0 10px" }}>{onBench.title}</h2>
-              <p style={{ ...serif, fontSize: 16, lineHeight: 1.6, color: REGISTER_INK.ink72, margin: 0 }}>{onBench.body.split(". ").slice(0, 2).join(". ")}.</p>
+              <p style={{ ...serif, fontSize: 16, lineHeight: 1.6, color: REGISTER_INK.ink72, margin: 0 }}>{onBench.body.split(". ")[0]}.</p>
             </div>
             <div style={{ display: "grid", gap: 10 }}>
               <button onClick={() => (facts.onBenchWhy === "review" ? openReview(onBench.id) : openEntry(onBench.id))} style={goldBtn}>Examine it together</button>
-              {onNavigate && <button onClick={() => onNavigate("search")} style={quietBtn}>Bring her a question instead</button>}
             </div>
           </div>
         </div>
@@ -450,7 +441,6 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
               <button key={entry.id} onClick={() => openReview(entry.id)} style={{ textAlign: "left", background: "#171410", ...REGISTER_EDGE, borderRadius: 16, border: "1px solid #2e2820", padding: "14px 16px", cursor: "pointer", color: REGISTER_INK.ink, fontFamily: "var(--cb-font)" }}>
                 <span style={{ fontSize: 14, color: REGISTER_GOLD }}>{entry.dateLabel} · {entry.threadTitle}</span>
                 <span style={{ display: "block", ...serif, fontSize: 18, marginTop: 4 }}>{entry.title}</span>
-                <span style={{ display: "block", fontSize: 16, color: REGISTER_INK.ink72, marginTop: 4 }}>She puts it back on the bench. Try before you open it.</span>
               </button>
               )
             ))}
@@ -461,7 +451,7 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
       {(dueSteps.length > 0 || outcomeList.length > 0 || mendedList.length > 0) && (
         <div style={{ marginTop: 34 }}>
           <p style={eyebrow}>BROKEN STEPS, BACK AROUND</p>
-          <p style={{ ...serif, fontSize: 16, lineHeight: 1.6, color: REGISTER_INK.ink72, margin: "0 0 14px" }}>These steps broke the last time they were checked. They are here so you can check them again. If a step is still broken, it comes back later with the fault written out fresh. If it holds now, it is marked fixed and the steps keep a scar where it broke. Just opening the steps does not count. A step moves only when a check runs.</p>
+          <p style={{ ...serif, fontSize: 16, lineHeight: 1.6, color: REGISTER_INK.ink72, margin: "0 0 14px" }}>Opening counts as nothing. A step moves only when a check runs.</p>
           <div style={{ display: "grid", gap: 10 }}>
             {dueSteps.map((rec) => (
               <div key={rec.key} style={{ ...REGISTER_EDGE, borderRadius: 16, border: "1px solid #2e2820", padding: "14px 16px", background: "#171410" }}>

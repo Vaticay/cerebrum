@@ -2696,9 +2696,6 @@ function SignalComposer({
           Looks like {shapeSignal.label}. Using {modeLabel(shapeActive)}.
         </button>
       )}
-      {!hintSeen && (
-        <div className="cb-ask-hint">Enter to ask · Shift+Enter for a new line</div>
-      )}
       {/* Mode selector removed. The mode is auto-detected from the question
           text via predictAskMode (the shapeshifter). No tabs, no segmented
           control, no numbered modes. The detected mode appears quietly in
@@ -26772,13 +26769,6 @@ function App({ profileHandle = null, initialView = null } = {}) {
                 {/* 1. The top line, over the hairline that
                     structures the page, the way the Desk's top
                     row rules off its head. */}
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, paddingBottom: 6 }}>
-                  <span style={{ fontFamily: "var(--cb-serif)", fontSize: 24, fontWeight: 500, lineHeight: 1.2, color: homeSurface.ink.ink }}>Cerebrum</span>
-                  <button type="button" onClick={() => setView("investigations")} className="cb-stage-textbtn"
-                    style={{ fontSize: FONT_SIZES.label, color: homeSurface.ink.ink72 }}>
-                    History
-                  </button>
-                </div>
 
                 {/* 2. The greeting unit. The grid areas are bust,
                     greeting, and bubble: NovaLive renders as the
@@ -26789,6 +26779,12 @@ function App({ profileHandle = null, initialView = null } = {}) {
                     used to sit behind the bust alone is deleted
                     (audit wave step 2, 2026-11-01): the stage has
                     one light now, the atmosphere ground. */}
+                <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                  <button type="button" onClick={() => setView("investigations")} className="cb-stage-textbtn"
+                    style={{ fontSize: FONT_SIZES.label, color: homeSurface.ink.ink72 }}>
+                    History
+                  </button>
+                </div>
                 <div className="cb-homeb-greeting" style={{
                   position: "relative", display: "grid",
                   gridTemplateAreas: '"bust greeting" "bubble bubble"',
@@ -26801,7 +26797,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   <div style={{
                     gridArea: "greeting", minWidth: 0,
                     fontFamily: "var(--cb-serif)", fontWeight: 400,
-                    fontSize: isMobile ? 34 : 44,
+                    fontSize: isMobile ? 30 : 44,
                     lineHeight: 1.15, color: homeSurface.ink.ink,
                   }}>
                     {stageGreeting}
@@ -26815,15 +26811,6 @@ function App({ profileHandle = null, initialView = null } = {}) {
                     under it as the quiet text button that opens
                     the sources dialog. A first time user should
                     not have to guess what the field is for. */}
-                <div style={{ marginTop: SP.xl, maxWidth: "62ch" }}>
-                  <p style={{ margin: 0, fontSize: FONT_SIZES.body, lineHeight: 1.6, color: homeSurface.ink.ink72, fontFamily: "var(--cb-font)" }}>
-                    Ask anything. Get a real answer, with the papers under it.
-                  </p>
-                  <button type="button" onClick={() => setProvenanceOpen(true)}
-                    style={{ background: "none", border: "none", padding: "6px 0 0", cursor: "pointer", fontSize: FONT_SIZES.label, color: homeSurface.ink.ink55, fontFamily: "var(--cb-font)", textAlign: "left" }}>
-                    Answers from {CORPUS_COUNT} scholarly corpora, every claim linked.
-                  </button>
-                </div>
 
                 {/* 4. The composer, directly under the plain
                     line (2026-11-29): the greeting, the line,
@@ -26879,9 +26866,8 @@ function App({ profileHandle = null, initialView = null } = {}) {
                     the user is typing their own question. */}
                 {!input.trim() && stageInquiries.length > 0 && (
                   <div style={{ marginTop: 36 }}>
-                    <div style={{ fontFamily: "var(--cb-font)", fontSize: 12, fontWeight: 500, letterSpacing: "0.12em", textTransform: "uppercase", color: homeSurface.ink.ink55, marginBottom: 10 }}>Try asking</div>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                    {stageInquiries.map((ex, i) => (
+                    {stageInquiries.filter((_, i) => i < 2).map((ex, i) => (
                       <button key={i} type="button"
                         onClick={() => { setInput(ex.q); inputRef.current && inputRef.current.focus(); }}
                         style={{
@@ -27139,7 +27125,6 @@ function App({ profileHandle = null, initialView = null } = {}) {
           <WorkspacePage
             P={P} accent={accent} isMobile={isMobile} wide
             title="Library" count={saved.length + history.length + flowcharts.length}
-            description="Papers and answers you kept. Nova remembers where you left them."
             actions={saved.length > 0 ? (
               <div style={{ display: "flex", gap: SP.sm, flexWrap: "wrap", maxWidth: "100%" }}>
                 <UIButton P={P} accent={accent} at={at} size="sm" icon="download" onClick={() => { sfx(); libDownload("RIS", "cerebrum-saved.ris", toRIS(saved)); }}>Download citations as RIS</UIButton>
@@ -27186,11 +27171,10 @@ function App({ profileHandle = null, initialView = null } = {}) {
                       flex: "1 1 130px", minWidth: 0, border: "none",
                       borderLeft: i ? `1px solid ${P.line}` : "none",
                       background: on ? withAlpha(accent, 0.08) : "none",
-                      padding: "16px 16px", textAlign: "left", cursor: "pointer", fontFamily: "var(--cb-font)",
+                      padding: "12px 16px", textAlign: "left", cursor: "pointer", fontFamily: "var(--cb-font)",
                       minHeight: 48,
                     }}>
-                    <div style={{ fontFamily: "var(--cb-serif)", fontSize: 22, fontWeight: 500, color: P.ink, fontVariantNumeric: "tabular-nums", lineHeight: 1.2 }}>{c.count}</div>
-                    <div style={{ fontSize: FONT_SIZES.caption, color: on ? P.ink : P.faint, marginTop: 3 }}>{c.label}</div>
+                    <div style={{ fontSize: FONT_SIZES.label, color: on ? P.ink : P.faint }}>{c.label} · {c.count}</div>
                   </button>
                 );
               })}
@@ -27210,7 +27194,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
             {saved.length === 0 && history.length === 0 ? (
               <WorkspaceEmpty P={P} accent={accent} icon="bookmark" className="cb-lib-empty"
                 title="Nothing kept yet"
-                body="Nova here. No saved answers yet, and no papers either. Save one from an answer and I will keep it on this shelf for you."
+                body="Save one from an answer. I will keep it here."
                 action={<UIButton P={P} accent={accent} at={at} variant="primary" onClick={() => setView("search")}>Ask a question</UIButton>} />
             ) : (
               <>

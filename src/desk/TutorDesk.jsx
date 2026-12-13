@@ -42,7 +42,7 @@ const CSS = `
   font-family:var(--lrSans); box-sizing:border-box;
 }
 .lrRoot *{box-sizing:border-box}
-.lrWrap{max-width:1040px;margin:0 auto;padding:48px 28px 132px}
+.lrWrap{max-width:1040px;margin:0 auto;padding:36px 28px 132px}
 .lrTop{display:flex;justify-content:space-between;align-items:baseline;gap:16px}
 .lrBrand{font-family:var(--lrSerif);font-size:24px;font-weight:500;letter-spacing:.2px}
 .lrDate{font-size:13.5px;color:var(--lrFaint)}
@@ -69,11 +69,11 @@ const CSS = `
 .lrSubmitDim{opacity:.45}
 .lrSubmit:focus-visible{outline:2px solid var(--lrInk);outline-offset:2px}
 .lrReceived{font-size:14.5px;color:var(--lrSage);margin:12px 2px 0}
-.lrNova{margin-top:16px;width:100%;text-align:left;background:var(--lrPanel2);
-  border:1px solid var(--lrBorder);border-radius:18px;padding:20px;
+.lrNova{margin-top:22px;width:100%;text-align:left;background:transparent;
+  border:0;border-top:1px solid var(--lrBorder);border-radius:0;padding:18px 2px 0;
   display:flex;gap:16px;align-items:flex-start;font-family:var(--lrSans);color:var(--lrInk)}
 button.lrNova{cursor:pointer}
-button.lrNova:hover{border-color:var(--lrBorderHi)}
+button.lrNova:hover{border-top-color:var(--lrBorderHi)}
 button.lrNova:focus-visible{outline:2px solid var(--lrAccent);outline-offset:2px}
 .lrNovaMark{flex:0 0 auto;width:52px;height:52px;border-radius:50%;background:#211a12;
   display:flex;align-items:center;justify-content:center}
@@ -85,12 +85,12 @@ button.lrNova:focus-visible{outline:2px solid var(--lrAccent);outline-offset:2px
 .lrSection{margin-top:36px}
 .lrSectionLabel{font-size:12.5px;font-weight:500;letter-spacing:2px;text-transform:uppercase;
   color:var(--lrFaint);margin:0 0 14px}
-.lrGrid{display:grid;grid-template-columns:1fr;gap:12px}
-.lrPanel{display:block;width:100%;text-align:left;background:var(--lrPanel);
-  border:1px solid var(--lrBorder);border-radius:16px;padding:18px 18px 15px;
+.lrGrid{display:grid;grid-template-columns:1fr;gap:0}
+.lrPanel{display:block;width:100%;text-align:left;background:transparent;
+  border:0;border-top:1px solid var(--lrBorder);border-radius:0;padding:16px 2px 14px;
   font-family:var(--lrSans);color:var(--lrInk)}
 button.lrPanel{cursor:pointer}
-button.lrPanel:hover{border-color:var(--lrBorderHi)}
+button.lrPanel:hover{border-top-color:var(--lrBorderHi)}
 button.lrPanel:focus-visible{outline:2px solid var(--lrAccent);outline-offset:2px}
 .blState{display:block;font-size:11.5px;font-weight:500;letter-spacing:1.6px;
   text-transform:uppercase;color:var(--lrFaint)}
@@ -117,13 +117,13 @@ button.lrPanel:focus-visible{outline:2px solid var(--lrAccent);outline-offset:2p
 .lrProjectCount{font-size:13.5px;color:var(--lrFaint);flex:0 0 auto}
 .lrNewCopy{font-size:15.5px;line-height:1.55;color:var(--lrMuted);margin:0 0 14px;max-width:56ch}
 .lrNewRow{display:flex;gap:12px;flex-wrap:wrap}
-.lrNewBtn{display:inline-flex;align-items:center;gap:9px;background:var(--lrPanel);
-  border:1px solid var(--lrBorder);border-radius:14px;color:var(--lrInk);
-  padding:14px 18px;font-family:var(--lrSans);font-size:15.5px;font-weight:500;cursor:pointer}
+.lrNewBtn{display:inline-flex;align-items:center;gap:9px;background:transparent;
+  border:1px solid var(--lrBorder);border-radius:999px;color:var(--lrInk);
+  padding:10px 16px;font-family:var(--lrSans);font-size:15.5px;font-weight:500;cursor:pointer}
 .lrNewBtn:hover{border-color:var(--lrBorderHi)}
 .lrNewBtn:focus-visible{outline:2px solid var(--lrAccent);outline-offset:2px}
-.lrExample{margin-top:36px;background:var(--lrPanel2);border:1px solid var(--lrBorder);
-  border-radius:16px;padding:18px}
+.lrExample{margin-top:32px;background:transparent;border:0;border-top:1px solid var(--lrBorder);
+  border-radius:0;padding:18px 2px 0}
 .lrSteps{margin-top:6px}
 .lrStep{display:flex;gap:16px;align-items:baseline;padding:6px 0}
 .lrStepNum{flex:0 0 20px;font-family:var(--lrMono);font-size:12.5px;color:var(--lrFaint)}
@@ -146,7 +146,7 @@ button.lrPanel:focus-visible{outline:2px solid var(--lrAccent);outline-offset:2p
   .lrNova{margin-top:0}
 }
 @media (max-width:600px){
-  .lrWrap{padding:84px 18px 120px}
+  .lrWrap{padding:76px 20px 120px}
   .lrLead{margin-top:26px}
   .lrDate{display:none}
   .lrNova{padding:18px}
@@ -269,11 +269,8 @@ function novaLine(queue, away) {
   );
   if (broken) {
     const title = String(broken.title || "").trim();
-    const named = title && title.length <= 52 ? "“" + title + "” still breaks. " : "";
-    return {
-      item: broken,
-      text: named + String(broken.material || "") + " Want another look?",
-    };
+    const named = title && title.length <= 52 ? "“" + title + "” breaks. " : "";
+    return { item: broken, text: named + String(broken.material || "") };
   }
   if (Array.isArray(away) && away.length) {
     const line = away[0];
@@ -288,12 +285,12 @@ function novaLine(queue, away) {
   if (queue.length) {
     return {
       item: null,
-      text: "Nothing on your desk is broken right now. Pick a line back up below, or ask me something new.",
+      text: "Nothing is broken. Pick a line back up, or ask something new.",
     };
   }
   return {
     item: null,
-    text: "I am Nova. Bring me a question, or a set of steps, and I will check every line and tell you exactly where it breaks.",
+    text: "I am Nova. Ask, or bring me steps. I will show you where it breaks.",
   };
 }
 
@@ -368,28 +365,8 @@ function BrokenExample({ example }) {
   });
   return (
     <div className="lrExample">
-      <p className="lrSectionLabel" style={{ marginBottom: 8 }}>Example · Worked steps</p>
+      <p className="lrSectionLabel" style={{ marginBottom: 8 }}>Example</p>
       <div className="lrSteps">{rows}</div>
-      <div className="lrHelp">
-        <button type="button" className="lrChip" aria-expanded={hintOpen} onClick={() => setHintOpen((v) => !v)}>
-          {example.hintLabel}
-        </button>
-        <button
-          type="button"
-          className="lrChip"
-          aria-pressed={disputed}
-          onClick={() => setDisputed((v) => { writeExampleDisputed(!v); return !v; })}
-        >
-          {example.disputeLabel}
-        </button>
-      </div>
-      {hintOpen ? (
-        <p className="lrHint">
-          <span className="lrHintWord">Hint</span>
-          {example.hint}
-        </p>
-      ) : null}
-      {disputed ? <p className="lrReceived">{example.disputedNote}</p> : null}
     </div>
   );
 }
@@ -458,9 +435,6 @@ function NewWork({ onNewWork }) {
   return (
     <div className="lrSection">
       <p className="lrSectionLabel">New work</p>
-      <p className="lrNewCopy">
-        Start steps of your own in the step checker, or check a claim against the paper it came from.
-      </p>
       <div className="lrNewRow">
         <button type="button" className="lrNewBtn" onClick={() => onNewWork("algebra")}>
           <Icon name="stepcheck" size={16} />
@@ -505,11 +479,9 @@ function AwaySection({ lines }) {
 
 export default function TutorDesk({ data, onOpenItem, onAsk, onIntakeAction, onOpenProject, onNewWork }) {
   const queue = data.queue || [];
-  const dateText = data.dateLabel || todayLabel();
   const isEmpty = queue.length === 0 && !!data.intake;
   const intake = data.intake || {};
   const heading = isEmpty ? intake.heading : data.heading;
-  const purpose = isEmpty ? intake.purpose : data.purpose;
   const ask = isEmpty ? intake : data.ask;
 
   /* The checker shortcut in the ask panel. On the empty desk it is
@@ -534,15 +506,9 @@ export default function TutorDesk({ data, onOpenItem, onAsk, onIntakeAction, onO
     <div className="lrRoot">
       <style>{CSS}</style>
       <div className="lrWrap">
-        <div className="lrTop">
-          <span className="lrBrand">Cerebrum</span>
-          <span className="lrDate">{dateText}</span>
-        </div>
-
         <div className="lrLead">
           <div>
             <h1 className="lrHead">{heading}</h1>
-            {purpose ? <p className="lrSub">{purpose}</p> : null}
             {ask ? (
               <AskPanel ask={ask} onAsk={onAsk} shortcut={shortcut} extraActions={extraActions} />
             ) : null}
@@ -555,13 +521,12 @@ export default function TutorDesk({ data, onOpenItem, onAsk, onIntakeAction, onO
         {isEmpty ? (
           <>
             <BrokenExample example={intake.example} />
-            <NewWork onNewWork={onNewWork} />
           </>
         ) : (
           <>
             {queue.length ? (
               <div className="lrSection">
-                <p className="lrSectionLabel">Pick up where you left off</p>
+                <p className="lrSectionLabel">Pick up</p>
                 <div className="lrGrid">
                   {queue.map((item) => (
                     <WorkPanel key={item.id} item={item} onOpenItem={onOpenItem} />

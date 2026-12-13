@@ -143,30 +143,31 @@ export function benchOpeningLines(facts) {
   if (!facts) return ["Sit down. The bench is clear, and so is my notebook."];
   const lines = [];
   if (facts.firstVisit) {
-    lines.push("First time at my bench. Mind the glassware. Everything on it is real, and most of it bites a little.");
-    if (facts.savedCount > 0) lines.push("You already keep " + facts.savedCount + (facts.savedCount === 1 ? " paper" : " papers") + " in your library. The bench has material to work with.");
-    else if (facts.lastQuestion) lines.push("You have been asking questions out there. Bring the next one in here and we will take it apart properly.");
-    else lines.push("Nothing in your library yet, no questions I can see. Fine. We start with what I have been reading.");
+    lines.push("First time at my bench. Mind the glassware.");
+    if (!facts.savedCount && !facts.lastQuestion) lines.push("Nothing in your library yet. We start with what I have been reading.");
+    
+    
+    
   } else {
-    if (facts.daysAway >= 2) lines.push("There you are. " + facts.daysAway + " days since you last stood here. The bench kept your place.");
-    else if (facts.daysAway === 1) lines.push("Back again. One day away, and the bench barely cooled.");
+    if (facts.daysAway >= 2) lines.push("There you are. " + facts.daysAway + " days since you last stood here.");
+    else if (facts.daysAway === 1) lines.push("Back again. The bench barely cooled.");
     else lines.push("You again. The bench was still warm.");
     if (facts.newSavedCount > 0 && facts.newestSavedTitle) {
-      lines.push("Since then you saved " + facts.newSavedCount + (facts.newSavedCount === 1 ? " paper" : " papers") + ". The newest is " + facts.newestSavedTitle + ". I have read the title twice and I have opinions forming.");
+      lines.push("New in your library: " + facts.newestSavedTitle + ".");
     } else if (facts.repeatTitle) {
-      lines.push("You keep coming back to " + facts.repeatTitle + ". Twice is a habit. Habits deserve a proper look, so it goes on the list.");
+      lines.push("You keep coming back to " + facts.repeatTitle + ".");
     } else if (facts.lastQuestion) {
-      lines.push("Last thing you asked out there was " + facts.lastQuestion + ". It is still on my mind, which is more than I say for most questions.");
+      lines.push("Still on my mind: " + facts.lastQuestion + ".");
     } else {
-      lines.push("Nothing new in your library since you last came, and no fresh questions I can see. Quiet stretch. The bench does not mind.");
+      
     }
-    if (facts.dueCount > 0) lines.push(facts.dueCount === 1 ? "One specimen came back around while you were gone. I kept it warm for you." : facts.dueCount + " specimens came back around while you were gone. Reviews, in my language. We start there.");
+    if (facts.dueCount > 0) lines.push(facts.dueCount === 1 ? "One specimen is due." : facts.dueCount + " specimens are due.");
   }
   if (facts.onBench) {
     const benchDate = facts.onBench.dateLabel || "";
     const benchWhen = benchDate ? " (" + benchDate + ")" : "";
-    if (facts.onBenchWhy === "review") lines.push("On the bench: " + facts.onBench.title + benchWhen + ". You have seen it before. Now you find out what stayed.");
-    else lines.push("On the bench: " + facts.onBench.title + benchWhen + ". Sit down, this one is stranger than it looks.");
+    if (facts.onBenchWhy === "review") lines.push("On the bench again: " + facts.onBench.title + benchWhen + ".");
+    else lines.push("On the bench: " + facts.onBench.title + benchWhen + ".");
   }
   return lines;
 }

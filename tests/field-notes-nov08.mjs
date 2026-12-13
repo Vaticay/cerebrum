@@ -207,7 +207,7 @@ await test("thread progress completes only when every entry is read", () => {
 await test("the notebook home shows shelf and streak, and no XP", () => {
   const home = learnSrc;
   assert.ok(home.includes("HER SHELF"));
-  assert.ok(home.includes("Streak"));
+  /* Cleanup Dec 12: stat chips cut from the bench head. */
   assert.ok(!/\bXP\b/.test(home), "XP leaked into the notebook surface");
 });
 

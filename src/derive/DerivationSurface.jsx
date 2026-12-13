@@ -95,12 +95,12 @@ const CSS = `
 .dv .dv-startrow{display:flex;gap:12px;margin-top:16px;flex-wrap:wrap}
 .dv h1{font-family:var(--serif);font-size:40px;line-height:1.12;font-weight:500;margin:0}
 .dv .dv-purpose{font-size:17px;line-height:1.55;color:var(--ink-soft);margin:14px 0 0;max-width:62ch}
-.dv .dv-modes{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:28px 0 0}
+.dv .dv-modes{display:flex;gap:22px;margin:20px 0 4px}
 .dv button{font-family:inherit;font-size:15px;background:none;border:none;color:var(--ink);cursor:pointer;padding:0}
-.dv .dv-mode{display:flex;flex-direction:column;gap:5px;text-align:left;background:var(--card2);border:1px solid var(--hairline);border-radius:16px;padding:16px 18px;min-height:44px}
+.dv .dv-mode{display:flex;flex-direction:column;gap:5px;text-align:left;background:transparent;border:0;border-bottom:2px solid transparent;border-radius:0;padding:8px 2px;min-height:44px;opacity:.55}
 .dv .dv-mode-name{font-size:15.5px;font-weight:500;color:var(--ink-soft)}
 .dv .dv-mode-no{margin-right:10px;color:var(--ink-faint);font-size:13px}
-.dv .dv-mode[aria-pressed="true"]{background:var(--card);border-color:var(--gold)}
+.dv .dv-mode[aria-pressed="true"]{background:transparent;border-bottom-color:var(--gold);opacity:1}
 .dv .dv-mode[aria-pressed="true"] .dv-mode-name{color:var(--ink)}
 .dv .dv-mode[aria-pressed="true"] .dv-mode-no{color:var(--gold)}
 .dv .dv-mode-sub{font-size:14px;line-height:1.45;color:var(--ink-soft)}
@@ -1025,8 +1025,8 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
         <h1>{mode === "algebra" ? problem.title : "Check a claim against its paper"}</h1>
         <p className="dv-purpose">
           {mode === "algebra"
-            ? "Type your steps, one per line. Each step is checked against the step above it. The first step that goes wrong is marked, and the reason sits right next to it."
-            : "Type a claim and the paper it came from. Other papers have cited that paper since, and what they say about it decides whether the claim holds up."}
+            ? "Type your steps, one per line."
+            : "Type a claim and the paper it came from."}
         </p>
         {mode === "algebra" && problem.prompt ? (
           <p className="dv-purpose" style={{ color: "var(--ink)", marginTop: 10 }}>{problem.prompt}</p>
@@ -1034,7 +1034,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
         {mode === "algebra" && problem.starter ? (
           <p className="dv-note" style={{ marginTop: 10 }}>
             <span className="dv-tag">Example</span>
-            This is an example, here so you can see how the checker works. Step 3 is wrong on purpose. Change any step and the example becomes your own.
+            This example has step 3 wrong on purpose.
           </p>
         ) : null}
         {mode === "algebra" && problem.starter && (onStartBlank || onStartChain) ? (
@@ -1051,22 +1051,21 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
             ) : null}
           </div>
         ) : null}
+
         {mode === "algebra" && isBlankWorking ? (
           <p className="dv-note" style={{ marginTop: 10 }}>
             <span className="dv-tag">Your steps</span>
-            These steps are yours. Type one step per line, or paste a whole set of steps and it splits into one step per line.
+            Your steps are waiting. One per line.
           </p>
         ) : null}
 
         <div className="dv-modes" role="group" aria-label="Checker mode">
           <button type="button" className="dv-mode" aria-pressed={mode === "algebra"} onClick={() => setMode("algebra")}>
             <span className="dv-mode-name"><span className="dv-mode-no">01</span>Algebra steps</span>
-            <span className="dv-mode-sub">Each step checked against the step above it.</span>
-          </button>
+                      </button>
           <button type="button" className="dv-mode" aria-pressed={mode === "claim"} onClick={() => setMode("claim")}>
             <span className="dv-mode-name"><span className="dv-mode-no">02</span>Check a claim</span>
-            <span className="dv-mode-sub">What other papers say about the paper the claim came from decides whether it stands. Reference Check checks a draft's references.</span>
-          </button>
+                      </button>
         </div>
 
         {mode === "algebra" && (

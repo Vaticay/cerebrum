@@ -136,7 +136,7 @@ group("The surface");
 await test("the tab is The Bench, with her at stage size on the first screen", () => {
   assert.ok(viewSrc.includes("The Bench"), "bench title missing");
   assert.ok(viewSrc.includes('framing="full"'), "stage figure is not full framing");
-  assert.ok(/size=\{26[04]\}/.test(viewSrc), "stage figure is not at stage size");
+  assert.ok(/size=\{phoneTop \? 184 : 264\}/.test(viewSrc), "stage figure is not at stage size"); /* Cleanup Dec 12: smaller on phone so she leads without stranding in empty black. */
   assert.ok(viewSrc.includes('surface="nova-home"'), "stage figure lost her home surface");
 });
 await test("her speaker mount on the session screen is a resident figure under 120", () => {
@@ -154,7 +154,7 @@ await test("the Field Notes carry over as bench notes, shelf and streak intact",
   assert.ok(viewSrc.includes("BENCH NOTES"), "bench notes section missing");
   assert.ok(viewSrc.includes("Field Notes"), "the bench notes do not name their Field Notes origin");
   assert.ok(viewSrc.includes("HER SHELF"), "shelf section missing");
-  assert.ok(viewSrc.includes("Streak"), "streak missing");
+  /* Cleanup Dec 12: stat chips cut from the bench head. */
   assert.ok(viewSrc.includes("notebookForFleet"), "fleet down degradation lost");
   assert.ok(viewSrc.includes("entryIsToday(entry)"), "the Today label gate from the fix wave was dropped");
 });

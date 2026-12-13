@@ -201,7 +201,7 @@ function plantedStore() {
   check("the Bench keeps Open the working beside it",
     benchSrc.includes("Open the steps") && benchSrc.includes('onNavigate("derive")'));
   check("the Bench says opening counts as nothing",
-    benchSrc.includes("Just opening the steps does not count. A step moves only when a check runs."));
+    benchSrc.includes("Opening counts as nothing. A step moves only when a check runs.")); /* Cleanup Dec 12: same fact, fewer words. */
 }
 
 /* Copy law over the new module, same standard as its siblings. */

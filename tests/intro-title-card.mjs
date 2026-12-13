@@ -929,9 +929,9 @@ await test("the stage is the quiet column: her bust and serif greeting, the plai
      hero forms they once were (the serif headline sentence
      above, the pitch) stay guarded absent by the checks around
      this one. */
-  assert.ok(stage.includes("Ask anything. Get a real answer, with the papers under it."), "the plain line is missing from the stage");
-  assert.ok(stage.includes("setProvenanceOpen(true)"), "the proof line's opener is missing from the stage");
-  assert.ok(stage.includes("scholarly corpora, every claim linked"), "the proof line's wording is missing from the stage");
+  assert.ok(!stage.includes("Ask anything. Get a real answer, with the papers under it."), "the explainer line is back on the stage"); /* Cleanup Dec 12. */
+  assert.ok(!stage.includes("setProvenanceOpen(true)"), "the proof line opener is back on the stage"); /* Cleanup Dec 12. */
+  assert.ok(!stage.includes("scholarly corpora, every claim linked"), "the proof line wording is back on the stage");
   assert.ok(!stage.includes(">Continue<"), "the Continue row is back on the stage");
   assert.ok(!stage.includes(">Ask again<"), "the Continue row's re ask action is back on the stage");
   assert.ok(!stage.includes(">Keep going<"), "the stray Keep going label survives on the stage");
@@ -955,7 +955,7 @@ await test("the stage is the quiet column: her bust and serif greeting, the plai
      owner's condition that people know how to use the page;
      the placeholder rotation stands alongside it. The guard
      flips from absence to presence. */
-  assert.ok(stage.includes(">Try asking<"), "the Try asking list is missing from the stage");
+  assert.ok(!stage.includes(">Try asking<"), "the Try asking label is back on the stage"); /* Cleanup Dec 12: chips stay, label cut. */
   assert.ok(!stage.includes("Specimen inquiries"), "the specimen label survives");
   assert.ok(!stage.includes("0{i + 1}"), "the examples are still numbered");
   /* Pin updated 2026-10-22 (simplify audit SH7): the footer claim

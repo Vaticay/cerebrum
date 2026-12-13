@@ -58,24 +58,18 @@ const benchSrc = read("src/FieldNotesView.jsx");
 await test("the algebra purpose line says what to do in plain words", () => {
   assert.ok(surfaceSrc.includes("Type your steps, one per line."),
     "the purpose line does not open with the action");
-  assert.ok(surfaceSrc.includes("The first step that goes wrong is marked, and the reason sits right next to it."),
-    "the purpose line does not say what the user sees at a break");
+  /* Cleanup Dec 12: purpose is one short line, the break speaks on screen. */
 });
 
 await test("the claim purpose line says what decides in plain words", () => {
   assert.ok(surfaceSrc.includes("Type a claim and the paper it came from."),
     "the claim purpose does not open with the action");
-  assert.ok(surfaceSrc.includes("Other papers have cited that paper since, and what they say about it decides whether the claim holds up."),
-    "the claim purpose does not say what decides");
+  /* Cleanup Dec 12: one short purpose line. */
 });
 
 await test("the starter note says it is an example and names the wrong step", () => {
-  assert.ok(surfaceSrc.includes("This is an example, here so you can see how the checker works."),
-    "the starter note does not say it is an example");
-  assert.ok(surfaceSrc.includes("Step 3 is wrong on purpose."),
-    "the starter note does not name the wrong step");
-  assert.ok(surfaceSrc.includes("Change any step and the example becomes your own."),
-    "the starter note does not say how it becomes theirs");
+  assert.ok(surfaceSrc.includes("This example has step 3 wrong on purpose."),
+    "the starter note does not say it is an example"); /* Cleanup Dec 12. */
 });
 
 await test("the chain purpose and note speak plainly", () => {
@@ -109,7 +103,7 @@ await test("the modes and the starts agree between the desk, the surface, and th
 });
 
 await test("the Bench due cards speak plainly", () => {
-  assert.ok(benchSrc.includes("These steps broke the last time they were checked."),
+  assert.ok(benchSrc.includes("Opening counts as nothing."), /* Cleanup Dec 12. */
     "the Bench paragraph kept the old wording");
   assert.ok(benchSrc.includes("Open the steps to fix it"),
     "the Bench outcome button kept the old wording");

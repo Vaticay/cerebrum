@@ -146,7 +146,7 @@ await test("a blank working's first line says what goes in it", () => {
      and the note says the steps are the reader's. */
   assert.ok(surfaceSrc.includes('"Type a step, or paste your steps"'),
     "the first line carries no invitation");
-  assert.ok(surfaceSrc.includes("These steps are yours."),
+  assert.ok(surfaceSrc.includes("Your steps are waiting. One per line."), /* Cleanup Dec 12. */
     "the blank working does not say its steps are waiting");
 });
 

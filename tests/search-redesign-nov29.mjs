@@ -58,13 +58,13 @@ const homeBlock = appSrc.slice(
   appSrc.indexOf("{provenanceOpen && <SourcesDialog")
 );
 
-await test("the home stage carries the one plain line and the databases proof", () => {
-  assert.ok(homeBlock.includes("Ask anything. Get a real answer, with the papers under it."),
-    "the plain line is missing from the home stage");
-  assert.ok(homeBlock.includes("scholarly corpora, every claim linked."),
-    "the corpora proof line is missing from the home stage");
-  assert.ok(homeBlock.includes("setProvenanceOpen(true)"),
-    "the databases line no longer opens the sources dialog");
+await test("the home stage carries no explainer lines under the greeting", () => {
+  /* Cleanup Dec 12 2026: Dusty rejected the stacked sublines as
+     clutter. The greeting and composer are the way in. */
+  assert.ok(!homeBlock.includes("Ask anything. Get a real answer, with the papers under it."),
+    "the plain line is back on the home stage");
+  assert.ok(!homeBlock.includes("scholarly corpora, every claim linked."),
+    "the corpora proof line is back on the home stage");
 });
 
 await test("the composer is not docked: no auto top margin in the home stage", () => {
@@ -73,11 +73,11 @@ await test("the composer is not docked: no auto top margin in the home stage", (
 });
 
 await test("Try asking is a ruled list under the composer that fills the field", () => {
-  assert.ok(homeBlock.includes("Try asking"), "the Try asking label is missing");
-  assert.ok(homeBlock.includes("stageInquiries.map"), "the examples no longer render from stageInquiries");
+  /* Cleanup Dec 12: label cut, two chips only. */
+  assert.ok(homeBlock.includes("stageInquiries.filter"), "the examples no longer render from stageInquiries");
   assert.ok(homeBlock.includes("setInput(ex.q)"), "a tap no longer fills the composer with the example");
   const composerAt = homeBlock.indexOf("<SignalComposer");
-  const tryAt = homeBlock.indexOf("Try asking");
+  const tryAt = homeBlock.indexOf("stageInquiries.filter");
   assert.ok(composerAt > 0 && tryAt > composerAt, "Try asking does not sit under the composer");
 });
 
