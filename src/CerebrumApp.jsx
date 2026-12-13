@@ -5437,14 +5437,18 @@ function stanceCountsFor(t) {
        invented support, and the buckets still sum to the paper total. */
     venn = { agree: [], disagree: [], middle: [], unclear: sources.map((_, i) => i + 1) };
   }
+  // L7-6 (2026-10-23): total here is the cited set; further reading
+  // is not part of the stance counts any surface prints. The buckets
+  // read the same cited set, or a pool of 19 with 4 cited prints
+  // 19 no clear signal beside 4 cited papers (Dec 13 2026).
+  const citedIdx = new Set(sources.map((x, i) => (x && x.uncited) ? null : i + 1).filter(Boolean));
+  const inCited = (list) => (list || []).filter((i) => citedIdx.has(i)).length;
   return {
-    // L7-6 (2026-10-23): total here is the cited set; further reading
-    // is not part of the stance counts any surface prints.
-    total: sources.filter((x) => !(x && x.uncited)).length,
-    support: (venn.agree || []).length,
-    qualify: (venn.middle || []).length,
-    contest: (venn.disagree || []).length,
-    unclear: (venn.unclear || []).length,
+    total: citedIdx.size,
+    support: inCited(venn.agree),
+    qualify: inCited(venn.middle),
+    contest: inCited(venn.disagree),
+    unclear: inCited(venn.unclear),
   };
 }
 
@@ -10734,7 +10738,7 @@ function EvidenceRail({ t, P, accent, venn, claimSink, activeCite, onActivate, o
   });
 
   const panel = (
-    <aside role="dialog" aria-modal={isMobile ? "true" : undefined} aria-label={`Sources, ${sources.length} sources`} className="cb-ev-rail" ref={panelRef}
+    <aside role="dialog" aria-modal={isMobile ? "true" : undefined} aria-label={`Sources, ${sourceCountsLabel(sources)}`} className="cb-ev-rail" ref={panelRef}
       style={isMobile ? {
         // Look modernization, 2026-10-26: the sources sheet and
         // drawer lift on the palette shadow and the sheet takes the
@@ -11203,7 +11207,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
   const answerStatus = connFailed || synthFailed ? "failed" : (done && !answerText.trim() ? "failed" : answerText ? "ready" : "empty");
   const railItems = [
     { id: "answer", label: "Answer", status: answerStatus },
-    { id: "evidence", label: "Evidence", status: sources.length ? "ready" : (connFailed ? "failed" : "empty"), count: sources.length || undefined },
+    { id: "evidence", label: "Evidence", status: sources.length ? "ready" : (connFailed ? "failed" : "empty"), count: partitionSources(sources).cited.length || undefined },
     { id: "videos", label: "Videos", status: videos.length ? "ready" : "empty", count: videos.length || undefined },
     { id: "factcheck", label: "Fact check", status: t.factCheck ? "ready" : "empty" },
     { id: "disagreements", label: "Disagreements", status: (vennReady || (t.disagreementVerdict && t.disagreementVerdict.status === "divided")) ? "ready" : "empty" },
@@ -13002,7 +13006,7 @@ function EvidenceTableAnswerView({ t, P, accent, onOpenPaper = () => {} }) {
           Evidence table
         </div>
         <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>
-          {sources.length} studies · {specLabel} · every cell from the paper's abstract
+          {sourceCountsLabel(sources)} · {specLabel} · every cell from the paper's abstract
         </div>
       </div>
       <div style={{ overflowX: "auto" }}>
@@ -13207,8 +13211,9 @@ function EvidenceTableInline({ sources, P, accent, onOpenPaper }) {
 function EvidenceSection({ t, P, accent, evOpen, setEvOpen, onOpenPaper }) {
   const tabUid = useId().replace(/:/g, "");
   const sources = t.sources || [];
+  const compareParts = partitionSources(sources);
   const tabs = [
-    ["table", "Table", `${sources.length} studies`],
+    ["table", "Table", sourceCountsLabel(sources)],
     ["network", "Network", "cocitation"],
     ["arc", "Arc", "the long view"],
   ];
@@ -13248,7 +13253,7 @@ function EvidenceSection({ t, P, accent, evOpen, setEvOpen, onOpenPaper }) {
       <div role="tabpanel" id={tabUid + "-panel"} aria-labelledby={evOpen ? tabUid + "-tab-" + evOpen : undefined}>
         {!evOpen && (
           <div style={{ fontSize: FONT_SIZES.label, color: P.ink2, lineHeight: 1.7 }}>
-            {sources.length} cited {sources.length === 1 ? "study" : "studies"} underpin this answer. Compare them as a table, a cocitation network, or the arc of the literature over time.
+            {compareParts.cited.length} cited {compareParts.cited.length === 1 ? "study" : "studies"} underpin this answer{compareParts.further.length > 0 ? `, with ${compareParts.further.length} more found as further reading` : ""}. Compare them as a table, a cocitation network, or the arc of the literature over time.
           </div>
         )}
         {evOpen === "table" && <EvidenceTableInline sources={sources} P={P} accent={accent} onOpenPaper={onOpenPaper} />}
@@ -26274,7 +26279,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
 
   const SourcesInner = (
     <>
-      <div style={S.srcHead}><span>Sources</span><span style={S.srcCount}>{panelSources.length}</span></div>
+      <div style={S.srcHead}><span>Sources</span><span style={S.srcCount}>{sourceCountsLabel(panelSources)}</span></div>
       {pinnedSources.length > 0 && (<div style={{ minHeight: 44, padding: "7px 12px", margin: "0 0 8px", background: withAlpha(accent, 0.06), border: `1px solid ${withAlpha(accent, 0.25)}`, borderRadius: RADIUS.md, fontSize: FONT_SIZES.caption, color: accentInk(P, accent), display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, fontFamily: "var(--cb-font)" }}><span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Icon name="pinFilled" size={11} />{pinnedSources.length} pinned</span><UIButton P={P} variant="ghost" onClick={() => setPinnedSources([])} style={{ background: "transparent", border: "none", color: accentInk(P, accent), cursor: "pointer", fontSize: FONT_SIZES.caption, textDecoration: "underline" }}>Clear</UIButton></div>)}
       {corrections.length > 0 && (<div style={{ minHeight: 44, padding: "7px 12px", margin: "0 0 8px", background: withAlpha(STATUS.warn, 0.06), border: `1px solid ${withAlpha(STATUS.warn, 0.25)}`, borderRadius: RADIUS.md, fontSize: FONT_SIZES.caption, color: statusWarn(P), display: "flex", alignItems: "center", gap: 6, justifyContent: "space-between", fontFamily: "var(--cb-font)" }}><span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Icon name="edit" size={11} />{corrections.length} correction{corrections.length === 1 ? "" : "s"}</span><UIButton P={P} variant="ghost" onClick={() => setCorrections([])} style={{ background: "transparent", border: "none", color: statusWarn(P), cursor: "pointer", fontSize: FONT_SIZES.caption, textDecoration: "underline" }}>Clear</UIButton></div>)}
       {/* The gates below read the CURRENT turn's sources (activeTurnSources),
@@ -27437,7 +27442,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                         <span style={{ flex: "1 1 220px", minWidth: 0 }}>
                           <span style={{ display: "block", fontSize: FONT_SIZES.body, fontWeight: 500, color: P.ink, lineHeight: 1.4, fontFamily: "var(--cb-font)" }}>{historyEntryLabel(h)}</span>
                           <span style={{ display: "block", fontSize: FONT_SIZES.caption, color: P.faint, marginTop: 4, fontFamily: "var(--cb-font)" }}>
-                            {h.ts ? `${new Date(h.ts).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })} · ` : ""}{(h.allSources || []).length} cited paper{(h.allSources || []).length === 1 ? "" : "s"}
+                            {h.ts ? `${new Date(h.ts).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })} · ` : ""}{partitionSources(h.allSources || []).cited.length} cited paper{partitionSources(h.allSources || []).cited.length === 1 ? "" : "s"}
                           </span>
                         </span>
                         <UIButton P={P} accent={accent} at={at} size="sm" onClick={() => { sfx(); openHistoryItem(h); }}>Open</UIButton>
@@ -28122,7 +28127,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
             pointerEvents: fabVisible ? "auto" : "none",
           }}
           onClick={() => setMobilePanel(true)}
-          aria-label={`Sources${panelSources.length ? `, ${panelSources.length}` : ""}`}
+          aria-label={`Sources${panelSources.length ? `, ${sourceCountsLabel(panelSources)}` : ""}`}
           aria-hidden={!fabVisible}
           tabIndex={fabVisible ? 0 : -1}
         >
@@ -28136,7 +28141,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
               display: "flex", alignItems: "center", justifyContent: "center",
               fontVariantNumeric: "tabular-nums",
               border: `2px solid ${P.dark ? "#0b0d10" : "#ffffff"}`,
-            }}>{panelSources.length}</span>
+            }}>{partitionSources(panelSources).cited.length}</span>
           )}
         </button>
       )}

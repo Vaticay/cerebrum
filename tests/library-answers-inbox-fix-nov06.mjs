@@ -90,7 +90,7 @@ await test("L3 source: answers block has a No matches branch with a clear action
   srcHas(appSrc, "{visibleLibraryAnswers.length === 0 ? (", "answers empty branch");
   srcHas(appSrc, "Nothing in your answers matches", "answers No matches copy");
   srcHas(appSrc, "No saved papers yet", "papers zero kind message");
-  srcHas(appSrc, "No saved answers yet", "answers zero kind message");
+  srcHas(appSrc, "No answers yet", "answers zero kind message");
 });
 
 // ── L4: downloads badge and rendered rows agree ────────────────────

@@ -172,6 +172,13 @@ await test("every named surface reads the partition or the counts label", () => 
     "sources.filter((x) => !(x && x.uncited))", // structured exports and Zotero and Excel
   ]) assert.ok(appSrc.includes(frag), `surface does not honour the uncited flag: ${frag}`);
   assert.ok(appSrc.includes("citedTotal"), "KeyFigures cited count missing");
+  // Count clash Dec 13 2026: found pool of 19 with 4 cited read as
+  // 19 cited studies in Compare and a bare 19 in the Sources panel.
+  // The pool length must never wear the cited label again.
+  assert.ok(!appSrc.includes("{sources.length} cited"), "Compare labels the found pool as cited");
+  assert.ok(appSrc.includes("compareParts.cited.length"), "Compare does not read the cited partition");
+  assert.ok(appSrc.includes("sourceCountsLabel(panelSources)"), "Sources panel does not split cited from further reading");
+  assert.ok(!appSrc.includes("(h.allSources || []).length} cited paper"), "history labels the found pool as cited");
   assert.ok(!appSrc.includes("Copy and export still cover the full list"), "the old full list note survived");
 });
 

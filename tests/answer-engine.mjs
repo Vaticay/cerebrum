@@ -549,11 +549,11 @@ test("CITE_RULES bans repeated claims and keyword-soup openings", () => {
 
 test("Sources panel shows the current turn's sources, not the cumulative list", () => {
   assert.ok(appSrc.includes("const activeTurnSources = useMemo("), "panel not turn-scoped");
-  assert.ok(appSrc.includes("<span>Sources</span><span style={S.srcCount}>{panelSources.length}</span>"),
-    "panel header still counts allSources");
-  assert.ok(appSrc.includes("aria-label={`Sources${panelSources.length"),
-    "mobile FAB aria-label still counts allSources");
-  assert.ok(appSrc.includes(">{panelSources.length}</span>"), "mobile FAB badge still counts allSources");
+  assert.ok(appSrc.includes("<span>Sources</span><span style={S.srcCount}>{sourceCountsLabel(panelSources)}</span>"),
+    "panel header does not split cited from further reading");
+  assert.ok(appSrc.includes("aria-label={`Sources${panelSources.length ? `, ${sourceCountsLabel(panelSources)}`"),
+    "mobile FAB aria-label does not split cited from further reading");
+  assert.ok(appSrc.includes("}>{partitionSources(panelSources).cited.length}</span>"), "mobile FAB badge does not count cited only");
 });
 
 test("turns carry the withheld count and the bibliography states it", () => {
