@@ -127,8 +127,15 @@ check("component carries no unicode dash characters", !DASH.test(component));
 const componentCode = component.replace(/\/\*[\s\S]*?\*\//g, "");
 check("component renders no search hero, rail, or figure mount by name",
   !/hero|NovaFigure|NovaLive|tabRail/i.test(componentCode));
-check("component has no card, pill, or gold leftovers from the rejected build",
-  !/card|pill|gold|#c89a3a|#f6f1e4/i.test(componentCode));
+/* Dec 12 2026: the legend now says gold, because the current row
+   number renders in the register gold and the word on the page
+   must match what the reader sees. The pin still bans card and
+   pill leftovers and any gold paint literal in this file; the
+   one allowed gold is the legend word itself, counted exactly. */
+check("component has no card or pill leftovers, and gold appears only as the legend word",
+  !/card|pill|#c89a3a|#f6f1e4/i.test(componentCode) &&
+  (componentCode.match(/gold/g) || []).length === 1 &&
+  componentCode.includes("A gold number and a solid bar"));
 check("component draws no rounded corners",
   !/border-radius\s*:\s*[1-9]/.test(componentCode));
 check("component keeps the margin rule as its signature element",

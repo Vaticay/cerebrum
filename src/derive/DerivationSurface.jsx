@@ -114,7 +114,12 @@ const CSS = `
 .dv .dv-remove{font-size:13.5px;color:var(--ink-faint);text-decoration:underline;text-underline-offset:3px}
 .dv .dv-rulecell.dv-dashed::before{width:0;background:none;border-left:2px dashed var(--ink-faint)}
 .dv .dv-rulecell.dv-gapcell::before{display:none}
-.dv .dv-scar{position:absolute;left:6px;top:2px;width:18px;height:4px;border-radius:2px;background:var(--ink)}
+.dv .dv-scar{position:absolute;left:6px;top:2px;width:18px;height:4px;border-radius:2px;background:var(--accent)}
+/* The scar is gold in both themes, matching the Bench mended
+   scar: the accent token is the register gold on the dark
+   ground, and the gold on light value carries it on chalk,
+   where the accent token itself resolves blue. */
+.dv[data-theme="light"] .dv-scar{background:#8a6618}
 .dv .dv-gapcap{position:absolute;left:14px;width:2px;height:12px;background:var(--rust);transition:transform 120ms linear}
 .dv .dv-gapcap.dv-top{top:0}
 .dv .dv-gapcap.dv-bottom{bottom:0}

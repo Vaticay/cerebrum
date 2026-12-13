@@ -12244,12 +12244,18 @@ function Beta2Announcement({ P, accent, at, onClose, onTryLearn }) {
     { title: "One intro clip is gone", body: "A background clip that should never have shipped was still playing behind the door. It is out, and every remaining clip has been checked frame by frame." },
   ];
   return (
-    /* AR-02 (2026-12-07): historyLayer is false on purpose. This
-       announcement opens over the answer the reader just opened, and
-       dismissing it must close in place: with a history layer, the
-       dialog close restamped the entry and the collapse step walked
-       back past the answer view to the Desk. No layer, no step. */
-    <Dialog label="Public Beta 2" onClose={onClose} historyLayer={false}
+    /* Back closes this announcement and stays on the answer under
+       it, and Got it closes in place (open items closeout, Dec 12
+       2026). The dialog owns a history layer like every other
+       dismissable dialog. It used to pass historyLayer false
+       because the close collapse step walked back past the answer
+       to the Desk: the routing effect below rewrote the answer
+       entry with a null state, wiping its depth, so the dialog
+       push restamped that entry as depth 0 and the collapse pop
+       then trimmed the answer view layer too. The routing effect
+       now preserves the entry state, and historyNav stamps a
+       wiped entry at the true stack depth, so both paths hold. */
+    <Dialog label="Public Beta 2" onClose={onClose}
       zIndex={Z.dialogStep} width={440}
       panelStyle={{ background: P.bg, borderRadius: RADIUS.md, padding: 28, boxShadow: "none", border: `1px solid ${P.line}`, outline: "none", fontFamily: "var(--cb-font)" }}
     >
@@ -16788,7 +16794,10 @@ function TemplateGallery({ P, accent, at, isMobile, isPro, onStart, onOpenPro })
       <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 12 }}>
         {INVESTIGATION_TEMPLATES.map((t) => (
           <div key={t.id} style={{
-            border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 16,
+            /* Squared to the register edge the Bench cards carry
+               (open items closeout, Dec 12 2026). Nothing else
+               about the card changes. */
+            border: `1px solid ${P.line}`, borderRadius: 0, padding: 16,
             background: P.raised, display: "flex", flexDirection: "column", gap: 8,
           }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -25832,7 +25841,11 @@ function App({ profileHandle = null, initialView = null } = {}) {
     if (!path) return;
     try {
       if (window.location.pathname !== path) {
-        window.history.replaceState(null, "", path + window.location.search + window.location.hash);
+        /* Preserve the entry state: it carries the cbNav depth the
+           view layer just pushed, and wiping it to null made the
+           next dialog push restamp this entry as depth 0, which
+           broke back to close and the close collapse alike. */
+        window.history.replaceState(window.history.state, "", path + window.location.search + window.location.hash);
       }
     } catch { /* no address bar to keep */ }
   }, [view, profileHandle]);

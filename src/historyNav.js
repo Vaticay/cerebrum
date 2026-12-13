@@ -111,7 +111,14 @@ export function createHistoryNav(win) {
     try {
       const s = safeState();
       const base = s && typeof s === "object" ? { ...s } : {};
-      base.cbNav = { depth: 0 };
+      /* Stamp the depth the stack already stands at, not always 0:
+         an entry whose state was rewritten by other code (the
+         routing replaceState used to pass null) still sits under
+         the live layers, and stamping 0 there made the next pop
+         trim those layers and walk the user out of the view under
+         a dialog. On the first push the stack is empty, so the
+         deep link base still stamps 0. */
+      base.cbNav = { depth: layers.length };
       w.history.replaceState(base, "");
     } catch { /* history is a nicety, not a dependency */ }
   }

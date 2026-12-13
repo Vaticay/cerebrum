@@ -614,6 +614,12 @@ const COLOUR_BASELINE = {
    May only shrink. Chrome and the composer are held to zero
    separately below, not by this table. */
 const ACCENT_PAINT_BASELINE = {
+  /* Dec 12 2026, open items closeout: the derive scar paints with
+     the accent so a mend reads gold here exactly as the Bench
+     mended scar does. That is one accent paint position in
+     DerivationSurface.jsx, raised from 0 to 1 for the scar alone.
+     No other growth is covered by this line. */
+  "src/derive/DerivationSurface.jsx": 1,
   "src/CerebrumApp.jsx": 153,
   "src/LearnView.jsx": 39,
   "src/NovaTour.jsx": 2,
