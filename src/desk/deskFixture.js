@@ -18,14 +18,14 @@
    unfinished marker, one number, meaning what is still open. */
 
 export const deskToday = {
-  heading: "Today's work",
-  purpose: "Your open work, in the order it needs you. Open a line to pick it up.",
+  heading: "What are we figuring out?",
+  purpose: "Ask anything. Get a real answer, with the papers under it.",
   /* The filled desk keeps the question input (production run,
      2026-11-29): before this, the input existed only in the empty
      state, so the moment a learner held anything the home stopped
      accepting new work. */
   ask: {
-    inputPlaceholder: "Type it, or paste the step",
+    inputPlaceholder: "Why do axolotls regrow their hearts?",
     inputLabel: "Question, or the step you are stuck on",
     receivedNote: "Received. It joins today's desk.",
   },
@@ -80,9 +80,9 @@ export const deskEmpty = {
   queue: [],
   projects: [],
   intake: {
-    heading: "Bring a question, or the step you cannot resolve.",
-    purpose: "Ask anything and get an answer built from published research, or bring the work you are stuck on. It stays on this desk, and the checker reads it line by line.",
-    inputPlaceholder: "Type it, or paste the step",
+    heading: "What are we figuring out?",
+    purpose: "Ask anything. Get a real answer, with the papers under it.",
+    inputPlaceholder: "Why do axolotls regrow their hearts?",
     inputLabel: "Question, or the step you are stuck on",
     receivedNote: "Received. It joins today's desk.",
     actions: [

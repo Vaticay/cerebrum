@@ -59,7 +59,7 @@ const homeBlock = appSrc.slice(
 );
 
 await test("the home stage carries the one plain line and the databases proof", () => {
-  assert.ok(homeBlock.includes("Ask a question and get an answer from the research papers, with the sources attached."),
+  assert.ok(homeBlock.includes("Ask anything. Get a real answer, with the papers under it."),
     "the plain line is missing from the home stage");
   assert.ok(homeBlock.includes("scholarly corpora, every claim linked."),
     "the corpora proof line is missing from the home stage");
@@ -89,7 +89,7 @@ await test("the phone column carries side padding", () => {
 await test("the composer field is squared, shadowless, and outlined on focus", () => {
   const fieldAt = appSrc.indexOf(".cb-ask-field {");
   const field = appSrc.slice(fieldAt, fieldAt + 900);
-  assert.ok(field.includes("border-radius: 0;"), "the composer field kept its radius");
+  assert.ok(field.includes("border-radius: 18px;"), "the composer field lost its lit room radius");
   assert.ok(field.includes("box-shadow: none;"), "the composer field kept its shadow");
   const focusAt = appSrc.indexOf(".cb-ask-field:focus-within {");
   const focus = appSrc.slice(focusAt, focusAt + 320);
@@ -109,7 +109,7 @@ await test("the question heads the answer in the editorial serif at title size",
   const at = appSrc.indexOf(".cb-query-text {");
   const rule = appSrc.slice(at, at + 260);
   assert.ok(rule.includes("font-family: var(--cb-serif);"), "the question is not set in the editorial serif");
-  assert.ok(rule.includes("font-size: 28px;"), "the question is not at title size");
+  assert.ok(rule.includes("font-size: 34px;"), "the question is not at title size");
 });
 
 await test("the answer's section heads speak the serif voice", () => {
@@ -121,7 +121,7 @@ await test("the answer's section heads speak the serif voice", () => {
 await test("the section tray is squared and shadowless", () => {
   const at = appSrc.indexOf('className="cb-ar-tray"');
   const tray = appSrc.slice(at, at + 260);
-  assert.ok(tray.includes("borderRadius: 0"), "the tray kept its radius");
+  assert.ok(tray.includes("borderRadius: 17"), "the tray lost its lit room radius");
   assert.ok(tray.includes('boxShadow: "none"'), "the tray kept its shadow");
 });
 

@@ -1058,10 +1058,10 @@ export function useNovaSpeech({ enabled = true } = {}) {
    line names an action, the bubble also carries that one
    action as a text button: pressing it does the action and
    ends the line. A line naming no action carries no button. */
-const SPEECH_BUBBLE_CREAM = "#FDF3D7";
-const SPEECH_BUBBLE_INK = "#1A1A1A";
-const SPEECH_BUBBLE_LINE = "rgba(26, 26, 26, 0.16)";
-const SPEECH_BUBBLE_FAINT = "#6E675C";
+const SPEECH_BUBBLE_CREAM = "#1d1913";
+const SPEECH_BUBBLE_INK = "#f3efe7";
+const SPEECH_BUBBLE_LINE = "#3a332a";
+const SPEECH_BUBBLE_FAINT = "#8f8674";
 
 /* The header bubble clamp (2026-10-16, layout audit finding
    3): the header variant hangs centered on its figure, up to
@@ -1109,7 +1109,7 @@ export function speechBubbleStyleFor(variant, clampShift = 0) {
   if (variant === "sheet") {
     return {
       position: "relative", display: "block", width: "100%", boxSizing: "border-box",
-      borderRadius: RADIUS.xl, padding: "12px 16px",
+      borderRadius: 16, padding: "16px 18px",
       lineHeight: 1.55, maxWidth: 470,
     };
   }
@@ -1122,13 +1122,13 @@ export function speechBubbleStyleFor(variant, clampShift = 0) {
        mechanism can push it over the content below it. */
     return {
       position: "relative", display: "block", width: "100%", boxSizing: "border-box",
-      borderRadius: RADIUS.xl, padding: "12px 16px",
+      borderRadius: 16, padding: "16px 18px",
       lineHeight: 1.55, maxWidth: "none",
     };
   }
   return {
     position: "absolute", top: "calc(100% + 8px)", left: "50%", transform: "translateX(calc(-50% + " + clampShift + "px))",
-    borderRadius: 2, padding: "7px 11px", lineHeight: 1.35,
+    borderRadius: 16, padding: "12px 16px", lineHeight: 1.5,
     width: "max-content", maxWidth: "min(250px, calc(100vw - 16px))", cursor: "pointer",
     boxShadow: "none",
   };

@@ -89,9 +89,9 @@ await test("the fix touches no wording and no desktop rule", () => {
     "the claim purpose line changed");
   assert.ok(surfaceSrc.includes("The claim and the paper start as an example."),
     "the claim form line changed");
-  assert.ok(surfaceSrc.includes(".dv .dv-wrap{max-width:1120px;margin:0 auto;padding:64px 48px 88px}"),
+  assert.ok(surfaceSrc.includes(".dv .dv-wrap{max-width:960px;margin:0 auto;padding:44px 32px 140px}"),
     "the desktop wrap rule changed");
-  assert.ok(surfaceSrc.includes("@media (max-width:560px){\n  .dv .dv-wrap{padding:76px 18px 64px}"),
+  assert.ok(surfaceSrc.includes("@media (max-width:560px){\n  .dv .dv-wrap{padding:26px 16px 130px}"),
     "the phone wrap rule changed");
 });
 

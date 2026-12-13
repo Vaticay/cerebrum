@@ -124,18 +124,18 @@ export default function DeriveHome({ theme = "light", seedSignal = 0, startReque
         onStartBlank={() => startWorking(blankDerivation)}
         onStartChain={() => startWorking(chainSeedDerivation)}
       />
-      <div style={{ maxWidth: 1120, margin: "0 auto", padding: "0 48px 56px", display: "flex", gap: 26, flexWrap: "wrap" }}>
+      <div style={{ maxWidth: 960, margin: "0 auto", padding: "18px 32px 140px", display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", background: theme === "dark" ? "#0a0908" : "transparent", color: theme === "dark" ? "#f3efe7" : "inherit" }}>
         <button
           type="button"
           onClick={() => startWorking(blankDerivation)}
-          style={{ background: "none", border: "none", padding: 0, cursor: "pointer", fontSize: 15, textDecoration: "underline", textUnderlineOffset: 3, color: "inherit", fontFamily: "inherit" }}
+          style={{ background: theme === "dark" ? "#171410" : "#fffdf8", border: "1px solid " + (theme === "dark" ? "#3a332a" : "#ddd3bd"), borderRadius: 999, padding: "10px 18px", minHeight: 44, cursor: "pointer", fontSize: 14.5, fontWeight: 500, color: "inherit", fontFamily: "inherit" }}
         >
           Start blank steps
         </button>
         <button
           type="button"
           onClick={() => startWorking(chainSeedDerivation)}
-          style={{ background: "none", border: "none", padding: 0, cursor: "pointer", fontSize: 15, textDecoration: "underline", textUnderlineOffset: 3, color: "inherit", fontFamily: "inherit" }}
+          style={{ background: theme === "dark" ? "#171410" : "#fffdf8", border: "1px solid " + (theme === "dark" ? "#3a332a" : "#ddd3bd"), borderRadius: 999, padding: "10px 18px", minHeight: 44, cursor: "pointer", fontSize: 14.5, fontWeight: 500, color: "inherit", fontFamily: "inherit" }}
         >
           Start from a claim
         </button>
@@ -143,7 +143,7 @@ export default function DeriveHome({ theme = "light", seedSignal = 0, startReque
           <button
             type="button"
             onClick={toggleDone}
-            style={{ background: "none", border: "none", padding: 0, cursor: "pointer", fontSize: 15, textDecoration: "underline", textUnderlineOffset: 3, color: "inherit", fontFamily: "inherit" }}
+            style={{ background: theme === "dark" ? "#171410" : "#fffdf8", border: "1px solid " + (theme === "dark" ? "#3a332a" : "#ddd3bd"), borderRadius: 999, padding: "10px 18px", minHeight: 44, cursor: "pointer", fontSize: 14.5, fontWeight: 500, color: "inherit", fontFamily: "inherit" }}
           >
             {doc.done ? "Reopen these steps" : "Mark these steps done"}
           </button>

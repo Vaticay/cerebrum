@@ -74,99 +74,103 @@ import { propagateChain } from "./propagate.mjs";
 
 const CSS = `
 .dv{
-  --ground:var(--bl-ground); --ink:var(--bl-ink); --ink-soft:var(--bl-ink-2); --ink-faint:var(--bl-ink-2);
-  --hairline:var(--bl-hairline); --rule:var(--bl-ink); --rule-quiet:var(--bl-hairline);
-  --accent:var(--bl-accent); --rust:var(--bl-rust);
-  --font:var(--bl-font-ui);
-  --serif:var(--bl-font-display);
-  --mono:var(--bl-font-mono);
+  --ink:var(--bl-ink); --ink-soft:var(--bl-ink-2); --ink-faint:#8f8674;
+  --hairline:#e3dccb; --card:#fffdf8; --card2:#f7f2e7; --edge:#ddd3bd;
+  --accent:#8a6618; --rust:#b45a32; --sage:#5f7350; --gold:#8a6618;
+  --font:var(--bl-font-ui); --serif:var(--bl-font-display); --mono:var(--bl-font-mono);
   background:var(--bl-ground-bg); color:var(--ink); font-family:var(--font);
   font-size:16px; line-height:1.55; min-height:100vh;
 }
+.dv[data-theme="dark"]{
+  --ink:#f3efe7; --ink-soft:#b8b0a0; --ink-faint:#8f8674;
+  --hairline:#2e2820; --card:#171410; --card2:#131109; --edge:#3a332a;
+  --accent:#c89a3a; --rust:#d98a5f; --sage:#9db38a; --gold:#c89a3a;
+  background:
+    radial-gradient(ellipse 90% 46% at 50% -6%, rgba(232,201,140,0.14), rgba(232,201,140,0) 68%),
+    #0a0908;
+}
 .dv *{box-sizing:border-box}
-.dv .dv-wrap{max-width:1120px;margin:0 auto;padding:64px 48px 88px}
-.dv .dv-eyebrow{display:flex;align-items:center;gap:9px;font-family:var(--mono);font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-soft);margin:0 0 16px}
-.dv .dv-startrow{display:flex;gap:26px;margin-top:12px;flex-wrap:wrap}
-.dv h1{font-family:var(--serif);font-size:40px;line-height:1.15;font-weight:500;margin:0;letter-spacing:0}
-.dv .dv-purpose{font-size:17px;line-height:1.55;color:var(--ink-soft);margin:14px 0 0;max-width:64ch}
-.dv .dv-modes{display:flex;gap:36px;margin:30px 0 0;border-bottom:1px solid var(--hairline);padding-bottom:14px;flex-wrap:wrap}
+.dv .dv-wrap{max-width:960px;margin:0 auto;padding:44px 32px 140px}
+.dv .dv-eyebrow{display:flex;align-items:center;gap:9px;font-size:12.5px;font-weight:500;letter-spacing:.14em;text-transform:uppercase;color:var(--gold);margin:0 0 14px}
+.dv .dv-startrow{display:flex;gap:12px;margin-top:16px;flex-wrap:wrap}
+.dv h1{font-family:var(--serif);font-size:40px;line-height:1.12;font-weight:500;margin:0}
+.dv .dv-purpose{font-size:17px;line-height:1.55;color:var(--ink-soft);margin:14px 0 0;max-width:62ch}
+.dv .dv-modes{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:28px 0 0}
 .dv button{font-family:inherit;font-size:15px;background:none;border:none;color:var(--ink);cursor:pointer;padding:0}
-.dv .dv-mode{display:flex;flex-direction:column;gap:3px;text-align:left}
-.dv .dv-mode-name{font-family:var(--mono);font-size:14px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-faint)}
-.dv .dv-mode-no{margin-right:10px}
+.dv .dv-mode{display:flex;flex-direction:column;gap:5px;text-align:left;background:var(--card2);border:1px solid var(--hairline);border-radius:16px;padding:16px 18px;min-height:44px}
+.dv .dv-mode-name{font-size:15.5px;font-weight:500;color:var(--ink-soft)}
+.dv .dv-mode-no{margin-right:10px;color:var(--ink-faint);font-size:13px}
+.dv .dv-mode[aria-pressed="true"]{background:var(--card);border-color:var(--gold)}
 .dv .dv-mode[aria-pressed="true"] .dv-mode-name{color:var(--ink)}
-.dv .dv-mode[aria-pressed="true"] .dv-mode-no{color:var(--accent)}
+.dv .dv-mode[aria-pressed="true"] .dv-mode-no{color:var(--gold)}
 .dv .dv-mode-sub{font-size:14px;line-height:1.45;color:var(--ink-soft)}
-.dv .dv-claims{display:flex;gap:26px;margin:20px 0 4px;flex-wrap:wrap}
-.dv .dv-load{font-size:15px;color:var(--ink-soft);text-decoration:underline;text-underline-offset:3px}
-.dv .dv-steps{margin-top:26px}
+.dv .dv-claims{display:flex;gap:12px;margin:16px 0 4px;flex-wrap:wrap}
+.dv .dv-load{font-size:14.5px;font-weight:500;color:var(--ink);border:1px solid var(--edge);border-radius:999px;padding:10px 18px;min-height:44px;background:var(--card)}
+.dv .dv-steps{margin-top:22px;background:var(--card);border:1px solid var(--hairline);border-radius:18px;padding:8px 20px}
 .dv .dv-row{display:flex;align-items:stretch}
-.dv .dv-marginsp{flex:0 0 264px;padding:19px 18px 16px 0;display:flex;flex-direction:column}
-.dv .dv-rulecell{flex:none;width:30px;position:relative;transition:transform 120ms linear}
-.dv .dv-rulecell::before{content:"";position:absolute;left:14px;top:0;bottom:0;width:2px;background:var(--rule-quiet);
+.dv .dv-marginsp{flex:0 0 210px;padding:20px 18px 16px 0;display:flex;flex-direction:column}
+.dv .dv-rulecell{flex:none;width:26px;position:relative;transition:transform 120ms linear}
+.dv .dv-rulecell::before{content:"";position:absolute;left:12px;top:0;bottom:0;width:2px;background:var(--edge);border-radius:2px;
   transform:scaleY(0);transform-origin:top center;transition:transform 120ms linear}
 .dv .dv-rulecell.dv-drawn::before{transform:scaleY(1)}
-.dv .dv-checked .dv-rulecell::before{background:var(--rule)}
+.dv .dv-checked .dv-rulecell::before{background:var(--gold)}
+.dv .dv-broken-row{background:rgba(217,138,95,0.09);border-radius:14px;margin:6px -10px;padding:0 10px}
 .dv .dv-broken-row .dv-rulecell::before{background:var(--rust)}
-.dv .dv-broken-row input.dv-stmt,.dv .dv-broken-row textarea.dv-stmt{box-shadow:inset 0 -2px 0 var(--rust)}
 .dv .dv-unverified .dv-no{color:var(--ink-faint)}
-.dv .dv-steptools{display:flex;gap:18px;margin-top:6px}
-.dv .dv-remove{font-size:13.5px;color:var(--ink-faint);text-decoration:underline;text-underline-offset:3px}
+.dv .dv-steptools{display:flex;gap:18px;margin-top:4px}
+.dv .dv-remove{font-size:13.5px;color:var(--ink-faint);text-decoration:underline;text-underline-offset:3px;padding:6px 0;min-height:32px}
 .dv .dv-rulecell.dv-dashed::before{width:0;background:none;border-left:2px dashed var(--ink-faint)}
 .dv .dv-rulecell.dv-gapcell::before{display:none}
-.dv .dv-scar{position:absolute;left:6px;top:2px;width:18px;height:4px;border-radius:2px;background:var(--accent)}
-/* The scar is gold in both themes, matching the Bench mended
-   scar: the accent token is the register gold on the dark
-   ground, and the gold on light value carries it on chalk,
-   where the accent token itself resolves blue. */
-.dv[data-theme="light"] .dv-scar{background:#8a6618}
-.dv .dv-gapcap{position:absolute;left:14px;width:2px;height:12px;background:var(--rust);transition:transform 120ms linear}
+.dv .dv-scar{position:absolute;left:2px;top:2px;width:22px;height:5px;border-radius:3px;background:var(--gold)}
+.dv .dv-gapcap{position:absolute;left:12px;width:2px;height:12px;background:var(--rust);transition:transform 120ms linear}
 .dv .dv-gapcap.dv-top{top:0}
 .dv .dv-gapcap.dv-bottom{bottom:0}
-.dv .dv-main{flex:1;min-width:0;padding:16px 0 16px 22px;border-bottom:1px solid var(--hairline)}
+.dv .dv-main{flex:1;min-width:0;padding:18px 0 16px 18px;border-bottom:1px solid var(--hairline)}
 .dv .dv-row:last-child .dv-main{border-bottom:none}
-.dv .dv-stepline{display:flex;align-items:baseline;gap:16px}
-.dv .dv-no{font-family:var(--mono);font-size:13.5px;color:var(--ink-faint);flex:none;width:30px}
-.dv .dv-checked .dv-no{color:var(--accent)}
+.dv .dv-stepline{display:flex;align-items:baseline;gap:14px}
+.dv .dv-no{font-family:var(--mono);font-size:13px;color:var(--ink-faint);flex:none;width:28px}
+.dv .dv-checked .dv-no{color:var(--sage)}
 .dv .dv-broken-no{color:var(--rust) !important}
 .dv input.dv-stmt{flex:1;min-width:0;font-family:var(--mono);font-size:18px;color:var(--ink);
-  background:transparent;border:none;outline:none;padding:2px 0}
+  background:transparent;border:none;outline:none;padding:4px 0;min-height:36px}
 .dv textarea.dv-stmt{flex:1;min-width:0;font-family:var(--mono);font-size:18px;color:var(--ink);
-  background:transparent;border:none;outline:none;padding:2px 0;resize:none;overflow:hidden;field-sizing:content}
-.dv input.dv-stmt:focus{box-shadow:inset 0 -2px 0 var(--accent)}
-.dv input.dv-stmt::placeholder{color:var(--ink-faint)}
+  background:transparent;border:none;outline:none;padding:4px 0;resize:none;overflow:hidden;field-sizing:content}
+.dv input.dv-stmt:focus,.dv textarea.dv-stmt:focus{box-shadow:inset 0 -2px 0 var(--gold)}
+.dv input.dv-stmt::placeholder,.dv textarea.dv-stmt::placeholder{color:var(--ink-faint)}
 .dv .dv-stmt-static{flex:1;font-family:var(--mono);font-size:18px;padding:2px 0}
-.dv input.dv-just,.dv textarea.dv-just{width:100%;font-family:var(--font);font-size:15px;color:var(--ink-soft);
-  background:transparent;border:none;outline:none;padding:1px 0 0}
+.dv input.dv-just,.dv textarea.dv-just{width:100%;font-family:var(--font);font-size:14.5px;color:var(--ink-soft);
+  background:transparent;border:none;outline:none;padding:2px 0 0}
 .dv textarea.dv-just{resize:none;overflow:hidden;field-sizing:content;line-height:1.5}
 .dv input.dv-just::placeholder,.dv textarea.dv-just::placeholder{color:var(--ink-faint)}
-.dv .dv-note{font-size:15px;color:var(--ink-soft);margin-top:6px;max-width:64ch}
-.dv .dv-note .dv-tag{font-family:var(--mono);font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-soft);margin-right:10px}
-.dv .dv-breakrow{display:flex;align-items:stretch;flex-wrap:wrap}
-.dv .dv-breaknote{flex:0 0 264px;order:1;padding:14px 24px 18px 0}
-.dv .dv-breakrow .dv-rulecell{order:2}
-.dv .dv-breakmain{flex:1;min-width:0;order:3;padding:14px 0 18px 22px}
-.dv .dv-fault{font-size:17px;font-weight:500;color:var(--rust);margin:0 0 8px;line-height:1.45}
+.dv .dv-note{font-size:15px;color:var(--ink-soft);margin-top:8px;max-width:64ch;line-height:1.55}
+.dv .dv-note .dv-tag{font-size:11.5px;font-weight:500;letter-spacing:.12em;text-transform:uppercase;color:var(--gold);margin-right:10px}
+.dv .dv-breakrow{display:flex;align-items:stretch;flex-wrap:wrap;background:rgba(217,138,95,0.09);border:1px solid rgba(217,138,95,0.35);border-radius:14px;margin:12px -10px;padding:4px 10px}
+.dv .dv-breaknote{flex:1 1 260px;order:2;padding:14px 18px 16px 8px}
+.dv .dv-breakrow .dv-rulecell{order:1}
+.dv .dv-breakmain{flex:1 1 260px;order:3;padding:14px 8px 16px 18px}
+.dv .dv-breakmain:empty{padding:0;flex:0 0 0}
+.dv .dv-nova{font-size:11.5px;font-weight:500;letter-spacing:.14em;text-transform:uppercase;color:var(--gold);margin:0 0 6px}
+.dv .dv-fault{font-size:17px;font-weight:500;color:var(--rust);margin:0 0 12px;line-height:1.45}
 .dv .dv-disputednote{font-size:14.5px;color:var(--ink-soft);margin:0}
-.dv .dv-gapactions{display:flex;gap:22px;align-items:baseline;flex-wrap:wrap}
-.dv .dv-hintbtn{font-family:var(--mono);font-size:13.5px;color:var(--accent);letter-spacing:.04em}
-.dv .dv-disputebtn{font-size:14.5px;color:var(--ink-soft);text-decoration:underline;text-underline-offset:3px}
+.dv .dv-gapactions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.dv .dv-hintbtn{font-size:14px;font-weight:500;color:var(--gold);border:1px solid var(--gold);border-radius:999px;padding:9px 16px;min-height:42px}
+.dv .dv-disputebtn{font-size:14px;color:var(--ink-soft);border:1px solid var(--edge);border-radius:999px;padding:9px 16px;min-height:42px}
 .dv .dv-tutor{max-width:64ch}
-.dv .dv-tutor .dv-q{font-size:18px;font-weight:500;margin:0 0 8px}
-.dv .dv-tutor p{font-size:16px;margin:0 0 8px;color:var(--ink)}
-.dv .dv-tutor .dv-lab{font-family:var(--mono);font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-soft);margin:12px 0 4px}
-.dv .dv-addrow{margin-top:26px}
-.dv .dv-add{font-size:15px;color:var(--ink-soft);text-decoration:underline;text-underline-offset:3px}
+.dv .dv-tutor .dv-q{font-family:var(--serif);font-size:19px;font-weight:500;margin:0 0 8px;line-height:1.4}
+.dv .dv-tutor p{font-size:16px;margin:0 0 8px;color:var(--ink);line-height:1.55}
+.dv .dv-tutor .dv-lab{font-size:11.5px;font-weight:500;letter-spacing:.12em;text-transform:uppercase;color:var(--gold);margin:14px 0 4px}
+.dv .dv-addrow{margin-top:16px}
+.dv .dv-add{width:100%;font-size:15px;font-weight:500;color:var(--gold);background:var(--card);border:1px solid var(--edge);border-radius:14px;padding:15px;min-height:52px}
 .dv .dv-evidence{margin-top:6px}
 .dv .dv-evrow{display:flex;align-items:stretch}
-.dv .dv-evmain{flex:1;min-width:0;padding:13px 0 13px 22px;border-bottom:1px solid var(--hairline)}
-.dv .dv-sentence{font-size:17px;line-height:1.55;margin:0;max-width:66ch}
-.dv .dv-evmeta{font-family:var(--mono);font-size:13px;color:var(--ink-soft);margin-top:5px}
-.dv .dv-stance{font-family:var(--mono);font-size:12px;letter-spacing:.1em;text-transform:uppercase}
+.dv .dv-evmain{flex:1;min-width:0;padding:15px 0 15px 18px;border-bottom:1px solid var(--hairline)}
+.dv .dv-sentence{font-family:var(--serif);font-size:17px;line-height:1.55;margin:0;max-width:66ch}
+.dv .dv-evmeta{font-size:13.5px;color:var(--ink-soft);margin-top:6px;line-height:1.5}
+.dv .dv-stance{font-size:11.5px;font-weight:500;letter-spacing:.1em;text-transform:uppercase}
 .dv .dv-stance-contra{color:var(--rust)}
-.dv .dv-stance-support{color:var(--accent)}
+.dv .dv-stance-support{color:var(--sage)}
 .dv .dv-stance-mention{color:var(--ink-soft)}
-.dv .dv-doi{font-family:var(--mono);font-size:13.5px;color:var(--ink-soft);margin-top:2px}
+.dv .dv-doi{font-family:var(--mono);font-size:13px;color:var(--ink-soft);margin-top:2px}
 @media (prefers-reduced-motion: reduce){
   .dv .dv-rulecell,.dv .dv-rulecell::before,.dv .dv-gapcap{transition:none}
 }
@@ -175,19 +179,24 @@ const CSS = `
   .dv .dv-row{flex-wrap:wrap}
   .dv .dv-row .dv-rulecell{order:1}
   .dv .dv-row .dv-main{order:2}
-  .dv .dv-marginsp.dv-margin-meta{display:flex;flex:1 1 100%;order:3;padding:2px 0 0 52px}
-  .dv .dv-breakrow .dv-rulecell{order:1}
-  .dv .dv-breaknote{order:2;flex:1 1 auto;padding:12px 0 16px 12px}
-  .dv .dv-breakmain{order:3;flex:0 0 100%;padding:0 0 16px 42px}
+  .dv .dv-marginsp.dv-margin-meta{display:flex;flex:1 1 100%;order:3;padding:2px 0 10px 44px}
+  .dv .dv-breakrow .dv-rulecell{display:none}
+  .dv .dv-breaknote{order:1;flex:1 1 100%;padding:14px 8px 4px}
+  .dv .dv-breakmain{order:2;flex:1 1 100%;padding:6px 8px 14px}
 }
 @media (max-width:560px){
-  .dv .dv-wrap{padding:76px 18px 64px}
-  .dv .dv-marginsp.dv-margin-meta{padding-left:44px}
-  .dv h1{font-size:30px}
-  .dv .dv-purpose{font-size:16px}
-  .dv .dv-modes{gap:22px}
-  .dv .dv-main{padding-left:14px}
-  .dv .dv-evmain{padding-left:14px}
+  .dv .dv-wrap{padding:26px 16px 130px}
+  .dv .dv-marginsp.dv-margin-meta{padding-left:40px}
+  .dv h1{font-size:31px}
+  .dv .dv-purpose{font-size:15.5px;margin-top:10px}
+  .dv .dv-modes{gap:10px;margin-top:20px}
+  .dv .dv-mode{padding:13px 14px;border-radius:14px}
+  .dv .dv-mode-name{font-size:14.5px}
+  .dv .dv-mode-no{display:block;margin:0 0 3px}
+  .dv .dv-mode-sub{font-size:13px}
+  .dv .dv-steps{padding:6px 14px;border-radius:16px}
+  .dv .dv-main{padding-left:12px}
+  .dv .dv-evmain{padding-left:12px}
   .dv input.dv-stmt,.dv textarea.dv-stmt,.dv .dv-stmt-static{font-size:17px}
   .dv input.dv-just{font-size:14.5px}
 }
@@ -217,6 +226,7 @@ function BreakRow({ result, reveal, onReveal, onDispute, disputed, offset }) {
   return (
     <div className="dv-breakrow">
       <div className="dv-breaknote">
+        <p className="dv-nova">Nova</p>
         <p className="dv-fault">{faultSentence(result)}</p>
         {disputed ? (
           <p className="dv-disputednote">Disputed. The dispute stays on this working and nothing else happens.</p>
@@ -603,6 +613,7 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
               rows.push(
                 <div className="dv-breakrow" key={"gap" + i}>
                   <div className="dv-breaknote">
+                    <p className="dv-nova">Nova</p>
                     <p className="dv-fault">{st.reason}</p>
                     {disputed[i] ? (
                       <p className="dv-disputednote">Disputed. The dispute stays on this working and nothing else happens.</p>

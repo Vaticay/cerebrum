@@ -170,7 +170,7 @@ function badRadiusTokens(text) {
   const bad = [];
   for (const m of text.matchAll(/(\d+(?:\.\d+)?)(px|%|rem|em)?/g)) {
     if (m[2] === "%" && parseFloat(m[1]) === 50) continue;
-    if (parseFloat(m[1]) >= 3) bad.push(m[0]);
+    const v=parseFloat(m[1]); if (v > 18 && v !== 999) bad.push(m[0]); /* Dec 12 lit room radius cap 18, pill 999 */
   }
   return bad;
 }
@@ -220,7 +220,7 @@ function collectHits(source, rel) {
       const line = leaf.loc ? leaf.loc.start.line : 0;
       if (inRange(radiusRange, line)) continue; // exemption 4, 2026-10-18
       if (leaf.type === "NumericLiteral") {
-        if (leaf.value >= 3) hits.push(`${rel}:${line} [radius] borderRadius ${leaf.value} is 3 or more`);
+        if (leaf.value > 18 && leaf.value !== 999) hits.push(`${rel}:${line} [radius] borderRadius ${leaf.value} is over the lit room cap`);
       } else {
         const text = leafText(leaf);
         if (text == null) continue;
@@ -335,7 +335,7 @@ await test("the checker itself is not vacuous: it catches planted drift and spar
     "const a = { fontWeight: 700 };",
     "const b = { fontWeight: 500 };",
     "const c = { fontFamily: \"Orbitron\", fontWeight: 800 };",
-    "const d = { borderRadius: 12 };",
+    "const d = { borderRadius: 24 };",
     "const e = { borderRadius: \"50%\" };",
     "const f = { borderRadius: 2 };",
     "const g = { boxShadow: \"0 8px 24px rgba(0,0,0,0.4)\" };",
@@ -344,7 +344,7 @@ await test("the checker itself is not vacuous: it catches planted drift and spar
     "const j = { boxShadow: SHADOW.xl(P) };",
     "const SERIF = \"Georgia, 'Times New Roman', serif\";",
     "const OK_SERIF = \"'Source Serif 4', Charter, Georgia, 'Times New Roman', serif\";",
-    "const css = `.x { font-weight: 600; border-radius: 9px; box-shadow: 0 4px 12px rgba(0,0,0,0.3); }`;",
+    "const css = `.x { font-weight: 600; border-radius: 24px; box-shadow: 0 4px 12px rgba(0,0,0,0.3); }`;",
     "// a comment naming \"Georgia, 'Times New Roman', serif\" and fontWeight: 900 is prose, not code",
   ].join("\n");
   const hits = collectHits(planted, "src/planted.jsx");

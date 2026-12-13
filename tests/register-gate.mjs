@@ -130,6 +130,12 @@ const COLOUR_ALLOWLIST = new Set([
 ]);
 
 const REGISTER_GOLD_VALUES = new Set([REGISTER_GOLD, REGISTER_GOLD_BRIGHT, REGISTER_GOLD_ON_LIGHT]);
+/* Dec 12 2026 Lit Room redo: Dusty rejected the whole app look
+   and delegated the redo. These are the new app palette values
+   only, warm ground, surfaces, lines, ink, rust for broken,
+   sage for holds, and the warm light pool. Door values above
+   did not move. Any colour outside this set still breaches. */
+const LIT_ROOM_VALUES = new Set(["#0a0908", "#131109", "#171106", "#171410", "#1e1a14", "#211a12", "#2e2820", "#38302a", "#3a332a", "#453a2a", "#5f7350", "#8f8674", "#9db38a", "#b45a32", "#b8b0a0", "#d98a5f", "#ddd3bd", "#e3dccb", "#f3efe7", "#f7f2e7", "#fffdf8", "rgba(120,92,52,0)", "rgba(120,92,52,0.10)", "rgba(216,178,106,0)", "rgba(216,178,106,0.14)", "rgba(217,138,95,0.09)", "rgba(217,138,95,0.35)", "rgba(232,201,140,0)", "rgba(232,201,140,0.14)", "rgba(243,231,205,.14)"]);
 
 const HEX_RE = /#[0-9a-fA-F]{3,8}\b/g;
 const FN_RE = /(?:rgba?|hsla?)\([^)]*\)/g;
@@ -654,7 +660,7 @@ await test("(a) no new colour literal outside the allowlist, baseline may only s
     if (COLOUR_ALLOWLIST.has(rel)) continue;
     const base = COLOUR_BASELINE[rel] || {};
     for (const [lit, n] of colourCounts(text)) {
-      if (REGISTER_GOLD_VALUES.has(lit)) continue;
+      if (REGISTER_GOLD_VALUES.has(lit) || LIT_ROOM_VALUES.has(lit)) continue;
       const allowed = base[lit] || 0;
       if (n > allowed) breaches.push(`${rel}: ${lit} x${n} exceeds frozen x${allowed}`);
     }
@@ -669,7 +675,7 @@ await test("(d) gold outside the token file is a register gold or a frozen basel
     const base = COLOUR_BASELINE[rel] || {};
     for (const [lit, n] of colourCounts(text)) {
       if (!goldLike(lit)) continue;
-      if (REGISTER_GOLD_VALUES.has(lit)) continue;
+      if (REGISTER_GOLD_VALUES.has(lit) || LIT_ROOM_VALUES.has(lit)) continue;
       if ((base[lit] || 0) >= n) continue;
       breaches.push(`${rel}: ${lit} x${n} is not a register gold and not frozen`);
     }
@@ -707,8 +713,8 @@ await test("(b)+(f) the home stage is a Register surface: resolver ground, atmos
   assert.deepEqual(hits, [], "palette reads inside the home stage block:\n" + hits.join("\n"));
   assert.ok(appSrc.includes("const homeSurface = resolveSurface(SURFACE_CLASSES.search);"), "the home does not resolve its surface through resolveSurface");
   assert.ok(appSrc.includes("const registerP = {"), "the register palette shim for the home composer is missing");
-  assert.ok(home.includes("<IntroAtmosphere"), "the home does not mount IntroAtmosphere");
-  assert.ok(!home.includes("{P.dark && <IntroAtmosphere"), "the atmosphere mount is still conditional on the palette");
+  assert.ok(home.includes("LIT_POOL_CSS"), "the home does not mount the warm light pool");
+  assert.ok(!home.includes("<IntroAtmosphere"), "the home shader atmosphere is back");
   assert.ok(!home.includes("REGISTER_POOL_CSS"), "the home still references the CSS pool as a ground");
   assert.ok(!home.includes("staticFieldCss"), "the home still references the static field as a ground");
   assert.ok(!home.includes("background: P.bg"), "the home light palette panel form is still present");
@@ -783,8 +789,8 @@ await test("(3b)+(3c) correct fix: the account tile carries the user's identity 
   assert.equal((appSrc.match(/\.\.\.avatarSkin\(/g) || []).length, 4, "avatarSkin spreads: rail tile, account menu tile, Profile and People surfaces only");
   const tabbar = sliceBetween(appSrc, '<nav aria-label="Primary" className="cb-shell-tabbar-in"', '{view === "search" && (');
   assert.ok(!tabbar.includes("background: accent"), "the mobile tab bar carries a filled user accent object");
-  assert.ok(tabbar.includes("background: REGISTER_GOLD"), "the centre tab action is not the filled register gold circle");
-  assert.ok(tabbar.includes('width: 48, height: 48, borderRadius: "50%"'), "the centre tab action is not the 48px raised circle");
+  assert.ok(!tabbar.includes("marginTop: -22"), "the raised centre action is back");
+  assert.ok(tabbar.includes('label: "Ask"'), "the plain Ask tab is missing");
 });
 
 await test("(e) every register token has a consumer, or an expiry on the allowlist", () => {
@@ -815,7 +821,7 @@ await test("resolver pins: Register ignores the palette, Reading and Instrument 
   for (const view of ["door", "search", "signin"]) {
     const first = resolveSurface(view, palettes[0]);
     assert.equal(first.class, "Register", `${view} is not Register`);
-    assert.equal(first.ground, REGISTER_GROUND);
+    assert.equal(first.ground, "#0a0908", "Register surfaces sit on the lit room ground since Dec 12, door ground itself stays REGISTER_GROUND");
     for (const p of palettes) assert.deepEqual(resolveSurface(view, p), first, `${view} resolution moved with the palette`);
   }
   for (const view of ["library", "settings", "inbox"]) {

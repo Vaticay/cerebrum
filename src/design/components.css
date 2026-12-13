@@ -21,7 +21,7 @@
    so a nested dark section can never inherit the outer theme's computed
    ink while using dark variables. */
 .bl-theme {
-  background: var(--bl-ground);
+  background: var(--bl-ground-bg);
   color: var(--bl-ink);
   font-family: var(--bl-font-ui);
   font-size: var(--bl-text-body);
@@ -37,7 +37,7 @@
 }
 
 .bl-label {
-  font-family: var(--bl-font-mono);
+  font-family: var(--bl-font-ui);
   font-size: var(--bl-text-micro);
   letter-spacing: var(--bl-tracking-label);
   text-transform: uppercase;
@@ -120,7 +120,7 @@
 .bl-rail-seg-current {
   width: var(--bl-rule-width);
   margin-left: calc(var(--bl-rule-width) / -2);
-  background: var(--bl-ink);
+  background: var(--bl-accent);
 }
 
 /* Out of true. The segment sits off the axis by the row offset. The
@@ -312,7 +312,7 @@
 }
 
 .bl-surface-index {
-  font-family: var(--bl-font-mono);
+  font-family: var(--bl-font-ui);
   font-size: var(--bl-text-micro);
   color: var(--bl-ink-2);
 }
@@ -326,7 +326,7 @@
 
 .bl-surface-meta {
   margin-left: auto;
-  font-family: var(--bl-font-mono);
+  font-family: var(--bl-font-ui);
   font-size: var(--bl-text-micro);
   color: var(--bl-ink-2);
   white-space: nowrap;
@@ -346,7 +346,7 @@
 }
 
 .bl-evidence-stance {
-  font-family: var(--bl-font-mono);
+  font-family: var(--bl-font-ui);
   font-size: var(--bl-text-micro);
   letter-spacing: var(--bl-tracking-label);
   text-transform: uppercase;
@@ -403,7 +403,7 @@
 }
 
 .bl-step-state {
-  font-family: var(--bl-font-mono);
+  font-family: var(--bl-font-ui);
   font-size: var(--bl-text-micro);
   letter-spacing: var(--bl-tracking-label);
   text-transform: uppercase;
@@ -508,3 +508,12 @@
     transition: none;
   }
 }
+
+/* Lit Room card. Warm surface, warm border, soft corners. */
+.bl-card {
+  background: var(--bl-raised);
+  border: 1px solid var(--bl-hairline);
+  border-radius: 17px;
+  padding: var(--bl-space-5);
+}
+.bl-btn-primary { border-radius: 999px; }

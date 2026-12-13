@@ -767,9 +767,10 @@ await test("the mobile centre tab is the filled gold action again (correct fix)"
   assert.ok(tabbarAt > 0, "the mobile tab bar is missing");
   const tabbar = appSrc.slice(tabbarAt, appSrc.indexOf('{view === "search" && (', tabbarAt));
   assert.ok(!tabbar.includes("background: accent"), "the tab bar carries a filled user accent object");
-  assert.ok(tabbar.includes("background: REGISTER_GOLD"), "the centre tab action is not filled register gold");
-  assert.ok(tabbar.includes('width: 48, height: 48, borderRadius: "50%"'), "the centre tab action is not the 48px circle");
-  assert.ok(tabbar.includes("marginTop: -22"), "the centre tab action is not raised over the bar");
+  /* Dec 12 2026 Lit Room redo: Dusty rejected the raised gold
+     plus button overlapping content. Five plain tabs now. */
+  assert.ok(!tabbar.includes("marginTop: -22"), "the raised centre action is back over the bar");
+  assert.ok(tabbar.includes('label: "Ask"') && tabbar.includes('label: "Home"'), "the five plain tabs are missing");
 });
 await test("no style color property anywhere in the app is assigned a bare imported function", async () => {
   // The FAB bug's class, pinned precisely: a style object's color

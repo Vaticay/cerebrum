@@ -145,7 +145,7 @@ import {
   Intro, Mark, MarkBreathe,
   plateHead,
 } from "./intro.jsx";
-import { REGISTER_GOLD, REGISTER_GOLD_ON_LIGHT, REGISTER_GROUND, REGISTER_INK, REGISTER_LINE, REGISTER_LINE_STRONG, REGISTER_POOL_CSS, REGISTER_RAISED, REGISTER_SURFACE, SURFACE_CLASSES, resolveSurface } from "./registerTokens.js";
+import { REGISTER_GOLD, REGISTER_GOLD_ON_LIGHT, REGISTER_GROUND, REGISTER_INK, REGISTER_LINE, REGISTER_LINE_STRONG, REGISTER_POOL_CSS, REGISTER_RAISED, REGISTER_SURFACE, LIT_GROUND, LIT_SURFACE, LIT_RAISED, LIT_RECESSED, LIT_INK, LIT_LINE, LIT_LINE_STRONG, LIT_POOL_CSS, SURFACE_CLASSES, resolveSurface } from "./registerTokens.js";
 
 import { IntroAtmosphere } from "./introAtmosphere.jsx";
 
@@ -2536,7 +2536,7 @@ function SignalComposer({
            2026-11-02 (beta readability): the dark value rose 0.52 to
            0.60 so the Mid palette margin clears 5 to 1 as well. */
         "--cb-ph": P.dark ? "rgba(242,244,242,0.52)" : "rgba(34,37,42,0.66)",
-        "--cb-bg": P.bg,
+        "--cb-bg": P.surface,
         /* Correct fix (2026-11-02): the Ask label reads
            --cb-ask-ink, which is the surface ink on the filled
            pill; the stage key's ink is --cb-on-acc below,
@@ -2551,7 +2551,7 @@ function SignalComposer({
            in the product already makes. */
         "--cb-ask-ink": P.ink,
         "--cb-on-acc": accentText(accent),
-        "--cb-ink55": REGISTER_INK.ink55,
+        "--cb-ink55": P.faint,
       }}
     >
       <div className="cb-ask-field">
@@ -4948,8 +4948,8 @@ function renderAnswer(text, sources, P, accent, hoverCite, setHoverCite, activeC
          sets in the subhead role instead. No negative tracking on
          reading text. Hierarchy comes from measure and rhythm, not
          a second size. */
-      fontSize: isLede ? FONT_SIZES.subhead : FONT_SIZES.body,
-      lineHeight: 1.55,
+      fontSize: isLede ? 18 : 17,
+      lineHeight: 1.65,
       margin: 0, color: P.ink,
       letterSpacing: "0", fontFamily: "var(--cb-serif)", fontWeight: ev ? ev.weight : 400,
       fontOpticalSizing: "auto",
@@ -7892,7 +7892,7 @@ function ProModal({ P, accent, at, user, proStatus, onClose, onSignIn, initialPl
           For the researchers who live here. Free today means 50 AI answers every 5 days, and searching needs no account.
         </div>
         {reason ? (
-          <div role="note" style={{ marginBottom: 20, padding: "12px 16px", border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, background: P.surface, fontSize: FONT_SIZES.label, color: P.ink, lineHeight: 1.55, fontFamily: "var(--cb-font)" }}>
+          <div role="note" style={{ marginBottom: 20, padding: "12px 16px", border: `1px solid ${P.line}`, borderRadius: 17, background: P.surface, fontSize: FONT_SIZES.label, color: P.ink, lineHeight: 1.55, fontFamily: "var(--cb-font)" }}>
             {reason}
           </div>
         ) : null}
@@ -10977,21 +10977,31 @@ function ProvenanceColophon({ t, P }) {
    the one source list now; this panel is a one line count with a jump
    link to it. */
 function AnswerSourcesPanel({ t, P, accent, onJumpToBibliography }) {
-  const sources = t.sources || [];
-  /* Note: the guard below is phrased as `=== 0` rather than `!length`
-     because a source-wide test guards EvidenceSection against an early
-     `return null` on empty sources — the phrasing keeps that assertion
-     unambiguous while this panel still renders nothing when uncited. */
+  const sources = (t.sources || []).filter((x) => x && !x.uncited);
   if (sources.length === 0) return null;
+  const shown = sources.slice(0, 4);
   return (
-    <div style={{ marginTop: 22, paddingTop: 14, borderTop: `1px solid ${P.line}`, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }} className="cb-fade">
-      <span style={{ fontSize: FONT_SIZES.label, color: P.ink2, fontFamily: "var(--cb-font)" }}>
-        {sourceCountsLabel(sources)} for this answer
-      </span>
-      <button type="button" onClick={onJumpToBibliography}
-        style={{ minHeight: 44, padding: "6px 4px", fontSize: FONT_SIZES.label, fontWeight: 500, background: "none", border: "none", color: accentInk(P, accent), cursor: "pointer", fontFamily: "var(--cb-font)", textDecoration: "underline", textUnderlineOffset: 4 }}>
-        See the bibliography
-      </button>
+    <div style={{ marginTop: 26 }} className="cb-fade">
+      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, marginBottom: 10 }}>
+        <span style={{ fontSize: 12, fontWeight: 500, letterSpacing: "0.12em", textTransform: "uppercase", color: P.faint, fontFamily: "var(--cb-font)" }}>The papers under this</span>
+        <button type="button" onClick={onJumpToBibliography}
+          style={{ minHeight: 44, padding: "6px 4px", fontSize: FONT_SIZES.label, fontWeight: 500, background: "none", border: "none", color: accentInk(P, accent), cursor: "pointer", fontFamily: "var(--cb-font)" }}>
+          {sourceCountsLabel(sources)}
+        </button>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10 }}>
+        {shown.map((src, i) => (
+          <button key={i} type="button" onClick={onJumpToBibliography}
+            style={{ textAlign: "left", background: P.surface, border: `1px solid ${P.line}`, borderRadius: 16, padding: "14px 14px 12px", cursor: "pointer", color: P.ink, fontFamily: "var(--cb-font)", minHeight: 44 }}>
+            <span style={{ display: "block", fontFamily: "var(--cb-serif)", fontSize: 16, fontWeight: 500, lineHeight: 1.3 }}>
+              {String(src.authors || src.author || "Paper").split(",")[0]}{src.year ? ` ${src.year}` : ""}
+            </span>
+            <span style={{ display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden", marginTop: 6, fontSize: 14, lineHeight: 1.45, color: P.ink2 }}>
+              {src.title || src.journal || ""}
+            </span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -11033,7 +11043,7 @@ function DiscoveryChips({ t, P, accent, onSaveInvestigation, onCreateDiagram, on
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
         {chips.map((c) => (
           <UIButton P={P} variant="ghost" key={c.key} onClick={c.onClick}
-            style={{ minHeight: 44, padding: "8px 16px", fontSize: FONT_SIZES.label, fontWeight: 500, background: withAlpha(accent, 0.08), color: accentInk(P, accent), border: `1px solid ${withAlpha(accent, 0.25)}`, borderRadius: 0, cursor: "pointer", fontFamily: "var(--cb-font)", display: "inline-flex", alignItems: "center", gap: 8 }}>
+            style={{ minHeight: 44, padding: "8px 16px", fontSize: FONT_SIZES.label, fontWeight: 500, background: withAlpha(accent, 0.08), color: accentInk(P, accent), border: `1px solid ${withAlpha(accent, 0.25)}`, borderRadius: 999, cursor: "pointer", fontFamily: "var(--cb-font)", display: "inline-flex", alignItems: "center", gap: 8 }}>
             <Icon name={c.icon} size={14} /> {c.label}
           </UIButton>
         ))}
@@ -14028,7 +14038,7 @@ function WorkspacePage({ P, accent, isMobile, title, count, description, actions
                 color: P.ink2, background: P.dark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.05)",
                 border: `1px solid ${P.line}`,
                 boxShadow: P.dark ? "none" : "none",
-                padding: "4px 11px", borderRadius: 0, fontVariantNumeric: "tabular-nums",
+                padding: "4px 11px", borderRadius: 999, fontVariantNumeric: "tabular-nums",
               }}>{count}</span>
             )}
             {actions && <div style={{ alignItems: "center", marginLeft: isMobile ? 0 : "auto", display: "flex", gap: 8, flexWrap: "wrap" }}>{actions}</div>}
@@ -14056,19 +14066,19 @@ function WorkspaceEmpty({ P, accent, icon, title, body, action, isMobile = false
          redesign pass 1): the ambient film is gone, so the glass recipe
          this used to share with every other panel is now a solid surface
          with one hairline border and no shadow — never a pure-black void. */
-      padding: isMobile ? "48px 22px" : "64px 28px", borderRadius: RADIUS.lg,
+      padding: isMobile ? "40px 22px" : "52px 28px", borderRadius: 18,
       position: "relative", overflow: "hidden",
-      border: P.dark ? "1px solid rgba(255,255,255,0.09)" : `1px solid ${P.line2}`,
+      border: `1px solid ${P.line}`,
       background: P.surface,
     }}>
       <span aria-hidden="true" style={{
         display: "inline-flex", alignItems: "center", justifyContent: "center",
-        width: 46, height: 46, borderRadius: RADIUS.md, marginBottom: 15,
+        width: 46, height: 46, borderRadius: "50%", marginBottom: 15,
         color: accent, background: withAlpha(accent, 0.1),
         border: `1px solid ${withAlpha(accent, 0.22)}`,
       }}><Icon name={icon} size={20} /></span>
-      <div style={{ position: "relative", fontSize: isMobile ? FONT_SIZES.subhead : 19, fontWeight: 500, color: P.ink, fontFamily: "var(--cb-font)", letterSpacing: TYPE.heading.letterSpacing }}>{title}</div>
-      <div style={{ fontSize: FONT_SIZES.body, color: P.faint, lineHeight: 1.6, marginTop: 8, maxWidth: 400, fontFamily: "var(--cb-font)" }}>{body}</div>
+      <div style={{ position: "relative", fontSize: isMobile ? 22 : 24, fontWeight: 500, color: P.ink, fontFamily: "var(--cb-serif)", lineHeight: 1.25 }}>{title}</div>
+      <div style={{ fontSize: FONT_SIZES.body, color: P.ink2, lineHeight: 1.6, marginTop: 8, maxWidth: 420, fontFamily: "var(--cb-font)" }}>{body}</div>
       {action && <div style={{ marginTop: 18 }}>{action}</div>}
     </div>
   );
@@ -16240,7 +16250,7 @@ function AnswerSection({ eyebrow, title, right, children, P, accent, style, quie
           panel form the Desk and checker use; the surface step and
           the hairline carry it, not a radius and a lift. */}
       {tray ? (
-        <div className="cb-ar-tray" style={{ background: P.surface, border: `1px solid ${P.line}`, borderRadius: 0, padding: "18px 20px", boxShadow: "none" }}>
+        <div className="cb-ar-tray" style={{ background: P.surface, border: `1px solid ${P.line}`, borderRadius: 17, padding: "18px 20px", boxShadow: "none" }}>
           {children}
         </div>
       ) : children}
@@ -20669,7 +20679,7 @@ function makeStyles(P, accent, at, isMobile = false, density = "comfortable") {
        reel/field/grain stack it used to be transparent for is gone, so
        there is nothing left to show through — a transparent page was only
        ever the reel's window. Every product surface is a solid shell now. */
-    page: { minHeight: "100dvh", background: REGISTER_GROUND, color: P.ink, fontFamily: font, WebkitFontSmoothing: "antialiased", display: "flex", flexDirection: "column", overflowX: "clip" },
+    page: { minHeight: "100dvh", background: P.dark ? LIT_POOL_CSS : P.bg, color: P.ink, fontFamily: font, WebkitFontSmoothing: "antialiased", display: "flex", flexDirection: "column", overflowX: "clip" },
 
     /* RESTORED 2026-09-17: the film grain overlay — the texture of the
        ambient stack. A fixed noise layer at the palette's grain opacity;
@@ -20779,8 +20789,8 @@ function makeStyles(P, accent, at, isMobile = false, density = "comfortable") {
          from painting the frame with the surface system the
          interiors were ordered to leave; the frame now carries
          the door's values, and interiors carry their own. */
-      background: REGISTER_GROUND,
-      borderRight: `1px solid ${REGISTER_LINE}`,
+      background: LIT_RECESSED,
+      borderRight: `1px solid ${LIT_LINE}`,
       display: "flex", flexDirection: "column",
       transform: isMobile ? "translateX(-100%)" : "none",
       transition: "transform 280ms var(--cb-ease)",
@@ -20792,13 +20802,13 @@ function makeStyles(P, accent, at, isMobile = false, density = "comfortable") {
        was small and visible on every screen. */
     sidebarBrand: { display: "flex", alignItems: "center", gap: 10, padding: "24px 24px 24px", cursor: "pointer", flexShrink: 0 },
     sidebarNav: { flex: 1, overflowY: "auto", padding: "6px 12px", display: "flex", flexDirection: "column", gap: 2 },
-    sidebarSectionLabel: { fontSize: FONT_SIZES.caption, fontWeight: 500, letterSpacing: TRACKING.tight, color: REGISTER_INK.ink55, fontFamily: "var(--cb-font)", padding: "16px 12px 6px" },
+    sidebarSectionLabel: { fontSize: FONT_SIZES.caption, fontWeight: 500, letterSpacing: TRACKING.tight, color: LIT_INK.ink55, fontFamily: "var(--cb-font)", padding: "16px 12px 6px" },
     sidebarItem: {
       display: "flex", alignItems: "center", gap: 12, width: "100%", textAlign: "left",
       /* 44px min-height for touch targets (was 38px, which defeated the
          global 44px button floor via inline style). */
-      padding: "9px 12px", minHeight: 44, borderRadius: RADIUS.lg, border: "none", background: "transparent",
-      color: REGISTER_INK.ink72, cursor: "pointer", fontSize: FONT_SIZES.label, fontWeight: 500,
+      padding: "9px 12px", minHeight: 44, borderRadius: 12, border: "none", background: "transparent",
+      color: LIT_INK.ink72, cursor: "pointer", fontSize: FONT_SIZES.label, fontWeight: 500,
       /* Shell polish, 2026-10-28: the row state change (hover fill,
          active fill, ink) moves on the one curve instead of the
          generic ease it carried. */
@@ -20820,14 +20830,14 @@ function makeStyles(P, accent, at, isMobile = false, density = "comfortable") {
        white step (see hoverIn in the Sidebar), so tint means current
        page and nothing else. */
     sidebarItemActive: {
-      background: "rgba(255,255,255,0.07)", color: REGISTER_INK.ink, fontWeight: 500,
+      background: withAlpha(REGISTER_GOLD, 0.13), color: LIT_INK.ink, fontWeight: 500,
       boxShadow: `none`,
     },
     sidebarItemBadge: { marginLeft: "auto", fontSize: FONT_SIZES.caption, fontWeight: 500, color: REGISTER_INK.ink72, background: "rgba(255,255,255,0.08)", padding: "2px 7px", borderRadius: RADIUS.viewport, fontFamily: "var(--cb-font)" },
     /* Shell polish, 2026-10-28: on phones the rail is a full height
        drawer, so its footer clears the home indicator inset; desktop
        keeps the plain 16px foot. */
-    sidebarFooter: { flexShrink: 0, padding: isMobile ? "12px 12px calc(16px + env(safe-area-inset-bottom, 0px))" : "12px 12px 16px", borderTop: `1px solid ${REGISTER_LINE}`, display: "flex", flexDirection: "column", gap: 2 },
+    sidebarFooter: { flexShrink: 0, padding: isMobile ? "12px 12px calc(16px + env(safe-area-inset-bottom, 0px))" : "12px 12px 16px", borderTop: `1px solid ${LIT_LINE}`, display: "flex", flexDirection: "column", gap: 2 },
     // `position: relative` + `zIndex: 1` are load-bearing, not decoration:
     // without them this is a plain static box, which CSS paints in the
     // in-flow layer — strictly below ANY positioned element in the same
@@ -20891,7 +20901,7 @@ function makeStyles(P, accent, at, isMobile = false, density = "comfortable") {
        100%) guarantees the backdrop reaches the viewport bottom even when
        the content is short. Document Mode overrides this back to
        transparent at its mount: it runs its own film by design. */
-    pageView: { flex: 1, width: "100%", background: REGISTER_GROUND, minHeight: "100dvh", position: "relative", zIndex: Z.content },
+    pageView: { flex: 1, width: "100%", background: P.dark ? LIT_POOL_CSS : P.bg, minHeight: "100dvh", position: "relative", zIndex: Z.content },
     /* Reading panels: stable surfaces for profiles, bibliography, inbox,
        and long answers. The footage stays visible around them; the text
        sits on a solid surface that doesn't compete with it.
@@ -20902,7 +20912,7 @@ function makeStyles(P, accent, at, isMobile = false, density = "comfortable") {
       // palette surface (dark) or raised (light) with the palette
       // small shadow, replacing the two hard coded flat fills.
       background: P.dark ? P.surface : P.raised,
-      borderRadius: RADIUS.lg, padding: isMobile ? 20 : 32,
+      borderRadius: 17, padding: isMobile ? 20 : 32,
       border: `1px solid ${P.line}`,
       boxShadow: P.shadowSm,
     },
@@ -20917,7 +20927,7 @@ function makeStyles(P, accent, at, isMobile = false, density = "comfortable") {
        jammed into the corner, while the home screen gives its content a
        third of the viewport — the two did not read as the same product. */
     pageViewInner: { maxWidth: 820, width: "100%", margin: "0 auto", padding: isMobile ? "76px 20px 72px" : "56px 32px 80px" },
-    pageViewTitle: { fontSize: isMobile ? 32 : FONT_SIZES.display, fontWeight: TYPE.display.fontWeight, letterSpacing: TYPE.display.letterSpacing, lineHeight: TYPE.display.lineHeight, color: P.ink, fontFamily: "var(--cb-font)" },
+    pageViewTitle: { fontSize: isMobile ? 32 : FONT_SIZES.display, fontFamily: "var(--cb-serif)", fontWeight: TYPE.display.fontWeight, letterSpacing: TYPE.display.letterSpacing, lineHeight: TYPE.display.lineHeight, color: P.ink },
 
     /* ── Scroll area ── */
     // No longer a scroll container itself (see `page` note above) — the
@@ -24548,22 +24558,23 @@ function App({ profileHandle = null, initialView = null } = {}) {
     const name = isProPalette(paletteName) && !(user && user.isPro) ? "Dark" : paletteName;
     return PALETTES[name] || PALETTES.Dark;
   })();
-  const P = onRegisterSurface ? {
+  const litPalette = {
     ...paletteBase,
     dark: true,
-    bg: REGISTER_GROUND,
-    surface: REGISTER_SURFACE,
-    raised: REGISTER_RAISED,
-    ink: REGISTER_INK.ink,
-    ink2: REGISTER_INK.ink72,
-    faint: REGISTER_INK.ink55,
-    line: REGISTER_LINE,
-    line2: REGISTER_LINE_STRONG,
+    bg: LIT_GROUND,
+    surface: LIT_SURFACE,
+    raised: LIT_RAISED,
+    ink: LIT_INK.ink,
+    ink2: LIT_INK.ink72,
+    faint: LIT_INK.ink55,
+    line: LIT_LINE,
+    line2: LIT_LINE_STRONG,
     shadow: "none",
     shadowSm: "none",
     grain: 0,
-    skel: `linear-gradient(90deg, ${REGISTER_SURFACE} 25%, ${REGISTER_RAISED} 50%, ${REGISTER_SURFACE} 75%)`,
-  } : paletteBase;
+    skel: `linear-gradient(90deg, ${LIT_SURFACE} 25%, ${LIT_RAISED} 50%, ${LIT_SURFACE} 75%)`,
+  };
+  const P = (onRegisterSurface || paletteBase.dark) ? litPalette : paletteBase;
   // "Mono" isn't a real color swatch — it means "match the current palette's
   // own ink," which is why it's derived from P.dark rather than read out of
   // ACCENTS. Any other named accent (Sage, or a future addition) is a real
@@ -24574,7 +24585,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
   /* On Register surfaces the accent is the register gold, per
      the ruling. Everywhere else the picked accent drives, with
      the custom color winning when it is a valid hex. */
-  const accent = onRegisterSurface ? REGISTER_GOLD : (
+  const accent = (onRegisterSurface || paletteBase.dark) ? REGISTER_GOLD : (
     (customAccent && /^#[0-9a-fA-F]{6}$/.test(customAccent))
       ? customAccent
       : accentName === "Mono"
@@ -24585,22 +24596,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
   /* Sign in is a Register surface whatever view sits behind
      it, so the auth modal always receives the register palette
      and the register gold explicitly. */
-  const registerPalette = {
-    ...paletteBase,
-    dark: true,
-    bg: REGISTER_GROUND,
-    surface: REGISTER_SURFACE,
-    raised: REGISTER_RAISED,
-    ink: REGISTER_INK.ink,
-    ink2: REGISTER_INK.ink72,
-    faint: REGISTER_INK.ink55,
-    line: REGISTER_LINE,
-    line2: REGISTER_LINE_STRONG,
-    shadow: "none",
-    shadowSm: "none",
-    grain: 0,
-    skel: `linear-gradient(90deg, ${REGISTER_SURFACE} 25%, ${REGISTER_RAISED} 50%, ${REGISTER_SURFACE} 75%)`,
-  };
+  const registerPalette = litPalette;
   /* Live tab icon: sweeping activity arc while a search is in flight,
      inbox badge for unread threads, mark tinted with the user's accent.
      Placed after `accent` is initialized — calling it earlier threw
@@ -26562,8 +26558,8 @@ function App({ profileHandle = null, initialView = null } = {}) {
                 /* Opaque fill, no backdrop blur: a full-width fixed bar over
                    scrolling content is per-frame compositor work on a phone
                    for zero legibility gain at 56px. */
-                background: REGISTER_GROUND,
-                borderBottom: `1px solid ${REGISTER_LINE}`,
+                background: LIT_GROUND,
+                borderBottom: `1px solid ${LIT_LINE}`,
               }}>
               <button
                 className="cb-hbtn"
@@ -26573,18 +26569,22 @@ function App({ profileHandle = null, initialView = null } = {}) {
                 style={{
                   /* Shell polish, 2026-10-28: 48px thumb target,
                      still inside the 56px bar. */
-                  width: 48, height: 48, borderRadius: "50%", flexShrink: 0,
+                  width: 44, height: 44, borderRadius: 12, flexShrink: 0,
                   display: "flex", alignItems: "center", justifyContent: "center",
                   background: "transparent",
-                  border: `1px solid ${REGISTER_LINE}`,
-                  color: REGISTER_INK.ink, cursor: "pointer",
+                  border: "none",
+                  color: LIT_INK.ink72, cursor: "pointer",
                 }}
               >
                 <Icon name="menu" size={18} />
               </button>
               <div style={{ flex: 1, minWidth: 0, padding: "0 6px" }}>
-                <div key={headerTitle} className="cb-shell-title-in" style={{ fontSize: FONT_SIZES.body, fontWeight: 500, color: REGISTER_INK.ink, fontFamily: "var(--cb-font)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{headerTitle}</div>
+                <div key={headerTitle} className="cb-shell-title-in" style={{ fontSize: 19, fontWeight: 500, color: LIT_INK.ink, fontFamily: "var(--cb-serif)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{headerTitle}</div>
               </div>
+              <button type="button" onClick={() => { sfx(); stableSidebarNavigate("profile"); }} aria-label="Account" title="Account"
+                style={{ width: 38, height: 38, borderRadius: "50%", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", background: LIT_SURFACE, border: `1px solid ${LIT_LINE_STRONG}`, color: REGISTER_GOLD, cursor: "pointer", fontSize: 14, fontWeight: 500, fontFamily: "var(--cb-font)" }}>
+                {user ? (user.name || user.email || "?")[0].toUpperCase() : <Icon name="user" size={17} />}
+              </button>
               {/* 2026-10-22 (simplify audit SH3): Inbox and Account
                   left the mobile header. The bottom nav carries both,
                   with the unread badge, so the header is menu and
@@ -26594,7 +26594,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
             <nav aria-label="Primary" className="cb-shell-tabbar-in" style={{
               position: "fixed", bottom: 0, left: 0, right: 0, zIndex: Z.headerBar,
               display: "flex", alignItems: "stretch",
-              background: REGISTER_GROUND, borderTop: `1px solid ${REGISTER_LINE}`,
+              background: LIT_RECESSED, borderTop: `1px solid ${LIT_LINE}`,
               "--cb-accent": REGISTER_GOLD,
               paddingBottom: "env(safe-area-inset-bottom)",
               /* Shell polish, 2026-10-28: side insets so the end
@@ -26604,14 +26604,13 @@ function App({ profileHandle = null, initialView = null } = {}) {
               paddingRight: "env(safe-area-inset-right, 0px)",
             }}>
               {[
-                { key: "desk", label: "Home", icon: "search" },
+                { key: "desk", label: "Home", icon: "table" },
+                { key: "new", label: "Ask", icon: "search" },
+                { key: "learn", label: "Nova", icon: "cortex" },
                 { key: "library", label: "Library", icon: "bookmark" },
-                { key: "learn", label: "Nova", icon: "cortex", glyph: true },
-                { key: "new", label: "New search", icon: "plus", fab: true },
                 { key: "inbox", label: "Inbox", icon: "mail", badge: unreadCount },
-                { key: "profile", label: "Account", icon: "user" },
               ].map((t) => {
-                const isActiveTab = view === t.key;
+                const isActiveTab = t.key === "new" ? view === "search" : view === t.key;
                 return (
                   <button key={t.key} onClick={() => { sfx(); stableSidebarNavigate(t.key); }}
                     className="cb-shell-tab" data-active={isActiveTab ? "true" : undefined}
@@ -26620,7 +26619,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                       flex: 1, minHeight: 64, display: "flex", flexDirection: "column",
                       alignItems: "center", justifyContent: "center", gap: 3,
                       background: "transparent", border: "none", cursor: "pointer",
-                      color: isActiveTab ? REGISTER_GOLD : REGISTER_INK.ink55,
+                      color: isActiveTab ? REGISTER_GOLD : LIT_INK.ink55,
                       fontSize: FONT_SIZES.caption, fontWeight: 500, fontFamily: "var(--cb-font)",
                       position: "relative",
                     }}>
@@ -26629,37 +26628,12 @@ function App({ profileHandle = null, initialView = null } = {}) {
                         curve; the New search action is the raised
                         circle, never the current destination, so it
                         carries no rule. */}
-                    {!t.fab && <span aria-hidden="true" className="cb-shell-tab-ind" />}
-                    {t.fab ? (
-                      /* Correct fix (2026-11-02): the filled centre
-                         action is restored. The Wave Zero hairline
-                         read as a tab indicator, not a button, and
-                         the primary action of the app carried the
-                         same weight as Settings. The 48px filled
-                         gold circle with the plus, raised over the
-                         bar, is the pre incident form. */
-                      <span aria-hidden="true" style={{
-                        width: 48, height: 48, borderRadius: "50%", flexShrink: 0,
-                        background: REGISTER_GOLD, color: REGISTER_GROUND,
-                        display: "flex", alignItems: "center", justifyContent: "center",
-                        marginTop: -22, boxShadow: P.shadowSm,
-                      }}>
-                        <Icon name="plus" size={20} />
-                      </span>
-                    ) : (
-                      <span style={{ position: "relative", display: "inline-flex" }}>
-                        {t.glyph ? <NovaGlyph size={22} /> : <Icon name={t.icon} size={20} />}
-                        {/* The badge ground is a step darker than the
-                            status red: white on #e5484d computes to
-                            3.91 to 1, under the 4.5 floor for the
-                            numeral it carries. #d13438 computes to
-                            4.93 to 1 and reads as the same red. The
-                            count itself is spoken by the button's
-                            aria-label above; the badge stays hidden. */}
-                        {t.badge > 0 && <span className="cb-shell-badge" style={{ position: "absolute", top: -4, right: -8, minWidth: 16, height: 16, borderRadius: RADIUS.md, background: "#d13438", color: "#fff", fontSize: 10, fontWeight: 500, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 4px" }} aria-hidden="true">{t.badge > 9 ? "9+" : t.badge}</span>}
-                      </span>
-                    )}
-                    <span style={{ whiteSpace: "nowrap", color: t.fab ? REGISTER_INK.ink72 : undefined }}>{t.label}</span>
+                    <span aria-hidden="true" className="cb-shell-tab-ind" />
+                    <span style={{ position: "relative", display: "inline-flex" }}>
+                      {t.glyph ? <NovaGlyph size={22} /> : <Icon name={t.icon} size={20} />}
+                      {t.badge > 0 && <span className="cb-shell-badge" style={{ position: "absolute", top: -4, right: -8, minWidth: 16, height: 16, borderRadius: RADIUS.md, background: "#d13438", color: "#fff", fontSize: 10, fontWeight: 500, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 4px" }} aria-hidden="true">{t.badge > 9 ? "9+" : t.badge}</span>}
+                    </span>
+                    <span style={{ whiteSpace: "nowrap" }}>{t.label}</span>
                   </button>
                 );
               })}
@@ -26676,7 +26650,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
          gone. Selecting text now does what selecting text does everywhere
          else; SelectionAsk offers the search as a button the reader has to
          actually press. */
-      <div style={{ ...S.scroll, background: started ? REGISTER_POOL_CSS : REGISTER_GROUND }} ref={threadRef} className="cb-shell-view-in">
+      <div style={{ ...S.scroll, background: P.dark ? LIT_POOL_CSS : P.bg }} ref={threadRef} className="cb-shell-view-in">
         <SelectionAsk onAsk={(q) => ask(q)} P={P} accent={accent} containerRef={threadRef} />
         <div style={view === "search" ? { ...S.container, maxWidth: 1760 } : S.container}>
           {!started ? (
@@ -26778,7 +26752,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   IntroAtmosphere itself. Still under reduced
                   motion or animation off, exactly as the door
                   holds still. */}
-              <IntroAtmosphere animationMode={animationMode} speed={animSpeed} still={stageReducedMotion || animationMode === "off"} />
+              <div aria-hidden="true" style={{ position: "absolute", inset: 0, background: LIT_POOL_CSS, pointerEvents: "none" }} />
               <input ref={imageInputRef} type="file" accept="image/*" onChange={onImagePicked} style={{ display: "none" }} />
               <div className="cb-homeb-column" style={{
                 width: "100%", minWidth: 0, maxWidth: LAYOUT.answer, padding: isMobile ? "0 18px" : "0 24px",
@@ -26798,8 +26772,8 @@ function App({ profileHandle = null, initialView = null } = {}) {
                 {/* 1. The top line, over the hairline that
                     structures the page, the way the Desk's top
                     row rules off its head. */}
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, borderBottom: `1px solid ${homeSurface.line}`, paddingBottom: 14 }}>
-                  <span style={{ fontFamily: "var(--cb-serif)", fontSize: FONT_SIZES.section, fontWeight: 500, lineHeight: 1.2, color: homeSurface.ink.ink }}>Cerebrum</span>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, paddingBottom: 6 }}>
+                  <span style={{ fontFamily: "var(--cb-serif)", fontSize: 24, fontWeight: 500, lineHeight: 1.2, color: homeSurface.ink.ink }}>Cerebrum</span>
                   <button type="button" onClick={() => setView("investigations")} className="cb-stage-textbtn"
                     style={{ fontSize: FONT_SIZES.label, color: homeSurface.ink.ink72 }}>
                     History
@@ -26827,8 +26801,8 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   <div style={{
                     gridArea: "greeting", minWidth: 0,
                     fontFamily: "var(--cb-serif)", fontWeight: 400,
-                    fontSize: isMobile ? FONT_SIZES.section : 36,
-                    lineHeight: 1.22, color: homeSurface.ink.ink,
+                    fontSize: isMobile ? 34 : 44,
+                    lineHeight: 1.15, color: homeSurface.ink.ink,
                   }}>
                     {stageGreeting}
                   </div>
@@ -26843,7 +26817,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                     not have to guess what the field is for. */}
                 <div style={{ marginTop: SP.xl, maxWidth: "62ch" }}>
                   <p style={{ margin: 0, fontSize: FONT_SIZES.body, lineHeight: 1.6, color: homeSurface.ink.ink72, fontFamily: "var(--cb-font)" }}>
-                    Ask a question and get an answer from the research papers, with the sources attached.
+                    Ask anything. Get a real answer, with the papers under it.
                   </p>
                   <button type="button" onClick={() => setProvenanceOpen(true)}
                     style={{ background: "none", border: "none", padding: "6px 0 0", cursor: "pointer", fontSize: FONT_SIZES.label, color: homeSurface.ink.ink55, fontFamily: "var(--cb-font)", textAlign: "left" }}>
@@ -26905,20 +26879,21 @@ function App({ profileHandle = null, initialView = null } = {}) {
                     the user is typing their own question. */}
                 {!input.trim() && stageInquiries.length > 0 && (
                   <div style={{ marginTop: 36 }}>
-                    <div style={{ fontFamily: "var(--cb-mono)", fontSize: 12, letterSpacing: "0.14em", textTransform: "uppercase", color: homeSurface.ink.ink55, marginBottom: 4 }}>Try asking</div>
+                    <div style={{ fontFamily: "var(--cb-font)", fontSize: 12, fontWeight: 500, letterSpacing: "0.12em", textTransform: "uppercase", color: homeSurface.ink.ink55, marginBottom: 10 }}>Try asking</div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                     {stageInquiries.map((ex, i) => (
                       <button key={i} type="button"
                         onClick={() => { setInput(ex.q); inputRef.current && inputRef.current.focus(); }}
                         style={{
-                          display: "flex", alignItems: "center", gap: 14, width: "100%",
-                          textAlign: "left", background: "none", border: "none",
-                          borderTop: `1px solid ${homeSurface.line}`,
-                          padding: "13px 0", cursor: "pointer", minHeight: 48,
+                          display: "inline-flex", alignItems: "center", gap: 8,
+                          textAlign: "left", background: LIT_SURFACE, border: `1px solid ${homeSurface.line}`,
+                          borderRadius: 999,
+                          padding: "10px 16px", cursor: "pointer", minHeight: 44,
                         }}>
-                        <span style={{ flex: 1, minWidth: 0, fontFamily: "var(--cb-serif)", fontSize: FONT_SIZES.subhead, lineHeight: 1.35, color: homeSurface.ink.ink72 }}>{ex.q}</span>
-                        <span aria-hidden="true" style={{ color: homeSurface.gold, fontSize: FONT_SIZES.subhead, flexShrink: 0 }}>→</span>
+                        <span style={{ fontFamily: "var(--cb-font)", fontSize: 14, lineHeight: 1.35, color: homeSurface.ink.ink }}>{ex.q}</span>
                       </button>
                     ))}
+                    </div>
                   </div>
                 )}
 
@@ -26930,8 +26905,8 @@ function App({ profileHandle = null, initialView = null } = {}) {
                     <button type="button" onClick={() => openHistoryItem(stageLastEntry)}
                       style={{
                         display: "flex", alignItems: "center", gap: 14, width: "100%",
-                        textAlign: "left", background: "none", border: "none",
-                        padding: "6px 0", cursor: "pointer", minHeight: 48,
+                        textAlign: "left", background: LIT_SURFACE, border: `1px solid ${homeSurface.line}`, borderRadius: 17,
+                        padding: "16px 18px", cursor: "pointer", minHeight: 48,
                       }}>
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span style={{ display: "block", fontSize: FONT_SIZES.caption, fontWeight: 500, color: homeSurface.ink.ink55, fontFamily: "var(--cb-font)", marginBottom: 4 }}>Last time</span>
@@ -27160,11 +27135,11 @@ function App({ profileHandle = null, initialView = null } = {}) {
           saved answers are answered turns kept with their investigations;
           exports are this browser's export receipts. ── */}
       {view === "library" && (
-        <Reveal style={{ ...S.pageView, background: P.bg }} deps={[view]}>
+        <Reveal style={S.pageView} deps={[view]}>
           <WorkspacePage
             P={P} accent={accent} isMobile={isMobile} wide
-            title="Your library" count={saved.length + history.length + flowcharts.length}
-            description="Everything you have saved, in one place: papers, answers, and Diagram Studio diagrams. Collections are folders you can put papers in."
+            title="Library" count={saved.length + history.length + flowcharts.length}
+            description="Papers and answers you kept. Nova remembers where you left them."
             actions={saved.length > 0 ? (
               <div style={{ display: "flex", gap: SP.sm, flexWrap: "wrap", maxWidth: "100%" }}>
                 <UIButton P={P} accent={accent} at={at} size="sm" icon="download" onClick={() => { sfx(); libDownload("RIS", "cerebrum-saved.ris", toRIS(saved)); }}>Download citations as RIS</UIButton>
@@ -27198,7 +27173,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                 own kind, labeled in plain words. Exports are not a
                 tab or a category; export receipts are recent
                 activity at the foot of the Papers tab. */}
-            <div role="tablist" aria-label="Library sections" className="cb-lib-tabs" style={{ display: "flex", flexWrap: "wrap", border: `1px solid ${P.line}`, borderRadius: 0, background: P.surface, marginBottom: SP.xl, overflow: "hidden" }}>
+            <div role="tablist" aria-label="Library sections" className="cb-lib-tabs" style={{ display: "flex", flexWrap: "wrap", border: `1px solid ${P.line}`, borderRadius: 17, background: P.surface, marginBottom: SP.xl, overflow: "hidden" }}>
               {[
                 { key: "papers", label: "Papers and answers", count: saved.length + history.length },
                 { key: "maps", label: "Saved diagrams", count: flowcharts.length },
@@ -27214,7 +27189,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                       padding: "16px 16px", textAlign: "left", cursor: "pointer", fontFamily: "var(--cb-font)",
                       minHeight: 48,
                     }}>
-                    <div className="cb-mono" style={{ fontSize: 20, fontWeight: 500, color: P.ink, fontVariantNumeric: "tabular-nums", lineHeight: 1.2 }}>{c.count}</div>
+                    <div style={{ fontFamily: "var(--cb-serif)", fontSize: 22, fontWeight: 500, color: P.ink, fontVariantNumeric: "tabular-nums", lineHeight: 1.2 }}>{c.count}</div>
                     <div style={{ fontSize: FONT_SIZES.caption, color: on ? P.ink : P.faint, marginTop: 3 }}>{c.label}</div>
                   </button>
                 );
@@ -27234,8 +27209,8 @@ function App({ profileHandle = null, initialView = null } = {}) {
             <div key="papers" id="lib-papers" className="cb-lib-panel" style={{ scrollMarginTop: 80 }}>
             {saved.length === 0 && history.length === 0 ? (
               <WorkspaceEmpty P={P} accent={accent} icon="bookmark" className="cb-lib-empty"
-                title="You have not saved anything yet"
-                body="When you read an answer, press Save on a paper you want to keep. It will show up here with its authors, journal, and year, ready to use in your own writing."
+                title="Nothing kept yet"
+                body="Nova here. No saved answers yet, and no papers either. Save one from an answer and I will keep it on this shelf for you."
                 action={<UIButton P={P} accent={accent} at={at} variant="primary" onClick={() => setView("search")}>Ask a question</UIButton>} />
             ) : (
               <>
@@ -27260,14 +27235,14 @@ function App({ profileHandle = null, initialView = null } = {}) {
                 </div>
                 {libraryKind === "papers" && saved.length === 0 && (
                   <WorkspaceEmpty P={P} accent={accent} icon="bookmark" className="cb-lib-empty"
-                    title="No saved papers yet"
-                    body="When you read an answer, press Save on a paper you want to keep. It will show up here with its authors, journal, and year."
+                    title="No papers kept yet"
+                    body="Save one from an answer. I will hold it here."
                     action={<UIButton P={P} accent={accent} at={at} variant="primary" onClick={() => setView("search")}>Ask a question</UIButton>} />
                 )}
                 {libraryKind === "answers" && history.length === 0 && (
                   <WorkspaceEmpty P={P} accent={accent} icon="bookmark" className="cb-lib-empty"
-                    title="No saved answers yet"
-                    body="Answers you get are kept here as records, with the papers each one cited. Ask a question and its answer will show up here."
+                    title="No answers yet"
+                    body="Ask something real. The answer and its papers land here."
                     action={<UIButton P={P} accent={accent} at={at} variant="primary" onClick={() => setView("search")}>Ask a question</UIButton>} />
                 )}
                 {libraryKind !== "answers" && visibleSaved.length === 0 && saved.length > 0 ? (
@@ -27306,7 +27281,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                         and spacing on the page ground now. The ground
                         colour under the Library is not changed here;
                         that choice waits on the palette ruling. */}
-                    {visibleSaved.length > 0 && (<div role="list" aria-label="Saved papers" style={{ borderTop: `1px solid ${P.line}`, overflowX: "auto" }}>
+                    {visibleSaved.length > 0 && (<div role="list" aria-label="Saved papers" style={{ background: P.surface, border: `1px solid ${P.line}`, borderRadius: 17, overflowX: "auto", overflowY: "hidden" }}>
                       {!isMobile && (
                         <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", borderBottom: `1px solid ${P.line}`, minWidth: 780 }}>
                           <DrawnCheckbox P={P} label={visibleSaved.length > 0 && visibleSaved.every((s, i) => selectedSavedKeys.has(sourceKey(s) || `idx-${i}`)) ? "Deselect all papers" : "Select all papers"}
@@ -27496,16 +27471,16 @@ function App({ profileHandle = null, initialView = null } = {}) {
                 drops, so the name is never squeezed to nothing. */}
             <div style={{ marginTop: 44 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 10 }}>
-                <h2 style={{ margin: 0, fontSize: FONT_SIZES.section, fontWeight: 500, color: P.ink, fontFamily: "var(--cb-font)", lineHeight: 1.3 }}>Your downloads and imports</h2>
+                <h2 style={{ margin: 0, fontSize: 24, fontWeight: 500, color: P.ink, fontFamily: "var(--cb-serif)", lineHeight: 1.3 }}>Downloads and imports</h2>
                 {exportLog.length > 0 && (
                   <span style={{ fontSize: FONT_SIZES.caption, fontWeight: 500, fontFamily: "var(--cb-font)", color: P.ink2, background: P.dark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.05)", border: `1px solid ${P.line}`, padding: "4px 11px", borderRadius: RADIUS.pill, fontVariantNumeric: "tabular-nums" }}>{exportLog.length}</span>
                 )}
               </div>
-              <p style={{ margin: "0 0 18px", maxWidth: 620, fontSize: FONT_SIZES.body, color: P.ink2, lineHeight: 1.6, fontFamily: "var(--cb-font)" }}>A list of the files this browser has made for you, and any citation files you brought in. Each line gives the file name, what kind of file it is, and when it happened. This list lives in this browser only. It does not follow your account.</p>
+              <p style={{ margin: "0 0 18px", maxWidth: 620, fontSize: FONT_SIZES.body, color: P.ink2, lineHeight: 1.6, fontFamily: "var(--cb-font)" }}>Files this browser made or brought in. This list stays in this browser.</p>
               {exportLog.length === 0 ? (
-                <p style={{ margin: 0, fontSize: FONT_SIZES.body, color: P.faint, fontFamily: "var(--cb-font)", lineHeight: 1.6 }}>You have not downloaded or imported anything in this browser yet. When you download your saved papers, an answer, or a Diagram Studio diagram, a line about it will appear here.</p>
+                <p style={{ margin: 0, fontSize: FONT_SIZES.body, color: P.faint, fontFamily: "var(--cb-font)", lineHeight: 1.6 }}>Nothing yet. Downloads and imports show up here.</p>
               ) : (
-                <div role="list" aria-label="Your downloads and imports" style={{ border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, background: P.surface, overflow: "hidden" }}>
+                <div role="list" aria-label="Your downloads and imports" style={{ border: `1px solid ${P.line}`, borderRadius: 17, background: P.surface, overflow: "hidden" }}>
                   {exportLog.map((r, i) => (
                     <div key={`${r.at ?? r.ts}-${i}`} role="listitem" className="cb-lib-item"
                       style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", padding: "12px 16px", borderTop: i ? `1px solid ${P.line}` : "none", "--cb-lib-i": Math.min(i, 8) }}>
@@ -27565,7 +27540,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                     the diagram, SVG file downloads it, Remove
                     parks an undo. */}
                 {flowcharts.map((fc, i) => (
-                  <div key={fc.id} role="listitem" className="cb-lib-item cb-lib-card" style={{ display: "flex", flexDirection: "column", background: P.surface, border: `1px solid ${P.line}`, borderRadius: 0, boxShadow: "none", overflow: "hidden", "--cb-lib-i": Math.min(i, 8) }}>
+                  <div key={fc.id} role="listitem" className="cb-lib-item cb-lib-card" style={{ display: "flex", flexDirection: "column", background: P.surface, border: `1px solid ${P.line}`, borderRadius: 17, boxShadow: "none", overflow: "hidden", "--cb-lib-i": Math.min(i, 8) }}>
                     <button type="button" onClick={() => { sfx(); setFlowchartOpen({ title: fc.title, chartId: fc.id, sources: Array.isArray(fc.sources) ? fc.sources : [] }); }} aria-label={`Open ${fc.title || "untitled diagram"}`}
                       style={{ width: "100%", height: 150, flexShrink: 0, padding: 0, border: "none", borderBottom: `1px solid ${P.line}`, background: P.raised, cursor: "pointer", overflow: "hidden", display: "block" }}>
                       <FcThumb chart={fc} accent={accent} />
@@ -29340,7 +29315,7 @@ body.cb-motion-off .cb-inbox-pop-in { animation: none !important; }
 .cb-ask-field {
   position: relative;
   display: flex; align-items: center;
-  border: 1px solid var(--cb-line2); border-radius: 0;
+  border: 1px solid var(--cb-line2); border-radius: 18px;
   /* Solid palette background at full strength: this field carries the
      question text and sits over the home film, and the standing rule is
      that text bearing surfaces are opaque. The 82 percent color-mix it
@@ -29389,6 +29364,7 @@ body.cb-motion-off .cb-inbox-pop-in { animation: none !important; }
   caret-color: var(--cb-acc);
   resize: none; overflow-y: hidden;
 }
+.cb-ask-input:focus-visible { outline: none; }
 .cb-ask-input::placeholder {
   color: var(--cb-ph);
   opacity: 1;
@@ -29400,7 +29376,7 @@ body.cb-motion-off .cb-inbox-pop-in { animation: none !important; }
 .cb-ask-tool {
   width: 44px; height: 44px;
   display: inline-flex; align-items: center; justify-content: center;
-  background: none; border: 0; border-radius: 0; cursor: pointer;
+  background: none; border: 0; border-radius: 50%; cursor: pointer;
   color: var(--cb-ink2);
   transition: color 280ms ease, background 280ms ease;
 }
@@ -29437,7 +29413,7 @@ body.cb-motion-off .cb-inbox-pop-in { animation: none !important; }
   min-height: 44px; padding: 0 20px; margin-left: 4px;
   border: 1px solid color-mix(in srgb, var(--cb-acc) 42%, transparent);
   background: color-mix(in srgb, var(--cb-acc) 15%, transparent);
-  border-radius: 0; cursor: pointer;
+  border-radius: 999px; cursor: pointer;
   color: var(--cb-ask-ink, var(--cb-ink));
   font-family: var(--cb-font); font-size: 15px; font-weight: 500;
   display: inline-flex; align-items: center; justify-content: center;
@@ -29504,9 +29480,9 @@ body.cb-motion-off .cb-inbox-pop-in { animation: none !important; }
   .cb-ask--stage .cb-ask-tools { padding: 0 6px 8px 0; }
 }
 .cb-ask--stage .cb-ask-input {
-  /* Size and leading inherit the one composer rule above (audit M11). */
-  min-height: 46px;
-  padding: 10px 4px 10px 16px;
+  min-height: 56px;
+  padding: 14px 4px 14px 18px;
+  font-size: 17px;
 }
 .cb-ask--stage .cb-ask-tools { padding: 0 6px 0 0; }
 .cb-ask--stage .cb-ask-tool { color: var(--cb-faint); }
@@ -31592,7 +31568,7 @@ button.cb-cite { min-height: 0; min-width: 0; }
   margin-bottom: 10px;
 }
 .cb-query-text {
-  font-family: var(--cb-serif); font-size: 28px; font-weight: 500;
+  font-family: var(--cb-serif); font-size: 34px; font-weight: 500;
   line-height: 1.25; letter-spacing: 0; margin: 0 0 12px;
   overflow-wrap: anywhere;
 }
@@ -31603,7 +31579,7 @@ button.cb-cite { min-height: 0; min-width: 0; }
   font-size: 13px; font-family: var(--cb-font);
 }
 @media (max-width: 720px) {
-  .cb-query-text { font-size: 22px; }
+  .cb-query-text { font-size: 28px; line-height: 1.2; }
 }
 
 /* ── Instrument section plates: the answer's own headings ────────────────

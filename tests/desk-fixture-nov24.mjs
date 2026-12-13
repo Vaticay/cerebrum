@@ -132,14 +132,17 @@ check("component renders no search hero, rail, or figure mount by name",
    must match what the reader sees. The pin still bans card and
    pill leftovers and any gold paint literal in this file; the
    one allowed gold is the legend word itself, counted exactly. */
-check("component has no card or pill leftovers, and gold appears only as the legend word",
-  !/card|pill|#c89a3a|#f6f1e4/i.test(componentCode) &&
-  (componentCode.match(/gold/g) || []).length === 1 &&
-  componentCode.includes("A gold number and a solid bar"));
-check("component draws no rounded corners",
-  !/border-radius\s*:\s*[1-9]/.test(componentCode));
-check("component keeps the margin rule as its signature element",
-  componentCode.includes("blRule") && componentCode.includes("blGap"));
+/* Dec 12 2026 Lit Room redo, Dusty rejected the whole look:
+   legend paragraph and white margin rail are gone by his order,
+   warm cards radius 16 to 18 and the register gold accent are
+   the new language. Pins follow the look he delegated. */
+check("component has no legend paragraph, gold is the one accent",
+  !componentCode.includes("A gold number and a solid bar") &&
+  componentCode.includes("#c89a3a"));
+check("component cards carry the lit room radius",
+  /border-radius:1[68]px/.test(componentCode));
+check("component keeps the broken line as its signature element",
+  componentCode.includes("lrLine") && componentCode.includes("lrLineBreak") && componentCode.includes("blGap"));
 check("component has no separate primary button and no counter line",
   !componentCode.includes("blPrimary") && !componentCode.includes("blMeta") &&
   !/Continue/.test(componentCode));

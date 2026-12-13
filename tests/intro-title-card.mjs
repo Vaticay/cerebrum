@@ -712,7 +712,7 @@ await test("the headline sentence is not on the door", () => {
      the research papers, with the sources attached."). The title
      card has no headline sentence; the title and the one small
      line are the whole text above the way in. */
-  assert.ok(!introFn.includes("Ask a question and get an answer from the research papers, with the sources attached."), "the headline sentence is back on the door");
+  assert.ok(!introFn.includes("Ask anything. Get a real answer, with the papers under it."), "the headline sentence is back on the door");
 });
 
 await test("the ledger is gone: no records, no numbers, no ruled header", () => {
@@ -929,7 +929,7 @@ await test("the stage is the quiet column: her bust and serif greeting, the plai
      hero forms they once were (the serif headline sentence
      above, the pitch) stay guarded absent by the checks around
      this one. */
-  assert.ok(stage.includes("Ask a question and get an answer from the research papers, with the sources attached."), "the plain line is missing from the stage");
+  assert.ok(stage.includes("Ask anything. Get a real answer, with the papers under it."), "the plain line is missing from the stage");
   assert.ok(stage.includes("setProvenanceOpen(true)"), "the proof line's opener is missing from the stage");
   assert.ok(stage.includes("scholarly corpora, every claim linked"), "the proof line's wording is missing from the stage");
   assert.ok(!stage.includes(">Continue<"), "the Continue row is back on the stage");
@@ -1008,7 +1008,7 @@ await test("the stage column is transparent over the home atmosphere in every pa
   assert.ok(stage.includes('background: "transparent"'), "stage column is not transparent over the atmosphere");
   assert.ok(!stage.includes("background: P.bg"), "stage column carries the retired palette panel backing");
   assert.ok(!stage.includes("...(P.dark ? {"), "stage backing still branches on the palette");
-  assert.ok(stage.includes("<IntroAtmosphere"), "the home atmosphere shader is not mounted");
+  assert.ok(stage.includes("LIT_POOL_CSS"), "the home warm light pool is not mounted");
   assert.ok(!stage.includes("{P.dark && <IntroAtmosphere"), "the atmosphere mount is gated on the palette again");
 });
 

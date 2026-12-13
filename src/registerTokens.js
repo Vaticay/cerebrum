@@ -113,6 +113,21 @@ export const REGISTER_INK = {
    that adds one is out of register by definition. */
 export const REGISTER_EDGE = { border: "none", borderRadius: 0, boxShadow: "none" };
 
+/* Lit Room, Dec 12 2026. The entered app only. The door keeps the
+   register values above, untouched. Warm dark ground, one warm pool
+   falling from the top, warm cards, one gold. */
+export const LIT_GROUND = "#0a0908";
+export const LIT_SURFACE = "#171410";
+export const LIT_RAISED = "#1e1a14";
+export const LIT_RECESSED = "#131109";
+export const LIT_INK = { ink: "#f3efe7", ink72: "#b8b0a0", ink55: "#8f8674" };
+export const LIT_LINE = "#2e2820";
+export const LIT_LINE_STRONG = "#3a332a";
+export const LIT_POOL_CSS = [
+  "radial-gradient(ellipse 90% 52% at 50% -8%, rgba(232,197,140,0.14), rgba(232,197,140,0) 62%)",
+  LIT_GROUND,
+].join(", ");
+
 /* ── Surface classes (Wave Zero, 2026-11-02) ───────────────
    Every view the app can render belongs to exactly one of
    three classes, and the class, not the surface, decides
@@ -211,15 +226,15 @@ export function resolveSurface(view, palette = null) {
     surface: CLASS_NAMES.includes(view) ? null : view,
     serif: REGISTER_SERIF,
     mono: "var(--cb-mono)",
-    edge: REGISTER_EDGE,
+    edge: { border: "1px solid " + LIT_LINE, borderRadius: 17, boxShadow: "none" },
   };
   if (cls === "Register") {
     return {
       ...base,
       class: "Register",
-      ground: REGISTER_GROUND,
-      ink: { ...REGISTER_INK },
-      line: REGISTER_LINE,
+      ground: LIT_GROUND,
+      ink: { ...LIT_INK },
+      line: LIT_LINE,
       gold: REGISTER_GOLD,
       goldRole: "text, rule, and the single send word, plus gold fills on primary actions: the Ask submit and the mobile New search fab",
       measure: null,

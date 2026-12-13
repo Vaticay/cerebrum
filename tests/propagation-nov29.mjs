@@ -355,8 +355,8 @@ if (settings) {
   check("a claim check in flight and a failed one both say so",
     surfaceSrc.includes("Reading what other papers say about this paper.") &&
     surfaceSrc.includes("The check did not come back, so nothing was decided about this claim."));
-  check("the desk heading carries its apostrophe",
-    readFileSync(new URL("../src/desk/deskData.js", import.meta.url), "utf8").includes("Today's work"));
+  check("the desk heading asks the opening question",
+    readFileSync(new URL("../src/desk/deskData.js", import.meta.url), "utf8").includes("What are we figuring out?"));
 }
 
 /* Copy law over the new modules. */

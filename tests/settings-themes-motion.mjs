@@ -120,7 +120,7 @@ test("all 8 themes are offered and distinct as palette bases", () => {
 });
 test("the shipped derivation branches on the surface class", () => {
   assert.ok(appSrc.includes("const onRegisterSurface = surfaceClassNow === \"Register\""));
-  assert.ok(appSrc.includes("const P = onRegisterSurface ? {"));
+  assert.ok(appSrc.includes("const P = (onRegisterSurface || paletteBase.dark) ? litPalette : paletteBase;"));
   assert.ok(appSrc.includes("SURFACE_CLASSES[view]"));
 });
 test("sign in receives the register palette and gold explicitly", () => {
@@ -145,7 +145,7 @@ test("an invalid custom color falls back to the named accent", () => {
   assert.equal(deriveAccent("Dark", null, "Reading", "Sage", "purple"), ACCENTS.Sage);
 });
 test("the shipped accent derivation branches on the surface class", () => {
-  assert.ok(appSrc.includes("const accent = onRegisterSurface ? REGISTER_GOLD"));
+  assert.ok(appSrc.includes("const accent = (onRegisterSurface || paletteBase.dark) ? REGISTER_GOLD"));
 });
 test("the 404 page reads the cookie the app writes", () => {
   assert.ok(mainSrc.includes("readCookie(\"cb_ca\")"));
@@ -181,7 +181,7 @@ test("a missing or invalid speed falls back to 1", () => {
 test("the component consumes the speed and App threads animSpeed to both mounts", () => {
   assert.ok(atmoSrc.includes("speed = 1"));
   assert.ok(atmoSrc.includes("elapsed = atmoStep(elapsed, dt, speed)"));
-  assert.ok(appSrc.includes("<IntroAtmosphere animationMode={animationMode} speed={animSpeed}"));
+  assert.ok(!appSrc.includes("<IntroAtmosphere"), "home shader mount retired Dec 12, door keeps its atmosphere");
   assert.ok(appSrc.includes("animSpeed={animSpeed}"));
   assert.ok(introSrc.includes("speed={animSpeed}"));
 });

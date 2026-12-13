@@ -253,7 +253,7 @@ test("existence questions may not be answered with a literature wide no", () => 
 test("starting a new search is a labeled action everywhere", () => {
   const app = readFileSync(join(root, "src/CerebrumApp.jsx"), "utf8");
   assert.ok(app.includes('["new", "New search", "plus"]'), "desktop sidebar has no New search item");
-  assert.ok(app.includes('{ key: "new", label: "New search"'), "mobile bar still calls it something else");
+  assert.ok(app.includes('{ key: "new", label: "Ask"'), "mobile bar Ask tab is missing");
   assert.ok(app.includes("Start a new search instead"), "no new search action beside the follow up composer");
 });
 
