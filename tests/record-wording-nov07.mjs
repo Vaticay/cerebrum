@@ -137,9 +137,9 @@ await test("buildCoverageNote names the budget stop in plain words", () => {
     { source: "CORE", ok: false, count: 0, budgetStopped: true },
     { source: "pmcFullText", ok: false, count: 0, notSearched: 2 },
   ]);
-  assert.ok(note.includes("1 of 3 databases stopped when the search reached its working limit (CORE)"), "coverage note budget group wrong: " + note);
+  assert.ok(note.includes("1 of 3 sources stopped when the search reached its working limit (CORE)"), "coverage note budget group wrong: " + note);
   assert.ok(!note.includes("retrieval budget"), "the internal phrase is in the coverage note");
-  assert.ok(note.includes("1 of 3 databases not searched because the budget ran out (pmcFullText)"), "coverage note not searched group wrong: " + note);
+  assert.ok(note.includes("1 of 3 sources not searched because the budget ran out (pmcFullText)"), "coverage note not searched group wrong: " + note);
 });
 
 group("client surfaces: the same screening, pinned at source");

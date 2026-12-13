@@ -546,9 +546,9 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
             const prog = threadProgress(t, readIds);
             return (
               <div key={t.id} style={{ ...REGISTER_EDGE, borderRadius: 16, border: "1px solid #2e2820", padding: "14px 16px", background: "#171410" }}>
-                <span style={{ ...serif, fontSize: 18, fontWeight: 500 }}>{t.title}</span>
-                <span style={{ display: "block", fontSize: 16, color: REGISTER_INK.ink72, marginTop: 4 }}>{t.intro}</span>
-                <span style={{ display: "block", fontSize: 14, color: REGISTER_GOLD, marginTop: 7 }}>{prog.done} of {prog.total} entries examined{prog.complete ? " · " + t.shelfObject + " is on her shelf" : " · finishes with " + t.shelfObject.toLowerCase()}</span>
+                <span style={{ display: "block", ...serif, fontSize: 18, fontWeight: 500, lineHeight: 1.35 }}>{t.title}</span>
+                <span style={{ display: "block", fontSize: 16, color: REGISTER_INK.ink72, marginTop: 4, lineHeight: 1.55 }}>{t.intro}</span>
+                <span style={{ display: "block", fontSize: 14, color: REGISTER_GOLD, marginTop: 7, lineHeight: 1.5 }}>{prog.done} of {prog.total} entries examined{prog.complete ? " · " + t.shelfObject + " is on her shelf" : " · finishes with " + t.shelfObject.toLowerCase()}</span>
               </div>
             );
           })}

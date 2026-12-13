@@ -22717,7 +22717,7 @@ export function buildEvidenceGaps({ papers, sourcesQueried, relevanceGatedOut, i
   if (Array.isArray(sourcesQueried)) {
     const failed = sourcesQueried.filter((s) => !s.ok);
     if (failed.length > 0) {
-      gaps.push(failed.length + " of " + sourcesQueried.length + " databases didn't respond . coverage is partial.");
+      gaps.push(failed.length + " of " + sourcesQueried.length + " sources didn't answer . coverage is partial.");
     }
   }
   const years = list.map((p) => Number(p.year)).filter((y) => y > 1900 && y <= new Date().getFullYear() + 1);
@@ -24574,7 +24574,7 @@ export function buildCoverageNote(sourcesQueried) {
   for (const [state, label] of groups) {
     const names = failed.filter((s) => databaseFailureState(s) === state)
       .map((s) => s.source).filter(Boolean);
-    if (names.length) parts.push(names.length + " of " + total + " databases " + label + " (" + names.join(", ") + ")");
+    if (names.length) parts.push(names.length + " of " + total + " sources " + label + " (" + names.join(", ") + ")");
   }
   if (!parts.length) return null;
   return parts.join("; ") +

@@ -365,7 +365,7 @@ await test("the beta announcement waits for consent and a rendered first answer"
   const fx = appSrc.slice(fxAt - 500, fxAt + 700);
   assert.ok(fx.includes("!entered || beta2Open || !legalOk || busy"), "the effect does not gate on consent and idle state");
   assert.ok(fx.includes('typeof t.answer === "string" && t.answer.length > 0'), "the first answer test does not read rendered answers");
-  assert.ok(fx.includes("[entered, beta2Open, legalOk, busy, turns]"), "the effect does not re run when consent, search state, or turns change");
+  assert.ok(fx.includes("[entered, beta2Open, legalOk, busy, turns, view]"), "the effect does not re run when consent, search state, or turns change");
   /* The dependency array is evaluated during render, so the
      effect must sit below the declarations it reads, or the
      first render throws. */

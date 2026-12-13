@@ -3232,7 +3232,7 @@ function Dive({ P, accent, q, contextual = false, videosLocated = false, stream 
       {/* First-run honesty caption: one line, plain words, shown once. */}
       {!honestySeen && (
         <div className="cb-dive-honesty">
-          Real stages. No fake progress. If a database is slow, you will see it waiting.
+          Real stages. No fake progress. If a source is slow, you will see it waiting.
         </div>
       )}
 
@@ -5230,9 +5230,9 @@ function FactCheck({ fc, P, accent, inTray = false }) {
       <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, lineHeight: 1.6, marginBottom: 4 }}>These items were flagged by other passes over the answer. They do not count in the claim check totals above.</div>
       {flagClaims.map((c, i) => (
         <div key={i} style={{ display: "flex", gap: 12, padding: "10px 0 0", marginTop: 10, borderTop: `1px solid ${P.line}` }}>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: FONT_SIZES.label, color: P.ink, lineHeight: 1.5, fontFamily: "var(--cb-font)", fontWeight: 500, overflowWrap: "anywhere" }}>{c.claim}</div>
-            {c.note && <div style={{ fontSize: FONT_SIZES.label, color: P.faint, marginTop: 3, lineHeight: 1.55, overflowWrap: "anywhere" }}>{c.note}</div>}
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: FONT_SIZES.label, color: P.ink, lineHeight: 1.5, fontFamily: "var(--cb-font)", fontWeight: 500, overflowWrap: "anywhere", whiteSpace: "normal" }}>{renderInlineMdLite(c.claim, P)}</div>
+            {c.note && <div style={{ fontSize: FONT_SIZES.label, color: P.faint, marginTop: 3, lineHeight: 1.55, overflowWrap: "anywhere", whiteSpace: "normal" }}>{renderInlineMdLite(c.note, P)}</div>}
           </div>
         </div>
       ))}
@@ -5325,7 +5325,7 @@ function FactCheck({ fc, P, accent, inTray = false }) {
                     color: statusGood(P), background: withAlpha(STATUS.good, 0.1),
                     border: `1px solid ${withAlpha(STATUS.good, 0.25)}`,
                     padding: "2px 8px", borderRadius: RADIUS.pill,
-                  }}>{c.claim}</span>
+                  }}>{renderInlineMdLite(c.claim, P)}</span>
                 ))}
               </div>
             )}
@@ -5395,12 +5395,12 @@ function FactCheck({ fc, P, accent, inTray = false }) {
         return (
           <div key={i} style={{ display: "flex", gap: 12, padding: "12px 0 0", marginTop: 12, borderTop: `1px solid ${P.line}` }}>
             <span style={{ color: cc, flexShrink: 0, display: "flex", marginTop: 1 }}><Icon name={rowGlyph} size={20} /></span>
-            <div style={{ minWidth: 0 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: FONT_SIZES.caption, fontWeight: 500, letterSpacing: "normal", textTransform: "none", color: cc, marginBottom: 4, fontFamily: "var(--cb-font)" }}>
                 {c.status === "unsupported" ? "Unsupported" : c.status === "thin" ? "Thin evidence" : c.status === "traced" ? "Traced to the cited paper's wording" : "Partly backed"}
               </div>
-              <div style={{ fontSize: FONT_SIZES.label, color: P.ink, lineHeight: 1.5, fontFamily: "var(--cb-font)", fontWeight: 500, overflowWrap: "anywhere" }}>{c.claim}</div>
-              {c.note && <div style={{ fontSize: FONT_SIZES.label, color: P.faint, marginTop: 3, lineHeight: 1.55, overflowWrap: "anywhere" }}>{c.note}</div>}
+              <div style={{ fontSize: FONT_SIZES.label, color: P.ink, lineHeight: 1.5, fontFamily: "var(--cb-font)", fontWeight: 500, overflowWrap: "anywhere", whiteSpace: "normal" }}>{renderInlineMdLite(c.claim, P)}</div>
+              {c.note && <div style={{ fontSize: FONT_SIZES.label, color: P.faint, marginTop: 3, lineHeight: 1.55, overflowWrap: "anywhere", whiteSpace: "normal" }}>{renderInlineMdLite(c.note, P)}</div>}
             </div>
           </div>
         );
@@ -6777,11 +6777,14 @@ const BIB_PRIMARY_KEYS = ["RCT", "COHORT", "CASE_CONTROL", "CASE_REPORT", "PRECL
 function bibKindOf(s) {
   const key = s && s.studyTypeKey ? String(s.studyTypeKey) : "";
   const preprint = /\b(biorxiv|medrxiv|arxiv|preprint)\b/i.test(String((s && s.journal) || "") + " " + String((s && s.url) || ""));
-  return {
-    review: BIB_REVIEW_KEYS.includes(key),
-    primary: BIB_PRIMARY_KEYS.includes(key),
-    preprint,
-  };
+  /* One kind per paper, so the filter counts add up to All
+     (Dec 13 2026: All 19 beside Reviews 0, Primary 0,
+     Preprints 5 read as broken arithmetic). A review preprint
+     counts as a review, a primary preprint as primary. */
+  const review = BIB_REVIEW_KEYS.includes(key);
+  const primary = !review && BIB_PRIMARY_KEYS.includes(key);
+  const pre = !review && !primary && preprint;
+  return { review, primary, preprint: pre, other: !review && !primary && !pre };
 }
 function bibYearOf(s) {
   const y = parseInt(s && s.year, 10);
@@ -6960,16 +6963,19 @@ function Bibliography({ sources, answer = "", query = "", P, accent, citationSty
     reviews: bibKinds.filter((k) => k.review).length,
     primary: bibKinds.filter((k) => k.primary).length,
     preprints: bibKinds.filter((k) => k.preprint).length,
+    other: bibKinds.filter((k) => k.other).length,
   }), [bibKinds, sources]);
   const bibPassesFilter = (i) => bibFilter === "all"
     || (bibFilter === "reviews" && !!(bibKinds[i] && bibKinds[i].review))
     || (bibFilter === "primary" && !!(bibKinds[i] && bibKinds[i].primary))
-    || (bibFilter === "preprints" && !!(bibKinds[i] && bibKinds[i].preprint));
+    || (bibFilter === "preprints" && !!(bibKinds[i] && bibKinds[i].preprint))
+    || (bibFilter === "other" && !!(bibKinds[i] && bibKinds[i].other));
   const bibFilterOptions = [
     { key: "all", label: "All", count: bibCounts.all },
     { key: "reviews", label: "Reviews", count: bibCounts.reviews },
     { key: "primary", label: "Primary studies", count: bibCounts.primary },
     { key: "preprints", label: "Preprints", count: bibCounts.preprints },
+    { key: "other", label: "Other", count: bibCounts.other },
   ];
   const bibSortOptions = [
     { key: "presented", label: "As listed" },
@@ -6980,6 +6986,7 @@ function Bibliography({ sources, answer = "", query = "", P, accent, citationSty
     reviews: "No reviews in this set of sources.",
     primary: "No primary studies in this set of sources.",
     preprints: "No preprints in this set of sources.",
+    other: "No other papers in this set of sources.",
   };
   /* Pass 6: a plain quiet text action — never a letterspaced caps button. */
   const quietBtn = { background: "none", border: "none", padding: "2px 4px", cursor: "pointer", fontFamily: "var(--cb-font)", fontSize: FONT_SIZES.caption, fontWeight: 500, color: P.faint };
@@ -7143,7 +7150,15 @@ function Bibliography({ sources, answer = "", query = "", P, accent, citationSty
               return (bibSort === "newest" ? yb - ya : ya - yb) || (a - b);
             });
           }
-          const rows = order.filter((i) => bibPassesFilter(i) && (bibFilter !== "all" || showAllBib || bibDefaultVisible(i + 1)));
+          const filteredRows = order.filter((i) => bibPassesFilter(i) && (bibFilter !== "all" || showAllBib || bibDefaultVisible(i + 1)));
+          /* Cited papers first in number order, further reading
+             after in number order (Dec 13 2026: the fold showed
+             1, 2, 4 with 3 nowhere, reading as a sorting bug).
+             Each group keeps its own numbers, and every row
+             carries its Cited or Further reading label. */
+          const rows = (bibSort === "presented" && bibFilter === "all")
+            ? [...filteredRows.filter((i) => !(sources[i] && sources[i].uncited)), ...filteredRows.filter((i) => sources[i] && sources[i].uncited)]
+            : filteredRows;
           if (rows.length === 0) {
             return (
               <li style={{ fontSize: FONT_SIZES.label, color: P.ink2, fontFamily: "var(--cb-font)", padding: "14px 2px" }}>
@@ -7661,10 +7676,15 @@ function BibEntry({ source, index, P, accent, style, last, onOpen, alphaAnchor, 
         {/* NEXT-GEN: the backend flags bibliography entries the answer never
             cites. Label them as further reading rather than letting the
             numbered list imply they back a claim. */}
-        {source.uncited && (
+        {source.uncited ? (
           <div title={source.uncitedReason || "Not cited by the answer"} className="cb-further-pill"
             style={{ fontSize: FONT_SIZES.caption, fontWeight: 500, color: P.faint, marginBottom: 4, fontFamily: "var(--cb-font)" }}>
             Further reading: not cited above
+          </div>
+        ) : (
+          <div className="cb-cited-pill"
+            style={{ fontSize: FONT_SIZES.caption, fontWeight: 500, color: P.faint, marginBottom: 4, fontFamily: "var(--cb-font)" }}>
+            Cited in this answer
           </div>
         )}
         {style === "bibtex" ? (
@@ -10670,7 +10690,7 @@ function EvidenceRail({ t, P, accent, venn, claimSink, activeCite, onActivate, o
        not printed. The templated per stance sentences are gone. */
     const meta = [s.authors, s.journal ? formatJournalName(s.journal) : null, s.year].filter(Boolean).join(" · ");
     const claimsLine = s.uncited
-      ? "Not cited by the answer"
+      ? "Further reading, not cited by the answer"
       : claims.length
         ? `${rel === "conflicts" ? "Contested in" : "Supports"} claim${claims.length === 1 ? "" : "s"} ${claims.join(", ")}`
         : "Cited by the answer";
@@ -10783,7 +10803,19 @@ function EvidenceRail({ t, P, accent, venn, claimSink, activeCite, onActivate, o
         </button>
       </div>
       <div style={{ overflowY: "auto", flex: 1, padding: "14px 16px 24px", display: "flex", flexDirection: "column", gap: 10, overscrollBehavior: "contain" }}>
-        {rows}
+        {(() => {
+          const citedRows = rows.filter((_, i) => !(sources[i] && sources[i].uncited));
+          const furtherRows = rows.filter((_, i) => sources[i] && sources[i].uncited);
+          const head = (label) => (
+            <div key={label} style={{ fontSize: FONT_SIZES.caption, fontWeight: 500, letterSpacing: "0.12em", textTransform: "uppercase", color: P.faint, fontFamily: "var(--cb-font)", marginTop: 6 }}>{label}</div>
+          );
+          return <>
+            {citedRows.length > 0 && head(`Cited in this answer · ${citedRows.length}`)}
+            {citedRows}
+            {furtherRows.length > 0 && head(`Further reading · ${furtherRows.length}`)}
+            {furtherRows}
+          </>;
+        })()}
       </div>
     </aside>
   );
@@ -10962,7 +10994,7 @@ function ProvenanceColophon({ t, P }) {
   const { attempted, answered } = indexesAnswered(t.sourcesQueried);
   const dateStr = new Date(t.ts || Date.now()).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
   const text = attempted > 0
-    ? `Sources retrieved ${dateStr} from ${answered} of ${attempted} indexes.`
+    ? `Sources retrieved ${dateStr}. ${answered} of ${attempted} sources answered.`
     : `Sources retrieved ${dateStr}.`;
   return (
     <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)", lineHeight: 1.6, margin: "18px 0 0" }}>
@@ -11405,9 +11437,9 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
           <span aria-hidden="true">·</span>
           <span>{citedCount} paper{citedCount === 1 ? "" : "s"} cited{furtherCount > 0 ? ` · ${furtherCount} further reading` : ""}</span>
           {dbOutcomes && dbOutcomes.length > 0 && (
-            <><span aria-hidden="true">·</span><span>{dbOutcomes.filter((x) => x.ok).length} of {dbOutcomes.length} sources searched</span></>
+            <><span aria-hidden="true">·</span><span>{dbOutcomes.filter((x) => x.ok).length} of {dbOutcomes.length} sources answered</span></>
           )}
-          {saveState && (
+          {user && saveState && (
             <><span aria-hidden="true">·</span>
             {saveState === "saving" && <span>Saving…</span>}
             {saveState === "saved" && <span>Saved</span>}
@@ -24490,10 +24522,16 @@ function App({ profileHandle = null, initialView = null } = {}) {
     if (!entered || beta2Open || !legalOk || busy) return;
     const firstAnswerRendered = turns.some((t) => t && typeof t.answer === "string" && t.answer.length > 0);
     if (!firstAnswerRendered) return;
+    /* Dec 13 2026: the announcement landed on top of the fresh
+       answer the moment it arrived. It now waits until the
+       reader leaves the answer view, so it never covers the
+       thing they just asked for. Dismissal and Back behavior
+       are unchanged. */
+    if (view === "search") return;
     let seen = true;
     try { seen = localStorage.getItem("cb_seen_beta2_v2") === "1"; } catch { seen = true; }
     if (!seen) setBeta2Open(true);
-  }, [entered, beta2Open, legalOk, busy, turns]);
+  }, [entered, beta2Open, legalOk, busy, turns, view]);
   // Commit 66 — true once this account has anything of its own to show on
   // the Home Deck. Drives the compact hero; see the comment at its
   // <Reveal>. Deliberately does NOT include the watchlist: that loads

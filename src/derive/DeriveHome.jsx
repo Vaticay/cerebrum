@@ -125,6 +125,11 @@ export default function DeriveHome({ theme = "light", seedSignal = 0, startReque
         onStartChain={() => startWorking(chainSeedDerivation)}
       />
       <div style={{ maxWidth: 960, margin: "0 auto", padding: "18px 32px 140px", display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", background: theme === "dark" ? "#0a0908" : "transparent", color: theme === "dark" ? "#f3efe7" : "inherit" }}>
+        {/* Dec 13 2026: on the starter working the surface already
+            shows these two start buttons at the top, so the foot
+            row repeating them was the same choice twice. The
+            foot buttons stay only when the surface has none. */}
+        {!doc.starter && (<>
         <button
           type="button"
           onClick={() => startWorking(blankDerivation)}
@@ -139,6 +144,7 @@ export default function DeriveHome({ theme = "light", seedSignal = 0, startReque
         >
           Start from a claim
         </button>
+        </>)}
         {showMarkDone ? (
           <button
             type="button"

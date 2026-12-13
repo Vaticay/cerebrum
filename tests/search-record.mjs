@@ -1706,13 +1706,13 @@ await test("D3: the coverage note names every failed source under its honest sta
     ...(d.notSearched ? { notSearched: d.notSearched } : {}),
     ...(typeof d.error === "string" && /subrequest|budget/i.test(d.error) ? { budgetStopped: true } : {}),
   })));
-  assert.ok(note.includes("3 of 14 databases didn't respond (crossref, semanticScholar, biorxiv)"), "did not respond group wrong: " + note);
+  assert.ok(note.includes("3 of 14 sources didn't respond (crossref, semanticScholar, biorxiv)"), "did not respond group wrong: " + note);
   /* PIN UPDATED 2026-11-07 (record wording cleanup): the budget
      stop's grouped label is the plain form now; "retrieval budget"
      was internal machinery vocabulary on a reader facing sentence.
      Same group, same names, same count: only the wording moved. */
-  assert.ok(note.includes("2 of 14 databases stopped when the search reached its working limit (CORE, BASE)"), "budget stopped group wrong: " + note);
-  assert.ok(note.includes("3 of 14 databases not searched because the budget ran out (pmcFullText, openAire, preprints)"), "not searched group wrong: " + note);
+  assert.ok(note.includes("2 of 14 sources stopped when the search reached its working limit (CORE, BASE)"), "budget stopped group wrong: " + note);
+  assert.ok(note.includes("3 of 14 sources not searched because the budget ran out (pmcFullText, openAire, preprints)"), "not searched group wrong: " + note);
   assert.ok(note.includes("built from the 6 that did"), "answered count wrong: " + note);
   assert.ok(!searchSrc.includes('failed.map((s) => s.source).filter(Boolean).slice(0, 5)'), "the five name cap is still in buildCoverageNote");
   // The record page prints the same three states per entry.
@@ -1808,10 +1808,10 @@ await test("D8 correct fix F8: mixed rung states and budget stops label honestly
   assert.equal(databaseFailureState({ source: "x", ok: false, count: 0, error: "HTTP 429" }), "did-not-respond");
   const note = buildCoverageNote([mixed, budgetMixed,
     { source: "europePMC", ok: true, count: 5 }]);
-  assert.ok(note.includes("1 of 3 databases didn't respond (crossref)"), "note groups the mixed rung source wrong: " + note);
+  assert.ok(note.includes("1 of 3 sources didn't respond (crossref)"), "note groups the mixed rung source wrong: " + note);
   /* PIN UPDATED 2026-11-07 (record wording cleanup): plain budget
      stop wording, as above. */
-  assert.ok(note.includes("1 of 3 databases stopped when the search reached its working limit (CORE)"), "note groups the budget stop wrong: " + note);
+  assert.ok(note.includes("1 of 3 sources stopped when the search reached its working limit (CORE)"), "note groups the budget stop wrong: " + note);
   const rec = buildSearchRecord({
     ...FEVER_INPUT,
     databases: [mixed, budgetMixed],

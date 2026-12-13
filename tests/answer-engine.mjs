@@ -614,7 +614,7 @@ test("zero papers yields whatWasTried, likelyReasons, reformulations", () => {
     gatedExamples: [],
   });
   assert.ok(p.whatWasTried.length >= 2, "whatWasTried too thin");
-  assert.ok(p.whatWasTried.some((w) => /1 of 2 databases didn't respond|didn't respond/.test(w) || /2 scientific databases/.test(w)));
+  assert.ok(p.whatWasTried.some((w) => /1 of 2 sources didn't respond|didn't respond/.test(w) || /2 scientific databases/.test(w)));
   assert.ok(p.likelyReasons.length === 3, "expected 3 likely reasons, got " + p.likelyReasons.length);
   assert.ok(Array.isArray(p.reformulations));
 });
@@ -959,7 +959,7 @@ test("coverage note names the failure honestly, null when all answered", () => {
   const note = buildCoverageNote([
     { source: "OpenAlex", ok: true }, { source: "PubMed", ok: false }, { source: "arXiv", ok: false },
   ]);
-  assert.match(note, /2 of 3 databases didn't respond/);
+  assert.match(note, /2 of 3 sources didn't respond/);
   assert.match(note, /built from the 1 that did/);
 });
 
