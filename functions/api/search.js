@@ -18029,6 +18029,57 @@ export function reconcileDisagreementVerdict(detected, textMined) {
   return { conflicts, verdict };
 }
 
+/* VERDICT LAST (2026-12-13): the verdict is first built from the
+ * cited set as it stood before the prose binders ran. Those binders
+ * can strip a section carrying a paper's only citation marker, so
+ * the final cited set can be smaller than the set the verdict
+ * counted. The live leaves draw shipped exactly that: confidence
+ * and counts said 2 cited, the verdict summary baked into the body
+ * said 4 cited sources checked. This rebuilds the verdict from the
+ * FINAL cited count, filters conflict pairs to papers still cited,
+ * and rebinds the summary sentence in the prose, the same last pass
+ * discipline the confidence line already had. A guarded thin
+ * verdict carries no count and keeps its own honest summary. */
+export function rebuildVerdictForFinalCited(answer, verdict, conflicts, citedCount, citedPositions) {
+  const text = String(answer || "");
+  if (!verdict || typeof verdict !== "object") return { answer: text, verdict, conflicts: conflicts || [] };
+  let kept = Array.isArray(conflicts) ? conflicts : [];
+  if (Array.isArray(citedPositions)) {
+    const pos = new Set(citedPositions.map((n) => Number(n)));
+    kept = kept.filter((c) => c && pos.has(Number(c.idxA)) && pos.has(Number(c.idxB)));
+  }
+  if (kept.length === 0 && verdict.status === "thin" &&
+      /do not clear the citation standard/.test(String(verdict.summary || ""))) {
+    return { answer: text, verdict, conflicts: kept };
+  }
+  // A verdict whose summary already counts the final cited set, or
+  // carries no count to clash, stands as written. Only a count that
+  // disagrees with the final set, or a settled status the final
+  // set is too thin to carry, earns the rebuild.
+  if (kept.length === 0 && !verdict.conflictCount) {
+    const counted = String(verdict.summary || "").match(/(?:among the|only) (\d+) cited/);
+    if (counted && Number(counted[1]) === (citedCount || 0)) {
+      return { answer: text, verdict, conflicts: kept };
+    }
+    if (!counted && !(verdict.status === "settled" && (citedCount || 0) < 3)) {
+      return { answer: text, verdict, conflicts: kept };
+    }
+  }
+  const rebuilt = buildDisagreementVerdict(kept, citedCount || 0);
+  if (rebuilt.status === verdict.status && rebuilt.summary === verdict.summary &&
+      rebuilt.conflictCount === verdict.conflictCount) {
+    return { answer: text, verdict, conflicts: kept };
+  }
+  let out = text;
+  const oldSummary = String(verdict.summary || "").trim();
+  if (oldSummary && out.includes(oldSummary)) {
+    out = out.replace(oldSummary, rebuilt.summary);
+  } else {
+    try { out = bindDisagreementSectionToVerdict(out, rebuilt, kept); } catch { /* never break the serve */ }
+  }
+  return { answer: out, verdict: rebuilt, conflicts: kept };
+}
+
 // Conflict indices are born 1 based into the cited subset the detector
 // read (detectSourceConflicts numbers its papers from 1). The panel
 // and every other consumer print and resolve them against the FULL
@@ -23007,7 +23058,22 @@ export function withFactCheckCounts(factCheck) {
   if (!factCheck || typeof factCheck !== "object" || !Array.isArray(factCheck.claims)) return factCheck;
   const counts = factCheckCounts(factCheck);
   if (!counts) return factCheck;
-  return { ...factCheck, counts };
+  let out = { ...factCheck, counts };
+  // FLAGS ONLY NAMING (2026-12-13): a panel of mechanical citation
+  // flags with zero checked claims is not a fact check that ran.
+  // Its summary used to open "Checked cited claims against their
+  // papers" beside the answer body stating the fact check did not
+  // run. Name it for what it is, on fresh and cached serves alike.
+  if (counts.checked === 0 && counts.flags > 0 &&
+      /^Checked cited claims against their papers:/.test(String(out.summary || ""))) {
+    out = {
+      ...out,
+      summary: String(out.summary).replace(
+        /^Checked cited claims against their papers:/,
+        "Citation flags only. The claim check did not run:"),
+    };
+  }
+  return out;
 }
 
 /* The stage outcome is a closed enum (2026-10-23, logic audit
@@ -26176,6 +26242,18 @@ export function buildCachedServeTrust(input) {
   const labeledSources = labelUncitedSources(
     input && Array.isArray(input.sources) ? input.sources : [], answer);
   const citedPapers = labeledSources.filter((s) => s && !s.uncited);
+  // VERDICT LAST, cached parity (2026-12-13): a stored verdict built
+  // before the prose binders shrank its cited set must not ship its
+  // stale count. Rebuild from the cited set this serve proves and
+  // rebind the summary in the stored body. Divided verdicts keep
+  // their stored shape, their pairs are not in the payload.
+  const storedVerdict = (input && input.disagreementVerdict && typeof input.disagreementVerdict === "object")
+    ? input.disagreementVerdict : null;
+  let rebuiltCached = { answer, verdict: storedVerdict };
+  if (storedVerdict && !storedVerdict.conflictCount) {
+    try { rebuiltCached = rebuildVerdictForFinalCited(answer, storedVerdict, [], citedPapers.length); } catch { /* keep stored */ }
+  }
+  const cachedVerdict = rebuiltCached.verdict;
   const recordedMode = input && typeof input.synthesisMode === "string" ? input.synthesisMode : null;
   // UNIVERSAL CLAIM RULE, cached serve parity (2026-10-22): the
   // stored fact check is corrected under the current rule
@@ -26236,9 +26314,7 @@ export function buildCachedServeTrust(input) {
     };
     correctedFactCheck = withFactCheckCounts(correctedFactCheck);
   }
-  let confidence = buildConfidenceLine(citedPapers,
-    (input && input.disagreementVerdict && typeof input.disagreementVerdict === "object")
-      ? input.disagreementVerdict : null, {
+  let confidence = buildConfidenceLine(citedPapers, cachedVerdict, {
     degraded: !!(input && input.degraded),
     extractive: false,
     // Derived from the stored signals (L6-9), never hardcoded:
@@ -26284,7 +26360,7 @@ export function buildCachedServeTrust(input) {
   // span, or whose baked line already asserts at the recomputed
   // level, comes through byte for byte.
   const extractiveShipment = recordedMode === null || recordedMode === "extractive";
-  let servedAnswer = answer;
+  let servedAnswer = rebuiltCached.answer;
   // RETRIEVAL SCOPE GUARD, cached serve parity (2026-10-22,
   // answer integrity repair): a stored AI answer is served under
   // current rules, so the guard applies to it exactly as it
@@ -26302,7 +26378,7 @@ export function buildCachedServeTrust(input) {
   }
   if (extractiveShipment && confidence && confidence.level && confidence.line) {
     try {
-      servedAnswer = bindBakedConfidenceLine(answer, confidence.level, confidence.line);
+      servedAnswer = bindBakedConfidenceLine(servedAnswer, confidence.level, confidence.line);
     } catch { /* the binding must never break the answer */ }
     // Wave ten: cached serves cross the same repeated sentence
     // pass as fresh ones (the cache binder has the same span
@@ -26342,7 +26418,7 @@ export function buildCachedServeTrust(input) {
   // the split remap. A stored "supported" verdict on a
   // universal negative from a non systematic source never
   // reaches a reader from a cache hit either.
-  return { answer: servedAnswer, labeledSources, funnel, coverage, record, confidence, factCheck: correctedFactCheck };
+  return { answer: servedAnswer, labeledSources, funnel, coverage, record, confidence, factCheck: correctedFactCheck, disagreementVerdict: cachedVerdict };
 }
 
 // ── Retrieval strategy record (for the no-results "what was tried") ─
@@ -35726,7 +35802,7 @@ async function runSearchPipeline(pctx) {
               // pre envelope payload stored neither, and both are
               // honestly null — never recomputed into existence.
               factCheck: earlyTrust.factCheck ? remapFactCheckIndices(earlyTrust.factCheck, earlySplit.indexMap) : null,
-              disagreementVerdict: earlyTrustSignals ? earlyTrustSignals.disagreementVerdict : null,
+              disagreementVerdict: earlyTrust.disagreementVerdict || null,
               related: [],
               // Stored, not verified (2026-10-23, logic audit
               // L5-12): the tag names a stored check only when a
@@ -38959,7 +39035,7 @@ async function runSearchPipeline(pctx) {
           // stored run's fact check and verdict, or honest nulls
           // for a pre envelope payload.
           factCheck: laterTrust.factCheck ? remapFactCheckIndices(laterTrust.factCheck, laterSplit.indexMap) : null,
-          disagreementVerdict: laterTrustSignals ? laterTrustSignals.disagreementVerdict : null,
+          disagreementVerdict: laterTrust.disagreementVerdict || null,
           related: [],
           // Stored, not verified (2026-10-23, logic audit L5-12).
           source: laterTrust.factCheck ? "Cached (stored check)" : "Cached",
@@ -42493,7 +42569,7 @@ async function runSearchPipeline(pctx) {
         if (integrityFlags.length > 0) {
           factCheckResult = {
             overall: "partly",
-            summary: "Checked cited claims against their papers: " + integrityFlags.length + " claim" +
+            summary: "Citation flags only. The claim check did not run: " + integrityFlags.length + " claim" +
               (integrityFlags.length === 1 ? "" : "s") +
               (conceptDemoted.length > 0 && unsupportedStripped.length === 0 && aiAlignmentIssues.length === 0
                 ? " rested on papers touching only one of the question's concept groups, so those citations were moved to further reading."
@@ -43313,7 +43389,7 @@ async function runSearchPipeline(pctx) {
     // renders (source-level pairs + the recall pass) . computing it from
     // the source-level pass alone is how "1 conflicting claim pair" once
     // sat next to "No opposing findings surfaced".
-    const { conflicts: literatureConflicts, verdict: disagreementVerdict0 } =
+    let { conflicts: literatureConflicts, verdict: disagreementVerdict0 } =
       reconcileDisagreementVerdict(detected, textMined);
     let disagreementVerdict = disagreementVerdict0;
     stageHealth.push({ name: "disagreement", ok: true, ms: Date.now() - disagreementT0 });
@@ -43405,121 +43481,18 @@ async function runSearchPipeline(pctx) {
       } catch { /* the strip must never break the answer */ }
     }
 
-    // ---- CACHE WRITE (D1) ----
-    // (Runs after the fact check since 2026-10-14, defect 9; moved
-    // below the disagreement verdict the same day, wave eight round
-    // two, because the payload now stores the verdict too — the
-    // cached text is the final answer either way; only the order
-    // moved.) Store this answer so future similar queries can skip
-    // the LLM entirely. Only cache answers that have real sources —
-    // unsourced general-knowledge answers are the ones most likely
-    // to contain errors.
-    // `&& aiOK` guard added alongside the !aiOK fallback message
-    // above: that message is real prose over 50 characters, and
-    // without this guard it would otherwise satisfy every condition
-    // here and get cached as if it were a genuine answer, serving
-    // "AI synthesis didn't complete" to every future repeat of this
-    // query even after providers recover.
-    /* `privacy.cacheable` is the gate that keeps a private question out of
-     * shared storage. Note what is being withheld: not only the question, but
-     * the ANSWER to it, because an answer to "my son's rash and Kawasaki
-     * disease" is nearly as revealing as the question and would be served to
-     * the next person who asked something similar. The payload's trust
-     * block travels under the same gate for the same reason. */
-    // CORRECT FIX F9 (2026-11-02): the fact check outcome is settled
-    // HERE, after the last serve rule that can replace the check
-    // object (the zero support degrade and the subject serve both
-    // rebuild it without an outcome), and before the cache write,
-    // the response, and the record consume it. A surviving object
-    // keeps its own outcome; a rebuilt object gets one derived from
-    // the same inputs the stage record used; no object at all still
-    // yields the honest enum (off, budget-spent, no-time,
-    // tiers-failed) instead of null, so the stored record can say
-    // why no check verdict stands.
-    let finalFactCheckStageOutcome = null;
-    if (factCheckResult && typeof factCheckResult.stageOutcome === "string" && factCheckResult.stageOutcome) {
-      finalFactCheckStageOutcome = factCheckResult.stageOutcome;
-    } else {
-      const fcFinalCountable = factCheckResult ? (factCheckCounts(factCheckResult) || { checked: 0 }).checked : 0;
-      const fcFinalRan = factCheckResult
-        ? (!!(Array.isArray(factCheckResult.claims) && factCheckResult.claims.length > 0)
-          || factCheckTrace.some((t) => t && (t.outcome === "ok" || t.outcome === "nothing-to-verify")))
-        : false;
-      finalFactCheckStageOutcome = deriveFactCheckStageOutcome({
-        settingOff: !settings.factCheck,
-        budgetSkipped: factCheckBudgetSkipped,
-        attempted: factCheckAttempted || (factCheckResult ? factCheckActuallyChecked(factCheckResult) : false),
-        ranCheck: fcFinalRan,
-        countable: fcFinalCountable,
-        tiersAllFailed: factCheckTraceAllFailed(factCheckTrace),
-      });
-      if (factCheckResult) {
-        try { factCheckResult = { ...factCheckResult, stageOutcome: finalFactCheckStageOutcome }; } catch { /* the outcome must never break the serve */ }
-      }
-    }
-    if (env.DB && aiOK && cacheKey && privacy.cacheable && sourceList.length > 0 && answer.length > 50 && ledger.remaining() > SUBREQUEST_TAIL_RESERVE) {
-      // v37: this was a plain `await` — meaning every single non-cached
-      // response paid for a full D1 round-trip AFTER the answer was already
-      // computed, purely to help future requests, before the current one
-      // could return. `waitUntil` (available on every Pages Function's
-      // context, same as a Worker's) tells the runtime to keep the isolate
-      // alive to finish this write in the background instead, while the
-      // response goes out immediately. A write failure still can't take the
-      // response down (own try/catch), it just no longer taxes the person
-      // who's waiting on THIS answer for the benefit of a future one.
-      ledger.spendBinding("cache", 1);
-      // WAVE TEN (item 10): serve eligibility is written at
-      // write time. Both cache serves require score >= 2, but
-      // the only writer hardcoded 0 and the only mutator was
-      // upvotes against one run's answer_id — so a clean full AI
-      // answer was never servable on a repeat, and every repeat
-      // re rolled the fleet (the audit's A1 to E1 variance, and
-      // the yogurt repeat that re ran the whole pipeline). A
-      // clean run (AI mode, at least 2 distinct cited sources,
-      // not degraded, and a claim check that ran did not support
-      // zero of its checked claims) now writes score 2: servable
-      // for the row's whole life, and never displaced by a later
-      // worse run because serve order is score first. Anything
-      // else writes 0, exactly as before, and votes keep their
-      // meaning on top.
-      const citedAtWrite = distinctCitedCount(answer, sourceList.length);
-      const supportAtWrite = supportRecord;
-      const cleanFullAi = !extractiveOK && citedAtWrite >= 2 &&
-        !(supportAtWrite && supportAtWrite.checked > 0 && supportAtWrite.supported === 0) &&
-        !stageHealthDegraded(stageHealth);
-      const cacheScore = cleanFullAi ? 2 : 0;
-      const cacheWrite = env.DB.prepare(
-        "INSERT OR REPLACE INTO answer_cache (query_key, answer_id, answer, sources, score, created_at) VALUES (?, ?, ?, ?, ?, ?)"
-      ).bind(
-        cacheKey,
-        answerId,
-        answer,
-        // The payload envelope (packAnswerCachePayload): the source
-        // list plus this run's trust signals — the final fact check
-        // object, the mode this response ships, and the guarded
-        // disagreement verdict — so a later cache serve can pass
-        // them to buildCachedServeTrust and ship the fact check
-        // and verdict at parity with this fresh response instead
-        // of null and absent.
-        packAnswerCachePayload(sourceList.slice(0, 10), {
-          factCheck: factCheckResult,
-          // The stored check's original run date (2026-10-23,
-          // logic audit L5-12), so a later cache serve can label
-          // the check with when it actually ran.
-          factCheckStoredAt: Date.now(),
-          synthesisMode: extractiveOK ? "extractive" : aiOK ? "ai" : "none",
-          disagreementVerdict,
-        }),
-        cacheScore,
-        // Bug: this wrote an ISO-8601 string into a column declared
-        // INTEGER (see schema.sql), while paper_cache's write a few lines
-        // away correctly uses Date.now(). SQLite's flexible typing stored
-        // it silently, so it worked by luck (ISO strings happen to sort
-        // correctly against each other) but would sort wrong the moment
-        // any row got a genuine numeric timestamp. Match paper_cache.
-        Date.now()
-      ).run().catch(() => {}); // Cache write failure is not critical — don't block the response
-      if (typeof waitUntil === "function") waitUntil(cacheWrite); else await cacheWrite;
+    // VERDICT LAST, first settle (2026-12-13): rebuild from the
+    // cited set the binders left standing, before anything caches
+    // or counts it. See rebuildVerdictForFinalCited.
+    if (disagreementVerdict) {
+      try {
+        const settled = rebuildVerdictForFinalCited(
+          answer, disagreementVerdict, literatureConflicts,
+          citedIndices.length, citedIndices.map((i) => i + 1));
+        answer = settled.answer;
+        disagreementVerdict = settled.verdict;
+        literatureConflicts = settled.conflicts;
+      } catch { /* the rebuild must never break the answer */ }
     }
 
     // NEXT-GEN computed answer instruments: gaps, confidence, coverage.
@@ -43648,6 +43621,16 @@ async function runSearchPipeline(pctx) {
           citedEvidencePapers = useEvidence
             ? citedIndices.map((i) => conflictPool[i]).filter(Boolean)
             : [];
+          // VERDICT LAST (2026-12-13): this binder can shrink the
+          // cited set too. The verdict follows it down.
+          if (disagreementVerdict) {
+            const settled = rebuildVerdictForFinalCited(
+              answer, disagreementVerdict, literatureConflicts,
+              citedIndices.length, citedIndices.map((i) => i + 1));
+            answer = settled.answer;
+            disagreementVerdict = settled.verdict;
+            literatureConflicts = settled.conflicts;
+          }
         }
       } catch { /* the binding must never break the answer */ }
     }
@@ -43741,6 +43724,17 @@ async function runSearchPipeline(pctx) {
           citedIndices.length = 0;
           citedIndices.push(...finalIndices);
           citedEvidencePapers = finalCited;
+          // VERDICT LAST (2026-12-13): same final set, same pass.
+          // The confidence line and the verdict summary now count
+          // the identical cited papers.
+          if (disagreementVerdict) {
+            const settled = rebuildVerdictForFinalCited(
+              answer, disagreementVerdict, literatureConflicts,
+              finalIndices.length, finalIndices.map((i) => i + 1));
+            answer = settled.answer;
+            disagreementVerdict = settled.verdict;
+            literatureConflicts = settled.conflicts;
+          }
           if (finalCited.length === 0) break;
           let recomputed = buildConfidenceLine(finalCited, disagreementVerdict, {
             degraded: !!extractiveOK || stageHealthDegraded(stageHealth),
@@ -43773,6 +43767,124 @@ async function runSearchPipeline(pctx) {
         }
       } catch { /* the recompute must never break the serve; the first computation stands */ }
     }
+    // ---- CACHE WRITE (D1) ----
+    // (Runs after the fact check since 2026-10-14, defect 9; moved
+    // below the disagreement verdict the same day, wave eight round
+    // two, because the payload now stores the verdict too. Moved
+    // again 2026-12-13 to after the confidence last pass, so the
+    // stored answer and verdict are the final settled pair, never
+    // the pre binder count a later binder shrank.) Store this answer so future similar queries can skip
+    // the LLM entirely. Only cache answers that have real sources —
+    // unsourced general-knowledge answers are the ones most likely
+    // to contain errors.
+    // `&& aiOK` guard added alongside the !aiOK fallback message
+    // above: that message is real prose over 50 characters, and
+    // without this guard it would otherwise satisfy every condition
+    // here and get cached as if it were a genuine answer, serving
+    // "AI synthesis didn't complete" to every future repeat of this
+    // query even after providers recover.
+    /* `privacy.cacheable` is the gate that keeps a private question out of
+     * shared storage. Note what is being withheld: not only the question, but
+     * the ANSWER to it, because an answer to "my son's rash and Kawasaki
+     * disease" is nearly as revealing as the question and would be served to
+     * the next person who asked something similar. The payload's trust
+     * block travels under the same gate for the same reason. */
+    // CORRECT FIX F9 (2026-11-02): the fact check outcome is settled
+    // HERE, after the last serve rule that can replace the check
+    // object (the zero support degrade and the subject serve both
+    // rebuild it without an outcome), and before the cache write,
+    // the response, and the record consume it. A surviving object
+    // keeps its own outcome; a rebuilt object gets one derived from
+    // the same inputs the stage record used; no object at all still
+    // yields the honest enum (off, budget-spent, no-time,
+    // tiers-failed) instead of null, so the stored record can say
+    // why no check verdict stands.
+    let finalFactCheckStageOutcome = null;
+    if (factCheckResult && typeof factCheckResult.stageOutcome === "string" && factCheckResult.stageOutcome) {
+      finalFactCheckStageOutcome = factCheckResult.stageOutcome;
+    } else {
+      const fcFinalCountable = factCheckResult ? (factCheckCounts(factCheckResult) || { checked: 0 }).checked : 0;
+      const fcFinalRan = factCheckResult
+        ? (!!(Array.isArray(factCheckResult.claims) && factCheckResult.claims.length > 0)
+          || factCheckTrace.some((t) => t && (t.outcome === "ok" || t.outcome === "nothing-to-verify")))
+        : false;
+      finalFactCheckStageOutcome = deriveFactCheckStageOutcome({
+        settingOff: !settings.factCheck,
+        budgetSkipped: factCheckBudgetSkipped,
+        attempted: factCheckAttempted || (factCheckResult ? factCheckActuallyChecked(factCheckResult) : false),
+        ranCheck: fcFinalRan,
+        countable: fcFinalCountable,
+        tiersAllFailed: factCheckTraceAllFailed(factCheckTrace),
+      });
+      if (factCheckResult) {
+        try { factCheckResult = { ...factCheckResult, stageOutcome: finalFactCheckStageOutcome }; } catch { /* the outcome must never break the serve */ }
+      }
+    }
+    if (env.DB && aiOK && cacheKey && privacy.cacheable && sourceList.length > 0 && answer.length > 50 && ledger.remaining() > SUBREQUEST_TAIL_RESERVE) {
+      // v37: this was a plain `await` — meaning every single non-cached
+      // response paid for a full D1 round-trip AFTER the answer was already
+      // computed, purely to help future requests, before the current one
+      // could return. `waitUntil` (available on every Pages Function's
+      // context, same as a Worker's) tells the runtime to keep the isolate
+      // alive to finish this write in the background instead, while the
+      // response goes out immediately. A write failure still can't take the
+      // response down (own try/catch), it just no longer taxes the person
+      // who's waiting on THIS answer for the benefit of a future one.
+      ledger.spendBinding("cache", 1);
+      // WAVE TEN (item 10): serve eligibility is written at
+      // write time. Both cache serves require score >= 2, but
+      // the only writer hardcoded 0 and the only mutator was
+      // upvotes against one run's answer_id — so a clean full AI
+      // answer was never servable on a repeat, and every repeat
+      // re rolled the fleet (the audit's A1 to E1 variance, and
+      // the yogurt repeat that re ran the whole pipeline). A
+      // clean run (AI mode, at least 2 distinct cited sources,
+      // not degraded, and a claim check that ran did not support
+      // zero of its checked claims) now writes score 2: servable
+      // for the row's whole life, and never displaced by a later
+      // worse run because serve order is score first. Anything
+      // else writes 0, exactly as before, and votes keep their
+      // meaning on top.
+      const citedAtWrite = distinctCitedCount(answer, sourceList.length);
+      const supportAtWrite = supportRecord;
+      const cleanFullAi = !extractiveOK && citedAtWrite >= 2 &&
+        !(supportAtWrite && supportAtWrite.checked > 0 && supportAtWrite.supported === 0) &&
+        !stageHealthDegraded(stageHealth);
+      const cacheScore = cleanFullAi ? 2 : 0;
+      const cacheWrite = env.DB.prepare(
+        "INSERT OR REPLACE INTO answer_cache (query_key, answer_id, answer, sources, score, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+      ).bind(
+        cacheKey,
+        answerId,
+        answer,
+        // The payload envelope (packAnswerCachePayload): the source
+        // list plus this run's trust signals — the final fact check
+        // object, the mode this response ships, and the guarded
+        // disagreement verdict — so a later cache serve can pass
+        // them to buildCachedServeTrust and ship the fact check
+        // and verdict at parity with this fresh response instead
+        // of null and absent.
+        packAnswerCachePayload(sourceList.slice(0, 10), {
+          factCheck: factCheckResult,
+          // The stored check's original run date (2026-10-23,
+          // logic audit L5-12), so a later cache serve can label
+          // the check with when it actually ran.
+          factCheckStoredAt: Date.now(),
+          synthesisMode: extractiveOK ? "extractive" : aiOK ? "ai" : "none",
+          disagreementVerdict,
+        }),
+        cacheScore,
+        // Bug: this wrote an ISO-8601 string into a column declared
+        // INTEGER (see schema.sql), while paper_cache's write a few lines
+        // away correctly uses Date.now(). SQLite's flexible typing stored
+        // it silently, so it worked by luck (ISO strings happen to sort
+        // correctly against each other) but would sort wrong the moment
+        // any row got a genuine numeric timestamp. Match paper_cache.
+        Date.now()
+      ).run().catch(() => {}); // Cache write failure is not critical — don't block the response
+      if (typeof waitUntil === "function") waitUntil(cacheWrite); else await cacheWrite;
+    }
+
     const coverageNote = coverageNoteForServe(
       publicSourcesQueried(),
       gResult && gResult._diag ? gResult._diag : null,
