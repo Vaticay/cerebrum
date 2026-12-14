@@ -18328,15 +18328,38 @@ export function detectSourceConflicts(papers, briefClaims = null) {
 /* The extractive trace's summary, in provenance wording (Job 1):
  * shared by verifyExtractiveAlignment and dedupeFactCheckClaims,
  * which recounts after duplicate claims are folded. */
-function extractiveTraceSummary(claims) {
+export function extractiveTraceSummary(claims) {
   if (!claims || claims.length === 0) return "No cited claims were found to trace.";
   const nTraced = claims.filter((c) => c.status === "traced").length;
   const nThin = claims.filter((c) => c.status === "thin").length;
   const nUns = claims.filter((c) => c.status === "unsupported").length;
   return "Traced " + claims.length + " cited claim" + (claims.length === 1 ? "" : "s") +
-    " against the wording of the papers they cite: " +
-    nTraced + " traced to the cited paper's wording, " + nThin + " overlap only weakly, " + nUns + " do not trace. " +
+    (claims.length === 1
+      ? " against the wording of the paper it cites: "
+      : " against the wording of the papers they cite: ") +
+    nTraced + " traced to the cited paper's wording, " +
+    nThin + (nThin === 1 ? " overlaps" : " overlap") + " only weakly, " +
+    nUns + (nUns === 1 ? " does" : " do") + " not trace. " +
     "A wording trace is not a verification of the claims.";
+}
+
+/* The flags only summary (2026-12-13 grammar fix): the noun was
+ * pluralized and the verb was not, so a single flag read "1 claim
+ * share almost no vocabulary". Singular and plural now agree in
+ * both branches. Zero flags build no summary at all. */
+export function citationFlagsSummary(count, demotedOnly) {
+  const n = Math.max(0, Math.floor(Number(count) || 0));
+  if (n === 0) return null;
+  if (demotedOnly) {
+    return "Citation flags only. The claim check did not run: " + n + " claim" +
+      (n === 1
+        ? " rested on a paper touching only one of the question's concept groups, so that citation was moved to further reading."
+        : "s rested on papers touching only one of the question's concept groups, so those citations were moved to further reading.");
+  }
+  return "Citation flags only. The claim check did not run: " + n + " claim" +
+    (n === 1
+      ? " shares almost no vocabulary with the paper cited."
+      : "s share almost no vocabulary with the paper cited.");
 }
 
 export function verifyExtractiveAlignment(answer, papers) {
@@ -23059,6 +23082,21 @@ export function withFactCheckCounts(factCheck) {
   const counts = factCheckCounts(factCheck);
   if (!counts) return factCheck;
   let out = { ...factCheck, counts };
+  // SUMMARY GRAMMAR (2026-12-13): stored summaries written before
+  // the singular verb fix still read "1 claim share" and "1
+  // overlap only weakly" on cached serves. Mend the exact template
+  // phrases here, the one point fresh and cached serves both pass.
+  if (typeof out.summary === "string") {
+    const mended = out.summary
+      .replace(/\b1 claim share almost no vocabulary/g, "1 claim shares almost no vocabulary")
+      .replace(/\b1 claim rested on papers touching only one of the question's concept groups, so those citations were moved/g,
+        "1 claim rested on a paper touching only one of the question's concept groups, so that citation was moved")
+      .replace(/\bTraced 1 cited claim against the wording of the papers they cite:/g,
+        "Traced 1 cited claim against the wording of the paper it cites:")
+      .replace(/\b1 overlap only weakly/g, "1 overlaps only weakly")
+      .replace(/\b1 do not trace/g, "1 does not trace");
+    if (mended !== out.summary) out = { ...out, summary: mended };
+  }
   // FLAGS ONLY NAMING (2026-12-13): a panel of mechanical citation
   // flags with zero checked claims is not a fact check that ran.
   // Its summary used to open "Checked cited claims against their
@@ -42569,11 +42607,9 @@ async function runSearchPipeline(pctx) {
         if (integrityFlags.length > 0) {
           factCheckResult = {
             overall: "partly",
-            summary: "Citation flags only. The claim check did not run: " + integrityFlags.length + " claim" +
-              (integrityFlags.length === 1 ? "" : "s") +
-              (conceptDemoted.length > 0 && unsupportedStripped.length === 0 && aiAlignmentIssues.length === 0
-                ? " rested on papers touching only one of the question's concept groups, so those citations were moved to further reading."
-                : " share almost no vocabulary with the paper cited."),
+            summary: citationFlagsSummary(
+              integrityFlags.length,
+              conceptDemoted.length > 0 && unsupportedStripped.length === 0 && aiAlignmentIssues.length === 0),
             claims: integrityFlags.map((iss) => ({
               claim: iss.claim, status: "unsupported", kind: iss.kind,
               note: iss.note,

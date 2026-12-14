@@ -451,7 +451,7 @@ const B_TRACE = {
   checkKind: "provenance",
   checked: true,
   overall: "traced",
-  summary: "Traced 7 cited claims against the wording of the papers they cite: 6 traced to the cited paper's wording, 1 overlap only weakly, 0 do not trace. A wording trace is not a verification of the claims.",
+  summary: "Traced 7 cited claims against the wording of the papers they cite: 6 traced to the cited paper's wording, 1 overlaps only weakly, 0 do not trace. A wording trace is not a verification of the claims.",
   claims: Array.from({ length: 7 }, (_, i) => ({
     claim: "Stored claim " + (i + 1),
     status: i < 6 ? "traced" : "thin",

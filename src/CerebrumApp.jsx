@@ -5209,7 +5209,7 @@ function FactCheck({ fc, P, accent, inTray = false }) {
   const receiptScope = coverage
     ? (coverage.checked < coverage.inventory
         ? `Checked ${coverage.checked} of ${coverage.inventory} claims in this answer against the abstracts of the cited sources. The rest of the answer was not claim checked.`
-        : `Checked all ${coverage.inventory} claims in this answer against the abstracts of the cited sources.`)
+        : `Checked all ${coverage.inventory} claim${coverage.inventory === 1 ? "" : "s"} in this answer against the abstracts of the cited sources.`)
     : `Checked ${total} extracted ${receiptNoun}${total === 1 ? "" : "s"} against ${total === 1 ? "its paper" : "their papers"}. The rest of the answer was not claim checked.`;
   const checkedLine = coverage && !isExtractive && !isTerms
     ? receiptScope

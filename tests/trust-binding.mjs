@@ -751,7 +751,7 @@ await test("a duplicated claim counts once in the checked total (Job 1c)", () =>
   assert.equal(folded.overall, "traced",
     "the fold promoted a clean trace to a verification's overall: " + folded.overall);
   assert.equal(folded.summary,
-    "Traced 2 cited claims against the wording of the papers they cite: 1 traced to the cited paper's wording, 1 overlap only weakly, 0 do not trace. A wording trace is not a verification of the claims.",
+    "Traced 2 cited claims against the wording of the papers they cite: 1 traced to the cited paper's wording, 1 overlaps only weakly, 0 do not trace. A wording trace is not a verification of the claims.",
     "the trace summary was not recounted from the folded claims");
   assert.equal(folded.checkKind, "provenance", "the fold lost the provenance label");
   assert.equal(factCheckSupport(folded), null, "the folded trace fed a support total");
