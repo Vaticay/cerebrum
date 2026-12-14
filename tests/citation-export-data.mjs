@@ -328,7 +328,7 @@ await test("saveToZotero builds its items through zoteroItemOf", () => {
 await test("the dialog counts the cited set it actually sends", () => {
   assert.ok(appSrc.includes("const zoteroCitedCount = (sources || []).filter((x) => !(x && x.uncited)).length;"),
     "the dialog count is not the cited count");
-  assert.ok(appSrc.includes("Send these {zoteroCitedCount} cited sources"),
+  assert.ok(appSrc.includes("Send these ${zoteroCitedCount} cited sources"),
     "the dialog copy does not use the cited count");
   assert.ok(appSrc.includes("Save {zoteroCitedCount}"),
     "the dialog button does not use the cited count");

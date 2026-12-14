@@ -5517,7 +5517,11 @@ function KeyFigures({ t, P }) {
   const sources = Array.isArray(t.sources) ? t.sources : [];
   const total = sources.length;
   if (total === 0) return null;
-  const singleSourceLine = total === 1 ? (
+  // The warning keys on the cited count, never the merged list
+  // (Dec 14 2026): one cited paper beside further reading still
+  // rests on one source, and further reading alone rests on none.
+  const citedOnlyTotal = sources.filter((x) => !(x && x.uncited)).length;
+  const singleSourceLine = citedOnlyTotal === 1 ? (
     <div style={{ fontSize: 13, color: P.ink2, lineHeight: 1.55, marginTop: 4 }}>
       This answer rests on one source only. One source is not enough to settle a question, so read it with care.
     </div>
@@ -5549,7 +5553,7 @@ function KeyFigures({ t, P }) {
   // L7-6 (2026-10-23): the headline count is the cited set, labelled
   // as cited; further reading counts separately and never as papers
   // the answer rests on.
-  const citedTotal = sources.filter((x) => !(x && x.uncited)).length;
+  const citedTotal = citedOnlyTotal;
   const furtherTotal = total - citedTotal;
   const clay = stanceInk(P, STANCE_TOKENS.contest);
   const parts = [];
@@ -5640,6 +5644,10 @@ function ConsensusMeter({ t, P }) {
   let supportW = 0, qualifyW = 0, contestW = 0, unclearW = 0;
   let supportN = 0, qualifyN = 0, contestN = 0, unclearN = 0;
   sources.forEach((s, idx) => {
+    // Cited papers only (Dec 14 2026): further reading never
+    // cited, so it takes no stance in the meter, the same cited
+    // set the header counts beside it read.
+    if (s && s.uncited) return;
     const n = idx + 1;
     const w = meterWeightFor(s);
     if (agreeSet.has(n)) { supportW += w; supportN += 1; }
@@ -6889,7 +6897,8 @@ function Bibliography({ sources, answer = "", query = "", P, accent, citationSty
   /* 2026-11-06 (exports audit catalog 7): the dialog counts the set
      the send actually ships, the cited papers (L7-6). It used to
      promise sources.length, further reading included, and then admit
-     the smaller number in the success message. */
+     the smaller number in the success message. The same cited count
+     keys the single source warning below (Dec 14 2026). */
   const zoteroCitedCount = (sources || []).filter((x) => !(x && x.uncited)).length;
   const sendToZotero = async () => {
     setZMsg("");
@@ -6898,7 +6907,7 @@ function Bibliography({ sources, answer = "", query = "", P, accent, citationSty
       // L7-6 (2026-10-23): Zotero receives the cited set only.
       const citedOnly = sources.filter((x) => !(x && x.uncited));
       await saveToZotero(citedOnly, zKey.trim(), zUser.trim());
-      setZMsg(`Saved ${citedOnly.length} cited items.`);
+      setZMsg(`Saved ${citedOnly.length} cited item${citedOnly.length === 1 ? "" : "s"}.`);
     } catch (e) { setZMsg(zoteroErrorMessage(e)); }
   };
   const doExportFmt = (fmt) => {
@@ -7052,7 +7061,11 @@ function Bibliography({ sources, answer = "", query = "", P, accent, citationSty
          that asked for it; the reading page keeps no credential inputs. */
       <Dialog label="Send to Zotero" onClose={() => { setZoteroOpen(false); setZMsg(""); }} zIndex={Z.dialogPlus} width={440}>
         <div style={{ fontSize: FONT_SIZES.label, color: P.ink2, marginBottom: 14, fontFamily: "var(--cb-font)", lineHeight: 1.6 }}>
-          Send these {zoteroCitedCount} cited sources to your Zotero library. Your API key stays in this tab and is sent only to Zotero.
+          {zoteroCitedCount === 0
+            ? "Nothing to send yet. Exports cover the papers this answer cites, and this answer cites none."
+            : zoteroCitedCount === 1
+              ? "Send this 1 cited source to your Zotero library. Your API key stays in this tab and is sent only to Zotero."
+              : `Send these ${zoteroCitedCount} cited sources to your Zotero library. Your API key stays in this tab and is sent only to Zotero.`}
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <input type="password" autoComplete="off" aria-label="Zotero API key" placeholder="Zotero API key" value={zKey} onChange={(e) => setZKey(e.target.value)}
@@ -7187,7 +7200,7 @@ function Bibliography({ sources, answer = "", query = "", P, accent, citationSty
       )}
       {bibHidden && (
         <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)", padding: "6px 2px 2px" }}>
-          {sources.length} sources · {citedIdx.size} cited in this answer. Copy lists further reading under its own heading; downloads cover the cited papers.
+          {sources.length} source{sources.length === 1 ? "" : "s"} · {citedIdx.size} cited in this answer. Copy lists further reading under its own heading; downloads cover the cited papers.
         </div>
       )}
     </div>
@@ -7226,7 +7239,7 @@ function Bibliography({ sources, answer = "", query = "", P, accent, citationSty
       {/* Honesty: the backend relevance gate withholds papers that score below
           the citation floor instead of citing them. Say how many were held
           back so "N sources" never looks like papers silently vanished. */}
-      {sources.length === 1 && (
+      {zoteroCitedCount === 1 && (
         <div style={{ marginTop: 10, padding: "8px 4px", borderTop: `1px solid ${P.line}`, fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }} className="cb-fade">
           This answer rests on one source only. One source is not enough to settle a question, so read it with care.
         </div>
@@ -7243,7 +7256,7 @@ function Bibliography({ sources, answer = "", query = "", P, accent, citationSty
     <AnswerSection eyebrow={`Bibliography · ${sourceCountsLabel(sources)}`} P={P} accent={accent} tray
       right={controls}>
       {ledger}
-      {sources.length === 1 && (
+      {zoteroCitedCount === 1 && (
         <div style={{ marginTop: 10, padding: "8px 4px", borderTop: `1px solid ${P.line}`, fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }} className="cb-fade">
           This answer rests on one source only. One source is not enough to settle a question, so read it with care.
         </div>
@@ -7622,7 +7635,7 @@ function StatementsPanel({ stmt, P, accent }) {
           )}
           {Number(stmt.totalCitations) > 0 && Number(stmt.citingPapers) > 0 && (
             <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, marginTop: 6 }}>
-              Sentences held from {stmt.citingPapers} citing papers, of {stmt.totalCitations} citations Semantic Scholar lists for this paper.
+              Sentences held from {stmt.citingPapers} citing paper{Number(stmt.citingPapers) === 1 ? "" : "s"}, of {stmt.totalCitations} citation{Number(stmt.totalCitations) === 1 ? "" : "s"} Semantic Scholar lists for this paper.
             </div>
           )}
           <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, marginTop: 4 }}>
@@ -13285,7 +13298,7 @@ function EvidenceSection({ t, P, accent, evOpen, setEvOpen, onOpenPaper }) {
       <div role="tabpanel" id={tabUid + "-panel"} aria-labelledby={evOpen ? tabUid + "-tab-" + evOpen : undefined}>
         {!evOpen && (
           <div style={{ fontSize: FONT_SIZES.label, color: P.ink2, lineHeight: 1.7 }}>
-            {compareParts.cited.length} cited {compareParts.cited.length === 1 ? "study" : "studies"} underpin this answer{compareParts.further.length > 0 ? `, with ${compareParts.further.length} more found as further reading` : ""}. Compare them as a table, a cocitation network, or the arc of the literature over time.
+            {compareParts.cited.length} cited {compareParts.cited.length === 1 ? "study" : "studies"} underpin{compareParts.cited.length === 1 ? "s" : ""} this answer{compareParts.further.length > 0 ? `, with ${compareParts.further.length} more found as further reading` : ""}. Compare them as a table, a cocitation network, or the arc of the literature over time.
           </div>
         )}
         {evOpen === "table" && <EvidenceTableInline sources={sources} P={P} accent={accent} onOpenPaper={onOpenPaper} />}
@@ -26390,7 +26403,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
           query starts and "Answer ready, N sources" when it completes.
           Visually hidden, never affects layout. */}
       <div aria-live="polite" aria-atomic="true" className="cb-sr-only" id="cb-sr-announcer">
-        {busy ? `Searching the literature for ${lastAskRef.current?.q || "your question"}…` : (turns.length > 0 && turns[turns.length-1]?.answer ? `Answer ready. ${(turns[turns.length-1]?.sources || []).filter((s) => !(s && s.uncited)).length} sources cited.` : "")}
+        {busy ? `Searching the literature for ${lastAskRef.current?.q || "your question"}…` : (turns.length > 0 && turns[turns.length-1]?.answer ? (() => { const citedReady = (turns[turns.length-1]?.sources || []).filter((s) => !(s && s.uncited)).length; return `Answer ready. ${citedReady} source${citedReady === 1 ? "" : "s"} cited.`; })() : "")}
       </div>
       {/* 2026-10-05 (revised): the ambient reel is back, executed properly.
           The previous execution put footage behind text at intensities that

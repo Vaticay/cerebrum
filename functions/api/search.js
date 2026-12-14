@@ -15728,7 +15728,8 @@ export function assessExtractionQuality(items, ctx = {}) {
       if (verification.allMiss) {
         const phraseList = analysis.keyPhrases.map((p) => "\"" + p + "\"").join(" and ");
         const partialNote = verification.partial > 0
-          ? " " + verification.partial + " mention related terms but not the full phrase."
+          ? " " + verification.partial + (verification.partial === 1 ? " mentions" : " mention") +
+            " related terms but not the full phrase."
           : "";
         reasons.push(
           "None of the papers mention " + phraseList + " specifically." + partialNote +
@@ -17389,7 +17390,10 @@ export function buildExtractiveSynthesis(papers, briefClaims, ctx = {}) {
     const uncitedCount = pool.length - items.length;
     if (uncitedCount > 0) {
       gaps.unshift(
-        uncitedCount + " of the " + pool.length + " relevant papers aren't cited in this summary. They are listed for further reading."
+        uncitedCount + " of the " + pool.length + " relevant papers " +
+        (uncitedCount === 1
+          ? "isn't cited in this summary. It is listed for further reading."
+          : "aren't cited in this summary. They are listed for further reading.")
       );
     }
     if (gaps.length > 0) md += "\n" + gaps.map((g) => "- " + g).join("\n") + "\n";
@@ -17950,8 +17954,8 @@ export function buildDisagreementVerdict(conflicts, nCitedSources) {
       conflictCount: list.length,
       sides: { a, b },
       summary: list.length === 1
-        ? "The cited sources genuinely split on one point." + split + " Both sides are cited below."
-        : "The cited sources genuinely split on " + list.length + " points." + split + " Both sides are cited below.",
+        ? "The cited sources genuinely split on one point." + split + (split ? " Both sides are cited below." : "")
+        : "The cited sources genuinely split on " + list.length + " points." + split + (split ? " Both sides are cited below." : ""),
     };
   }
   if (n < 3) {
@@ -18402,7 +18406,7 @@ export function verifyExtractiveAlignment(answer, papers) {
     let best = null;
     for (const c of cites) {
       if (c < 1 || c > n) {
-        best = { status: "unsupported", note: "Cites source [" + c + "], but only " + n + " source" + (n === 1 ? "" : "s") + " are listed." };
+        best = { status: "unsupported", note: "Cites source [" + c + "], but only " + n + " source" + (n === 1 ? " is" : "s are") + " listed." };
         break;
       }
       const p = papers[c - 1] || {};
@@ -22758,18 +22762,31 @@ export function reattachAuthorCitations(answer, papers) {
 }
 
 // ── Evidence gaps (computed, not generated) ─────────────────────
-export function buildEvidenceGaps({ papers, sourcesQueried, relevanceGatedOut, intent, citedCount }) {
+export function buildEvidenceGaps({ papers, citedPapers, sourcesQueried, relevanceGatedOut, intent, citedCount }) {
   const gaps = [];
   const list = papers || [];
   const n = list.length;
   if (n === 0) return gaps;
+  // Cited set only for cited labelled lines (Dec 14 2026): the pool
+  // and the cited set are different facts. The year, abstract, and
+  // method lines below name the cited sources, so they read the
+  // cited papers, never the wider pool. A caller that passes only
+  // a cited count smaller than the pool has not said which papers
+  // are cited, so those lines stay silent rather than reading the
+  // pool under a cited label. No cited count at all keeps the old
+  // contract: the list handed in is the cited set.
+  const citedList = Array.isArray(citedPapers)
+    ? citedPapers.filter(Boolean)
+    : (typeof citedCount === "number" && citedCount !== n ? [] : list);
+  const citedN = typeof citedCount === "number" ? citedCount : citedList.length;
+  const citedKnown = Array.isArray(citedPapers) || typeof citedCount !== "number" || citedCount === n;
   // Single source limit (2026-10-14, answer package defect 3): the
   // pool count and the CITED count are different facts. A wide pool
   // whose answer cites exactly one paper still rests on a single
   // source, and the limits must say so plainly . the n <= 2 line
   // below speaks of the pool that cleared the bar, so when the pool
   // is wider than the cited set, this line carries the cited truth.
-  if (typeof citedCount === "number" && citedCount === 1 && n > 1) {
+  if (citedN === 1 && n > 1) {
     gaps.push("The answer rests on a single source. One paper is one study's report, not a literature, so treat its claims as unconfirmed until a second source backs them.");
   }
   // Method intent (2026-10-14): a measurement question with no
@@ -22778,7 +22795,7 @@ export function buildEvidenceGaps({ papers, sourcesQueried, relevanceGatedOut, i
   // measured — and the package must say so instead of letting
   // value papers dress up as a method answer. Method papers
   // are judged by paperMethodTier: any tier above 0 counts.
-  if (intent === "measurement" && !list.some((p) => paperMethodTier(p) > 0)) {
+  if (intent === "measurement" && citedKnown && !citedList.some((p) => paperMethodTier(p) > 0)) {
     gaps.push("No measurement method paper was found among the sources: the papers here report values of the quantity rather than describing how it is measured.");
   }
   if (n <= 2) {
@@ -22786,7 +22803,8 @@ export function buildEvidenceGaps({ papers, sourcesQueried, relevanceGatedOut, i
   }
   if (relevanceGatedOut > 0) {
     gaps.push(relevanceGatedOut + " more paper" + (relevanceGatedOut === 1 ? " was" : "s were") +
-      " found but withheld: they didn't clear the relevance bar for this question.");
+      " found but withheld: " + (relevanceGatedOut === 1 ? "it" : "they") +
+      " didn't clear the relevance bar for this question.");
   }
   if (Array.isArray(sourcesQueried)) {
     const failed = sourcesQueried.filter((s) => !s.ok);
@@ -22794,15 +22812,15 @@ export function buildEvidenceGaps({ papers, sourcesQueried, relevanceGatedOut, i
       gaps.push(failed.length + " of " + sourcesQueried.length + " sources didn't answer . coverage is partial.");
     }
   }
-  const years = list.map((p) => Number(p.year)).filter((y) => y > 1900 && y <= new Date().getFullYear() + 1);
+  const years = citedList.map((p) => Number(p.year)).filter((y) => y > 1900 && y <= new Date().getFullYear() + 1);
   if (years.length > 0) {
     const newest = Math.max(...years);
     if (new Date().getFullYear() - newest >= 6) {
       gaps.push("The newest cited source is from " + newest + " . newer work may exist that isn't reflected here.");
     }
   }
-  const noAbs = list.filter((p) => !usableAbstract(p)).length;
-  if (noAbs >= Math.max(2, Math.ceil(n / 2))) {
+  const noAbs = citedList.filter((p) => !usableAbstract(p)).length;
+  if (noAbs >= Math.max(2, Math.ceil(citedList.length / 2))) {
     gaps.push("Several cited sources had no accessible abstract, so parts of this answer rest on titles alone.");
   }
   return gaps.slice(0, 4);
@@ -23760,7 +23778,14 @@ export function confidenceLineText(level, parts) {
     if (status === "divided") {
       const sides = p.sides;
       const k = p.conflictCount || 0;
-      line = sides && sides.a > 0 && sides.b > 0
+      // Sides the payload cannot prove never print (Dec 14 2026):
+      // each side is a set of distinct cited sources drawn from
+      // the conflict pairs, so a side larger than the cited set
+      // or larger than the pair count is stale, and the line
+      // falls back to the count free split wording below.
+      const sidesProven = sides && sides.a > 0 && sides.b > 0 &&
+        sides.a <= n && sides.b <= n && sides.a <= k && sides.b <= k;
+      line = sidesProven
         ? "Moderate confidence: the cited sources split on " + k + " point" + (k === 1 ? "" : "s") +
           ": " + sides.a + " cited source" + (sides.a === 1 ? "" : "s") + " appear" + (sides.a === 1 ? "s" : "") +
           " on one side and " + sides.b + " on the other. Treat conclusions as provisional."
@@ -26195,6 +26220,40 @@ export function unpackAnswerCachePayload(raw) {
   return empty;
 }
 
+/* Cached divided verdict settle (Dec 14 2026): the stored payload
+ * carries the verdict but not its conflict pairs, so side counts
+ * can only stand when the payload itself proves them possible:
+ * each side is a set of distinct cited sources drawn from the
+ * pairs, so neither side can pass the cited count this serve
+ * proves, and neither can pass the pair count. A stored verdict
+ * written before the final settle can carry sides from a wider
+ * cited set than the stored body still cites. Those sides drop,
+ * and the summary rebuilds to the split with no side counts
+ * rather than inventing new ones. A divided verdict over fewer
+ * than two cited sources cannot stand at all and rebuilds from
+ * the cited count. A summary whose printed side counts disagree
+ * with the sides object is stale the same way. */
+export function settleCachedDividedVerdict(verdict, citedCount) {
+  if (!verdict || typeof verdict !== "object" || verdict.status !== "divided") return verdict;
+  const cited = Math.max(0, Math.floor(Number(citedCount) || 0));
+  if (cited < 2) return buildDisagreementVerdict([], cited);
+  const k = Math.max(0, Math.floor(Number(verdict.conflictCount) || 0));
+  const sides = verdict.sides && typeof verdict.sides === "object" ? verdict.sides : null;
+  const a = sides ? Number(sides.a) : NaN;
+  const b = sides ? Number(sides.b) : NaN;
+  const printed = String(verdict.summary || "").match(/(\d+) cited sources? appears? on one side[^.]*? and (\d+) on the other/);
+  const sidesProven = k > 0 && Number.isInteger(a) && Number.isInteger(b) &&
+    a > 0 && b > 0 && a <= cited && b <= cited && a <= k && b <= k &&
+    (!printed || (Number(printed[1]) === a && Number(printed[2]) === b));
+  if (sidesProven) return verdict;
+  const summary = k === 1
+    ? "The cited sources genuinely split on one point."
+    : k > 1
+      ? "The cited sources genuinely split on " + k + " points."
+      : "The cited sources genuinely split.";
+  return { ...verdict, sides: { a: 0, b: 0 }, summary };
+}
+
 /* buildCachedServeTrust(input): the trust artifacts for a CACHED
  * serve, recomputed on serve from what the cached payload actually
  * carries. The standing rule this implements: a cached answer is
@@ -26288,8 +26347,20 @@ export function buildCachedServeTrust(input) {
   const storedVerdict = (input && input.disagreementVerdict && typeof input.disagreementVerdict === "object")
     ? input.disagreementVerdict : null;
   let rebuiltCached = { answer, verdict: storedVerdict };
-  if (storedVerdict && !storedVerdict.conflictCount) {
+  if (storedVerdict && !storedVerdict.conflictCount && storedVerdict.status !== "divided") {
     try { rebuiltCached = rebuildVerdictForFinalCited(answer, storedVerdict, [], citedPapers.length); } catch { /* keep stored */ }
+  } else if (storedVerdict && storedVerdict.status === "divided") {
+    try {
+      const settledVerdict = settleCachedDividedVerdict(storedVerdict, citedPapers.length);
+      if (settledVerdict !== storedVerdict) {
+        let settledAnswer = answer;
+        const oldSummary = String(storedVerdict.summary || "").trim();
+        if (oldSummary && settledAnswer.includes(oldSummary)) {
+          settledAnswer = settledAnswer.replace(oldSummary, settledVerdict.summary);
+        }
+        rebuiltCached = { answer: settledAnswer, verdict: settledVerdict };
+      }
+    } catch { /* keep stored */ }
   }
   const cachedVerdict = rebuiltCached.verdict;
   const recordedMode = input && typeof input.synthesisMode === "string" ? input.synthesisMode : null;
@@ -43532,16 +43603,25 @@ async function runSearchPipeline(pctx) {
     }
 
     // NEXT-GEN computed answer instruments: gaps, confidence, coverage.
-    const evidenceGaps = (useEvidence && evidencePapers.length > 0)
-      ? buildEvidenceGaps({ papers: evidencePapers, sourcesQueried: publicSourcesQueried(), relevanceGatedOut, intent: measurementIntent ? "measurement" : null, citedCount: citedEvidencePapers.length })
-      : [];
-    // WAVE EIGHT (Job 4a): when the verdict guard fired, the gaps
-    // name the pool's irrelevance plainly, ahead of every softer
-    // limit — it is the reason the verdict is thin.
-    if (verdictGuarded) {
-      evidenceGaps.unshift("The cited sources did not clear the citation standard for this question: the gathered pool was largely off this question's topic, so the answer's evidence base is thin whatever the verdict line says.");
-      if (evidenceGaps.length > 4) evidenceGaps.length = 4;
-    }
+    // Gaps read the cited set for every cited labelled line, and
+    // the builder is kept so the gaps can rebuild after the prose
+    // binders below shrink that set (Dec 14 2026). The first build
+    // stands where it always stood; the rebuild after the
+    // confidence last pass is the one that ships.
+    const buildGapsForCited = () => {
+      const built = (useEvidence && evidencePapers.length > 0)
+        ? buildEvidenceGaps({ papers: evidencePapers, citedPapers: citedEvidencePapers, sourcesQueried: publicSourcesQueried(), relevanceGatedOut, intent: measurementIntent ? "measurement" : null, citedCount: citedEvidencePapers.length })
+        : [];
+      // WAVE EIGHT (Job 4a): when the verdict guard fired, the gaps
+      // name the pool's irrelevance plainly, ahead of every softer
+      // limit. It is the reason the verdict is thin.
+      if (verdictGuarded) {
+        built.unshift("The cited sources did not clear the citation standard for this question: the gathered pool was largely off this question's topic, so the answer's evidence base is thin whatever the verdict line says.");
+        if (built.length > 4) built.length = 4;
+      }
+      return built;
+    };
+    let evidenceGaps = buildGapsForCited();
     // CALIBRATED CONFIDENCE (2026-10-07): the heuristic score is adjusted
     // for what actually happened to the answer . stripped citations and
     // integrity flags discount it. The calibration is logged to D1 so the
@@ -43803,6 +43883,14 @@ async function runSearchPipeline(pctx) {
         }
       } catch { /* the recompute must never break the serve; the first computation stands */ }
     }
+    // GAPS LAST (Dec 14 2026): the binders above can shrink the
+    // cited set after the first gaps build, the same stale count
+    // the verdict and confidence rebuilds already follow down. A
+    // drop from two cited to one must gain the single source gap,
+    // and a drop to zero must lose it, so the shipped gaps rebuild
+    // from the final cited set here, before the cache write and
+    // the response read them.
+    try { evidenceGaps = buildGapsForCited(); } catch { /* the first build stands */ }
     // ---- CACHE WRITE (D1) ----
     // (Runs after the fact check since 2026-10-14, defect 9; moved
     // below the disagreement verdict the same day, wave eight round
