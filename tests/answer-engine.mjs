@@ -609,7 +609,7 @@ test("zero papers yields whatWasTried, likelyReasons, reformulations", () => {
       { source: "OpenAlex", ok: true, count: 0 },
       { source: "PubMed", ok: false, count: 0 },
     ],
-    rungsTried: ["exact-term matching (4 narrowing rungs)", "synonym + MeSH expansion (6 queries)"],
+    rungsTried: ["exact term matching (4 narrowing rungs)", "synonym + MeSH expansion (6 queries)"],
     gatedOut: 0,
     gatedExamples: [],
   });
@@ -971,12 +971,12 @@ test("falsification bullets are concrete and state-derived", () => {
   });
   assert.ok(b.length >= 2 && b.length <= 4);
   assert.ok(b.some((x) => /\[1\] against \[2\]/.test(x)), "division not addressed");
-  assert.ok(b.some((x) => /post-2010/.test(x)), "staleness not addressed");
+  assert.ok(b.some((x) => /after 2010/.test(x)), "staleness not addressed");
 });
 
 test("retrievalStrategiesTried names what ran, nothing more", () => {
   const s = retrievalStrategiesTried({ rungs: [{}, {}], conceptExpanded: ["a", "b"], nlFallback: 5 });
-  assert.ok(s.some((x) => /exact-term/.test(x)));
+  assert.ok(s.some((x) => /exact term/.test(x)));
   assert.ok(s.some((x) => /MeSH/.test(x)));
   assert.deepEqual(retrievalStrategiesTried(null), []);
 });

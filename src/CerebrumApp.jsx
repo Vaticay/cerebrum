@@ -4207,7 +4207,7 @@ function CitationThreads({ data, P, accent }) {
                     </div>
                     <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, marginTop: 4, fontFamily: "var(--cb-font)" }}>
                       {n.year ? n.year : "year unknown"}
-                      {citesIdx.length > 0 ? " · cites " + citesIdx.length + (citesIdx.length === 1 ? " paper below" : " papers below") : " · no in-set citations"}
+                      {citesIdx.length > 0 ? " · cites " + citesIdx.length + (citesIdx.length === 1 ? " paper below" : " papers below") : " · no citations in this set"}
                       {(citedBy.get(idx) || new Set()).size > 0 ? " · cited by " + citedBy.get(idx).size : ""}
                     </div>
                     {citesIdx.map((to) => {
@@ -4224,7 +4224,7 @@ function CitationThreads({ data, P, accent }) {
               );
             })}
             <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, marginTop: 16, lineHeight: 1.6, fontFamily: "var(--cb-font)" }}>
-              Only direct citations between papers in this answer are shown. Papers with no in-set citation links are omitted.
+              Only direct citations between papers in this answer are shown. Papers with no citation links in this set are omitted.
             </div>
         </Dialog>
       ) : null}
@@ -8995,7 +8995,7 @@ function EraYearStrip({ era, P, accent, isNewest }) {
   const span = Math.max(1, hi - lo);
   return (
     <div style={{ margin: "8px 0 2px" }} role="img"
-      aria-label={`${papers.length} papers, ${lo} to ${hi}`}>
+      aria-label={`${papers.length} paper${papers.length === 1 ? "" : "s"}, ${lo} to ${hi}`}>
       <div style={{ position: "relative", height: 26, borderBottom: `1px solid ${P.line}` }}>
         {papers.map((p) => {
           const x = lo === hi ? 50 : 3 + 94 * ((p.year - lo) / span);
@@ -11007,7 +11007,7 @@ function ProvenanceColophon({ t, P }) {
   const { attempted, answered } = indexesAnswered(t.sourcesQueried);
   const dateStr = new Date(t.ts || Date.now()).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
   const text = attempted > 0
-    ? `Sources retrieved ${dateStr}. ${answered} of ${attempted} sources answered.`
+    ? `Sources retrieved ${dateStr}. ${answered} of ${attempted} source${attempted === 1 ? "" : "s"} answered.`
     : `Sources retrieved ${dateStr}.`;
   return (
     <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)", lineHeight: 1.6, margin: "18px 0 0" }}>
@@ -11450,7 +11450,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
           <span aria-hidden="true">·</span>
           <span>{citedCount} paper{citedCount === 1 ? "" : "s"} cited{furtherCount > 0 ? ` · ${furtherCount} further reading` : ""}</span>
           {dbOutcomes && dbOutcomes.length > 0 && (
-            <><span aria-hidden="true">·</span><span>{dbOutcomes.filter((x) => x.ok).length} of {dbOutcomes.length} sources answered</span></>
+            <><span aria-hidden="true">·</span><span>{dbOutcomes.filter((x) => x.ok).length} of {dbOutcomes.length} source{dbOutcomes.length === 1 ? "" : "s"} answered</span></>
           )}
           {user && saveState && (
             <><span aria-hidden="true">·</span>
@@ -12751,7 +12751,7 @@ function NetworkGraphBody({ P, accent, sources, threadsData, compact = false, on
   return (
     <div className="cb-fade">
       <svg viewBox="0 0 600 430" style={{ width: "100%", height: compact ? 320 : 420, display: "block" }} role="img"
-        aria-label={"Citation network: " + edges.length + " citation links among " + shown.length + " papers, from OpenAlex reference lists."}>
+        aria-label={"Citation network: " + edges.length + " citation link" + (edges.length === 1 ? "" : "s") + " among " + shown.length + " paper" + (shown.length === 1 ? "" : "s") + ", from OpenAlex reference lists."}>
         <defs>
           <marker id="cb-net-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
             <path d="M 0 1 L 9 5 L 0 9" fill="none" stroke={edgeColor} strokeWidth="1.4" opacity="0.7" />
@@ -15253,7 +15253,7 @@ function TrendingView({ P, accent, at, isMobile, onAsk, onSaveStory, isStorySave
           {status === "ready" && stories.length > 0 && (
             <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginTop: 12 }}>
               <span role="status" style={{ fontSize: FONT_SIZES.caption, color: P.ink2, fontFamily: "var(--cb-font)", lineHeight: 1.55 }}>
-                {stories.length} stories in this edition.{missingSources.length > 0 ? " One or more of the four sources gave no stories this time." : ""}{(feedMeta.degraded || feedMeta.stale) ? " This is the last good edition while the live feed recovers." : ""}{citationHealth && !citationHealth.ok && citationHealth.attempted > 0 ? " Citation counts are partial this round." : ""}
+                {stories.length} stor{stories.length === 1 ? "y" : "ies"} in this edition.{missingSources.length > 0 ? " One or more of the four sources gave no stories this time." : ""}{(feedMeta.degraded || feedMeta.stale) ? " This is the last good edition while the live feed recovers." : ""}{citationHealth && !citationHealth.ok && citationHealth.attempted > 0 ? " Citation counts are partial this round." : ""}
               </span>
               <button type="button" onClick={() => setHealthOpen((v) => !v)} aria-expanded={healthOpen} className="cb-today-ctl"
                 style={{ minHeight: 48, padding: "6px 12px", borderRadius: RADIUS.pill, border: `1px solid ${P.line}`, background: "transparent", color: P.ink2, fontFamily: "var(--cb-font)", fontSize: FONT_SIZES.caption, cursor: "pointer" }}>
@@ -15264,10 +15264,10 @@ function TrendingView({ P, accent, at, isMobile, onAsk, onSaveStory, isStorySave
           {healthOpen && status === "ready" && stories.length > 0 && (
             <div className="cb-today-stack">
               <div style={{ display: "flex", flexWrap: "wrap", gap: "8px 22px", marginTop: 14, fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>
-                <span><strong style={{ color: P.ink, fontVariantNumeric: "tabular-nums" }}>{stories.length}</strong> stories in this edition</span>
-                <span><strong style={{ color: P.ink, fontVariantNumeric: "tabular-nums" }}>{paperCount}</strong> papers and preprints</span>
-                <span><strong style={{ color: P.ink, fontVariantNumeric: "tabular-nums" }}>{pressCount}</strong> press reports</span>
-                <span><strong style={{ color: P.ink, fontVariantNumeric: "tabular-nums" }}>{citedKnownCount}</strong> of {stories.length} stories carry a citation count</span>
+                <span><strong style={{ color: P.ink, fontVariantNumeric: "tabular-nums" }}>{stories.length}</strong> stor{stories.length === 1 ? "y" : "ies"} in this edition</span>
+                <span><strong style={{ color: P.ink, fontVariantNumeric: "tabular-nums" }}>{paperCount}</strong> paper{paperCount === 1 ? "" : "s"} and preprints</span>
+                <span><strong style={{ color: P.ink, fontVariantNumeric: "tabular-nums" }}>{pressCount}</strong> press report{pressCount === 1 ? "" : "s"}</span>
+                <span><strong style={{ color: P.ink, fontVariantNumeric: "tabular-nums" }}>{citedKnownCount}</strong> of {stories.length} stor{stories.length === 1 ? "y" : "ies"} carr{stories.length === 1 ? "ies" : "y"} a citation count</span>
                 {pubRange && <span>{pubRange}</span>}
                 {generatedAt > 0 && <span>Updated {relativeTime(generatedAt)}</span>}
               </div>
@@ -16873,7 +16873,7 @@ function TemplateGallery({ P, accent, at, isMobile, isPro, onStart, onOpenPro })
               {t.description}
             </div>
             <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>
-              {t.starterQuestions.length} guided questions
+              {t.starterQuestions.length} guided question{t.starterQuestions.length === 1 ? "" : "s"}
             </div>
             <div style={{ marginTop: "auto", paddingTop: 8 }}>
               {topicFor === t.id ? (
@@ -27739,7 +27739,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   </div>
                 )}
                 <div style={{ fontSize: FONT_SIZES.label, fontWeight: 500, color: P.ink, marginBottom: 12, fontFamily: "var(--cb-font)" }}>
-                  {importPreview.papers.length} papers found in this {importPreview.format} file
+                  {importPreview.papers.length} paper{importPreview.papers.length === 1 ? "" : "s"} found in this {importPreview.format} file
                 </div>
                 <div style={{ maxHeight: 300, overflowY: "auto", border: `1px solid ${P.line}`, borderRadius: RADIUS.md, marginBottom: 16 }}>
                   {importPreview.papers.map((p, i) => (
@@ -27779,7 +27779,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                         const selected = importPreview.papers.filter((_, i) => importSelected.has(i));
                         const { merged, added } = mod.mergeCitationPapers(saved, selected);
                         setSaved(merged);
-                        logExport("Import", `${added} papers from ${importPreview.format}`);
+                        logExport("Import", `${added} paper${added === 1 ? "" : "s"} from ${importPreview.format}`);
                         toast(`Imported ${added} paper${added === 1 ? "" : "s"}.`, { tone: "success" });
                         setImportOpen(false);
                         setImportPreview(null);
@@ -27997,7 +27997,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                                       {h.ts ? new Date(h.ts).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : ""}
                                     </span>
                                     <span style={{ width: 150, flexShrink: 0, fontSize: FONT_SIZES.caption, color: P.ink2, fontFamily: "var(--cb-font)", fontVariantNumeric: "tabular-nums" }}>
-                                      {qCount} Q · {pCount} papers · {mCount} map{mCount === 1 ? "" : "s"}
+                                      {qCount} Q · {pCount} paper{pCount === 1 ? "" : "s"} · {mCount} map{mCount === 1 ? "" : "s"}
                                     </span>
                                     <span style={{ width: 110, flexShrink: 0 }}>
                                       <span style={{ display: "inline-block", fontSize: FONT_SIZES.caption, fontWeight: 500, color: statusTone, border: `1px solid ${withAlpha(statusTone, 0.45)}`, borderRadius: RADIUS.viewport, padding: "3px 12px", fontFamily: "var(--cb-font)", lineHeight: 1.4, whiteSpace: "nowrap" }}>{status}</span>

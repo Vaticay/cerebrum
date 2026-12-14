@@ -99,7 +99,7 @@ await test("there is no Most cited sort until the citation leg is reliable", () 
   assert.ok(!view.includes('id: "cited"'), "a cited sort option is still offered");
   assert.ok(!view.includes("hasCitedData"), "the cited sort gate is still present");
   assert.ok(!view.includes('effectiveSort === "cited"'), "the visible items still sort by citations");
-  assert.ok(appSrc.includes("stories carry a citation count"), "citation coverage stopped being reported");
+  assert.ok(appSrc.includes('carr{stories.length === 1 ? "ies" : "y"} a citation count'), "citation coverage stopped being reported");
 });
 
 await test("stories group into coverage clusters and are addressable", () => {

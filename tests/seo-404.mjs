@@ -62,6 +62,39 @@ for (const p of ["/nope", "/some-made-up-page-xyz", "/search/crystals", "/api-fa
   });
 }
 
+// --- classification: profile handle edges -----------------------------------
+// A handle is 2 to 40 characters of letters, digits, dots, underscores.
+// Anything outside that shape is not a profile, however close it looks,
+// so a made up path cannot be dressed up as a person.
+t('"/people/valid.handle_1" is a profile', () => {
+  const r = classifyRoute("/people/valid.handle_1");
+  assert.equal(r.kind, "profile");
+  assert.equal(r.handle, "valid.handle_1");
+});
+t('"/profile/validhandle" is a profile', () => {
+  const r = classifyRoute("/profile/validhandle");
+  assert.equal(r.kind, "profile");
+  assert.equal(r.handle, "validhandle");
+});
+t("two character and forty character handles are profiles", () => {
+  assert.equal(classifyRoute("/people/ab").kind, "profile");
+  assert.equal(classifyRoute(`/people/${"a".repeat(40)}`).kind, "profile");
+});
+for (const p of [
+  "/people/a",
+  "/profile/a",
+  "/people/bad-handle",
+  "/profile/bad-handle",
+  `/people/${"a".repeat(41)}`,
+  `/profile/${"a".repeat(41)}`,
+  "/people/validhandle/extra",
+  "/profile/validhandle/extra",
+]) {
+  t(`"${p.length > 48 ? p.slice(0, 48) + "…" : p}" is a 404, not a profile`, () => {
+    assert.equal(classifyRoute(p).kind, "notfound");
+  });
+}
+
 // --- wiring: the shell dispatches through the classifier --------------------
 t("main.jsx imports classifyRoute", () => {
   assert.ok(mainJsx.includes('from "./routeClassify.js"'), "must import the classifier");

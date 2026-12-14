@@ -167,29 +167,74 @@ for (const file of ["src/CerebrumApp.jsx", "src/main.jsx"]) {
   }
 }
 
-// ── 7. _redirects must not fight Pages' pretty URLs ─────────────────────
-/* 2026-09-18, verified live: adding explicit `/about /about.html 200`
- * rules above the catch-all 308-loops every info page in production. The
- * 200-rewrite turns /about into /about.html, then Pages' pretty-URL
- * canonicalization 308s /about.html back to /about, which rewrites again —
- * forever. The prerendered documents need NO _redirects rule: static files
- * already take precedence over the /* catch-all (verified live on
- * askcerebrum.org), and section 2 above fails the build if any
- * dist/<slug>.html is missing. So this section asserts the absence: no
- * non-catch-all rule may name a prerendered slug, or the loop comes back. */
+// ── 7. Real 404s: explicit rewrites, no catch-all, no slug rules ────────
+/* 2026-12-14, soft 404 fix. This guard used to require the /* catch-all
+ * that answered every made up address with the home shell and a 200.
+ * It is inverted now. Cloudflare Pages serves dist/404.html with a real
+ * 404 status for any path with no file and no rule, so the client
+ * routes that have no file need explicit 200 rewrites to / and nothing
+ * else may be rewritten. The required app rewrites are derived from
+ * APP_VIEWS in src/routeClassify.js, the classifier's own slug list, so
+ * a new client route without a rewrite rule fails the build here
+ * instead of 404ing in production. The empty slug is the root document
+ * itself and "index" is that same document under its file name, so
+ * neither takes a rule.
+ *
+ * The slug ban stands and now covers all ten info slugs. 2026-09-18,
+ * verified live: adding explicit `/about /about.html 200` rules
+ * 308-loops every info page in production. The 200-rewrite turns
+ * /about into /about.html, then Pages' pretty-URL canonicalization
+ * 308s /about.html back to /about, which rewrites again, forever. The
+ * prerendered documents need NO _redirects rule: their files are
+ * served as they are, and section 2 above fails the build if any
+ * dist/<slug>.html is missing.
+ *
+ * Rewrite rules are always followed even when a file matches, so a
+ * dist/desk.html type file would be shadowed by its rewrite and never
+ * served. That absence is asserted too. */
 {
+  const { APP_VIEWS, INFO_SLUGS } = await import(join(root, "src/routeClassify.js"));
+  const appSlugs = Object.keys(APP_VIEWS).filter((s) => s && s !== "index");
+  const requiredSources = [
+    ...appSlugs.flatMap((s) => [`/${s}`, `/${s}/`]),
+    "/people/:handle", "/people/:handle/",
+    "/profile/:handle", "/profile/:handle/",
+  ];
+
   const redirects = await readFile(join(root, "public/_redirects"), "utf8");
   const rules = redirects.split("\n")
     .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith("#"));
-  const catchAllIdx = rules.findIndex((l) => /^\/\*/.test(l));
-  check(catchAllIdx !== -1, "public/_redirects has no /* catch-all rule.");
-  for (const slug of ["about", "privacy", "terms", "disclosures", "contact"]) {
-    const idx = rules.findIndex(
-      (l, i) => i !== catchAllIdx && new RegExp(`^/${slug}(\\s|$|/)`).test(l)
-    );
-    check(idx === -1,
-      `public/_redirects has a rule for /${slug} — slug-specific rules 308-loop against Pages' pretty URLs (2026-09-18). Prerendered pages rely on static-file precedence; see section 2.`);
+    .filter((l) => l && !l.startsWith("#"))
+    .map((l) => l.split(/\s+/));
+
+  check(!rules.some(([source]) => source === "/*" || source.startsWith("/*")),
+    "public/_redirects has a /* catch-all rule. Unknown paths must fall through to dist/404.html and its real 404 status.");
+  for (const source of requiredSources) {
+    check(rules.some(([s, dest, status]) => s === source && dest === "/" && status === "200"),
+      `public/_redirects has no explicit "${source} / 200" rewrite. With no catch-all, that client route would 404 in production.`);
+  }
+  for (const slug of INFO_SLUGS) {
+    const hit = rules.find(([source]) => source === `/${slug}` || source.startsWith(`/${slug}/`) || source.startsWith(`/${slug}.`));
+    check(!hit,
+      `public/_redirects has a rule for /${slug} — slug-specific rules 308-loop against Pages' pretty URLs (2026-09-18). Prerendered pages are served from their files; see section 2.`);
+  }
+  for (const slug of appSlugs) {
+    check(!(await exists(join(dist, `${slug}.html`))),
+      `dist/${slug}.html exists but the /${slug} rewrite would shadow it. App routes are rewrites to the shell, not documents.`);
+  }
+
+  if (!(await exists(join(dist, "404.html")))) {
+    failures.push("dist/404.html is missing — unknown paths would fall back to the home shell with a 200. scripts/prerender.mjs writes it.");
+  } else {
+    const notFound = await readFile(join(dist, "404.html"), "utf8");
+    check(notFound.includes("<title>Page not found · Cerebrum</title>"),
+      "dist/404.html does not carry the NotFound title from src/main.jsx.");
+    check(!/<link rel="canonical"[^>]*href="https:\/\/askcerebrum\.org\/"/.test(notFound),
+      "dist/404.html carries a canonical tag pointing at /. A dead address must not declare itself the home page.");
+    check(/<meta name="robots" content="noindex/.test(notFound),
+      "dist/404.html has no noindex robots meta.");
+    check(!notFound.includes("cb-boot"),
+      "dist/404.html carries the boot watchdog marker. Its static copy stands on its own, like the slug documents.");
   }
 }
 

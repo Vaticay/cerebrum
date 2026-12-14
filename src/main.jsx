@@ -139,16 +139,20 @@ class ErrorBoundary extends React.Component {
 /**
  * Client-side 404 view.
  *
- * Every unknown path serves the SPA shell (the `_redirects` catch-all), so
- * without this an invented URL renders the search UI with a 200 — a soft
- * 404. This gives crawlers and humans a real "not here" page: the correct
- * <title>, plain wording, and links to the places that do exist.
+ * An invented URL must never render the search UI as if it were a real
+ * page. This gives crawlers and humans a real "not here" page: the
+ * correct <title>, plain wording, and links to the places that do exist.
  *
- * A server-side 404 status is deliberately NOT implemented: no edge code
- * can distinguish "unknown path" from "static asset that Pages would have
- * served" without a build-time allowlist, and a catch-all Function route
- * would shadow real static files. This view is the safe half; see the
- * ship report for the deferred edge half.
+ * The server side 404 status is implemented in the static shape
+ * (2026-12-14): scripts/prerender.mjs writes dist/404.html from the
+ * shell, Cloudflare Pages serves it with a real 404 for any path with
+ * no file and no rule, and public/_redirects carries only explicit 200
+ * rewrites for the app slugs and profile patterns. With JavaScript
+ * this view paints over that document. One residual soft 404 remains:
+ * a single segment under /people/ or /profile/ that is not a valid
+ * handle still matches the profile rewrite, so the shell serves with
+ * a 200 and this view paints. The rewrite placeholder cannot express
+ * the handle alphabet, and closing that case would take edge code.
  *
  * The view is theme aware: it reads the visitor's palette cookie like
  * InfoPage does instead of hardcoding dark, so light mode users do not get

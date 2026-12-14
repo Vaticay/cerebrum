@@ -222,6 +222,71 @@ function renderPage(slug, data, shell) {
   return html;
 }
 
+/**
+ * The not found document (2026-12-14, soft 404 fix). Cloudflare Pages
+ * serves a top level dist/404.html with a real 404 status for any path
+ * with no file and no explicit rewrite in public/_redirects, and its
+ * presence turns off the SPA fallback that used to answer every made
+ * up address with the home shell and a 200. It is generated here from
+ * the same shell the slug pages use, so the hashed bundle references
+ * are always current; a hand written copy in public/ would go stale.
+ * The title is the NotFound view title from src/main.jsx, the canonical
+ * tag pointing at / is dropped, and a noindex robots meta replaces the
+ * shell one. Plain static copy with links home, about, and contact
+ * sits inside the root element, so a reader without JavaScript still
+ * gets an honest page; with JavaScript React boots and classifyRoute
+ * paints the existing NotFound view. No boot watchdog marker rides on
+ * this document, the same choice the slug pages make, since the static
+ * copy stands on its own. The visible words carry no dash characters.
+ */
+function renderNotFound(shell) {
+  const title = "Page not found · Cerebrum";
+  const description = "That address does not match anything here.";
+  const copy = `
+    <main class="cb-prerender" style="max-width:44rem;margin:0 auto;padding:3rem 1.25rem;font:16px/1.7 Georgia,'Times New Roman',serif;color:#f3f3f1;background:#060606;text-align:center">
+      <p style="font:600 13px/1.4 system-ui,sans-serif;letter-spacing:.14em;color:rgba(243,243,241,0.55);margin:0 0 1rem">404</p>
+      <h1 style="font-size:2rem;line-height:1.2;margin:0 0 1rem">Page not found</h1>
+      <p style="font-size:1.05rem;color:rgba(243,243,241,0.72);margin:0 0 2rem">That address does not match anything here.</p>
+      <p style="font:500 14px/1.6 system-ui,sans-serif;margin:0">
+        <a href="/" style="color:#f3f3f1">Home</a> &middot;
+        <a href="/about" style="color:#f3f3f1">About</a> &middot;
+        <a href="/contact" style="color:#f3f3f1">Contact</a>
+      </p>
+    </main>`;
+
+  let html = shell;
+  html = html.replace(/<title>[\s\S]*?<\/title>/, `<title>${esc(title)}</title>`);
+  html = html.replace(/<meta name="description"[^>]*>/, `<meta name="description" content="${esc(description)}" />`);
+  html = html.replace(/<link rel="canonical"[^>]*>/, "");
+  html = html.replace(/<meta name="robots"[^>]*>/, `<meta name="robots" content="noindex, nofollow" />`);
+  html = html.replace(/<meta property="og:title"[^>]*>/, `<meta property="og:title" content="${esc(title)}" />`);
+  html = html.replace(/<meta property="og:description"[^>]*>/, `<meta property="og:description" content="${esc(description)}" />`);
+  html = html.replace(/<meta property="og:url"[^>]*>/, "");
+  html = html.replace(/<meta name="twitter:title"[^>]*>/, `<meta name="twitter:title" content="${esc(title)}" />`);
+  html = html.replace(/<meta name="twitter:description"[^>]*>/, `<meta name="twitter:description" content="${esc(description)}" />`);
+
+  html = html.replace(/<div id="root">[\s\S]*?<\/style><\/div>/, `<div id="root">${copy}</div>`);
+  if (!html.includes("cb-prerender")) {
+    html = html.replace('<div id="root"></div>', `<div id="root">${copy}</div>`);
+  }
+  html = html.replace(/<noscript>[\s\S]*?<\/noscript>/, "");
+  /* The shell comment naming the boot marker goes too, so nothing on
+   * this document can arm the watchdog or read as the splash. */
+  html = html.replace(/<!-- Boot watchdog[\s\S]*?-->/, "");
+  html = html.replace(
+    'content="#fafaf9" media="(prefers-color-scheme: light)"',
+    'content="#060606" media="(prefers-color-scheme: light)"'
+  );
+
+  if (!html.includes("cb-prerender") || !html.includes(`<title>${title}</title>`)) {
+    throw new Error("prerender: failed to build the not found document");
+  }
+  if (/<link rel="canonical"/.test(html) || html.includes("cb-boot")) {
+    throw new Error("prerender: not found document still carries a canonical tag or the boot marker");
+  }
+  return html;
+}
+
 const shell = await readFile(join(dist, "index.html"), "utf8");
 const slugs = Object.keys(ALL_PAGES);
 let written = 0;
@@ -245,6 +310,8 @@ for (const slug of slugs) {
   await writeFile(join(dist, `${slug}.html`), html, "utf8");
   written++;
 }
+
+await writeFile(join(dist, "404.html"), renderNotFound(shell), "utf8");
 
 /* 2026-10-26 (AI feel purge): the root door route. It used to serve the
  * bare app shell, about 14 KB with none of the door copy in the
@@ -326,4 +393,4 @@ doorHtml = doorHtml.replace(
 );
 await writeFile(join(dist, "index.html"), doorHtml, "utf8");
 
-console.log(`prerender: wrote ${written} static document${written === 1 ? "" : "s"} plus the door document`);
+console.log(`prerender: wrote ${written} static document${written === 1 ? "" : "s"} plus the door and not found documents`);

@@ -490,7 +490,7 @@ await test("there is no Most cited ordering to disclose a basis for", () => {
 });
 
 await test("citation health is rendered, not just shipped in the payload", () => {
-  assert.match(appSrc, /stories carry a citation count/, "no citation coverage line in the masthead");
+  assert.match(appSrc, /carr\{stories\.length === 1 \? "ies" : "y"\} a citation count/, "no citation coverage line in the masthead");
   assert.match(appSrc, /const citedKnownCount = stories\.filter\(\(x\) => typeof x\.citedByCount === "number"\)\.length/,
     "the coverage line is not computed from the stories on screen");
   assert.match(appSrc, /item\.citedByCount === 0\) parts\.push\("No citations yet"\)/,

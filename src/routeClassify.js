@@ -50,8 +50,11 @@ export function profilePathForHandle(handle) {
  * into a named view per path. The Desk is the home; asking lives at
  * /ask; the step checker working view lives at /derive. The set is
  * deliberately small: every other app surface stays a view reached
- * from the shell, and unknown paths still 404 below. */
-const APP_VIEWS = {
+ * from the shell, and unknown paths still 404 below.
+ * Exported so scripts/check.mjs can derive the explicit _redirects
+ * rewrites these slugs need: a new slug here without a rewrite rule
+ * fails the build instead of 404ing in production (2026-12-14). */
+export const APP_VIEWS = {
   "": "desk",
   index: "desk",
   ask: "search",

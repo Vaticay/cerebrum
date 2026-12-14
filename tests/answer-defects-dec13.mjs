@@ -50,7 +50,7 @@ await test("guest header does not say Saved", () => {
 });
 
 await test("count wording says sources answered, not searched or indexes", () => {
-  assert.ok(app.includes("sources answered</span>"), "answered wording missing");
+  assert.ok(app.includes('source{dbOutcomes.length === 1 ? "" : "s"} answered</span>'), "answered wording missing");
   assert.ok(!app.includes("sources searched</span>"), "searched wording remains");
   assert.ok(!app.includes("of ${attempted} indexes"), "indexes wording remains");
   assert.ok(!search.includes('" databases didn\'t respond'), "server databases wording remains");

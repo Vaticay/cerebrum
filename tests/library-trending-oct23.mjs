@@ -84,7 +84,7 @@ await test("the masthead health stack is one line plus a details toggle", () => 
   const view = slice(appSrc, "function TrendingView(", "function LiteratureTimeline(");
   assert.ok(view.includes("About this edition"), "no details toggle for the edition health");
   assert.ok(view.includes("healthOpen"), "the toggle state is missing");
-  assert.ok(view.includes("stories in this edition."), "the one plain health line is missing");
+  assert.ok(view.includes('stor{stories.length === 1 ? "y" : "ies"} in this edition.'), "the one plain health line is missing");
 });
 
 await test("every story surface carries a Save into the Library", () => {

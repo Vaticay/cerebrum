@@ -16092,8 +16092,8 @@ function buildWeakEvidenceAnswer(items, pool, ctx, quality) {
       : gateReason === "free-cap" || gateReason === "lite-cap"
         ? "*This summary was assembled from the sources below. You've used this period's AI answers; they renew next month.*"
         : gateReason === "uncited-answer"
-          ? "*The AI answer did not cite its sources, so it was set aside. The sources above are the closest matches. Read them directly rather than relying on stitched-together sentences.*"
-          : "*Cerebrum's AI providers were temporarily unavailable, so no summary was assembled. The sources above are the closest matches. Read them directly rather than relying on stitched-together sentences.*";
+          ? "*The AI answer did not cite its sources, so it was set aside. The sources above are the closest matches. Read them directly rather than relying on stitched together sentences.*"
+          : "*Cerebrum's AI providers were temporarily unavailable, so no summary was assembled. The sources above are the closest matches. Read them directly rather than relying on stitched together sentences.*";
   md += "\n" + closing;
   return md;
 }
@@ -22809,7 +22809,7 @@ export function buildEvidenceGaps({ papers, citedPapers, sourcesQueried, relevan
   if (Array.isArray(sourcesQueried)) {
     const failed = sourcesQueried.filter((s) => !s.ok);
     if (failed.length > 0) {
-      gaps.push(failed.length + " of " + sourcesQueried.length + " sources didn't answer . coverage is partial.");
+      gaps.push(failed.length + " of " + sourcesQueried.length + " source" + (sourcesQueried.length === 1 ? "" : "s") + " didn't answer . coverage is partial.");
     }
   }
   const years = citedList.map((p) => Number(p.year)).filter((y) => y > 1900 && y <= new Date().getFullYear() + 1);
@@ -24176,7 +24176,7 @@ export function buildConfidenceLine(papers, verdict, context = {}) {
   if (avgRelevance !== null) retrievalFactors.push("mean relevance " + Math.round(avgRelevance) + "/100 (retrieval quality, not evidence)");
   else retrievalFactors.push("no relevance scores were recorded for the cited sources (retrieval quality, not evidence)");
   if (retrieval.newestYear !== null) retrievalFactors.push("newest source from " + retrieval.newestYear + " (retrieval quality, not evidence)");
-  retrievalFactors.push(withAbs + "/" + n + " cited sources with accessible abstracts (retrieval quality, not evidence)");
+  retrievalFactors.push(withAbs + "/" + n + " cited source" + (n === 1 ? "" : "s") + " with accessible abstract" + (n === 1 ? "" : "s") + " (retrieval quality, not evidence)");
   if (retrieval.semanticAvg !== null) retrievalFactors.push("mean semantic match " + retrieval.semanticAvg + "/100 (retrieval quality, not evidence)");
 
   // Evidence components. Each present component contributes its
@@ -24201,7 +24201,7 @@ export function buildConfidenceLine(papers, verdict, context = {}) {
     const ratio = sup.supported / sup.checked;
     const supPts = Math.round(25 * ratio);
     earned += supPts; weightPresent += 25;
-    factors.push("claim check supports " + sup.supported + " of " + sup.checked + " checked claims (+" + supPts + " of 25)");
+    factors.push("claim check supports " + sup.supported + " of " + sup.checked + " checked claim" + (sup.checked === 1 ? "" : "s") + " (+" + supPts + " of 25)");
   }
   // 4. Disagreement verdict (weight 15, present only when a
   // verdict exists; an unknown verdict used to earn 10 of 15 by
@@ -24703,7 +24703,7 @@ export function buildCoverageNote(sourcesQueried) {
   for (const [state, label] of groups) {
     const names = failed.filter((s) => databaseFailureState(s) === state)
       .map((s) => s.source).filter(Boolean);
-    if (names.length) parts.push(names.length + " of " + total + " sources " + label + " (" + names.join(", ") + ")");
+    if (names.length) parts.push(names.length + " of " + total + " source" + (total === 1 ? "" : "s") + " " + label + " (" + names.join(", ") + ")");
   }
   if (!parts.length) return null;
   return parts.join("; ") +
@@ -26537,20 +26537,20 @@ export function retrievalStrategiesTried(diag) {
   const out = [];
   if (!diag) return out;
   if (Array.isArray(diag.rungs) && diag.rungs.length > 0) {
-    out.push("exact-term matching (" + diag.rungs.length + " narrowing rungs)");
+    out.push("exact term matching (" + diag.rungs.length + " narrowing rung" + (diag.rungs.length === 1 ? "" : "s") + ")");
   }
   if (diag.rawFallback) out.push("unfiltered raw retrieval");
-  if (diag.broadTermsRung) out.push("broad terms retrieval (" + diag.broadTermsRung.terms.length + " uncovered terms)");
+  if (diag.broadTermsRung) out.push("broad terms retrieval (" + diag.broadTermsRung.terms.length + " uncovered term" + (diag.broadTermsRung.terms.length === 1 ? "" : "s") + ")");
   if (Array.isArray(diag.conceptExpanded) && diag.conceptExpanded.length > 0) {
-    out.push("synonym + MeSH expansion (" + diag.conceptExpanded.length + " queries)");
+    out.push("synonym + MeSH expansion (" + diag.conceptExpanded.length + " quer" + (diag.conceptExpanded.length === 1 ? "y" : "ies") + ")");
   }
   if (Array.isArray(diag.llmExpanded) && diag.llmExpanded.length > 0) {
     out.push(diag.llmExpandedVia === "fallback"
-      ? "deterministic fallback expansion (" + diag.llmExpanded.length + " terms)"
-      : "model proposed synonym expansion (" + diag.llmExpanded.length + " terms)");
+      ? "deterministic fallback expansion (" + diag.llmExpanded.length + " term" + (diag.llmExpanded.length === 1 ? "" : "s") + ")"
+      : "model proposed synonym expansion (" + diag.llmExpanded.length + " term" + (diag.llmExpanded.length === 1 ? "" : "s") + ")");
   }
-  if (diag.topicMemoryRecall) out.push("topic-memory recall");
-  if (diag.nlFallback) out.push("natural-language fallback");
+  if (diag.topicMemoryRecall) out.push("topic memory recall");
+  if (diag.nlFallback) out.push("natural language fallback");
   if (diag.relaxedBoolean) out.push("relaxed boolean retrieval");
   return out;
 }
@@ -27046,7 +27046,7 @@ export function buildNoResultsPayload({ query, sourcesQueried, rungsTried, gated
     const answeredCount = list.filter((s) => s.ok).length;
     const notSearchedCount = list.filter((s) => !s.ok && typeof s.notSearched === "number" && s.notSearched > 0).length;
     const silentCount = Math.max(0, failedCount - notSearchedCount);
-    let firstLine = "Searched " + list.length + " sources across " + corpora.size + " distinct databases . " +
+    let firstLine = "Searched " + list.length + " source" + (list.length === 1 ? "" : "s") + " across " + corpora.size + " distinct database" + (corpora.size === 1 ? "" : "s") + " . " +
       answeredCount + " answered";
     if (silentCount > 0) firstLine += ", " + silentCount + " didn't respond";
     if (notSearchedCount > 0) firstLine += ", " + notSearchedCount + " not searched";
@@ -27704,7 +27704,7 @@ export function buildFalsificationBullets({ papers, verdict, newestYear }) {
     bullets.push("More sources clearing the relevance bar . this answer rests on only " + n + ".");
   }
   if (newestYear && new Date().getFullYear() - newestYear >= 6) {
-    bullets.push("A recent study (post-" + newestYear + ") confirming or overturning the pattern . the newest cited source is aging.");
+    bullets.push("A recent study (after " + newestYear + ") confirming or overturning the pattern . the newest cited source is aging.");
   }
   // NOTE (2026-09-15): the old always-on closer . "A large, well-powered
   // replication that fails to reproduce the headline finding would overturn
@@ -35355,8 +35355,8 @@ async function runSearchPipeline(pctx) {
       if (burnsInference && !aiSynthesisAllowed) {
         return new Response(JSON.stringify({
           answer: aiGate.kind === "anonymous"
-            ? "Sign in to use AI follow-ups . summaries, simplifications, and translations run on the same 5-day AI budget as search."
-            : `You've used your ${aiGate.aiCap} AI answers for this 5-day period. Upgrade to Pro for unlimited AI follow-ups . or ask a new question and I'll answer from the papers directly.`,
+            ? "Sign in to use AI follow ups . summaries, simplifications, and translations run on the same 5 day AI budget as search."
+            : `You've used your ${aiGate.aiCap} AI answers for this 5 day period. Upgrade to Pro for unlimited AI follow ups . or ask a new question and I'll answer from the papers directly.`,
           sources: [], videos: [], related: [], source: "Cerebrum",
           aiQuota: aiQuotaPayload(),
         }), { status: 200, headers: { ...cors, "Cache-Control": "no-store" } });

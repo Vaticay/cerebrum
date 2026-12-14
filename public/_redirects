@@ -1,13 +1,31 @@
-# Single catch-all: unknown paths boot the SPA (src/main.jsx renders the
-# 404 view for them).
+# Explicit rewrites only. There is no catch all rule.
 #
-# NOTE (2026-09-18): do NOT add explicit `/about /about.html 200` rules
-# here. They look like belt-and-braces but they 308-loop every info page in
-# production: the 200-rewrite turns /about into /about.html, then Pages'
-# pretty-URL canonicalization 308s /about.html back to /about, which
-# rewrites again, forever. The prerendered documents (/about, /privacy,
-# /terms, /disclosures, /contact) are served because static files take
-# precedence over this catch-all — verified live — and scripts/check.mjs
-# fails the build if any dist/<slug>.html is missing or if a slug-specific
-# rule ever reappears below.
-/*    /index.html   200
+# Cloudflare Pages serves dist/404.html with a real 404 status for any
+# path that has no file and no rule below, so an unknown path stops
+# returning the home shell with a 200. The rules below are the client
+# routes that have no file behind them. The destination is / and not
+# /index.html because Pages canonicalizes /index.html back to /, and a
+# rewrite aimed there would send the visitor home and lose the view.
+# Under a 200 rewrite the address bar keeps the real path, so the app
+# still sees /ask or the profile address it was given.
+#
+# NOTE (Sept 18 2026): do NOT add explicit `/about /about.html 200` rules
+# here. They look like belt and braces but they 308 loop every info page
+# in production: the 200 rewrite turns /about into /about.html, then
+# Pages pretty URL canonicalization 308s /about.html back to /about,
+# which rewrites again, forever. The prerendered info documents are
+# served because their files exist, so they need no rule at all.
+# scripts/check.mjs fails the build if any prerendered document is
+# missing, if a rule naming an info slug reappears below, if the catch
+# all comes back, or if an app slug from src/routeClassify.js has no
+# rewrite here.
+/desk               /   200
+/desk/              /   200
+/ask                /   200
+/ask/               /   200
+/derive             /   200
+/derive/            /   200
+/people/:handle     /   200
+/people/:handle/    /   200
+/profile/:handle    /   200
+/profile/:handle/   /   200

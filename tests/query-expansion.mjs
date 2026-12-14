@@ -442,7 +442,7 @@ await test("model expansion gets its own line, in the existing style", () => {
     llmExpanded: [{ term: "zorblaxin", alternates: ["zorb extract", "zorblaxin metabolite"] }],
   });
   assert.ok(out.includes("synonym + MeSH expansion (2 queries)"), `concept line missing: ${out}`);
-  assert.ok(out.includes("model proposed synonym expansion (1 terms)"), `model line missing: ${out}`);
+  assert.ok(out.includes("model proposed synonym expansion (1 term)"), `model line missing: ${out}`);
 });
 
 await test("no model line when no model expansion ran", () => {
@@ -1702,7 +1702,7 @@ await test("the strategies line names the fallback as the fallback", () => {
     llmExpanded: [{ term: "creatine", alternates: ["creatines"] }],
     llmExpandedVia: "fallback",
   });
-  assert.ok(out.some((s) => s.includes("deterministic fallback expansion (1 terms)")),
+  assert.ok(out.some((s) => s.includes("deterministic fallback expansion (1 term)")),
     `fallback line missing: ${out}`);
   assert.ok(!out.some((s) => s.includes("model proposed")),
     "the fallback must not wear the model's name");

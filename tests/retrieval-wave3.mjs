@@ -462,14 +462,14 @@ await test("the no results payload never claims an expansion that has no diag en
       { source: "europePMC", ok: true, count: 16 },
       { source: "openAlex", ok: true, count: 13 },
     ],
-    rungsTried: ["exact-term matching (1 narrowing rungs)"],
+    rungsTried: ["exact term matching (1 narrowing rung)"],
     gatedOut: 0,
   });
   const joined = p.whatWasTried.join("\n");
   assert.ok(!joined.includes("MeSH"), "an unkeyed MeSH claim shipped: " + joined);
   assert.ok(!joined.includes("Expanded the question with scientific synonyms"),
     "the unconditional expansion sentence shipped: " + joined);
-  assert.ok(p.whatWasTried.some((w) => w.includes("exact-term matching")), "the executed strategy is named");
+  assert.ok(p.whatWasTried.some((w) => w.includes("exact term matching")), "the executed strategy is named");
 });
 
 await test("the no results first line states distinct databases and who answered", () => {
