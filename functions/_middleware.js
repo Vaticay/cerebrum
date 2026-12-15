@@ -29,7 +29,7 @@
  */
 
 import { getRequestId, jsonLog } from "./lib/requestLog.js";
-import { withBaselineSecurityHeaders } from "./lib/http.js";
+import { corsHeaders, errorResponse, withBaselineSecurityHeaders } from "./lib/http.js";
 
 const CANONICAL_HOST = "askcerebrum.org";
 const DEV_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -83,6 +83,7 @@ export async function onRequest(context) {
     return withId(new Response(null, { status, headers: { location: target } }));
   }
   jsonLog("info", "request_start", { requestId, method, path });
+  const isApi = path.startsWith("/api/");
   let res;
   try {
     res = await context.next();
@@ -92,8 +93,17 @@ export async function onRequest(context) {
       ms: Date.now() - t0,
       error: String((e && e.message) || e).slice(0, 200),
     });
-    throw e;
+    // API callers parse JSON. An uncaught handler throw must not leave
+    // as the platform HTML error page. Non API paths keep the old
+    // behavior and rethrow untouched.
+    if (!isApi) throw e;
+    return withId(errorResponse(500, "internal_error", "Something went wrong. Please try again.", corsHeaders(context.request, context.env)));
   }
   jsonLog("info", "request_end", { requestId, method, path, status: res.status, ms: Date.now() - t0 });
+  // Unknown API paths fall through to the static HTML 404. Convert only
+  // that shape. A handler that returns its own 404 JSON passes through.
+  if (isApi && res.status === 404 && (res.headers.get("Content-Type") || "").includes("text/html")) {
+    return withId(errorResponse(404, "not_found", "That endpoint does not exist.", corsHeaders(context.request, context.env)));
+  }
   return withId(res);
 }

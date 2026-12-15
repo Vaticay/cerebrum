@@ -326,14 +326,24 @@ export function parseBibTeX(text) {
   if (!entries.length && !errors.length) {
     return { papers, errors: ["No BibTeX entries were found. Make sure the file has entries like @article{...}."] };
   }
-  entries.forEach((entry, i) => {
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
     const n = i + 1;
+    /* The cap actually stops the read (2026-12-14): the old check
+       sat at the foot of a forEach callback, where return stopped
+       nothing, so a 600 entry file imported all 600 and stacked a
+       cap error per extra entry. Entries past the cap are not
+       read, and the cap error is reported once. */
+    if (papers.length >= MAX_PAPERS) {
+      errors.push(`The file has more than ${MAX_PAPERS} entries. Only the first ${MAX_PAPERS} were read.`);
+      break;
+    }
     try {
       const f = parseBibTeXFields(entry.body);
       const title = clean(f.title);
       if (!title) {
         errors.push(`Entry ${n} (@${entry.type}) has no title, so it was skipped.`);
-        return;
+        continue;
       }
       const doi = normalizeDoi(f.doi);
       const url = safeUrl(f.url) || (doi ? `https://doi.org/${doi}` : "");
@@ -349,11 +359,7 @@ export function parseBibTeX(text) {
     } catch (e) {
       errors.push(`Entry ${n} (@${entry.type}) could not be read and was skipped.`);
     }
-    if (papers.length >= MAX_PAPERS) {
-      errors.push(`The file has more than ${MAX_PAPERS} entries. Only the first ${MAX_PAPERS} were read.`);
-      return;
-    }
-  });
+  }
   return { papers, errors };
 }
 
@@ -417,15 +423,21 @@ export function parseRIS(text) {
     return { papers, errors: ["No RIS records were found. Make sure the file has TY and ER lines, like a Zotero or Mendeley RIS export."] };
   }
 
-  records.forEach((rec, i) => {
+  for (let i = 0; i < records.length; i++) {
+    const rec = records[i];
     const n = i + 1;
+    /* Same cap stop as the BibTeX read above. */
+    if (papers.length >= MAX_PAPERS) {
+      errors.push(`The file has more than ${MAX_PAPERS} records. Only the first ${MAX_PAPERS} were read.`);
+      break;
+    }
     const tags = rec.tags;
     const first = (k) => (tags[k] && tags[k].length ? clean(tags[k][0]) : "");
     const all = (k) => (tags[k] || []).map(clean).filter(Boolean);
     const title = first("TI") || first("T1");
     if (!title) {
       errors.push(`Record ${n} has no title (TI), so it was skipped.`);
-      return;
+      continue;
     }
     const doi = normalizeDoi(first("DO"));
     const url = safeUrl(first("UR")) || (doi ? `https://doi.org/${doi}` : "");
@@ -439,11 +451,7 @@ export function parseRIS(text) {
       doi,
       type: RIS_TYPE_LABELS[ty] || "other",
     });
-    if (papers.length >= MAX_PAPERS) {
-      errors.push(`The file has more than ${MAX_PAPERS} records. Only the first ${MAX_PAPERS} were read.`);
-      return;
-    }
-  });
+  }
   return { papers, errors };
 }
 

@@ -1917,7 +1917,7 @@ export async function onRequest(context) {
   // is unguessable, but we still refuse to serve another user's job.
   if (request.method === "GET") {
     const jobId = new URL(request.url).searchParams.get("job_id");
-    if (!jobId) return errRes("Method not allowed.", 405, "method_not_allowed", cors);
+    if (!jobId) return errRes("Missing job id.", 400, "missing_job_id", cors);
     if (!readOriginAllowed(request, env)) return errRes("Origin not allowed.", 403, "origin_not_allowed", cors);
     if (!requireTrustedOrigin(request, env)) return forbiddenOrigin(cors);
     let jobUser = null;

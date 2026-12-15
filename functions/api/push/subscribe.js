@@ -42,7 +42,9 @@ export async function onRequest(context) {
   try {
     sub = validatePushSubscription(body && body.subscription);
   } catch (e) {
-    return errorResponse(400, "bad_subscription", e && e.message ? e.message : "Invalid subscription.", cors);
+    // Validator detail stays server side. The user gets plain copy.
+    console.error("push subscribe validation failed:", e && e.message ? e.message : e);
+    return errorResponse(400, "bad_subscription", "That subscription did not look right. Try again.", cors);
   }
 
   try {

@@ -609,7 +609,7 @@ export async function onRequest(context) {
     // ═════════════════════════════════════════════════════════════════
 
     if (action === "send-code") {
-      const email = (body.email || "").trim();
+      const email = typeof body.email === "string" ? body.email.trim() : "";
       if (!isValidEmail(email))
         return json({ error: "Enter a valid email address." }, 400, cors);
       const emailLower = email.toLowerCase();
@@ -690,8 +690,8 @@ export async function onRequest(context) {
     }
 
     if (action === "verify-code") {
-      const email = (body.email || "").trim();
-      const code = (body.code || "").trim();
+      const email = typeof body.email === "string" ? body.email.trim() : "";
+      const code = typeof body.code === "string" ? body.code.trim() : "";
       const emailLower = email.toLowerCase();
       // Client always sees the same generic message — telling an attacker
       // WHY a guess failed (wrong code vs. no pending code vs. expired vs.
@@ -919,7 +919,7 @@ export async function onRequest(context) {
     }
 
     if (action === "passkey-auth-begin") {
-      const email = (body.email || "").trim().toLowerCase();
+      const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
       if (!email || !isValidEmail(email)) return json({ error: "Enter your email first.", code: "bad_request" }, 400, cors);
       const rpId = rpIdForRequest(request, corsOrigin);
       if (!rpId) return json({ error: "Could not determine this site's domain.", code: "bad_rp_id" }, 400, cors);
@@ -946,7 +946,7 @@ export async function onRequest(context) {
     }
 
     if (action === "passkey-auth-finish") {
-      const email = (body.email || "").trim().toLowerCase();
+      const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
       const { credentialId, authenticatorData, clientDataJSON, signature } = body || {};
       if (!email || !isValidEmail(email) ||
           typeof credentialId !== "string" || typeof authenticatorData !== "string" ||
@@ -1210,10 +1210,9 @@ export async function onRequest(context) {
     return json({ error: "Unknown action.", code: "unknown_action" }, 400, cors);
   } catch (e) {
     console.error("Auth endpoint error:", action, e);
-    const hint = action ? ` (${action})` : "";
     return json(
       {
-        error: `Something went wrong${hint}. Please try again.`,
+        error: "Something went wrong. Please try again.",
         code: "INTERNAL_ERROR",
       },
       500,

@@ -18,6 +18,7 @@
 import { fetchTrendingFeed } from "../lib/trendingSource.js";
 import { enrichTrendingMedia, withEditionTrend } from "./trending.js";
 import { sha256Hex, timingSafeEqualHex } from "../lib/authHelpers.js";
+import { corsHeaders, errorResponse } from "../lib/http.js";
 
 let _tableEnsured = false;
 async function ensureTable(env) {
@@ -35,8 +36,9 @@ function json(data, status) {
 export async function onRequest(context) {
   const { request, env } = context;
 
+  const cors = corsHeaders(request, env, { methods: "POST, OPTIONS" });
   if (request.method === "OPTIONS") return new Response(null, { status: 204 });
-  if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
+  if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "Method not allowed.", cors);
 
   // The comparison runs over SHA-256 digests with the shared timing
   // safe equality (2026-11-29), replacing a plain strict equality on
@@ -52,10 +54,10 @@ export async function onRequest(context) {
   const secretOk = !!expected && !!presented &&
     timingSafeEqualHex(await sha256Hex(presented), await sha256Hex(expected));
   if (!secretOk) {
-    return json({ error: "Unauthorized." }, 401);
+    return errorResponse(401, "unauthorized", "Unauthorized.", cors);
   }
   if (!env.DB) {
-    return json({ error: "No database bound — nothing to refresh into." }, 500);
+    return errorResponse(500, "unavailable", "Refresh is not available right now.", cors);
   }
 
   try {
@@ -65,7 +67,7 @@ export async function onRequest(context) {
       // The source returned nothing usable this run — leave whatever's
       // already cached in place rather than overwriting a good feed with
       // an empty one. The next hourly run gets another try.
-      return json({ ok: false, reason: "Source returned no usable articles; existing cache left unchanged." }, 502);
+      return errorResponse(502, "refresh_failed", "Source returned no usable articles. Existing cache left unchanged.", cors);
     }
     // Same trend history as the read endpoint's own refresh: a manual
     // rebuild must describe its items the same way, or the trend
@@ -85,6 +87,6 @@ export async function onRequest(context) {
     console.error("Cerebrum trending-refresh error:", e);
     // The upstream error text stays server-side: e.message can carry
     // provider internals (URLs, keys in query strings, stack frames).
-    return json({ ok: false, error: "Refresh failed. Existing cache left unchanged." }, 502);
+    return errorResponse(502, "refresh_failed", "Refresh failed. Existing cache left unchanged.", cors);
   }
 }

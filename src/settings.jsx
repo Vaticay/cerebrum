@@ -2085,11 +2085,23 @@ export function planWorkspacePreferences(p) {
 export function planWorkspaceBenchState(b) {
   if (!workspaceIsPlainObject(b)) return null;
   const out = {};
-  if (workspaceIsPlainObject(b.sessions)) out.sessions = b.sessions;
+  /* Entry level check (2026-12-14): sessions and reviews are maps
+     of records. A value that is not a plain object would be
+     installed as a session or review the Bench then dereferences,
+     so the section reports itself invalid and the import planner
+     refuses the whole file. A container of the wrong type keeps
+     the older field by field refusal above. */
+  if (workspaceIsPlainObject(b.sessions)) {
+    if (!Object.values(b.sessions).every(workspaceIsPlainObject)) return { invalid: true };
+    out.sessions = b.sessions;
+  }
   if (typeof b.lastVisit === "string" && (b.lastVisit === "" || Number.isFinite(Number(b.lastVisit)))) out.lastVisit = b.lastVisit;
   else if (typeof b.lastVisit === "number" && Number.isFinite(b.lastVisit)) out.lastVisit = String(b.lastVisit);
   if (Array.isArray(b.read) && b.read.every((x) => typeof x === "string")) out.read = b.read;
-  if (workspaceIsPlainObject(b.reviews)) out.reviews = b.reviews;
+  if (workspaceIsPlainObject(b.reviews)) {
+    if (!Object.values(b.reviews).every(workspaceIsPlainObject)) return { invalid: true };
+    out.reviews = b.reviews;
+  }
   if (Array.isArray(b.days) && b.days.every((x) => typeof x === "string")) out.days = b.days;
   return Object.keys(out).length ? out : null;
 }
@@ -2103,12 +2115,49 @@ export function planWorkspaceBenchState(b) {
    anything is applied. */
 export function planWorkspaceImport(data) {
   if (!workspaceIsPlainObject(data)) return { ok: false, error: "That file is not a Cerebrum workspace file. Nothing was imported." };
+  /* Entry level validation (2026-12-14): checking only that each
+     store is an array let a file like {"saved":[null]} install a
+     null the Library dereferences on every visit, persisted. Each
+     entry must now be a plain object, and the fields consumers
+     render or call methods on must be strings when present. Only
+     what prevents a crash is required, so a current export, which
+     writes exactly these shapes, still imports unchanged. One bad
+     entry refuses the whole file before anything is applied. */
+  const refuse = () => ({ ok: false, error: "That file is not a Cerebrum workspace file. Nothing was imported." });
+  const stringsIfPresent = (o, keys) => keys.every((k) => o[k] == null || typeof o[k] === "string");
+  const idOk = (v) => (typeof v === "string" && v !== "") || (typeof v === "number" && Number.isFinite(v));
+  const savedOk = (s) => workspaceIsPlainObject(s)
+    && stringsIfPresent(s, ["title", "authors", "journal", "url", "doi", "type", "abstract"])
+    && (s.year == null || typeof s.year === "string" || typeof s.year === "number")
+    && (s.id == null || idOk(s.id))
+    && (s.collectionId == null || idOk(s.collectionId));
+  const historyOk = (h) => workspaceIsPlainObject(h)
+    && stringsIfPresent(h, ["title"])
+    && (h.id == null || idOk(h.id))
+    && (h.turns == null || (Array.isArray(h.turns)
+      && h.turns.every((t) => workspaceIsPlainObject(t) && stringsIfPresent(t, ["q", "title"]))))
+    && (h.allSources == null || (Array.isArray(h.allSources)
+      && h.allSources.every((t) => workspaceIsPlainObject(t) && stringsIfPresent(t, ["title"]))));
+  const collectionOk = (c) => workspaceIsPlainObject(c)
+    && idOk(c.id)
+    && stringsIfPresent(c, ["name"])
+    && (c.paperKeys == null || Array.isArray(c.paperKeys));
+  const diagramOk = (d) => workspaceIsPlainObject(d)
+    && idOk(d.id)
+    && stringsIfPresent(d, ["title"])
+    && Array.isArray(d.nodes) && d.nodes.every(workspaceIsPlainObject)
+    && (d.edges == null || (Array.isArray(d.edges) && d.edges.every(workspaceIsPlainObject)))
+    && (d.sources == null || Array.isArray(d.sources));
+  const profileOk = (pr) => stringsIfPresent(pr, ["name", "handle", "username", "display_name", "displayName", "affiliation", "degree", "bio", "avatar_base64", "link_site", "link_orcid", "link_scholar"])
+    && (pr.grad_year == null || typeof pr.grad_year === "string" || typeof pr.grad_year === "number")
+    && (pr.interests == null || (Array.isArray(pr.interests) && pr.interests.every((x) => typeof x === "string")))
+    && (pr.pinned == null || (Array.isArray(pr.pinned) && pr.pinned.every((x) => typeof x === "string")));
   const plan = { ok: true };
-  if (Array.isArray(data.saved)) plan.saved = data.saved;
-  if (Array.isArray(data.history)) plan.history = data.history;
-  if (Array.isArray(data.collections)) plan.collections = data.collections;
-  if (Array.isArray(data.diagrams)) plan.diagrams = data.diagrams;
-  if (workspaceIsPlainObject(data.profile)) plan.profile = data.profile;
+  if (Array.isArray(data.saved)) { if (!data.saved.every(savedOk)) return refuse(); plan.saved = data.saved; }
+  if (Array.isArray(data.history)) { if (!data.history.every(historyOk)) return refuse(); plan.history = data.history; }
+  if (Array.isArray(data.collections)) { if (!data.collections.every(collectionOk)) return refuse(); plan.collections = data.collections; }
+  if (Array.isArray(data.diagrams)) { if (!data.diagrams.every(diagramOk)) return refuse(); plan.diagrams = data.diagrams; }
+  if (workspaceIsPlainObject(data.profile)) { if (!profileOk(data.profile)) return refuse(); plan.profile = data.profile; }
   if (workspaceIsPlainObject(data.inbox)) {
     const inbox = {};
     if (workspaceIsPlainObject(data.inbox.drafts)) inbox.drafts = data.inbox.drafts;
@@ -2117,8 +2166,10 @@ export function planWorkspaceImport(data) {
   }
   if (workspaceIsPlainObject(data.nova)) plan.nova = data.nova;
   const bench = planWorkspaceBenchState(data.bench);
+  if (bench && bench.invalid) return refuse();
   if (bench) plan.bench = bench;
   const derive = planWorkspaceDeriveState(data.derive);
+  if (derive && derive.invalid) return refuse();
   if (derive) plan.derive = derive;
   /* The away section plans through its own validator when one is
      in scope; contexts that lift this planner without it (older
@@ -2201,8 +2252,37 @@ export function clearWorkspaceBenchState(storage) {
    survives, so the section plans as absent. */
 export function planWorkspaceDeriveState(d) {
   if (!workspaceIsPlainObject(d)) return null;
+  /* Entry level validation (2026-12-14): the surface renders the
+     title as a child and statements as input values, so an object
+     title crashed every checker open and an object statement
+     printed as garbage, with no cap on step count or length. A
+     section whose entries are hostile reports itself invalid and
+     the import planner refuses the whole file. A section with no
+     readable working at all keeps planning as absent, as before.
+     The caps sit far above a real working: stored steps always
+     carry a string statement, and the checker endpoint itself
+     reads at most 4000 characters of one. */
+  const stringsIfPresent = (o, keys) => keys.every((k) => o[k] == null || typeof o[k] === "string");
+  const stepOk = (st) => workspaceIsPlainObject(st)
+    && typeof st.statement === "string" && st.statement.length <= 4000
+    && stringsIfPresent(st, ["id", "kind", "title", "lastState", "lastReason", "lastFault", "inheritedFrom"])
+    && (st.justification == null || (typeof st.justification === "string" && st.justification.length <= 4000))
+    && (st.source == null || (workspaceIsPlainObject(st.source) && stringsIfPresent(st.source, ["doi", "title"])))
+    && (st.restsOn == null || (Array.isArray(st.restsOn) && st.restsOn.every((x) => typeof x === "string")))
+    && (st.history == null || (Array.isArray(st.history) && st.history.every(workspaceIsPlainObject)));
   const doc = workspaceIsPlainObject(d.doc) && Array.isArray(d.doc.steps) ? d.doc : null;
+  if (doc) {
+    const docOk = stringsIfPresent(doc, ["id", "form"])
+      && (doc.title == null || (typeof doc.title === "string" && doc.title.length <= 1000))
+      && (doc.prompt == null || (typeof doc.prompt === "string" && doc.prompt.length <= 4000))
+      && doc.steps.length <= 200 && doc.steps.every(stepOk)
+      && (doc.scars == null || Array.isArray(doc.scars))
+      && (doc.disputes == null || Array.isArray(doc.disputes))
+      && (doc.seedStatements == null || (Array.isArray(doc.seedStatements) && doc.seedStatements.every((x) => typeof x === "string")));
+    if (!docOk) return { invalid: true };
+  }
   const ladder = workspaceIsPlainObject(d.ladder) ? d.ladder : {};
+  if (!Object.values(ladder).every(workspaceIsPlainObject)) return { invalid: true };
   if (!doc && !Object.keys(ladder).length) return null;
   return { doc, ladder };
 }

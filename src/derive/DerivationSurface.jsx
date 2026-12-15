@@ -270,6 +270,35 @@ function BreakRow({ result, reveal, onReveal, onDispute, disputed, offset }) {
   );
 }
 
+/* The endpoint keys evidence by the normalized DOI, so the typed
+ * DOI is normalized the same way before the lookup. A pasted
+ * doi.org link, capitals, a doi: prefix, surrounding spaces, or a
+ * trailing full stop all find the same evidence as the bare DOI.
+ * This mirrors normalizeDoi in functions/lib/statements.js. */
+function normalizeDoiForLookup(raw) {
+  const d = String(raw || "")
+    .trim()
+    .replace(/^doi:\s*/i, "")
+    .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")
+    .replace(/\/+$/, "")
+    .trim()
+    .replace(/[.,;:!?)\]]+$/, "");
+  return /^10\.\d{4,9}\//.test(d) ? d.toLowerCase() : null;
+}
+
+/* Citing paper details for one evidence row. Only the parts that
+ * exist are joined, so a row with missing metadata never prints
+ * bare punctuation. */
+function citingMeta(item) {
+  const citing = (item && item.citing) || {};
+  const present = (v) => v != null && String(v).trim() !== "";
+  let text = "";
+  if (present(citing.title)) text += citing.title;
+  if (present(citing.year)) text += (text ? ", " : "") + citing.year;
+  if (present(citing.doi)) text += (text ? " · " : "") + citing.doi;
+  return text || "Citing paper details not recorded.";
+}
+
 /* The denominator under a claim verdict (panel wave, 2026-11-29).
  * A verdict without its counts reads as a selected quote wall:
  * the claim surfaces now state what the store holds for the
@@ -346,7 +375,7 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
         const data = res ? await res.json() : null;
         if (cancelled) return;
         const result = data && Array.isArray(data.results) ? data.results[0] : null;
-        const doi = claimStep.source ? claimStep.source.doi : null;
+        const doi = normalizeDoiForLookup(claimStep.source ? claimStep.source.doi : null);
         const evidence = (data && data.evidence && doi && data.evidence[doi]) || null;
         setClaimData({ result: result || null, evidence, failed: !result });
       } catch {
@@ -660,7 +689,7 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
                       {item.stance}
                     </span>
                     {"  ·  "}
-                    {item.citing.title}, {item.citing.year} · {item.citing.doi}
+                    {citingMeta(item)}
                   </p>
                 </div>
               </div>
@@ -781,7 +810,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
         const data = res ? await res.json() : null;
         if (cancelled) return;
         const result = data && Array.isArray(data.results) ? data.results[0] : null;
-        const doi = form.doi || null;
+        const doi = normalizeDoiForLookup(form.doi);
         const evidence = (data && data.evidence && doi && data.evidence[doi]) || null;
         setClaimData({ result: result || null, evidence, failed: !result });
       } catch {
@@ -1300,7 +1329,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                           {item.stance}
                         </span>
                         {"  ·  "}
-                        {item.citing.title}, {item.citing.year} · {item.citing.doi}
+                        {citingMeta(item)}
                       </p>
                     </div>
                   </div>

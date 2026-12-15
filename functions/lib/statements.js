@@ -54,6 +54,8 @@ const S2_FIELDS = "contexts,intents,isInfluential,citingPaper.paperId,citingPape
 
 export function normalizeDoi(raw) {
   const d = String(raw || "")
+    .trim()
+    .replace(/^doi:\s*/i, "")
     .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")
     .replace(/\/+$/, "")
     .trim()

@@ -111,11 +111,23 @@ function fneg(a) { return frac(-a.n, a.d); }
 function feq(a, b) { return a.n === b.n && a.d === b.d; }
 function fzero(a) { return a.n === 0n; }
 
-/* Spelled out so no dash character ever appears in a shown string. */
+/* Spelled out so no dash character ever appears in a shown string.
+ * A huge exact value is named by its size instead of printed digit
+ * by digit, so one pasted line with tens of thousands of digits
+ * cannot turn a witness reason into a wall of digits. Ordinary
+ * values print exactly as before. */
 export function formatFraction(f) {
   if (f.n === 0n) return "0";
   const mag = f.n < 0n ? -f.n : f.n;
-  const body = f.d === 1n ? String(mag) : String(mag) + "/" + String(f.d);
+  const top = String(mag);
+  const bottom = String(f.d);
+  if (top.length > 40 || bottom.length > 40) {
+    const sign = f.n < 0n ? "negative " : "";
+    const digits = (n) => n + (n === 1 ? " digit" : " digits");
+    if (f.d === 1n) return "a " + sign + "number with " + digits(top.length);
+    return "a " + sign + "fraction with " + digits(top.length) + " on top and " + digits(bottom.length) + " below";
+  }
+  const body = f.d === 1n ? top : top + "/" + bottom;
   return f.n < 0n ? "negative " + body : body;
 }
 
@@ -138,6 +150,16 @@ function numberToFraction(text) {
 
 export class CannotCheck extends Error {}
 
+/* Size caps (hostile inputs wave, 2026-12-14). Pasted working with
+ * thousands of nested brackets or leading signs used to overflow
+ * the call stack and take the whole app down. Past these caps the
+ * line answers cannot check instead. Ordinary algebra sits far
+ * inside all three. */
+const MAX_STATEMENT_LENGTH = 2000;
+const MAX_BRACKET_DEPTH = 100;
+const MAX_SIGN_CHAIN = 100;
+const TOO_TANGLED = "This step is too tangled for the checker to read yet.";
+
 function tokenize(side) {
   const s = String(side)
     .replace(/−/g, "-")
@@ -154,7 +176,14 @@ function tokenize(side) {
     if (/[0-9]/.test(c) || (c === "." && /[0-9]/.test(s[i + 1] || ""))) {
       let j = i;
       while (j < s.length && /[0-9.]/.test(s[j])) j++;
-      raw.push({ t: "num", v: s.slice(i, j) });
+      const num = s.slice(i, j);
+      /* One dot at most. A run like 1.2.3 or 1..9 used to be read
+       * as its first part alone and could pass as a number nobody
+       * wrote. */
+      if (!/^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/.test(num)) {
+        throw new CannotCheck("This step has a number the checker cannot read yet.");
+      }
+      raw.push({ t: "num", v: num });
       i = j;
     } else if (/[a-z]/.test(c)) {
       raw.push({ t: "var", v: c });
@@ -184,22 +213,22 @@ function parseSide(side, ctx) {
   const peek = () => toks[pos];
   const next = () => toks[pos++];
 
-  function parseExpr() {
-    let left = parseTerm();
+  function parseExpr(depth) {
+    let left = parseTerm(depth);
     while (peek() && (peek().t === "+" || peek().t === "-")) {
       const op = next().t;
-      const right = parseTerm();
+      const right = parseTerm(depth);
       left = op === "+" ? { a: fadd(left.a, right.a), b: fadd(left.b, right.b) }
                         : { a: fsub(left.a, right.a), b: fsub(left.b, right.b) };
     }
     return left;
   }
 
-  function parseTerm() {
-    let left = parseFactor();
+  function parseTerm(depth) {
+    let left = parseFactor(depth, 0);
     while (peek() && (peek().t === "*" || peek().t === "/")) {
       const op = next().t;
-      const right = parseFactor();
+      const right = parseFactor(depth, 0);
       if (op === "*") {
         if (!fzero(left.a) && !fzero(right.a)) {
           throw new CannotCheck("This step multiplies two parts that both contain the variable. The checker cannot read that yet.");
@@ -216,11 +245,14 @@ function parseSide(side, ctx) {
     return left;
   }
 
-  function parseFactor() {
+  function parseFactor(depth, signs) {
     const tok = next();
     if (!tok) throw new CannotCheck("This step ends in the middle of an expression, so it cannot be checked.");
-    if (tok.t === "-") { const f = parseFactor(); return { a: fneg(f.a), b: fneg(f.b) }; }
-    if (tok.t === "+") return parseFactor();
+    if (tok.t === "-" || tok.t === "+") {
+      if (signs >= MAX_SIGN_CHAIN) throw new CannotCheck(TOO_TANGLED);
+      const f = parseFactor(depth, signs + 1);
+      return tok.t === "-" ? { a: fneg(f.a), b: fneg(f.b) } : f;
+    }
     if (tok.t === "num") return { a: F0, b: numberToFraction(tok.v) };
     if (tok.t === "var") {
       if (ctx.variable && ctx.variable !== tok.v) {
@@ -230,7 +262,8 @@ function parseSide(side, ctx) {
       return { a: F1, b: F0 };
     }
     if (tok.t === "(") {
-      const inner = parseExpr();
+      if (depth >= MAX_BRACKET_DEPTH) throw new CannotCheck(TOO_TANGLED);
+      const inner = parseExpr(depth + 1);
       const close = next();
       if (!close || close.t !== ")") throw new CannotCheck("This step has a bracket that never closes, so it cannot be checked.");
       return inner;
@@ -238,7 +271,7 @@ function parseSide(side, ctx) {
     throw new CannotCheck("This step could not be read. The checker reads simple equations in one variable.");
   }
 
-  const form = parseExpr();
+  const form = parseExpr(0);
   if (pos !== toks.length) throw new CannotCheck("This step could not be read. The checker reads simple equations in one variable.");
   return form;
 }
@@ -246,6 +279,9 @@ function parseSide(side, ctx) {
 /* Parse one equation line into { variable, L, R } linear forms. */
 export function parseEquationLine(statement) {
   const text = String(statement || "").trim();
+  if (text.length > MAX_STATEMENT_LENGTH) {
+    throw new CannotCheck("This step is too long for the checker to read yet.");
+  }
   const parts = text.split("=");
   if (parts.length !== 2 || !parts[0].trim() || !parts[1].trim()) {
     throw new CannotCheck("This step is not one equation with one equals sign, so it cannot be checked.");
@@ -501,7 +537,7 @@ function checkAlgebraStep(step, previousStep) {
   try {
     prev = parseEquationLine(previousStep.statement);
   } catch (e) {
-    if (e instanceof CannotCheck) {
+    if (e instanceof CannotCheck || e instanceof RangeError) {
       return cannotCheck("The step above could not be read as an equation, so this step cannot be checked against it.", "deterministic rule");
     }
     throw e;
@@ -510,6 +546,7 @@ function checkAlgebraStep(step, previousStep) {
     curr = parseEquationLine(step.statement);
   } catch (e) {
     if (e instanceof CannotCheck) return cannotCheck(e.message, "deterministic rule");
+    if (e instanceof RangeError) return cannotCheck(TOO_TANGLED, "deterministic rule");
     throw e;
   }
   if (prev.variable !== curr.variable) {
@@ -609,6 +646,16 @@ export function checkClaimStep(step, evidence) {
   const { items, counts } = ev;
   const firstOf = (stance) => items.find((i) => i.stance === stance) || null;
   const base = { domain: "claim", method: "statements pipeline", counts };
+
+  /* No claim written, no verdict, whatever the counts say. The
+   * counts alone used to pass an emptied claim as supported. */
+  if (!String(step.statement || "").trim()) {
+    return finalize(step, {
+      ...base,
+      ...cannotCheck("Write the claim first, then the checker can check it against the paper.", "statements pipeline"),
+      counts,
+    });
+  }
 
   if (counts.supporting === 0 && counts.contradicting === 0 && counts.mentioning === 0) {
     return finalize(step, {
@@ -760,6 +807,7 @@ export function checkSequence(steps, context = {}) {
         });
       } catch (e) {
         if (e instanceof CannotCheck) result = cannotCheck(e.message, "deterministic rule");
+        else if (e instanceof RangeError) result = cannotCheck(TOO_TANGLED, "deterministic rule");
         else throw e;
       }
     } else if (normalizeKind(step.kind) === "algebra line") {

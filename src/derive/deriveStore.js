@@ -61,13 +61,13 @@ export function storedStep(step, index, prev) {
   const out = {
     id: stepId(s, index),
     kind: typeof s.kind === "string" && s.kind ? s.kind : "algebra line",
-    statement: String(s.statement || ""),
-    justification: String(s.justification || ""),
+    statement: typeof s.statement === "string" ? s.statement : "",
+    justification: typeof s.justification === "string" ? s.justification : "",
   };
   if (s.source && typeof s.source === "object") {
     out.source = {
-      doi: String(s.source.doi || ""),
-      title: String(s.source.title || ""),
+      doi: typeof s.source.doi === "string" ? s.source.doi : "",
+      title: typeof s.source.title === "string" ? s.source.title : "",
     };
   }
   if (Array.isArray(s.restsOn) && s.restsOn.length) {
@@ -173,15 +173,99 @@ export function emptyDeriveStore() {
   return { doc: null, ladder: {} };
 }
 
+/* Load time shape guard (2026-12-14): checking only that steps is
+   an array let a stored object title reach the surface as a React
+   child, which crashed every checker open, and an object
+   statement printed as garbage, with no cap on step count or
+   length. Hostile shapes are cleaned here instead of refused,
+   because this is the reader's own stored working: non object
+   steps and ladder records drop, text fields keep only strings
+   within the same caps the workspace import planner enforces
+   (200 steps, 4000 characters a statement, 1000 a title), and
+   everything else on a legitimate record rides through as
+   stored. */
+const DERIVE_STEP_CAP = 200;
+const DERIVE_STATEMENT_CAP = 4000;
+const DERIVE_TITLE_CAP = 1000;
+
+function deriveIsPlainObject(v) { return !!v && typeof v === "object" && !Array.isArray(v); }
+function deriveCappedString(v, cap) { return typeof v === "string" ? v.slice(0, cap) : ""; }
+
+function cleanLoadedStep(step) {
+  if (!deriveIsPlainObject(step)) return null;
+  const out = {
+    ...step,
+    statement: deriveCappedString(step.statement, DERIVE_STATEMENT_CAP),
+    justification: deriveCappedString(step.justification, DERIVE_STATEMENT_CAP),
+  };
+  for (const k of ["id", "kind", "title", "lastState", "lastReason", "lastFault", "inheritedFrom"]) {
+    if (out[k] != null && typeof out[k] !== "string") delete out[k];
+  }
+  if (step.source != null) {
+    if (deriveIsPlainObject(step.source)) {
+      out.source = {
+        ...step.source,
+        doi: deriveCappedString(step.source.doi, DERIVE_STATEMENT_CAP),
+        title: deriveCappedString(step.source.title, DERIVE_TITLE_CAP),
+      };
+    } else delete out.source;
+  }
+  if (step.restsOn != null) {
+    if (Array.isArray(step.restsOn)) out.restsOn = step.restsOn.filter((x) => typeof x === "string");
+    else delete out.restsOn;
+  }
+  if (step.history != null) {
+    if (Array.isArray(step.history)) out.history = step.history.filter(deriveIsPlainObject).slice(-HISTORY_CAP);
+    else delete out.history;
+  }
+  return out;
+}
+
+function cleanLoadedDoc(doc) {
+  if (!deriveIsPlainObject(doc) || !Array.isArray(doc.steps)) return null;
+  const out = {
+    ...doc,
+    title: typeof doc.title === "string" && doc.title ? doc.title.slice(0, DERIVE_TITLE_CAP) : "Untitled steps",
+    prompt: deriveCappedString(doc.prompt, DERIVE_STATEMENT_CAP),
+    steps: doc.steps.map(cleanLoadedStep).filter(Boolean).slice(0, DERIVE_STEP_CAP),
+    scars: Array.isArray(doc.scars) ? doc.scars : [],
+    disputes: Array.isArray(doc.disputes) ? doc.disputes : [],
+  };
+  for (const k of ["id", "form"]) {
+    if (out[k] != null && typeof out[k] !== "string") delete out[k];
+  }
+  if (doc.seedStatements != null) {
+    if (Array.isArray(doc.seedStatements)) out.seedStatements = doc.seedStatements.filter((x) => typeof x === "string");
+    else delete out.seedStatements;
+  }
+  return out;
+}
+
+function cleanLoadedLadder(ladder) {
+  if (!deriveIsPlainObject(ladder)) return {};
+  const out = {};
+  for (const [key, rec] of Object.entries(ladder)) {
+    if (!deriveIsPlainObject(rec)) continue;
+    const clean = { ...rec };
+    for (const k of ["statement", "fault"]) {
+      if (clean[k] != null) clean[k] = deriveCappedString(clean[k], DERIVE_STATEMENT_CAP);
+    }
+    if (clean.title != null) clean.title = deriveCappedString(clean.title, DERIVE_TITLE_CAP);
+    for (const k of ["rung", "brokenAt", "dueAt", "mendedAt"]) {
+      if (clean[k] != null && !(typeof clean[k] === "number" && Number.isFinite(clean[k]))) clean[k] = null;
+    }
+    out[key] = clean;
+  }
+  return out;
+}
+
 export function loadDeriveStore() {
   try {
     const raw = localStorage.getItem(DERIVE_STORE_KEY);
     if (!raw) return emptyDeriveStore();
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return emptyDeriveStore();
-    const doc = parsed.doc && Array.isArray(parsed.doc.steps) ? parsed.doc : null;
-    const ladder = parsed.ladder && typeof parsed.ladder === "object" ? parsed.ladder : {};
-    return { doc, ladder };
+    return { doc: cleanLoadedDoc(parsed.doc), ladder: cleanLoadedLadder(parsed.ladder) };
   } catch {
     return emptyDeriveStore();
   }
