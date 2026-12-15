@@ -363,6 +363,50 @@ function logExport(kind, filename) {
     localStorage.setItem(EXPORT_LOG_KEY, JSON.stringify(log.slice(0, 60)));
   } catch { /* storage full or unavailable — the export itself still worked */ }
 }
+/* Citation import guards (2026-12-15). The parser reads at most 500
+   papers, so a real library export is well under this cap even with
+   notes fields. The cap is checked on the file size before the file
+   is read into memory, and again on the read text. The malformed
+   check is one linear pass: the BibTeX splitter rescans to the end
+   of the file for every entry missing its closing delimiter, so a
+   small crafted file with thousands of unclosed entries hangs the
+   tab for minutes (measured 256 KB at 4.3 seconds, growing with the
+   square of the size). A handful of unclosed entries is fine, the
+   parser skips those and imports the rest, so only a large
+   imbalance is refused. RIS text is never judged by these rules. */
+const CITATION_IMPORT_MAX_BYTES = 10 * 1024 * 1024;
+function citationImportSizeRefusal(size) {
+  if (typeof size !== "number" || !(size > CITATION_IMPORT_MAX_BYTES)) return null;
+  return "That file is too big to import here. Pick a BibTeX or RIS file under 10 MB. Nothing was imported.";
+}
+function citationImportMalformedRefusal(text) {
+  const src = String(text == null ? "" : text);
+  const bibIdx = src.search(/@\s*[A-Za-z]+\s*[{]/);
+  if (bibIdx === -1) return null;
+  const risMatch = src.match(/^\s*TY\s+-/m);
+  if (risMatch && risMatch.index < bibIdx) return null;
+  let braces = 0;
+  let parens = 0;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === "{") braces++;
+    else if (ch === "}") braces--;
+    else if (ch === "(") parens++;
+    else if (ch === ")") parens--;
+  }
+  if (braces > 10 || parens > 10) {
+    return "That file looks broken and could not be read safely. Export it again from your reference manager and try that copy. Nothing was imported.";
+  }
+  return null;
+}
+/* True when another tab cleared the composer draft, either the key
+   itself or all of storage. Same tab clears fire no storage event;
+   those reach the composer through the settings setter below. */
+function composerDraftClearedElsewhere(ev) {
+  if (!ev) return false;
+  if (ev.key === null) return true;
+  return ev.key === "cb_composer_draft_v1" && ev.newValue === null;
+}
 /* Export honesty (2026-11-06): cut text at the last word boundary
    before the cap, never mid word. A single word longer than the cap
    still cuts at the cap; there is no boundary to cut at. Returns
@@ -23422,6 +23466,18 @@ function App({ profileHandle = null, initialView = null } = {}) {
       else localStorage.removeItem("cb_composer_draft_v1");
     } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx composer draft persist:", cbErr); }
   }, [input]);
+  /* A clear in another tab removes the draft key there, which fires
+     a storage event here. Empty the composer to match, or the next
+     keystroke in this tab writes the cleared draft straight back.
+     The same tab clear in Settings fires no storage event; it
+     reaches this state through setSessionsFromSettings below. */
+  useEffect(() => {
+    const onComposerDraftStorage = (ev) => {
+      if (composerDraftClearedElsewhere(ev)) setInput("");
+    };
+    window.addEventListener("storage", onComposerDraftStorage);
+    return () => window.removeEventListener("storage", onComposerDraftStorage);
+  }, []);
   // Previous conversations. This used to be dead state (`showHistory` was
   // declared and never read anywhere — a stub from an earlier attempt at
   // this exact feature that never got finished) while "New investigation"
@@ -24351,6 +24407,16 @@ function App({ profileHandle = null, initialView = null } = {}) {
   const peekSaved = peekSavedKey ? (saved.find((s) => sourceKey(s) === peekSavedKey) || null) : null;
 
   const [sessions, setSessions] = useState([]);
+  /* Settings Clear everything removes the composer draft key from
+     storage, but the draft also lives in the input state above, and
+     a same tab removal fires no storage event. The clear handler in
+     settings.jsx is the only settings path that calls setSessions,
+     and it calls it with an empty list as its first step, so the
+     setter handed to SettingsView empties the composer on that call.
+     Without this the cleared draft stays on screen and the next
+     keystroke writes it back into storage. The pin test fails if
+     settings ever calls setSessions from anywhere else. */
+  const setSessionsFromSettings = (v) => { setSessions(v); if (Array.isArray(v) && v.length === 0) setInput(""); };
   const [mobilePanel, setMobilePanel] = useState(false);
   /* Chosen once per mount, not per render — a line that reshuffled every
      time React re-rendered would flicker while you type. */
@@ -27239,7 +27305,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
       )}
       {view === "settings" && (
         <Reveal deps={[view]} style={{ ...S.pageView, background: P.bg }}>
-        <SettingsView key={settingsOpenNonce} {...{ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPaletteName, accentName, setAccentName, customAccent, setCustomAccent, answerLength, setAnswerLength, factCheck, setFactCheck, typewriter, setTypewriter, muted, setMuted, soundMode, setSoundMode, animationMode, setAnimationMode, animSpeed, setAnimSpeed, sfx, setSessions, setSaved, saved, history, setHistory, highContrast, setHighContrast, fontSize, setFontSize, reducedTransparency, setReducedTransparency, autoplay, setAutoplay, dyslexicFont, setDyslexicFont, lineSpacing, setLineSpacing, focusHighlight, setFocusHighlight, citationStyle, setCitationStyle, readingProfile, setReadingProfile, user, onSignOut: signOut, onAccountDeleted, onOpenAuth: (tab) => { setAuthInitialTab(tab); setAuthOpen(true); }, initialTab: settingsInitialTab, onTabChange: setSettingsTab, close: () => setView("search"), dataDensity, setDataDensity, collections, setCollections, flowcharts, setFlowcharts, profile, setProfile, vaultCtl, proStatus, onOpenPro: openPro, onProChanged: async () => { const u = await apiWhoAmI(); if (u) setUser(u); await refreshPro(); }, onRegisterPasskey: registerPasskey }} />
+        <SettingsView key={settingsOpenNonce} {...{ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPaletteName, accentName, setAccentName, customAccent, setCustomAccent, answerLength, setAnswerLength, factCheck, setFactCheck, typewriter, setTypewriter, muted, setMuted, soundMode, setSoundMode, animationMode, setAnimationMode, animSpeed, setAnimSpeed, sfx, setSessions: setSessionsFromSettings, setSaved, saved, history, setHistory, highContrast, setHighContrast, fontSize, setFontSize, reducedTransparency, setReducedTransparency, autoplay, setAutoplay, dyslexicFont, setDyslexicFont, lineSpacing, setLineSpacing, focusHighlight, setFocusHighlight, citationStyle, setCitationStyle, readingProfile, setReadingProfile, user, onSignOut: signOut, onAccountDeleted, onOpenAuth: (tab) => { setAuthInitialTab(tab); setAuthOpen(true); }, initialTab: settingsInitialTab, onTabChange: setSettingsTab, close: () => setView("search"), dataDensity, setDataDensity, collections, setCollections, flowcharts, setFlowcharts, profile, setProfile, vaultCtl, proStatus, onOpenPro: openPro, onProChanged: async () => { const u = await apiWhoAmI(); if (u) setUser(u); await refreshPro(); }, onRegisterPasskey: registerPasskey }} />
         </Reveal>
       )}
       {view === "trending" && (
@@ -27827,18 +27893,34 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   onChange={async (e) => {
                     const f = e.target.files?.[0];
                     if (!f) return;
+                    const sizeRefusal = citationImportSizeRefusal(f.size);
+                    if (sizeRefusal) {
+                      toast(sizeRefusal, { tone: "error" });
+                      e.target.value = "";
+                      return;
+                    }
                     setImportBusy(true);
                     try {
                       const text = await f.text();
+                      const refusal = citationImportSizeRefusal(text.length) || citationImportMalformedRefusal(text);
+                      if (refusal) {
+                        toast(refusal, { tone: "error" });
+                        return;
+                      }
                       const mod = await import("./importCitations.js");
                       const result = mod.importCitations(text);
+                      if (!result || !Array.isArray(result.papers) || result.papers.length === 0) {
+                        toast("No papers could be read from that file. Nothing was imported.", { tone: "error" });
+                        return;
+                      }
                       setImportPreview(result);
                       setImportSelected(new Set(result.papers.map((_, i) => i)));
                     } catch (err) {
-                      toast("Couldn't read that file.", { tone: "error" });
+                      toast("Couldn't read that file. Nothing was imported.", { tone: "error" });
+                    } finally {
+                      setImportBusy(false);
+                      e.target.value = "";
                     }
-                    setImportBusy(false);
-                    e.target.value = "";
                   }} />
                 <Icon name="upload" size={32} style={{ color: accent, marginBottom: 12 }} />
                 <span style={{ fontSize: FONT_SIZES.label, fontWeight: 500, color: P.ink, fontFamily: "var(--cb-font)" }}>
@@ -27856,7 +27938,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                       {importPreview.errors.length} paper{importPreview.errors.length === 1 ? "" : "s"} in this file could not be read
                     </div>
                     <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>
-                      The rest are ready to import. {importPreview.errors[0]}
+                      The rest are ready to import. {importPreview.errors.find((e) => e.includes("Only the first")) || importPreview.errors[0]}
                     </div>
                   </div>
                 )}
@@ -27902,14 +27984,16 @@ function App({ profileHandle = null, initialView = null } = {}) {
                         const { merged, added } = mod.mergeCitationPapers(saved, selected);
                         setSaved(merged);
                         logExport("Import", `${added} paper${added === 1 ? "" : "s"} from ${importPreview.format}`);
-                        toast(`Imported ${added} paper${added === 1 ? "" : "s"}.`, { tone: "success" });
+                        if (added === 0) toast("Those papers are already in your library. Nothing new was imported.");
+                        else toast(`Imported ${added} paper${added === 1 ? "" : "s"}.`, { tone: "success" });
                         setImportOpen(false);
                         setImportPreview(null);
                         setImportSelected(new Set());
                       } catch (err) {
-                        toast("Import failed. Try again.", { tone: "error" });
+                        toast("Import failed. Nothing was imported. Try again.", { tone: "error" });
+                      } finally {
+                        setImportBusy(false);
                       }
-                      setImportBusy(false);
                     }}>
                     {importBusy ? "Importing…" : `Import ${importSelected.size} paper${importSelected.size === 1 ? "" : "s"}`}
                   </UIButton>

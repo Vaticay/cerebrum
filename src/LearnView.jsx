@@ -150,12 +150,43 @@ export function retirePaperBackedLearning(courses, claims) {
   const claimMap = cortexIsPlainObject(claims) ? claims : {};
   const retiredCourseIds = [];
   const keptCourses = [];
+  /* Storage boundary repair (afternoon wave Dec 15): a corrupt or
+     legacy entry used to pass straight through here and crash the
+     Nova home on every visit, a null course in the library list, a
+     null claim in the due list. The crash shape half of the
+     import validators now screens what storage hands back. Counts
+     that can be repaired without inventing progress are repaired:
+     finished lessons are deduped and held to lessons the course
+     actually holds, word list entries without a readable term
+     drop, earned counts clamp at zero. Anything still
+     nonconforming after that drops whole, so the page opens. */
   for (const course of list) {
     if (courseIsPaperBacked(course)) {
       if (course && typeof course === "object" && course.id != null) retiredCourseIds.push(course.id);
       continue;
     }
-    keptCourses.push(decodeStringsDeep(course));
+    if (!cortexIsPlainObject(course)) continue;
+    const kept = { ...decodeStringsDeep(course) };
+    if (Array.isArray(kept.lessons) && kept.doneLessons != null) {
+      const lessonIds = new Set(kept.lessons.filter((l) => cortexIsPlainObject(l) && typeof l.id === "string").map((l) => l.id));
+      kept.doneLessons = Array.isArray(kept.doneLessons)
+        ? [...new Set(kept.doneLessons.filter((id) => typeof id === "string" && lessonIds.has(id)))]
+        : [];
+    }
+    if (kept.vocab != null) {
+      kept.vocab = Array.isArray(kept.vocab)
+        ? kept.vocab.filter((v) => cortexIsPlainObject(v) && typeof v.term === "string" && v.term
+          && (v.text == null || typeof v.text === "string"))
+        : [];
+    }
+    if (kept.xpEarned != null) kept.xpEarned = cortexIsFiniteNumber(kept.xpEarned) ? Math.max(0, kept.xpEarned) : 0;
+    if (kept.sourceCount != null) kept.sourceCount = cortexIsFiniteNumber(kept.sourceCount) ? Math.max(0, kept.sourceCount) : 0;
+    /* Crash shape only here: the quality gates in the full
+       validator belong to the import file, and applying them at
+       storage would silently delete legacy courses and mask the
+       parser when an export is built from them. */
+    if (cortexCourseProblem(kept, true)) continue;
+    keptCourses.push(kept);
   }
   const retiredSet = new Set(retiredCourseIds);
   const keptClaims = {};
@@ -165,7 +196,13 @@ export function retirePaperBackedLearning(courses, claims) {
     const dropByCourse = !!claim && typeof claim === "object" && claim.courseId != null && retiredSet.has(claim.courseId);
     const dropByCard = !!claim && typeof claim === "object" && cardIsPaperBacked(claim.card);
     if (dropByCourse || dropByCard) { retiredClaims += 1; continue; }
-    keptClaims[key] = decodeStringsDeep(claim);
+    if (!cortexIsPlainObject(claim)) continue;
+    const kept = { ...decodeStringsDeep(claim) };
+    for (const field of ["reps", "lapses", "stability", "due", "last"]) {
+      if (kept[field] != null && cortexIsFiniteNumber(kept[field])) kept[field] = Math.max(0, kept[field]);
+    }
+    if (cortexClaimProblem(kept)) continue;
+    keptClaims[key] = kept;
   }
   return { courses: keptCourses, claims: keptClaims, retiredCourseIds, retiredClaims };
 }
@@ -183,10 +220,35 @@ function saveClaims(claims) { saveJSON(CLAIMS_KEY, claims); }
 
 function loadProfile() {
   const p = loadJSON(PROFILE_KEY, null);
-  if (p) return p;
+  if (cortexIsPlainObject(p)) {
+    /* A stored profile is read on mount and its days list is
+       iterated for the streak, so a legacy or corrupt shape here
+       used to crash the Nova home every visit. Known fields are
+       held to the shapes the readers use, counts clamp to the
+       ranges the screens display, and unknown fields ride along
+       untouched so newer records keep what they carry. */
+    const dayList = (v) => (Array.isArray(v)
+      ? [...new Set(v.filter((d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)))].sort()
+      : []);
+    const count = (v, fallback) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : fallback);
+    return {
+      ...p,
+      xp: count(p.xp, 0),
+      days: dayList(p.days),
+      bridged: dayList(p.bridged),
+      freezes: Math.min(2, count(p.freezes, 2)),
+      freezeMilestone: count(p.freezeMilestone, 0),
+      sparks: count(p.sparks, 0),
+      streak: count(p.streak, 0),
+      loopDay: typeof p.loopDay === "string" ? p.loopDay : "",
+      loop: cortexIsPlainObject(p.loop) && !cortexLoopProblem(p.loop) ? p.loop : null,
+      reminderHour: Number.isInteger(p.reminderHour) && p.reminderHour >= 0 && p.reminderHour <= 23 ? p.reminderHour : null,
+      leaguesOptIn: p.leaguesOptIn === true,
+    };
+  }
   let xp = 0;
   try { xp = parseInt(localStorage.getItem("cerebrum-learn-xp") || "0", 10) || 0; } catch { xp = 0; }
-  return { xp, days: [], bridged: [], freezes: 2, freezeMilestone: 0, sparks: 0, loopDay: "", loop: null, reminderHour: null, leaguesOptIn: false };
+  return { xp: Math.max(0, xp), days: [], bridged: [], freezes: 2, freezeMilestone: 0, sparks: 0, loopDay: "", loop: null, reminderHour: null, leaguesOptIn: false };
 }
 function saveProfile(p) { saveJSON(PROFILE_KEY, p); }
 
@@ -223,15 +285,39 @@ export function buildCortexExport(state, now = new Date()) {
     Array.isArray(s.courses) ? s.courses : [],
     cortexIsPlainObject(s.claims) ? s.claims : {}
   );
+  /* The export must be a file the import accepts, even when it is
+     built from a legacy partial profile, so the fields the parser
+     requires are filled or clamped here. Fields already readable
+     pass through exactly as stored, and nothing else is added. */
+  const profile = cortexIsPlainObject(s.profile) ? { ...s.profile } : cortexEmptyProfile();
+  profile.xp = cortexIsFiniteNumber(profile.xp) ? Math.max(0, profile.xp) : 0;
+  profile.days = cortexIsStringArray(profile.days) ? [...new Set(profile.days)] : [];
+  if (profile.bridged != null && !cortexIsStringArray(profile.bridged)) profile.bridged = [];
+  if (profile.freezes != null) profile.freezes = cortexIsFiniteNumber(profile.freezes)
+    ? Math.min(2, Math.max(0, profile.freezes)) : 2;
+  if (profile.freezeMilestone != null && !cortexIsFiniteNumber(profile.freezeMilestone)) profile.freezeMilestone = 0;
+  if (profile.sparks != null) profile.sparks = cortexIsFiniteNumber(profile.sparks) ? Math.max(0, profile.sparks) : 0;
+  if (profile.loop != null && cortexLoopProblem(profile.loop)) profile.loop = null;
+  const builtinProgress = cortexIsPlainObject(s.builtinProgress) && cortexIsPlainObject(s.builtinProgress.lessons)
+    ? { ...s.builtinProgress, lessons: { ...s.builtinProgress.lessons } } : cortexEmptyBuiltinProgress();
+  for (const key of Object.keys(builtinProgress.lessons)) {
+    const rec = builtinProgress.lessons[key];
+    if (!cortexIsPlainObject(rec)) { delete builtinProgress.lessons[key]; continue; }
+    const kept = { ...rec };
+    if (kept.best != null) kept.best = cortexIsFiniteNumber(kept.best)
+      ? Math.min(100, Math.max(0, kept.best)) : 0;
+    if (kept.completions != null) kept.completions = cortexIsFiniteNumber(kept.completions)
+      ? Math.max(0, kept.completions) : 0;
+    builtinProgress.lessons[key] = kept;
+  }
   return {
     format: CORTEX_EXPORT_FORMAT,
     version: CORTEX_EXPORT_VERSION,
     exportedAt: when.toISOString(),
     courses: clean.courses,
     claims: clean.claims,
-    profile: cortexIsPlainObject(s.profile) ? s.profile : cortexEmptyProfile(),
-    builtinProgress: cortexIsPlainObject(s.builtinProgress) && cortexIsPlainObject(s.builtinProgress.lessons)
-      ? s.builtinProgress : cortexEmptyBuiltinProgress(),
+    profile,
+    builtinProgress,
     sound: typeof s.sound === "boolean" ? s.sound : false,
   };
 }
@@ -245,11 +331,14 @@ export function buildCortexExport(state, now = new Date()) {
    section in plain words. A field a real export always writes is
    required; a field the readers only touch when present is type
    checked when present. */
-function cortexCourseProblem(course) {
+function cortexCourseProblem(course, crashOnly) {
   if (!cortexIsPlainObject(course)) return "That file's courses section holds an entry that is not a course. Nothing was imported.";
   if (course.id != null && typeof course.id !== "string") return "That file's courses section holds a course whose id is not readable. Nothing was imported.";
   if (course.title != null && typeof course.title !== "string") return "That file's courses section holds a course whose title is not readable. Nothing was imported.";
-  if (!Array.isArray(course.lessons)) return "That file's courses section holds a course with no lessons list. Nothing was imported.";
+  for (const field of ["category", "query", "img", "createdAt"]) {
+    if (course[field] != null && typeof course[field] !== "string") return "That file's courses section holds a course whose details are not readable. Nothing was imported.";
+  }
+  if (!Array.isArray(course.lessons) || course.lessons.length === 0) return "That file's courses section holds a course with no lessons list. Nothing was imported.";
   for (const lesson of course.lessons) {
     if (!cortexIsPlainObject(lesson)) return "That file's courses section holds a lesson that is not readable. Nothing was imported.";
     if (lesson.id != null && typeof lesson.id !== "string") return "That file's courses section holds a lesson whose id is not readable. Nothing was imported.";
@@ -261,8 +350,41 @@ function cortexCourseProblem(course) {
     if (lesson.cards.length === 0) return "That file's courses section holds a lesson with no cards. Nothing was imported.";
     for (const card of lesson.cards) {
       if (!cortexIsPlainObject(card) || typeof card.kind !== "string") return "That file's courses section holds a card with no kind. Nothing was imported.";
+      /* Known kinds and string text only (afternoon wave Dec 15):
+         an unknown kind reaches the Player and renders a blank
+         screen with no visible exit, and an object in a text field
+         renders as a React child and throws. Both used to import
+         clean because only the kind being a string was checked. */
+      /* Paper and battle cards are known legacy kinds: they are
+         retired whole by retirePaperBackedLearning, never played,
+         so they pass here and the retirement reports them. */
+      if (!["quiz", "cloze", "truefalse", "match", "order", "visualq", "spoterror", "predict", "build", "note", "deepen", "summary", "paper", "battle"].includes(card.kind)) {
+        return "That file's courses section holds a card Nova does not know how to play. Nothing was imported.";
+      }
+      for (const field of ["question", "prompt", "statement", "why", "title", "text", "kicker", "outcome", "fix", "vocab", "visual", "claimId"]) {
+        if (card[field] != null && typeof card[field] !== "string") {
+          return "That file's courses section holds a card whose words are not readable. Nothing was imported.";
+        }
+      }
+      if (card.diagram != null && (!cortexIsPlainObject(card.diagram) || !cortexIsStringArray(card.diagram.steps)
+        || (card.diagram.caption != null && typeof card.diagram.caption !== "string"))) {
+        return "That file's courses section holds a card whose diagram is not readable. Nothing was imported.";
+      }
+      if (card.kind === "note" && (typeof card.text !== "string" || !card.text)) {
+        return "That file's courses section holds a reading card with nothing to read. Nothing was imported.";
+      }
+      if (card.kind === "deepen" && (typeof card.text !== "string" || !card.text)) {
+        return "That file's courses section holds a reading card with nothing to read. Nothing was imported.";
+      }
+      if (card.kind === "summary" && !(typeof card.title === "string" && card.title) && !(typeof card.text === "string" && card.text)) {
+        return "That file's courses section holds a wrap up card with nothing to read. Nothing was imported.";
+      }
+      if (card.kind === "truefalse" && (typeof card.statement !== "string" || !card.statement)) {
+        return "That file's courses section holds a true or false card with no statement. Nothing was imported.";
+      }
       if ((card.kind === "quiz" || card.kind === "cloze" || card.kind === "visualq" || card.kind === "predict")
         && (!Array.isArray(card.options) || card.options.length < 2
+          || !card.options.every((o) => typeof o === "string" && o)
           || !Number.isInteger(card.correct) || card.correct < 0 || card.correct >= card.options.length)) {
         return "That file's courses section holds a question card whose answers are not readable. Nothing was imported.";
       }
@@ -272,16 +394,18 @@ function cortexCourseProblem(course) {
          completed in the Player, because placed and matched entries
          are stored by value. */
       if (card.kind === "match" && (!Array.isArray(card.pairs) || card.pairs.length < 3 || card.pairs.length > 6
-        || card.pairs.some((p) => !cortexIsPlainObject(p) || !p.left || !p.right)
+        || card.pairs.some((p) => !cortexIsPlainObject(p) || typeof p.left !== "string" || !p.left || typeof p.right !== "string" || !p.right)
         || new Set(card.pairs.map((p) => p.left)).size !== card.pairs.length
         || new Set(card.pairs.map((p) => p.right)).size !== card.pairs.length)) {
         return "That file's courses section holds a matching card whose pairs are not readable. Nothing was imported.";
       }
       if ((card.kind === "order" || card.kind === "build") && (!Array.isArray(card.items) || card.items.length < 3 || card.items.length > 6
+        || !card.items.every((item) => typeof item === "string" && item)
         || new Set(card.items).size !== card.items.length)) {
         return "That file's courses section holds an ordering card whose items are not readable. Nothing was imported.";
       }
       if (card.kind === "spoterror" && (!Array.isArray(card.parts) || card.parts.length < 3 || card.parts.length > 6
+        || !card.parts.every((part) => typeof part === "string" && part)
         || !Number.isInteger(card.wrong) || card.wrong < 0 || card.wrong >= card.parts.length)) {
         return "That file's courses section holds a spot the error card whose pieces are not readable. Nothing was imported.";
       }
@@ -291,33 +415,39 @@ function cortexCourseProblem(course) {
          present, or the right answer can never score. */
       if (card.kind === "truefalse" && (typeof card.answer !== "boolean"
         || !Array.isArray(card.options) || card.options.length !== 2
+        || !card.options.every((o) => typeof o === "string" && o)
         || !Number.isInteger(card.correct) || card.correct !== (card.answer ? 0 : 1))) {
         return "That file's courses section holds a true or false card with no answer. Nothing was imported.";
       }
       /* Quiz repeat rules (2026-10-18): a card whose options repeat
          one passage, or whose correct option repeats its why, is
          the photographed defect in file form and is rejected. */
-      const internalRepeat = cardInternalRepeat(card);
+      const internalRepeat = crashOnly ? null : cardInternalRepeat(card);
       if (internalRepeat) {
         return "That file's courses section holds a question card where " + internalRepeat + ". Nothing was imported.";
       }
       /* Option quality (2026-10-20): a quantifier only option is
          the photographed defect in file form and is rejected. */
-      const optionQuality = cardOptionQualityProblem(card);
+      const optionQuality = crashOnly ? null : cardOptionQualityProblem(card);
       if (optionQuality) {
         return "That file's courses section holds a question card where " + optionQuality + ". Nothing was imported.";
       }
     }
     /* Across the lesson (2026-10-18): one passage may serve as a
        correct answer or a why at most once in a lesson. */
-    const lessonRepeat = lessonRepeatProblem(lesson.cards);
+    const lessonRepeat = crashOnly ? null : lessonRepeatProblem(lesson.cards);
     if (lessonRepeat) {
       return "That file's courses section holds a lesson where " + lessonRepeat + ". Nothing was imported.";
     }
   }
   if (course.doneLessons != null && !cortexIsStringArray(course.doneLessons)) return "That file's courses section holds a course whose finished lessons list is not readable. Nothing was imported.";
   if (course.xpEarned != null && !cortexIsFiniteNumber(course.xpEarned)) return "That file's courses section holds a course whose earned XP is not a number. Nothing was imported.";
-  if (course.vocab != null && !Array.isArray(course.vocab)) return "That file's courses section holds a course whose word list is not readable. Nothing was imported.";
+  if (course.vocab != null && (!Array.isArray(course.vocab)
+    || course.vocab.some((v) => !cortexIsPlainObject(v) || typeof v.term !== "string" || !v.term
+      || (v.text != null && typeof v.text !== "string")))) {
+    return "That file's courses section holds a course whose word list is not readable. Nothing was imported.";
+  }
+  if (course.sourceCount != null && !cortexIsFiniteNumber(course.sourceCount)) return "That file's courses section holds a course whose details are not readable. Nothing was imported.";
   return null;
 }
 
@@ -328,11 +458,58 @@ function cortexClaimProblem(claim) {
       return "That file's review questions section holds a question whose schedule is not readable. Nothing was imported.";
     }
   }
+  for (const field of ["id", "courseId", "courseTitle"]) {
+    if (claim[field] != null && typeof claim[field] !== "string") {
+      return "That file's review questions section holds a question whose details are not readable. Nothing was imported.";
+    }
+  }
   /* The review Player plays the stored card, so a claim without a
-     readable card is a claim that cannot be reviewed. */
+     readable card is a claim that cannot be reviewed. The card is
+     held to the course question rules where it carries answers:
+     string words, a kind the Player knows, and a correct index
+     that lands inside its options. A correct index outside its
+     options can never be answered right, so the question would
+     reschedule as a miss forever and the queue would never clear.
+     A legacy card carrying neither options nor a correct index
+     still passes, as it always has. */
   if (!cortexIsPlainObject(claim.card)) return "That file's review questions section holds a question with no card to show. Nothing was imported.";
-  if (claim.card.options != null && !Array.isArray(claim.card.options)) return "That file's review questions section holds a question card whose answers are not readable. Nothing was imported.";
-  if (claim.card.correct != null && !cortexIsFiniteNumber(claim.card.correct)) return "That file's review questions section holds a question card whose answer is not readable. Nothing was imported.";
+  const card = claim.card;
+  if (card.kind != null && !["quiz", "cloze", "truefalse", "match", "order", "visualq", "spoterror", "predict", "build", "note", "deepen", "summary", "paper", "battle"].includes(card.kind)) {
+    return "That file's review questions section holds a card Nova does not know how to play. Nothing was imported.";
+  }
+  for (const field of ["question", "prompt", "statement", "why", "title", "text", "kicker", "outcome", "fix", "vocab", "visual", "claimId"]) {
+    if (card[field] != null && typeof card[field] !== "string") {
+      return "That file's review questions section holds a question card whose words are not readable. Nothing was imported.";
+    }
+  }
+  if (card.diagram != null && (!cortexIsPlainObject(card.diagram) || !cortexIsStringArray(card.diagram.steps)
+    || (card.diagram.caption != null && typeof card.diagram.caption !== "string"))) {
+    return "That file's review questions section holds a question card whose diagram is not readable. Nothing was imported.";
+  }
+  if ((card.options == null) !== (card.correct == null)) {
+    return "That file's review questions section holds a question card whose answers are not readable. Nothing was imported.";
+  }
+  if (card.options != null && (!Array.isArray(card.options) || card.options.length < 2
+    || !card.options.every((o) => typeof o === "string" && o)
+    || !Number.isInteger(card.correct) || card.correct < 0 || card.correct >= card.options.length)) {
+    return "That file's review questions section holds a question card whose answers are not readable. Nothing was imported.";
+  }
+  if (card.kind === "truefalse" && card.answer != null && (typeof card.answer !== "boolean"
+    || (card.correct != null && card.correct !== (card.answer ? 0 : 1)))) {
+    return "That file's review questions section holds a true or false card with no answer. Nothing was imported.";
+  }
+  if (card.kind === "match" && card.pairs != null && (!Array.isArray(card.pairs)
+    || card.pairs.some((p) => !cortexIsPlainObject(p) || typeof p.left !== "string" || typeof p.right !== "string"))) {
+    return "That file's review questions section holds a matching card whose pairs are not readable. Nothing was imported.";
+  }
+  if ((card.kind === "order" || card.kind === "build") && card.items != null
+    && (!Array.isArray(card.items) || !card.items.every((item) => typeof item === "string"))) {
+    return "That file's review questions section holds an ordering card whose items are not readable. Nothing was imported.";
+  }
+  if (card.kind === "spoterror" && card.parts != null
+    && (!Array.isArray(card.parts) || !card.parts.every((part) => typeof part === "string"))) {
+    return "That file's review questions section holds a spot the error card whose pieces are not readable. Nothing was imported.";
+  }
   return null;
 }
 
@@ -445,13 +622,32 @@ export function parseCortexImport(text) {
     return cortexImportFailure("That file's sound setting is not readable. Nothing was imported.");
   }
   const clean = retirePaperBackedLearning(data.courses, data.claims);
+  /* Counts a file can carry past the shape checks clamp to the
+     ranges the screens display, so an imported best score never
+     reads past 100 percent and freezes never read below zero or
+     past the cap of two. Readable values pass through unchanged. */
+  const profile = { ...data.profile };
+  profile.xp = Math.max(0, profile.xp);
+  profile.days = [...new Set(profile.days)];
+  if (profile.bridged != null) profile.bridged = [...new Set(profile.bridged)];
+  if (profile.freezes != null) profile.freezes = Math.min(2, Math.max(0, profile.freezes));
+  if (profile.freezeMilestone != null) profile.freezeMilestone = Math.max(0, profile.freezeMilestone);
+  if (profile.sparks != null) profile.sparks = Math.max(0, profile.sparks);
+  if (profile.streak != null) profile.streak = cortexIsFiniteNumber(profile.streak) ? Math.max(0, profile.streak) : 0;
+  const builtinProgress = { ...data.builtinProgress, lessons: { ...data.builtinProgress.lessons } };
+  for (const key of Object.keys(builtinProgress.lessons)) {
+    const rec = { ...builtinProgress.lessons[key] };
+    if (rec.best != null) rec.best = Math.min(100, Math.max(0, rec.best));
+    if (rec.completions != null) rec.completions = Math.max(0, rec.completions);
+    builtinProgress.lessons[key] = rec;
+  }
   return {
     ok: true,
     state: {
       courses: clean.courses,
       claims: clean.claims,
-      profile: data.profile,
-      builtinProgress: data.builtinProgress,
+      profile,
+      builtinProgress,
       sound: data.sound === true,
     },
     retired: { courses: clean.retiredCourseIds.length, claims: clean.retiredClaims },
@@ -515,6 +711,10 @@ function dayKeyOffset(days) {
    available, and return the current streak length. */
 function touchStreak(profile) {
   const today = todayKey();
+  profile.days = Array.isArray(profile.days) ? profile.days.filter((d) => typeof d === "string") : [];
+  profile.bridged = Array.isArray(profile.bridged) ? profile.bridged.filter((d) => typeof d === "string") : [];
+  profile.freezes = typeof profile.freezes === "number" && Number.isFinite(profile.freezes)
+    ? Math.min(2, Math.max(0, Math.floor(profile.freezes))) : 2;
   const set = new Set(profile.days);
   if (!set.has(today)) {
     const yesterday = dayKeyOffset(-1);
@@ -546,8 +746,8 @@ function touchStreak(profile) {
 /* ── claim scheduling (FSRS lite) ────────────────────────────────── */
 const DAY_MS = 86400000;
 function gradeClaim(claims, id, correct) {
-  const c = claims[id];
-  if (!c) return;
+  const c = claims && typeof claims === "object" ? claims[id] : null;
+  if (!c || typeof c !== "object" || Array.isArray(c)) return;
   const now = Date.now();
   c.reps = (c.reps || 0) + 1;
   c.last = now;
@@ -567,8 +767,11 @@ function retrievability(c, now = Date.now()) {
 }
 function dueClaims(claims) {
   const now = Date.now();
+  if (!claims || typeof claims !== "object" || Array.isArray(claims)) return [];
   return Object.values(claims)
-    .filter((c) => c.reps > 0 && c.due && c.due <= now)
+    .filter((c) => !!c && typeof c === "object" && !Array.isArray(c)
+      && typeof c.reps === "number" && c.reps > 0
+      && typeof c.due === "number" && c.due > 0 && c.due <= now)
     .sort((a, b) => retrievability(a, now) - retrievability(b, now));
 }
 
@@ -4121,7 +4324,10 @@ const NOVA_OPINION_FAST_LINE = "Fast and right. Usually it's one or the other; y
 const NOVA_OPINION_BROW_LINE = "Six in a row, all on the gentle cards. The checkpoint is right there, and it is not gentle.";
 const NOVA_OPINION_PERFECT_LINE = "Every card right. I counted twice, because the first count felt like a clerical error. It wasn't.";
 
-export function loadNovaQuirks() { return loadJSON(QUIRKS_KEY, {}); }
+export function loadNovaQuirks() {
+  const q = loadJSON(QUIRKS_KEY, {});
+  return !!q && typeof q === "object" && !Array.isArray(q) ? q : {};
+}
 export function saveNovaQuirks(q) { saveJSON(QUIRKS_KEY, q && typeof q === "object" ? q : {}); }
 
 /* LearnView mounting IS a Nova tab visit (2026-10-15), and
@@ -4348,7 +4554,7 @@ export function computeNovaMemory(profile, progress, now = Date.now()) {
       if (rec && rec.done && typeof rec.best === "number") {
         const cat = path.category || "General";
         const slot = byCategory[cat] || (byCategory[cat] = { total: 0, n: 0 });
-        slot.total += rec.best;
+        slot.total += Math.min(100, Math.max(0, rec.best));
         slot.n += 1;
       }
     }
@@ -4802,8 +5008,35 @@ const BUILTIN_PROGRESS_KEY = "cerebrum-learn2-progress";
 
 function loadBuiltinProgress() {
   const p = loadJSON(BUILTIN_PROGRESS_KEY, null);
-  if (p && p.lessons) return p;
-  return { lessons: {}, lastPathId: "", lastLessonId: "" };
+  if (!cortexIsPlainObject(p) || !cortexIsPlainObject(p.lessons)) {
+    return { lessons: {}, lastPathId: "", lastLessonId: "" };
+  }
+  /* Corrupt records drop and counts clamp at the loader, the same
+     boundary rule as courses and profile, so a stored best score
+     past 100 never displays and a shapeless record never reaches
+     the path views. */
+  const lessons = {};
+  for (const key of Object.keys(p.lessons)) {
+    const rec = p.lessons[key];
+    if (!cortexIsPlainObject(rec)) continue;
+    const kept = { ...rec };
+    if (kept.done != null) kept.done = kept.done === true;
+    if (kept.best != null) kept.best = cortexIsFiniteNumber(kept.best)
+      ? Math.min(100, Math.max(0, kept.best)) : 0;
+    if (kept.completions != null) kept.completions = cortexIsFiniteNumber(kept.completions)
+      ? Math.max(0, kept.completions) : 0;
+    if (kept.mastered != null) kept.mastered = kept.mastered === true;
+    if (kept.reviewMastered != null) kept.reviewMastered = kept.reviewMastered === true;
+    if (kept.completedAt != null && typeof kept.completedAt !== "string") delete kept.completedAt;
+    if (kept.lastAt != null && typeof kept.lastAt !== "string") delete kept.lastAt;
+    lessons[key] = kept;
+  }
+  return {
+    ...p,
+    lessons,
+    lastPathId: typeof p.lastPathId === "string" ? p.lastPathId : "",
+    lastLessonId: typeof p.lastLessonId === "string" ? p.lastLessonId : "",
+  };
 }
 function saveBuiltinProgress(p) { saveJSON(BUILTIN_PROGRESS_KEY, p); }
 
@@ -11884,7 +12117,7 @@ export function applyLessonResult(progress, path, lessonId, pct, opts) {
     lastLessonId: lessonId,
   };
   const prev = next.lessons[lessonId] || {};
-  const best = Math.max(prev.best || 0, Math.round(pct || 0));
+  const best = Math.min(100, Math.max(0, Math.max(typeof prev.best === "number" && Number.isFinite(prev.best) ? prev.best : 0, Math.round(pct || 0))));
   const reviewMastered = !!(prev.reviewMastered || (opts && opts.review));
   next.lessons[lessonId] = {
     done: true,
@@ -12000,10 +12233,12 @@ export function fadingLessons(paths, progress, now = Date.now()) {
   return out;
 }
 
-/* The review session: due spaced review cards first, then
-   activities sampled from fading lessons, so one tap from the
-   review bench plays exactly what is due and nothing else.
-   Deterministic for a given seed, like daily practice. */
+/* The review session: up to six due spaced review cards first,
+   then activities sampled from fading lessons fill the session
+   to ten cards at most. The bench copy names that cap, because
+   a session can hold less than everything that is due and the
+   rest stays due for the next sitting. Deterministic for a
+   given seed, like daily practice. */
 export function buildReviewSessionCards({ progress, dueCards = [], seed = 1, limit = 10, paths = null, now = Date.now() } = {}) {
   const pool = paths || [...LEARNING_PATHS, ...TOPIC_COURSES];
   const fading = fadingLessons(pool, progress, now);
@@ -12320,18 +12555,33 @@ export function loopForDay(profile, dayKey) {
   const base = emptyLoop(dayKey);
   if (!profile || profile.loopDay !== dayKey || !profile.loop || typeof profile.loop !== "object" || Array.isArray(profile.loop)) return base;
   const stored = profile.loop;
+  /* Every nested field is held to its shape here, because quest
+     readers spread and iterate these lists on the home. A corrupt
+     events list used to throw on mount. */
+  const plain = (v) => (!!v && typeof v === "object" && !Array.isArray(v) ? v : {});
+  const stringList = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
+  const events = plain(stored.events);
+  const planDescriptors = Array.isArray(stored.plan) ? stored.plan
+    : (stored.plan && typeof stored.plan === "object" ? Object.values(stored.plan) : null);
+  const planOk = planDescriptors != null
+    && planDescriptors.every((q) => q == null || (!!q && typeof q === "object" && !Array.isArray(q) && typeof q.title === "string"));
   return {
     ...base,
     ...stored,
-    done: { ...base.done, ...(stored.done || {}) },
-    paid: { ...base.paid, ...(stored.paid || {}) },
+    plan: planOk ? stored.plan : null,
+    sessionDone: stored.sessionDone === true,
+    sessionPaid: stored.sessionPaid === true,
+    done: { ...base.done, ...plain(stored.done) },
+    paid: { ...base.paid, ...plain(stored.paid) },
     events: {
-      lessons: [...((stored.events && stored.events.lessons) || [])],
-      perfect: [...((stored.events && stored.events.perfect) || [])],
-      checkpoints: [...((stored.events && stored.events.checkpoints) || [])],
-      paidPerfect: [...((stored.events && stored.events.paidPerfect) || [])],
-      paidCheckpoints: [...((stored.events && stored.events.paidCheckpoints) || [])],
+      lessons: stringList(events.lessons),
+      perfect: stringList(events.perfect),
+      checkpoints: stringList(events.checkpoints),
+      paidPerfect: stringList(events.paidPerfect),
+      paidCheckpoints: stringList(events.paidCheckpoints),
     },
+    dueAtStart: typeof stored.dueAtStart === "number" && Number.isFinite(stored.dueAtStart)
+      ? Math.max(0, stored.dueAtStart) : 0,
   };
 }
 
@@ -12438,7 +12688,7 @@ export function questState(quest, { loop, dueCount, progress, now } = {}) {
   if (!quest) return { current: 0, total: 1, done: false };
   const effLoop = loop || emptyLoop("");
   const events = effLoop.events || { lessons: [], perfect: [], checkpoints: [] };
-  const lessonsDone = events.lessons || [];
+  const lessonsDone = Array.isArray(events.lessons) ? events.lessons : [];
   const at = now == null ? Date.now() : now;
   if (quest.kind === "session") {
     const done = !!effLoop.sessionDone;
@@ -12566,7 +12816,8 @@ export function awardSparksForRankUps(profile, fromXp, toXp) {
 }
 
 export function spendSparks(profile, amount) {
-  const balance = Math.max(0, (profile && profile.sparks) || 0);
+  const stored = profile && typeof profile.sparks === "number" && Number.isFinite(profile.sparks) ? profile.sparks : 0;
+  const balance = Math.max(0, stored);
   const cost = Math.max(0, amount || 0);
   if (balance < cost) return null;
   return { ...(profile || {}), sparks: balance - cost };
@@ -12574,17 +12825,19 @@ export function spendSparks(profile, amount) {
 
 export function buyStreakFreeze(profile) {
   const base = profile || {};
-  if ((base.freezes || 0) >= SPARKS_RATES.freezeCap) return null;
+  const held = typeof base.freezes === "number" && Number.isFinite(base.freezes)
+    ? Math.min(SPARKS_RATES.freezeCap, Math.max(0, Math.floor(base.freezes))) : 0;
+  if (held >= SPARKS_RATES.freezeCap) return null;
   const spent = spendSparks(base, SPARKS_RATES.freezeCost);
   if (!spent) return null;
-  return { ...spent, freezes: (base.freezes || 0) + 1 };
+  return { ...spent, freezes: held + 1 };
 }
 
 export function streakRepairOffer(profile, now) {
   const base = profile || {};
   const nowDate = now == null ? new Date() : (now instanceof Date ? now : new Date(now));
   const keyFor = (offset) => { const d = new Date(nowDate); d.setDate(d.getDate() + offset); return todayKey(d); };
-  const days = new Set(base.days || []);
+  const days = new Set(Array.isArray(base.days) ? base.days.filter((d) => typeof d === "string") : []);
   const today = keyFor(0);
   const yesterday = keyFor(-1);
   const dayBefore = keyFor(-2);
@@ -14435,7 +14688,8 @@ function Player({ course, startLesson, P, accent, at, soundOn, onExit, onProgres
 
 /* ── course path + library ───────────────────────────────────────── */
 function memoryState(course, claims) {
-  const mine = Object.values(claims).filter((c) => c.courseId === course.id && c.reps > 0);
+  const mine = Object.values(claims && typeof claims === "object" && !Array.isArray(claims) ? claims : {})
+    .filter((c) => !!c && typeof c === "object" && c.courseId === course.id && typeof c.reps === "number" && c.reps > 0);
   if (mine.length === 0) return { label: "Not started", pct: 0 };
   const now = Date.now();
   const avg = mine.reduce((sum, c) => sum + retrievability(c, now), 0) / mine.length;
@@ -14919,7 +15173,7 @@ export default function LearnView({ P, accent, at, onNavigate }) {
   const [topic, setTopic] = useState("");
   const [building, setBuilding] = useState(false);
   const [buildError, setBuildError] = useState("");
-  const [soundOn, setSoundOn] = useState(() => loadJSON(SOUND_KEY, false));
+  const [soundOn, setSoundOn] = useState(() => loadJSON(SOUND_KEY, false) === true);
   /* The first visit trigger is this initializer and nothing
      else: it runs once when the home mounts and reads the
      key fresh, so the tour can only auto open on a genuine
@@ -15393,9 +15647,9 @@ export default function LearnView({ P, accent, at, onNavigate }) {
     startBundleLesson();
   };
 
-  /* The review bench: one tap plays exactly what is due, due
-     spaced review cards first, then activities from fading
-     lessons. */
+  /* The review bench: one tap starts a capped session, up to
+     six due spaced review cards first, then activities from
+     fading lessons fill it to ten cards at most. */
   const startReview = () => {
     const dueCards = due.slice(0, 10).map((c) => ({ ...c.card, claimId: c.id, kind: c.card.kind || "quiz" }));
     const seed = Number(todayKey().replace(/[^0-9]/g, "")) || 1;
@@ -16165,7 +16419,7 @@ export default function LearnView({ P, accent, at, onNavigate }) {
             </div>
             <h2 style={{ fontSize: FONT_SIZES.subhead, fontWeight: 500, color: P.ink, margin: "0 0 8px", lineHeight: 1.3 }}>Due for review</h2>
             <p style={{ fontSize: FONT_SIZES.body, color: P.ink2, lineHeight: 1.55, margin: "0 0 14px" }}>
-              {reviewDueCount + " thing" + (reviewDueCount === 1 ? " is" : "s are") + " due: " + due.length + " scheduled question" + (due.length === 1 ? "" : "s") + " and " + fadingAll.length + " fading lesson" + (fadingAll.length === 1 ? "" : "s") + ". The bench is this list of what is due. Scheduled questions are ones Nova set a date for when you first answered them. A fading lesson is a finished lesson you have not revisited in days, so it is starting to slip. One tap plays exactly what is due."}
+              {reviewDueCount + " thing" + (reviewDueCount === 1 ? " is" : "s are") + " due: " + due.length + " scheduled question" + (due.length === 1 ? "" : "s") + " and " + fadingAll.length + " fading lesson" + (fadingAll.length === 1 ? "" : "s") + ". The bench is this list of what is due. Scheduled questions are ones Nova set a date for when you first answered them. A fading lesson is a finished lesson you have not revisited in days, so it is starting to slip. One tap starts a session of up to ten cards. It takes up to six scheduled questions first, then fills the rest from fading lessons. Anything still due stays here for the next session."}
             </p>
             {(
               <div className="lv-stagger" style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 14 }}>

@@ -289,6 +289,43 @@ function statementRows(text) {
   return Math.min(8, Math.max(1, Math.ceil(String(text || "").length / 60)));
 }
 
+/* A cut is never silent (afternoon wave, 2026-12-15). maxLength
+ * stops typing at the cap and trims a paste down to it before
+ * onChange can see the extra text, so a claim or chain field cut
+ * that way said nothing. The cut is caught on the way in instead,
+ * at paste and beforeinput, where the incoming text is still
+ * visible, and the field shows a plain note naming the limit, the
+ * same register as the step paste cut note. The caps do not move. */
+function cutNoteText(cap) {
+  return "That text was longer than " + cap + " characters, so only the first " + cap + " were kept.";
+}
+function inputExceedsCap(current, inserted, cap, selStart, selEnd) {
+  const length = String(current || "").length;
+  const start = selStart == null ? length : selStart;
+  const end = selEnd == null ? start : selEnd;
+  return length - Math.max(0, end - start) + String(inserted || "").length > cap;
+}
+function beforeInputText(e) {
+  const native = e.nativeEvent || e;
+  if (native.data) return native.data;
+  if (native.dataTransfer) {
+    try { return native.dataTransfer.getData("text"); } catch { return ""; }
+  }
+  return "";
+}
+function cutHandlers(current, cap, setNote) {
+  const check = (inserted, el) => {
+    if (inputExceedsCap(current, inserted, cap, el.selectionStart, el.selectionEnd)) {
+      setNote(cutNoteText(cap));
+    }
+  };
+  return {
+    onPaste: (e) => check(e.clipboardData ? e.clipboardData.getData("text") : "", e.currentTarget),
+    onBeforeInput: (e) => check(beforeInputText(e), e.currentTarget),
+    onDrop: (e) => check(e.dataTransfer ? e.dataTransfer.getData("text") : "", e.currentTarget),
+  };
+}
+
 function normalizeDoiForLookup(raw) {
   const d = String(raw || "")
     .trim()
@@ -366,6 +403,7 @@ function EvidenceCounts({ data, evidence, doi }) {
  * the stored working like any other mend here. */
 function ChainWorking({ problem, theme = "light", onWork = null }) {
   const [steps, setSteps] = useState(() => problem.steps.map((s) => ({ ...s })));
+  const [cutNotes, setCutNotes] = useState({});
   const [claimData, setClaimData] = useState(null);
   const [scars, setScars] = useState(() => (Array.isArray(problem.scars) ? [...problem.scars] : []));
   const [disputed, setDisputed] = useState(() => {
@@ -452,12 +490,25 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
     });
   }, [steps, states, scars, disputed, problem.title]);
 
+  const setCutNote = (key, note) => {
+    setCutNotes((prev) => (prev[key] === note ? prev : { ...prev, [key]: note }));
+  };
+  const clearCutNote = (key) => {
+    setCutNotes((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
   const setStepField = (i, field, value) => {
     const capped = cappedText(value, STATEMENT_CAP);
+    if (capped.length < STATEMENT_CAP) clearCutNote(i + ":statement");
     setSteps((prev) => prev.map((s, j) => (j === i ? { ...s, [field]: capped } : s)));
   };
   const setClaimDoi = (value) => {
     const capped = cappedText(value, DOI_CAP);
+    if (capped.length < DOI_CAP) clearCutNote(claimIdx + ":doi");
     setSteps((prev) => prev.map((s, j) => (j === claimIdx ? { ...s, source: { doi: capped, title: "" } } : s)));
   };
 
@@ -487,6 +538,7 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
     };
     setDisputed((prev) => shift(prev));
     setScars((cur) => cur.filter((s) => s !== i).map((s) => (s > i ? s - 1 : s)));
+    setCutNotes({});
   };
   const moveChainStep = (i, dir) => {
     const j = i + dir;
@@ -510,6 +562,7 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
     };
     setDisputed((prev) => swap(prev));
     setScars((cur) => cur.map((s) => (s === i ? j : s === j ? i : s)));
+    setCutNotes({});
   };
   const addChainStep = () => {
     if (steps.length >= STEP_CAP) return;
@@ -585,9 +638,16 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
                       maxLength={STATEMENT_CAP}
                       aria-label={kindLabel(s) + " text"}
                       onChange={(e) => setStepField(i, "statement", e.target.value)}
+                      {...cutHandlers(s.statement, STATEMENT_CAP, (note) => setCutNote(i + ":statement", note))}
                       spellCheck={false}
                     />
                   </div>
+                  {cutNotes[i + ":statement"] && (
+                    <p className="dv-note" role="status">
+                      <span className="dv-tag">Limit</span>
+                      {cutNotes[i + ":statement"]}
+                    </p>
+                  )}
                   {s.kind === "claim" && (
                     <>
                       {s.source && s.source.title ? (
@@ -604,10 +664,17 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
                           aria-label="Paper DOI"
                           placeholder="Paper DOI"
                           onChange={(e) => setClaimDoi(e.target.value)}
+                          {...cutHandlers(s.source ? s.source.doi : "", DOI_CAP, (note) => setCutNote(i + ":doi", note))}
                           onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
                           spellCheck={false}
                         />
                       </div>
+                      {cutNotes[i + ":doi"] && (
+                        <p className="dv-note" role="status">
+                          <span className="dv-tag">Limit</span>
+                          {cutNotes[i + ":doi"]}
+                        </p>
+                      )}
                     </>
                   )}
                   {s.kind === "claim" && claimData === null && (
@@ -775,6 +842,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
     title: claimCases[0].step.source.title || "",
   }));
   const [pasteNote, setPasteNote] = useState("");
+  const [claimCutNotes, setClaimCutNotes] = useState({});
   const [claimReveal, setClaimReveal] = useState(0);
   const [claimDisputed, setClaimDisputed] = useState(false);
   const [drawn, setDrawn] = useState(0);
@@ -1079,8 +1147,20 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
     });
   };
 
+  const setClaimCutNote = (field, note) => {
+    setClaimCutNotes((prev) => (prev[field] === note ? prev : { ...prev, [field]: note }));
+  };
   const setClaimField = (field, value) => {
-    const capped = cappedText(value, field === "doi" ? DOI_CAP : STATEMENT_CAP);
+    const cap = field === "doi" ? DOI_CAP : STATEMENT_CAP;
+    const capped = cappedText(value, cap);
+    if (capped.length < cap) {
+      setClaimCutNotes((prev) => {
+        if (!prev[field]) return prev;
+        const next = { ...prev };
+        delete next[field];
+        return next;
+      });
+    }
     setClaimForm((prev) => ({ ...prev, [field]: capped, ...(field === "doi" ? { title: "" } : {}) }));
     setClaimReveal(0);
     setClaimDisputed(false);
@@ -1092,6 +1172,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
       doi: c.step.source.doi,
       title: c.step.source.title || "",
     });
+    setClaimCutNotes({});
     setClaimReveal(0);
     setClaimDisputed(false);
   };
@@ -1315,9 +1396,16 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                       aria-label="Your claim"
                       placeholder="The claim, in your own words"
                       onChange={(e) => setClaimField("statement", e.target.value)}
+                      {...cutHandlers(claimForm.statement, STATEMENT_CAP, (note) => setClaimCutNote("statement", note))}
                       spellCheck={false}
                     />
                   </div>
+                  {claimCutNotes.statement && (
+                    <p className="dv-note" role="status">
+                      <span className="dv-tag">Limit</span>
+                      {claimCutNotes.statement}
+                    </p>
+                  )}
                   {claimForm.title ? (
                     <p className="dv-note" style={{ marginTop: 4 }}>
                       Paper: {claimForm.title}
@@ -1334,10 +1422,17 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                       aria-label="Paper DOI"
                       placeholder="Paper DOI"
                       onChange={(e) => setClaimField("doi", e.target.value)}
+                      {...cutHandlers(claimForm.doi, DOI_CAP, (note) => setClaimCutNote("doi", note))}
                       onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
                       spellCheck={false}
                     />
                   </div>
+                  {claimCutNotes.doi && (
+                    <p className="dv-note" role="status">
+                      <span className="dv-tag">Limit</span>
+                      {claimCutNotes.doi}
+                    </p>
+                  )}
                   {!claimData && (
                     <p className="dv-note">
                       <span className="dv-tag">Checking</span>

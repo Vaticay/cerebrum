@@ -31,6 +31,28 @@ import { getSessionUser } from "../lib/authHelpers.js";
 import { corsHeaders, readOriginAllowed, forbiddenOrigin, tooManyRequests, clientIp, privacyKey } from "../lib/http.js";
 import { checkRateLimit } from "../lib/rateLimit.js";
 
+/* Converged error shape (2026-12-15): ok false, a stable code, and the
+ * plain message at top level, with the error string kept byte for byte
+ * for clients that already read it. Additive only, no gate moves. The
+ * signed out refusal below stays exactly as vague as it was. */
+const errRes = (message, status, code, headers) =>
+  new Response(JSON.stringify({ ok: false, error: message, code, message }), { status, headers });
+
+/* Shared helper refusals (origin, rate limit) already carry ok, error,
+ * and code. Add the top level message beside them so every error body
+ * from this route reads the same way. */
+async function withMessageField(res) {
+  try {
+    const body = await res.clone().json();
+    if (body && typeof body.error === "string" && !("message" in body)) {
+      return new Response(JSON.stringify({ ...body, ok: false, message: body.error }), {
+        status: res.status, headers: res.headers,
+      });
+    }
+  } catch { /* not JSON, pass the refusal through untouched */ }
+  return res;
+}
+
 // [group, name, does, breaks]
 //   group  — how the Settings UI clusters the row
 //   name   — the exact Pages variable/secret name (names are not secrets)
@@ -108,17 +130,17 @@ export function buildConfigReport(env) {
 export async function onRequest(context) {
   const { request, env } = context;
   const cors = corsHeaders(request, env, { methods: "GET, OPTIONS" });
-  if (!readOriginAllowed(request, env)) return forbiddenOrigin(cors);
+  if (!readOriginAllowed(request, env)) return withMessageField(forbiddenOrigin(cors));
 
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   if (request.method !== "GET") {
-    return new Response(JSON.stringify({ ok: false, error: "Method not allowed.", code: "method_not_allowed" }), { status: 405, headers: cors });
+    return errRes("Method not allowed.", 405, "method_not_allowed", cors);
   }
 
   // Founder-only, but still throttled: a credentialed probe loop against
   // this endpoint should not be free.
   const rlKey = await privacyKey("config", clientIp(request), env);
-  if (!(await checkRateLimit(env, rlKey, 20, 60000))) return tooManyRequests(cors, 60);
+  if (!(await checkRateLimit(env, rlKey, 20, 60000))) return withMessageField(tooManyRequests(cors, 60));
 
   const founderEmail = (env.FOUNDER_EMAIL || "").trim().toLowerCase();
   let user = null;
@@ -131,7 +153,7 @@ export async function onRequest(context) {
     // someone else, or FOUNDER_EMAIL is unset — so this cannot be used to
     // probe who the founder is. An unset FOUNDER_EMAIL fails closed: nobody
     // is the founder, including the actual operator, until it is set.
-    return new Response(JSON.stringify({ error: "Not authorized." }), { status: 403, headers: cors });
+    return errRes("Not authorized.", 403, "not_authorized", cors);
   }
 
   return new Response(JSON.stringify(buildConfigReport(env)), { status: 200, headers: cors });

@@ -336,6 +336,77 @@ function ReportConductModal({ P, accent, at, kind, targetLabel, threadId, report
   );
 }
 
+/* Stored inbox state is cleaned at load, before it can reach a
+   render. A corrupt or legacy value in localStorage used to pass
+   straight into state: a draft that was not a string crashed the
+   composer on draft.trim(), an outbox value that was not an array
+   crashed the restore on entries.filter(), and the persistence
+   effects then wrote the same poison back, so the thread broke on
+   every visit until storage was cleared by hand. Cleaning here
+   drops what cannot be a real draft or a real failed send, keeps
+   what can, and the mount persistence write replaces the stored
+   poison with the cleaned state. */
+function isPlainRecord(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+function cleanInboxDrafts(value) {
+  const out = {};
+  if (!isPlainRecord(value)) return out;
+  for (const [threadId, draft] of Object.entries(value)) {
+    if (!threadId || threadId === "__proto__" || threadId === "constructor" || threadId === "prototype") continue;
+    if (typeof draft === "string" && draft) out[threadId] = draft;
+  }
+  return out;
+}
+function cleanInboxAttachment(value) {
+  if (!isPlainRecord(value) || typeof value.kind !== "string" || !value.kind) return null;
+  const out = { kind: value.kind };
+  for (const field of ["title", "data", "url"]) {
+    if (typeof value[field] === "string") out[field] = value[field];
+  }
+  if (isPlainRecord(value.meta)) {
+    const meta = {};
+    for (const [field, fieldValue] of Object.entries(value.meta)) {
+      if (typeof fieldValue === "string" || fieldValue === null) meta[field] = fieldValue;
+    }
+    if (Object.keys(meta).length) out.meta = meta;
+  }
+  return out;
+}
+function cleanInboxOutbox(value) {
+  const out = {};
+  if (!isPlainRecord(value)) return out;
+  for (const [threadId, entries] of Object.entries(value)) {
+    if (!threadId || threadId === "__proto__" || threadId === "constructor" || threadId === "prototype") continue;
+    if (!Array.isArray(entries)) continue;
+    const seen = new Set();
+    const kept = [];
+    for (const entry of entries) {
+      if (!isPlainRecord(entry)) continue;
+      if (typeof entry.clientMsgId !== "string" || !entry.clientMsgId || seen.has(entry.clientMsgId)) continue;
+      /* Encrypted entries are memory only and never belong in
+         storage. One found there is legacy plaintext, so it is
+         dropped rather than restored or written back. */
+      if (entry.encrypted) continue;
+      if (typeof entry.text !== "string") continue;
+      const attachment = entry.attachment == null ? null : cleanInboxAttachment(entry.attachment);
+      if (!entry.text && !attachment) continue;
+      seen.add(entry.clientMsgId);
+      const clean = { clientMsgId: entry.clientMsgId, text: entry.text, attachment };
+      if (entry.encrypted === false) clean.encrypted = false;
+      if (typeof entry.otherId === "string" || (typeof entry.otherId === "number" && Number.isFinite(entry.otherId))) clean.otherId = entry.otherId;
+      if (typeof entry.createdAt === "number" && Number.isFinite(entry.createdAt) && entry.createdAt > 0) clean.createdAt = entry.createdAt;
+      /* Partial is an encrypted send state, and encrypted entries
+         never survive storage, so a stored partial reads as failed.
+         The retry it offers is duplicate safe through clientMsgId. */
+      clean.state = entry.state === "sending" ? "sending" : "failed";
+      kept.push(clean);
+    }
+    if (kept.length) out[threadId] = kept;
+  }
+  return out;
+}
+
 function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThreadId, onConsumeInitialThread, onCompose }) {
   const [activeId, setActiveId] = useState(null);
   const [activeThread, setActiveThread] = useState(null);
@@ -365,7 +436,7 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
   // so looking at another conversation destroyed the reply you were
   // writing. Persisted locally, like every other messaging app.
   const [draftsByThread, setDraftsByThread] = useState(() => {
-    try { return JSON.parse(localStorage.getItem("cb_inbox_drafts_v1") || "{}") || {}; } catch { return {}; }
+    try { return cleanInboxDrafts(JSON.parse(localStorage.getItem("cb_inbox_drafts_v1") || "{}")); } catch { return {}; }
   });
   /* Encrypted threads are memory only for anything the reader
      typed. Drafts and the outbox for a plain thread persist as
@@ -403,7 +474,7 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
      exactly as before. The envelopes themselves are regenerated at
      send time and are never persisted. */
   const [outboxByThread, setOutboxByThread] = useState(() => {
-    try { return JSON.parse(localStorage.getItem("cb_inbox_outbox_v1") || "{}") || {}; } catch { return {}; }
+    try { return cleanInboxOutbox(JSON.parse(localStorage.getItem("cb_inbox_outbox_v1") || "{}")); } catch { return {}; }
   });
   /* Whether the durable write behind the outbox has failed. The
      outbox's whole promise is "a failed send survives a reload"; if
@@ -426,23 +497,23 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
     }
   }, [outboxByThread, encryptedThreadIds]);
   const outboxPut = (threadId, entry) => setOutboxByThread((prev) => {
-    const list = (prev[threadId] || []).filter((e) => e.clientMsgId !== entry.clientMsgId);
+    const list = (Array.isArray(prev[threadId]) ? prev[threadId] : []).filter((e) => e && e.clientMsgId !== entry.clientMsgId);
     return { ...prev, [threadId]: [...list, entry] };
   });
   const outboxPatch = (threadId, clientMsgId, patch) => setOutboxByThread((prev) => {
     const list = prev[threadId];
-    if (!list || !list.some((e) => e.clientMsgId === clientMsgId)) return prev;
-    return { ...prev, [threadId]: list.map((e) => (e.clientMsgId === clientMsgId ? { ...e, ...patch } : e)) };
+    if (!Array.isArray(list) || !list.some((e) => e && e.clientMsgId === clientMsgId)) return prev;
+    return { ...prev, [threadId]: list.map((e) => (e && e.clientMsgId === clientMsgId ? { ...e, ...patch } : e)) };
   });
   const outboxDrop = (threadId, clientMsgId) => setOutboxByThread((prev) => {
     const list = prev[threadId];
-    if (!list || !list.some((e) => e.clientMsgId === clientMsgId)) return prev;
-    const next = list.filter((e) => e.clientMsgId !== clientMsgId);
+    if (!Array.isArray(list) || !list.some((e) => e && e.clientMsgId === clientMsgId)) return prev;
+    const next = list.filter((e) => e && e.clientMsgId !== clientMsgId);
     const out = { ...prev };
     if (next.length) out[threadId] = next; else delete out[threadId];
     return out;
   });
-  const draft = activeId ? (draftsByThread[activeId] || "") : "";
+  const draft = activeId && typeof draftsByThread[activeId] === "string" ? draftsByThread[activeId] : "";
   const updateDraft = (value, threadId) => {
     const tid = threadId || activeId;
     if (!tid) return;
@@ -1316,7 +1387,7 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
   useEffect(() => {
     if (!activeId || !activeThread || activeThread.id !== activeId) return;
     const entries = outboxByThread[activeId];
-    if (!entries || entries.length === 0) return;
+    if (!Array.isArray(entries) || entries.length === 0) return;
     setActiveThread((t) => {
       if (!t || t.id !== activeId) return t;
       const have = new Set((t.messages || []).map((m) => m && m.clientMsgId).filter(Boolean));
@@ -1500,7 +1571,7 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
           clientMsgId: payload.clientMsgId, text: payload.text, attachment: payload.attachment,
           encrypted: payload.encrypted, otherId: payload.otherId, createdAt: Date.now(), state: "sending",
         };
-        const nextThreadEntries = [...(outboxByThread[threadId] || []).filter((e) => e.clientMsgId !== payload.clientMsgId), probeEntry];
+        const nextThreadEntries = [...(Array.isArray(outboxByThread[threadId]) ? outboxByThread[threadId] : []).filter((e) => e && e.clientMsgId !== payload.clientMsgId), probeEntry];
         localStorage.setItem("cb_inbox_outbox_v1", JSON.stringify({ ...outboxByThread, [threadId]: nextThreadEntries }));
         setOutboxSaveFailed(false);
       } catch {

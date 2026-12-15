@@ -78,7 +78,42 @@ const RESEND_FROM_DEFAULT = "Cerebrum <noreply@askcerebrum.org>";
 function json(data, status, headers) {
   const h = headers instanceof Headers ? headers : new Headers(headers || {});
   if (!h.has("Content-Type")) h.set("Content-Type", "application/json");
+  /* Converged error shape (2026-12-15), applied in this one place so no
+   * error site in this file can drift from it again: ok false, a stable
+   * code, and the plain message at top level. The error string stays
+   * byte for byte because the client throws it at the user verbatim
+   * (apiAuth in src/appUtils.js), and a code a site already sets keeps
+   * its exact value. Sites that set no code get the plain status word.
+   * Success bodies pass through untouched. No gate moves. */
+  if (status >= 400 && data && typeof data.error === "string") {
+    const fallbackCode = {
+      400: "bad_request", 401: "unauthenticated", 403: "forbidden",
+      404: "not_found", 409: "conflict", 429: "rate_limited",
+      500: "internal_error", 503: "auth_unavailable",
+    }[status] || "error";
+    data = {
+      ...data,
+      ok: false,
+      code: typeof data.code === "string" && data.code ? data.code : fallbackCode,
+      message: typeof data.message === "string" && data.message ? data.message : data.error,
+    };
+  }
   return new Response(JSON.stringify(data), { status, headers: h });
+}
+
+/* The bounded body reader refusal already carries ok, error, and code.
+ * Add the top level message beside it so it reads the same way as
+ * every other error body from this route. */
+async function withMessageField(res) {
+  try {
+    const body = await res.clone().json();
+    if (body && typeof body.error === "string" && !("message" in body)) {
+      return new Response(JSON.stringify({ ...body, ok: false, message: body.error }), {
+        status: res.status, headers: res.headers,
+      });
+    }
+  } catch { /* not JSON, pass the refusal through untouched */ }
+  return res;
 }
 
 function isValidEmail(email) {
@@ -596,7 +631,7 @@ export async function onRequest(context) {
   // 2026-09-12: bounded body read — request.json() alone buffers any size.
   const { readJsonBody } = await import("../lib/http.js");
   const parsed = await readJsonBody(request, cors, 64 * 1024);
-  if (!parsed.ok) return parsed.response;
+  if (!parsed.ok) return withMessageField(parsed.response);
   const body = parsed.body;
   const action = body && typeof body.action === "string" ? body.action : "";
 

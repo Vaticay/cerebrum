@@ -75,13 +75,46 @@ export function citationAuthorsText(source) {
   return citationAuthorNames(source).join(", ");
 }
 
+/* Stored type to export type (2026-12-15): a book used to leave as
+   a journal article in both formats. Unknown and journal types keep
+   the old JOUR and article shape, so ordinary papers export byte
+   for byte as before. */
+const RIS_TYPES = {
+  "journal": "JOUR", "journal-article": "JOUR", "book": "BOOK",
+  "monograph": "BOOK", "edited-book": "BOOK", "book-chapter": "CHAP",
+  "proceedings-article": "CONF", "proceedings": "CONF",
+  "dissertation": "THES", "report": "RPRT", "webpage": "ELEC",
+  "dataset": "DATA", "patent": "PAT", "serial": "SER",
+  "news-article": "NEWS", "blog-post": "BLOG", "software": "COMP",
+  "artwork": "ART",
+};
+const BIB_TYPES = {
+  "journal": "article", "journal-article": "article", "book": "book",
+  "monograph": "book", "edited-book": "book", "book-chapter": "incollection",
+  "proceedings-article": "inproceedings", "proceedings": "proceedings",
+  "dissertation": "phdthesis", "report": "techreport", "webpage": "misc",
+  "dataset": "misc", "patent": "misc", "news-article": "misc",
+  "blog-post": "misc", "software": "misc",
+};
+function typeKeyOf(s) {
+  return String((s && s.type) || "").trim().toLowerCase().replace(/[\s_]+/g, "-");
+}
+/* Null and non object entries are dropped, never dereferenced. */
+function realSources(sources) {
+  return (sources || []).filter((s) => s && typeof s === "object");
+}
+
 export function toRIS(sources) {
-  // RIS is one tag per line; a stray newline inside a value would split
-  // it into a phantom tag, so values are flattened before they go in.
-  const risClean = (v) => String(v == null ? "" : v).replace(/\s*\n\s*/g, " ").trim();
-  return (sources || []).map((s) => {
+  // RIS is one tag per line; a stray line break inside a value would
+  // split it into a phantom record, so every control character is
+  // flattened before values go in, carriage returns included.
+  const risClean = (v) => String(v == null ? "" : v)
+    .replace(/\s*[\r\n\u0085\u2028\u2029]+\s*/g, " ")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, " ")
+    .trim();
+  return realSources(sources).map((s) => {
     const authors = citationAuthorNames(s);
-    const lines = ["TY  - JOUR"];
+    const lines = [`TY  - ${RIS_TYPES[typeKeyOf(s)] || "JOUR"}`];
     authors.forEach((a) => lines.push(`AU  - ${risClean(a)}`));
     if (s.title) lines.push(`TI  - ${risClean(s.title)}`);
     if (s.journal) lines.push(`JO  - ${risClean(s.journal)}`);
@@ -104,7 +137,8 @@ const BIB_REF_ESCAPES = { "\\": "\\textbackslash{}", "{": "\\{", "}": "\\}" };
 function bibEsc(v) { return String(v == null ? "" : v).replace(/[\\&%$#_{}~^]/g, (c) => BIB_ESCAPES[c]); }
 function bibRefEsc(v) { return String(v == null ? "" : v).replace(/[\\{}]/g, (c) => BIB_REF_ESCAPES[c]); }
 export function toBibTeX(sources) {
-  return (sources || []).map((s, i) => {
+  return realSources(sources).map((s, i) => {
+    const bibType = BIB_TYPES[typeKeyOf(s)] || "article";
     const fields = [];
     /* BibTeX grammar: authors are separated by " and ", never by
        commas — a comma separated list written verbatim reads back as
@@ -115,18 +149,33 @@ export function toBibTeX(sources) {
     const authors = citationAuthorNames(s);
     if (authors.length) fields.push(`  author = {${authors.map((a) => bibEsc(a)).join(" and ")}}`);
     if (s.title) fields.push(`  title = {${bibEsc(s.title)}}`);
-    if (s.journal) fields.push(`  journal = {${bibEsc(s.journal)}}`);
+    if (s.journal) {
+      const venueField = bibType === "book" ? "publisher"
+        : (bibType === "incollection" || bibType === "inproceedings") ? "booktitle" : "journal";
+      fields.push(`  ${venueField} = {${bibEsc(s.journal)}}`);
+    }
     if (s.year) fields.push(`  year = {${bibEsc(s.year)}}`);
     const doi = citationDoiOf(s);
     if (doi) fields.push(`  doi = {${bibRefEsc(doi)}}`);
     if (s.url) fields.push(`  url = {${bibRefEsc(s.url)}}`);
-    return `@article{cerebrum${s.year || ""}_${i + 1},\n${fields.join(",\n")}\n}`;
+    /* The citation key takes letters and digits only, so a crafted
+       year cannot close the entry and inject fields of its own. */
+    const keyYear = String(s.year || "").replace(/[^A-Za-z0-9]/g, "");
+    return `@${bibType}{cerebrum${keyYear}_${i + 1},\n${fields.join(",\n")}\n}`;
   }).join("\n\n");
 }
 export function toCSV(sources) {
-  const esc = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+  /* Formula injection guard (2026-12-15): spreadsheet apps evaluate
+     a quoted cell that starts with one of these characters, even
+     after leading spaces or tabs. A leading apostrophe keeps the
+     cell text. Ordinary cells are untouched. */
+  const esc = (v) => {
+    let text = String(v == null ? "" : v);
+    if (/^\s*[=+\-@|%]/.test(text)) text = "'" + text;
+    return `"${text.replace(/"/g, '""')}"`;
+  };
   const header = ["n", "authors", "title", "journal", "year", "type", "doi", "url"];
-  const rows = (sources || []).map((s, i) => (
+  const rows = realSources(sources).map((s, i) => (
     [i + 1, citationAuthorsText(s), s.title, s.journal, s.year, s.type, citationDoiOf(s), s.url].map(esc).join(",")
   ));
   return [header.join(","), ...rows].join("\n");

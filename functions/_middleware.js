@@ -29,7 +29,49 @@
  */
 
 import { getRequestId, jsonLog } from "./lib/requestLog.js";
-import { corsHeaders, errorResponse, withBaselineSecurityHeaders } from "./lib/http.js";
+import { corsHeaders, withBaselineSecurityHeaders } from "./lib/http.js";
+
+/* Converged error shape (2026-12-15): ok false, a stable code, and the
+ * plain message at top level, with the error string kept byte for byte
+ * for clients that already read it. */
+const errRes = (message, status, code, headers) =>
+  new Response(JSON.stringify({ ok: false, error: message, code, message }), { status, headers });
+
+/* HEAD is GET with no body (RFC 9110). The API handlers only branch on
+ * GET and POST, so a HEAD used to fall into their method refusal and
+ * answer 405 on routes that plainly support GET. The middleware runs
+ * the GET instead, through every origin, session, and rate gate the
+ * GET meets, then strips the body here. Nothing is bypassed: a HEAD
+ * costs exactly what the GET costs and learns exactly its headers.
+ * JSON and text bodies are counted so Content-Length stays the length
+ * the GET would have sent, never a misleading zero. Any other body is
+ * cancelled unread and keeps whatever length the handler declared. */
+async function headResponse(res) {
+  let headers = res.headers;
+  const stamp = (h) => {
+    const allowMethods = h.get("Access-Control-Allow-Methods") || "";
+    const lists = (name) => new RegExp("(^|,)\\s*" + name + "\\s*(,|$)").test(allowMethods);
+    if (lists("GET") && !lists("HEAD")) {
+      const withHead = allowMethods + ", HEAD";
+      h.set("Access-Control-Allow-Methods", withHead);
+      const allow = h.get("Allow");
+      if (!allow) h.set("Allow", withHead);
+      else if (!/(^|,)\s*HEAD\s*(,|$)/.test(allow)) h.set("Allow", allow + ", HEAD");
+    }
+  };
+  try { stamp(headers); } catch { headers = new Headers(res.headers); stamp(headers); }
+  const type = headers.get("Content-Type") || "";
+  if (res.body && (type.includes("application/json") || type.startsWith("text/"))) {
+    try {
+      const buf = await res.arrayBuffer();
+      try { headers.set("Content-Length", String(buf.byteLength)); }
+      catch { headers = new Headers(headers); headers.set("Content-Length", String(buf.byteLength)); }
+    } catch { /* a body that cannot be read keeps its declared length */ }
+  } else if (res.body) {
+    try { await res.body.cancel(); } catch { /* already gone */ }
+  }
+  return new Response(null, { status: res.status, statusText: res.statusText, headers });
+}
 
 const CANONICAL_HOST = "askcerebrum.org";
 const DEV_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -84,9 +126,15 @@ export async function onRequest(context) {
   }
   jsonLog("info", "request_start", { requestId, method, path });
   const isApi = path.startsWith("/api/");
+  // API HEAD runs as GET and loses its body below. Paths outside the
+  // API keep the platform handler, which already knows HEAD for static
+  // assets, and the canonical redirect above already answers HEAD.
+  const isHead = isApi && method === "HEAD";
   let res;
   try {
-    res = await context.next();
+    res = isHead
+      ? await context.next(new Request(context.request, { method: "GET" }))
+      : await context.next();
   } catch (e) {
     jsonLog("error", "request_error", {
       requestId, method, path,
@@ -97,7 +145,7 @@ export async function onRequest(context) {
     // as the platform HTML error page. Non API paths keep the old
     // behavior and rethrow untouched.
     if (!isApi) throw e;
-    return withId(errorResponse(500, "internal_error", "Something went wrong. Please try again.", corsHeaders(context.request, context.env)));
+    res = errRes("Something went wrong. Please try again.", 500, "internal_error", corsHeaders(context.request, context.env));
   }
   jsonLog("info", "request_end", { requestId, method, path, status: res.status, ms: Date.now() - t0 });
   // Unknown API paths fall through to the static HTML 404. Convert only
@@ -113,7 +161,8 @@ export async function onRequest(context) {
     }
   }
   if (isApi && res.status === 404 && (res.headers.get("Content-Type") || "").includes("text/html")) {
-    return withId(errorResponse(404, "not_found", "That endpoint does not exist.", corsHeaders(context.request, context.env)));
+    res = errRes("That endpoint does not exist.", 404, "not_found", corsHeaders(context.request, context.env));
   }
+  if (isHead) res = await headResponse(res);
   return withId(res);
 }

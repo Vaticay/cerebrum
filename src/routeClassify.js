@@ -10,8 +10,15 @@
  * be wrong, and serving the 404 view is the safe half of the story (see
  * tests/seo-404.mjs).
  *
- * Normalization mirrors the shell: a trailing `.html` (e.g. someone typing
- * /about.html) and trailing slashes are folded away before classification.
+ * Normalization mirrors the shell: each segment is percent decoded once,
+ * so an encoded link to a real page still lands on that page, and
+ * trailing slashes fold away. A trailing `.html` folds only for a single
+ * info slug and for the index document. The app slugs have no `.html`
+ * document behind them and live serves those paths as a 404, so they
+ * classify as notfound here too. Malformed escapes, decoded slashes or
+ * backslashes, control characters, and dot segments never classify as a
+ * real route: decoding must not invent path structure the raw path did
+ * not have.
  *
  * The marketing slugs (/features, /pricing, /document-mode, /diagram-studio,
  * /investigations) live here too: their content is defined in
@@ -20,30 +27,68 @@
  * lookup; see docs/video-cdn-frontend-map.md's sibling note in the report).
  *
  * Profile links (/people/<handle> and /profile/<handle>) carry the
- * handle exactly as it is stored: letters, digits, dots, underscores.
- * Anything outside that alphabet is not a handle and stays a 404, so a
- * made up path cannot be dressed up as a profile.
+ * handle exactly as it is stored: 2 to 40 characters of letters, digits,
+ * dots, and underscores, starting and ending with a letter or digit,
+ * with no consecutive dots and no `.html` suffix. Anything outside that
+ * shape is not a handle and stays a 404, so a made up path cannot be
+ * dressed up as a profile or ride the profile rewrite into the home
+ * shell. The rewrite still answers those paths with a 200 status; only
+ * a server side check can change the status itself.
  */
 export const INFO_SLUGS = [
   "about", "privacy", "terms", "disclosures", "contact",
   "features", "pricing", "document-mode", "diagram-studio", "investigations",
 ];
 
-const HANDLE_PATTERN = /^[A-Za-z0-9._]{2,40}$/;
+const HANDLE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._]{0,38}[A-Za-z0-9]$/;
+
+function isValidHandle(handle) {
+  return HANDLE_PATTERN.test(handle) && !handle.includes("..") && !/\.html$/i.test(handle);
+}
+
+/* Split a raw pathname into decoded segments, or return null when the
+   path cannot be trusted as structure. Each raw segment is decoded
+   exactly once. A segment that decodes to a slash, a backslash, a
+   control character, or a dot segment is rejected whole instead of
+   being allowed to redraw the path, and a malformed escape rejects
+   the path rather than throwing into the shell. */
+function decodedSegments(rawPath) {
+  if (rawPath == null) return [];
+  if (typeof rawPath !== "string") return null;
+  const hadTrailingSlash = rawPath.length > 1 && rawPath.endsWith("/");
+  const path = rawPath.replace(/\/+$/, "");
+  if (path === "") return [];
+  const segments = [];
+  for (const raw of path.replace(/^\//, "").split("/")) {
+    if (raw === "") return null;
+    let segment;
+    try {
+      segment = decodeURIComponent(raw);
+    } catch {
+      return null;
+    }
+    if (segment === "." || segment === "..") return null;
+    if (/[/\\\u0000-\u001f\u007f]/.test(segment)) return null;
+    segments.push(segment);
+  }
+  /* A `.html` document name followed by a slash is not the document.
+     Trailing slashes fold for real routes only, as they did before. */
+  if (hadTrailingSlash && /\.html$/i.test(segments[segments.length - 1])) return null;
+  return segments;
+}
 
 export function profileHandleFromPath(rawPath) {
-  const path = (rawPath || "").replace(/\.html$/, "").replace(/\/+$/, "");
-  const parts = path.replace(/^\//, "").split("/");
-  if (parts.length !== 2) return null;
+  const parts = decodedSegments(rawPath);
+  if (!parts || parts.length !== 2) return null;
   if (parts[0] !== "people" && parts[0] !== "profile") return null;
   const handle = parts[1].replace(/^@+/, "");
-  if (!HANDLE_PATTERN.test(handle)) return null;
+  if (!isValidHandle(handle)) return null;
   return handle;
 }
 
 export function profilePathForHandle(handle) {
   const clean = String(handle || "").trim().replace(/^@+/, "");
-  return clean ? "/people/" + encodeURIComponent(clean) : null;
+  return isValidHandle(clean) ? "/people/" + encodeURIComponent(clean) : null;
 }
 
 /* App subroutes (Broken Line wave one, 2026-11-29): the app boots
@@ -116,11 +161,22 @@ export function storyKeyFromHash(hash) {
 }
 
 export function classifyRoute(rawPath) {
-  const path = (rawPath || "").replace(/\.html$/, "").replace(/\/+$/, "");
-  const slug = path.replace(/^\//, "");
-  if (INFO_SLUGS.includes(slug)) return { kind: "info", slug };
+  const segments = decodedSegments(rawPath);
+  if (!segments) return { kind: "notfound" };
+  if (segments.length === 0) return { kind: "app", view: APP_VIEWS[""] };
+  if (segments.length === 1) {
+    const slug = segments[0];
+    if (slug.endsWith(".html")) {
+      const base = slug.slice(0, -".html".length);
+      if (base === "index") return { kind: "app", view: APP_VIEWS.index };
+      if (INFO_SLUGS.includes(base)) return { kind: "info", slug: base };
+      return { kind: "notfound" };
+    }
+    if (INFO_SLUGS.includes(slug)) return { kind: "info", slug };
+    if (Object.prototype.hasOwnProperty.call(APP_VIEWS, slug)) return { kind: "app", view: APP_VIEWS[slug] };
+    return { kind: "notfound" };
+  }
   const handle = profileHandleFromPath(rawPath);
   if (handle) return { kind: "profile", handle };
-  if (Object.prototype.hasOwnProperty.call(APP_VIEWS, slug)) return { kind: "app", view: APP_VIEWS[slug] };
   return { kind: "notfound" };
 }

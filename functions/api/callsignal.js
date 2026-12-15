@@ -37,6 +37,28 @@ import { getSessionUser, isBlockedPair, ensureSocialTables } from "../lib/authHe
 import { checkRateLimit } from "../lib/rateLimit.js";
 import { sendPushToUsers, getPushDisplayName, buildCallPushPayload } from "../lib/pushNotify.js";
 
+/* Converged error shape (2026-12-15): ok false, a stable code, and the
+ * plain message at top level, with the error string kept byte for byte
+ * because clients already read it (the Settings system status probe
+ * shows it). Additive only, no gate moves. */
+const errRes = (message, status, code, headers) =>
+  new Response(JSON.stringify({ ok: false, error: message, code, message }), { status, headers });
+
+/* Shared helper refusals (the bounded body reader) already carry ok,
+ * error, and code. Add the top level message beside them so every
+ * error body from this route reads the same way. */
+async function withMessageField(res) {
+  try {
+    const body = await res.clone().json();
+    if (body && typeof body.error === "string" && !("message" in body)) {
+      return new Response(JSON.stringify({ ...body, ok: false, message: body.error }), {
+        status: res.status, headers: res.headers,
+      });
+    }
+  } catch { /* not JSON, pass the refusal through untouched */ }
+  return res;
+}
+
 
 // Generous relative to search/videos endpoints: a single call's connection
 // setup alone posts a handful of messages (hello, one offer or answer, a
@@ -165,10 +187,10 @@ export async function onRequest(context) {
   // Method before origin and database: a DELETE used to answer 503
   // with no database bound. GET and POST keep every gate below.
   if (request.method !== "GET" && request.method !== "POST") {
-    return new Response(JSON.stringify({ ok: false, error: "Method not allowed.", code: "method_not_allowed" }), { status: 405, headers: cors });
+    return errRes("Method not allowed.", 405, "method_not_allowed", cors);
   }
   if (!readOriginAllowed(request, env)) {
-    return new Response(JSON.stringify({ error: "Origin not allowed." }), { status: 403, headers: cors });
+    return errRes("Origin not allowed.", 403, "origin_not_allowed", cors);
   }
   if (!env.DB) {
     // Commit 70 — this returned 200 with an error body, so every caller's
@@ -176,12 +198,12 @@ export async function onRequest(context) {
     // reported success. Settings -> System status probes this endpoint the
     // same way, which is how it could show "live" while calls did not work
     // at all. An unavailable dependency is a 503.
-    return new Response(JSON.stringify({ error: "Call signaling is not available right now." }), { status: 503, headers: cors });
+    return errRes("Call signaling is not available right now.", 503, "signal_unavailable", cors);
   }
 
   const user = await getSessionUser(request, env);
   if (!user) {
-    return new Response(JSON.stringify({ error: "Sign in required." }), { status: 401, headers: cors });
+    return errRes("Sign in required.", 401, "unauthenticated", cors);
   }
   /* Rate-limit budgets are charged to the account (hashed under a server
    * secret) rather than a raw IP string — and clientIp() deliberately
@@ -205,18 +227,18 @@ export async function onRequest(context) {
     if (request.method === "GET") {
       const rlKey = await privacyKey("call-signal-get", `${user.id}:${ip}`, env);
       if (!(await checkRateLimit(env, rlKey, GET_LIMIT, WINDOW_MS))) {
-        return new Response(JSON.stringify({ error: "Too many requests." }), { status: 429, headers: { ...cors, "Retry-After": "10" } });
+        return errRes("Too many requests.", 429, "rate_limited", { ...cors, "Retry-After": "10" });
       }
       const vg = validateSignalGet(new URL(request.url).searchParams);
       if (!vg.ok) {
         // validateSignalGet never returns payload_too_large (no payload on a
         // GET) — the 413 mapping lives on the POST path below.
-        return new Response(JSON.stringify({ error: vg.message }), { status: 400, headers: cors });
+        return errRes(vg.message, 400, vg.code, cors);
       }
       const { threadId, clientId, since } = vg;
       const authorized = await authorizeThread(env, user.id, threadId);
       if (!authorized) {
-        return new Response(JSON.stringify({ error: "Not authorized for this call." }), { status: 403, headers: cors });
+        return errRes("Not authorized for this call.", 403, "not_authorized", cors);
       }
       const rows = await env.DB.prepare(
         "SELECT id, sender_id, client_id, type, payload, created_at FROM call_signals WHERE thread_id = ? AND id > ? AND client_id != ? ORDER BY id ASC LIMIT 200"
@@ -237,22 +259,22 @@ export async function onRequest(context) {
     if (request.method === "POST") {
       const rlKey = await privacyKey("call-signal-post", `${user.id}:${ip}`, env);
       if (!(await checkRateLimit(env, rlKey, POST_LIMIT, WINDOW_MS))) {
-        return new Response(JSON.stringify({ error: "Too many requests." }), { status: 429, headers: { ...cors, "Retry-After": "10" } });
+        return errRes("Too many requests.", 429, "rate_limited", { ...cors, "Retry-After": "10" });
       }
       // Hard byte ceiling on the body: readJsonBody refuses an oversized
       // request before it is buffered (a client-supplied Content-Length can
       // lie, so the text is measured too).
       const parsed = await readJsonBody(request, cors, 160_000);
-      if (!parsed.ok) return parsed.response;
+      if (!parsed.ok) return withMessageField(parsed.response);
       const vp = validateSignalPost(parsed.body);
       if (!vp.ok) {
         const status = vp.code === "payload_too_large" ? 413 : 400;
-        return new Response(JSON.stringify({ error: vp.message }), { status, headers: cors });
+        return errRes(vp.message, status, vp.code, cors);
       }
       const { threadId, clientId, type, payloadStr } = vp;
       const authorized = await authorizeThread(env, user.id, threadId);
       if (!authorized) {
-        return new Response(JSON.stringify({ error: "Not authorized for this call." }), { status: 403, headers: cors });
+        return errRes("Not authorized for this call.", 403, "not_authorized", cors);
       }
       const now = Date.now();
       // Per thread and per sender ceilings (2026-10-16, finding 25),
@@ -274,13 +296,11 @@ export async function onRequest(context) {
           senderBytes: Number(statsRow?.sender_bytes || 0),
         };
         if (signalCeilingExceeded(stats, payloadStr.length)) {
-          return new Response(JSON.stringify({ error: "Too many call signals for this call. Please try again shortly." }), { status: 429, headers: { ...cors, "Retry-After": "10" } });
+          return errRes("Too many call signals for this call. Please try again shortly.", 429, "rate_limited", { ...cors, "Retry-After": "10" });
         }
       } catch (e) {
         console.error("call-signal ceiling check failed:", e);
-        return new Response(JSON.stringify({
-          error: "Couldn't record the call signal. Please try again.",
-        }), { status: 500, headers: cors });
+        return errRes("Couldn't record the call signal. Please try again.", 500, "signal_record_failed", cors);
       }
       try {
         await env.DB.prepare(
@@ -291,9 +311,7 @@ export async function onRequest(context) {
         // client, verbatim — a D1 error string names tables and constraints.
         // Log it for the operator, return a generic message.
         console.error("call-signal insert failed:", e);
-        return new Response(JSON.stringify({
-          error: "Couldn't record the call signal. Please try again.",
-        }), { status: 500, headers: cors });
+        return errRes("Couldn't record the call signal. Please try again.", 500, "signal_record_failed", cors);
       }
       // Opportunistic cleanup, scoped to this thread — cheap (indexed on
       // thread_id) and keeps the table from growing unbounded without
@@ -358,13 +376,13 @@ export async function onRequest(context) {
       return new Response(JSON.stringify({ ok: true }), { status: 200, headers: cors });
     }
 
-    return new Response(JSON.stringify({ ok: false, error: "Method not allowed.", code: "method_not_allowed" }), { status: 405, headers: cors });
+    return errRes("Method not allowed.", 405, "method_not_allowed", cors);
   } catch (e) {
     console.error("Cerebrum call-signal endpoint error:", e);
     /* Returned HTTP 200 on a total failure, so every `res.ok` check on the
      * client treated a broken signalling channel as a working one — which is
      * precisely the "the call rings and never connects" symptom. 503 is the
      * truth and the client can act on it. */
-    return new Response(JSON.stringify({ error: "Call signaling is temporarily unavailable.", code: "signal_unavailable" }), { status: 503, headers: cors });
+    return errRes("Call signaling is temporarily unavailable.", 503, "signal_unavailable", cors);
   }
 }

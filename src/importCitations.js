@@ -197,9 +197,9 @@ function risAuthors(list) {
 
 export function detectCitationFormat(text) {
   if (!text || !String(text).trim()) return null;
-  const src = String(text);
+  const src = String(text).replace(/^\uFEFF+/, "");
   const bibIdx = src.search(/@\s*[A-Za-z]+\s*[{]/);
-  const risMatch = src.match(/^\s*TY\s+-/m);
+  const risMatch = src.match(/^\s*TY\s+-/mi);
   if (bibIdx !== -1 && risMatch) {
     return bibIdx < risMatch.index ? "bibtex" : "ris";
   }
@@ -211,36 +211,73 @@ export function detectCitationFormat(text) {
 /* ── BibTeX ────────────────────────────────────────────────────────── */
 
 /* Split a .bib file into raw entries. Unbalanced entries are reported
-   and skipped without losing the entries that came before or after. */
+   and skipped without losing the entries that came before or after.
+   Single pass (2026-12-15): the old splitter rescanned to the end of
+   the file for every unbalanced entry, so a small damaged file froze
+   the tab. Here every entry start is a candidate recorded with the
+   delimiter depth it opened at. A candidate closes when that depth
+   comes back. A candidate that starts inside an entry that did close
+   is part of that entry, not a paper of its own. A candidate inside
+   an entry that never closed still counts, which is how the entry
+   after a broken one survives. Error strings are capped so a wrecked
+   file cannot stack thousands of them. */
+const MAX_SPLIT_ERRORS = 20;
 function splitBibTeXEntries(src) {
   const entries = [];
   const errors = [];
   // Strip full-line comments (% at line start, per BibTeX convention).
-  const text = src.split(/\r?\n/).filter((l) => !/^\s*%/.test(l)).join("\n");
-  const re = /@([A-Za-z]+)\s*([{(])/g;
-  let m;
-  while ((m = re.exec(text))) {
-    const entryType = m[1].toLowerCase();
-    const openCh = m[2];
-    const closeCh = openCh === "{" ? "}" : ")";
-    let depth = 0;
-    let end = -1;
-    for (let i = m.index + m[0].length - 1; i < text.length; i++) {
-      const ch = text[i];
-      if (ch === openCh) depth++;
-      else if (ch === closeCh) {
-        depth--;
-        if (depth === 0) { end = i; break; }
+  const text = src.replace(/^\uFEFF+/, "").split(/\r?\n/).filter((l) => !/^\s*%/.test(l)).join("\n");
+  const candidates = [];
+  const stacks = { "{": [], "(": [] };
+  const depth = { "{": 0, "(": 0 };
+  const startRe = /@([A-Za-z]+)\s*([{(])/y;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "@") {
+      startRe.lastIndex = i;
+      const m = startRe.exec(text);
+      if (m) {
+        const cand = {
+          type: m[1].toLowerCase(),
+          openCh: m[2],
+          start: i,
+          bodyStart: i + m[0].length,
+          base: depth[m[2]],
+          end: -1,
+        };
+        candidates.push(cand);
+        stacks[m[2]].push(cand);
+        depth[m[2]]++;
+        i = cand.bodyStart - 1;
+        continue;
       }
     }
-    if (end === -1) {
-      errors.push(`Entry ${entries.length + 1} (@${entryType}) is missing its closing brace, so it was skipped. The entries before it still imported.`);
-      // Resume scanning after this point: the next @-entry may still be fine.
-      re.lastIndex = m.index + m[0].length;
-      continue;
+    if (ch === "{" || ch === "(") {
+      depth[ch]++;
+    } else if (ch === "}" || ch === ")") {
+      const openCh = ch === "}" ? "{" : "(";
+      depth[openCh]--;
+      const stack = stacks[openCh];
+      while (stack.length && stack[stack.length - 1].base === depth[openCh]) {
+        stack.pop().end = i;
+      }
     }
-    entries.push({ type: entryType, body: text.slice(m.index + m[0].length, end) });
-    re.lastIndex = end + 1;
+  }
+  let closedUntil = -1;
+  let suppressed = 0;
+  for (const cand of candidates) {
+    if (cand.start < closedUntil) continue;
+    if (cand.end !== -1) {
+      entries.push({ type: cand.type, body: text.slice(cand.bodyStart, cand.end) });
+      if (cand.end > closedUntil) closedUntil = cand.end;
+    } else if (errors.length < MAX_SPLIT_ERRORS) {
+      errors.push(`Entry ${entries.length + 1} (@${cand.type}) is missing its closing brace, so it was skipped. The entries before it still imported.`);
+    } else {
+      suppressed++;
+    }
+  }
+  if (suppressed) {
+    errors.push(`And ${suppressed} more entries were missing a closing brace, so they were skipped too.`);
   }
   return { entries, errors };
 }
@@ -365,16 +402,28 @@ export function parseBibTeX(text) {
 
 /* ── RIS ───────────────────────────────────────────────────────────── */
 
+const RIS_KNOWN_TAGS = new Set([
+  "TY", "ER", "AU", "A1", "A2", "A3", "A4", "TI", "T1", "T2", "JO", "JF",
+  "JA", "PY", "Y1", "Y2", "DO", "UR", "AB", "KW", "PB", "SN", "VL", "IS",
+  "SP", "EP", "CY", "ED", "ET", "ID", "LA", "N1", "M1", "M2", "M3",
+]);
 function parseRisLine(line) {
-  const m = line.match(/^([A-Z0-9]{2})\s*-\s?(.*)$/);
+  /* Known tags are matched without case and a leading byte order
+     mark is ignored (2026-12-15): Windows exports carry the mark,
+     and some tools write lowercase tags. Both used to import as
+     nothing. An unknown lowercase pair stays a continuation line,
+     so wrapped abstract text is not mistaken for a tag. */
+  const m = line.replace(/^\uFEFF+/, "").match(/^([A-Za-z0-9]{2})\s*-\s?(.*)$/);
   if (!m) return null;
-  return { tag: m[1], value: m[2] == null ? "" : m[2].replace(/\s+$/, "") };
+  const tag = m[1].toUpperCase();
+  if (m[1] !== tag && !RIS_KNOWN_TAGS.has(tag)) return null;
+  return { tag, value: m[2] == null ? "" : m[2].replace(/\s+$/, "") };
 }
 
 export function parseRIS(text) {
   const papers = [];
   const errors = [];
-  const src = String(text == null ? "" : text);
+  const src = String(text == null ? "" : text).replace(/^\uFEFF+/, "");
   if (!src.trim()) {
     return { papers, errors: ["The file is empty. Pick a .ris file exported from Zotero, Mendeley, or another reference manager."] };
   }
@@ -452,6 +501,11 @@ export function parseRIS(text) {
       type: RIS_TYPE_LABELS[ty] || "other",
     });
   }
+  /* Never a silent empty success: a file that looked like RIS and
+     yielded nothing says so, so the user has something to act on. */
+  if (!papers.length && !errors.length) {
+    errors.push("No RIS records were found. Make sure the file has TY and ER lines, like a Zotero or Mendeley RIS export.");
+  }
   return { papers, errors };
 }
 
@@ -471,32 +525,66 @@ export function importCitations(text) {
 
 /* ── Dedup + merge ─────────────────────────────────────────────────── */
 
+/* Identity parts for a paper. Unicode letters and numbers stay in
+   the title key (2026-12-15): the old a to z filter erased Chinese,
+   Cyrillic, and Greek titles whole, so those papers imported as
+   skipped. Accents still fold through NFKD. */
+function identityParts(p) {
+  if (!p || typeof p !== "object") return { doi: "", title: "", year: "", url: "" };
+  const url = safeUrl(p.url || "").toLowerCase().replace(/\/+$/, "");
+  const doi = normalizeDoi(p.doi || p.DOI) || normalizeDoi(url);
+  const title = clean(p.title).toLowerCase().normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const yearText = clean(p.year);
+  const yearMatch = yearText.match(/\b\d{4}\b/);
+  return { doi: doi.toLowerCase(), title, year: yearMatch ? yearMatch[0] : yearText, url };
+}
+
 /* Identity key for a paper: DOI first, then title+year, then URL.
    Mirrors the library's own dedup (DOI, then title). */
 export function citationIdentity(p) {
-  if (!p) return "";
-  const doi = normalizeDoi(p.doi || p.DOI);
-  if (doi) return "doi:" + doi.toLowerCase();
-  const t = clean(p.title).toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
-  if (t) return "title:" + t + "|year:" + clean(p.year);
-  const u = safeUrl(p.url || "").toLowerCase();
-  if (u) return "url:" + u;
+  const parts = identityParts(p);
+  if (parts.doi) return "doi:" + parts.doi;
+  if (parts.title) return "title:" + parts.title + "|year:" + parts.year;
+  if (parts.url) return "url:" + parts.url;
   return "";
 }
 
-/* Merge incoming papers into the existing library. Duplicates — by DOI,
-   or by title+year when there is no DOI — are skipped, and duplicates
-   inside the incoming batch collapse to one. New papers get a savedAt
-   timestamp like papers saved from investigations. */
+/* Merge incoming papers into the existing library. A paper matches
+   on any of its alternate keys, DOI, title with a compatible year,
+   or URL, so the same paper arriving once with a DOI and once
+   without still collapses to one (2026-12-15). Same title in two
+   different years stays two papers. Duplicates inside the incoming
+   batch collapse too. New papers get a savedAt timestamp like
+   papers saved from investigations. */
 export function mergeCitationPapers(existing, incoming) {
-  const seen = new Set((existing || []).map(citationIdentity).filter(Boolean));
+  const seenDois = new Set();
+  const seenUrls = new Set();
+  const seenTitles = new Map();
+  const index = (p) => {
+    const parts = identityParts(p);
+    if (parts.doi) seenDois.add(parts.doi);
+    if (parts.url) seenUrls.add(parts.url);
+    if (parts.title) {
+      if (!seenTitles.has(parts.title)) seenTitles.set(parts.title, new Set());
+      seenTitles.get(parts.title).add(parts.year);
+    }
+    return parts;
+  };
+  for (const p of existing || []) index(p);
   const merged = [...(existing || [])];
   let added = 0;
   let skipped = 0;
   for (const p of incoming || []) {
-    const k = citationIdentity(p);
-    if (!k || seen.has(k)) { skipped++; continue; }
-    seen.add(k);
+    const parts = identityParts(p);
+    const years = parts.title ? seenTitles.get(parts.title) : null;
+    const titleMatch = !!years && (!parts.year || years.has("") || years.has(parts.year));
+    const duplicate = (parts.doi && seenDois.has(parts.doi))
+      || (parts.url && seenUrls.has(parts.url))
+      || titleMatch;
+    if (duplicate || (!parts.doi && !parts.title && !parts.url)) { skipped++; continue; }
+    index(p);
     merged.push({ ...p, savedAt: p.savedAt || Date.now() });
     added++;
   }

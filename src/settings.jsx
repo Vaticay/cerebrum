@@ -972,6 +972,11 @@ function PrivateVaultSettings({ P, accent, sfx, Section, Row, user, saved, setSa
   const [showUnlock, setShowUnlock] = useState(false);
   const [disableStep, setDisableStep] = useState(false);
   const [disableConsent, setDisableConsent] = useState(false);
+  /* Plaintext collections already recreated by a writeback attempt,
+     keyed by the vault collection id and by the new id alike, so a
+     retry after a partial writeback reuses the shelves it made
+     instead of piling up empty duplicates (2026-12-15). */
+  const writebackColsRef = useRef(new Map());
 
   const mode = vaultCtl.mode;
 
@@ -1148,13 +1153,17 @@ function PrivateVaultSettings({ P, accent, sfx, Section, Row, user, saved, setSa
       }
       vaultCtl.setSession(session);
       vaultCtl.setMode("unlocked");
-      vaultCtl.setMigPending(false);
       vaultCtl.seedPushed(savedRows.map((r) => r.id), historyRows.map((r) => r.id));
       vaultCtl.writeBackSaved(savedRows);
       vaultCtl.writeBackHistory(historyRows);
       vaultCtl.writeBackCollections(colRows);
       const allRows = [...savedRows, ...historyRows, ...colRows];
       if (allRows.length) await vaultCtl.pushBatched(session, allRows);
+      /* The migration counts as finished only once the upload has
+         landed (2026-12-15). Clearing the pending flag before the
+         push, with no restore on failure, hid the Finish row and
+         let a later unlock swap this library for an empty vault. */
+      vaultCtl.setMigPending(false);
       let deleted = null;
       let purgeFailed = false;
       try {
@@ -1175,6 +1184,7 @@ function PrivateVaultSettings({ P, accent, sfx, Section, Row, user, saved, setSa
     } catch (e) {
       vaultCtl.setSession(null);
       vaultCtl.setMode("locked");
+      vaultCtl.setMigPending(true);
       toast(vaultCtl.errorMessage(e, "Couldn't finish turning on Private Vault."), { tone: "error" });
     } finally {
       vaultCtl.holdLegacy(false);
@@ -1237,13 +1247,27 @@ function PrivateVaultSettings({ P, accent, sfx, Section, Row, user, saved, setSa
       await session.unlock(normalizePhrase(typed));
       const pulled = await session.pullItems();
       vaultCtl.setSession(session);
-      if ((pulled.items || []).length === 0 && vaultCtl.migPending) {
-        // Half-finished migration: the vault is empty but the library
-        // never moved into it. Keep the library visible and stay ready
-        // to finish — never swap it for an empty vault.
-        vaultCtl.setMode("locked");
-        toast("Private Vault wasn't finished turning on. Use \"Finish turning on Private Vault\" below to move your library into the vault.");
-      } else {
+      /* An empty pull over a library this browser still holds is
+         never applied on sight (2026-12-15): a half finished
+         migration, or a vault turned on empty elsewhere, would swap
+         the visible library for nothing. With a migration pending
+         the library stays and the Finish row does the moving.
+         Otherwise the person is asked plainly before any swap. */
+      const localCount = (saved || []).length + (history || []).length + (collections || []).length;
+      let applyPulled = true;
+      if ((pulled.items || []).length === 0 && (vaultCtl.migPending || localCount > 0)) {
+        applyPulled = !vaultCtl.migPending && window.confirm(
+          "Private Vault came back empty, but this browser still holds " + localCount +
+          " library item" + (localCount === 1 ? "" : "s") +
+          ". Replace what this browser shows with the empty vault? Choose Cancel to keep this browser copy and finish moving it into the vault."
+        );
+        if (!applyPulled) {
+          vaultCtl.setMode("locked");
+          vaultCtl.setMigPending(true);
+          toast("Private Vault wasn't finished turning on. Use \"Finish turning on Private Vault\" below to move your library into the vault.");
+        }
+      }
+      if (applyPulled) {
         vaultCtl.applyItems(session, pulled.items, pulled.quarantined);
         vaultCtl.setMode("unlocked");
         setUnlockPhrase("");
@@ -1265,10 +1289,18 @@ function PrivateVaultSettings({ P, accent, sfx, Section, Row, user, saved, setSa
     const freshCols = [];
     const failedCols = [];
     for (const c of collections || []) {
+      const made = writebackColsRef.current.get(c.id);
+      if (made) {
+        freshCols.push({ id: made.id, name: made.name, created_at: Date.now() });
+        idMap.set(c.id, made.id);
+        continue;
+      }
       try {
         const r = await apiDataPost("collections", { action: "create", name: c.name });
         freshCols.push({ id: r.id, name: r.name, created_at: Date.now() });
         idMap.set(c.id, r.id);
+        writebackColsRef.current.set(c.id, { id: r.id, name: r.name });
+        writebackColsRef.current.set(r.id, { id: r.id, name: r.name });
       } catch (e) {
         // Never silently drop a collection: items filed under a collection
         // that failed to recreate would lose their shelf. Surface it.
@@ -1279,7 +1311,7 @@ function PrivateVaultSettings({ P, accent, sfx, Section, Row, user, saved, setSa
       throw new Error(
         "Couldn't write back " + failedCols.length + " collection" + (failedCols.length === 1 ? "" : "s") +
         " (" + failedCols.slice(0, 3).join(", ") + (failedCols.length > 3 ? ", …" : "") +
-        "). Your saved items are untouched. Try again in a moment."
+        "). Try again in a moment."
       );
     }
     const remap = (s) => {
@@ -1301,20 +1333,31 @@ function PrivateVaultSettings({ P, accent, sfx, Section, Row, user, saved, setSa
     const session = vaultCtl.getSession();
     setBusy("disable");
     vaultCtl.holdLegacy(true);
+    /* Stage names where a failure landed, so the copy can say
+       exactly what state the library is in (2026-12-15). With
+       consent the readable writeback lands first and the encrypted
+       vault is dropped only after it is confirmed: dropping first
+       meant a failed writeback left no copy on the server at all
+       while the toast implied nothing had changed. */
+    let stage = "drop";
     try {
       sfx();
-      if (session) await session.dropAll();
-      vaultCtl.lockAll(); // wipes keys from memory, vault mode -> off
       if (disableConsent) {
         // Explicitly consented, never silent: write the current library
         // back as ordinary readable rows so other devices see it again.
+        stage = "writeback";
         await writePlaintextLibrary();
+        stage = "dropAfterWriteback";
+        if (session) await session.dropAll();
+        vaultCtl.lockAll(); // wipes keys from memory, vault mode -> off
         vaultCtl.setLocalOnly(false);
         toast("Private Vault is off. Your library was written back as readable data.");
       } else {
         // No consent: the library stays in this browser only. Readable
-        // syncing is paused until it's explicitly resumed in Settings —
-        // nothing is written back as plaintext on its own.
+        // syncing is paused until it's explicitly resumed in Settings.
+        // Nothing is written back as plaintext on its own.
+        if (session) await session.dropAll();
+        vaultCtl.lockAll(); // wipes keys from memory, vault mode -> off
         vaultCtl.setLocalOnly(true);
         toast("Private Vault is off. Your library stays in this browser only. Resume readable syncing in Settings if you want it on Cerebrum's servers.");
       }
@@ -1322,7 +1365,13 @@ function PrivateVaultSettings({ P, accent, sfx, Section, Row, user, saved, setSa
       setDisableConsent(false);
       setPurgeNeeded(false);
     } catch (e) {
-      toast(vaultCtl.errorMessage(e, "Couldn't turn off Private Vault."), { tone: "error" });
+      if (stage === "writeback") {
+        toast("Private Vault is still on. Your library could not be written back as readable data, so the encrypted copy was kept. Try again in a moment.", { tone: "error" });
+      } else if (stage === "dropAfterWriteback") {
+        toast("Your library was written back as readable data, but Private Vault could not be turned off. It is still on. Try turning it off again.", { tone: "error" });
+      } else {
+        toast("Couldn't turn off Private Vault. It is still on. Try again in a moment.", { tone: "error" });
+      }
     } finally {
       vaultCtl.holdLegacy(false);
       setBusy("");
@@ -2015,7 +2064,13 @@ export function readWorkspaceAwayState() {
 
 /* Assemble the workspace document from its parts. Every store is
    written even when empty, so an import of this file replaces every
-   store wholesale, empty ones included. */
+   store wholesale, empty ones included. The checker and away
+   readers return null for an empty browser, so null here becomes
+   the explicit empty section (2026-12-15): writing null planned as
+   no section at all, and importing a genuine empty export onto a
+   browser holding a working resurrected that working instead of
+   clearing it. Files written before this carry null and still plan
+   as absent, so old backups keep their old meaning. */
 export function buildWorkspaceDocument(parts) {
   const p = workspaceIsPlainObject(parts) ? parts : {};
   const inbox = workspaceIsPlainObject(p.inbox) ? p.inbox : {};
@@ -2033,8 +2088,8 @@ export function buildWorkspaceDocument(parts) {
     },
     nova: workspaceIsPlainObject(p.nova) ? p.nova : null,
     bench: workspaceIsPlainObject(p.bench) ? p.bench : null,
-    derive: workspaceIsPlainObject(p.derive) ? p.derive : null,
-    away: workspaceIsPlainObject(p.away) ? p.away : null,
+    derive: workspaceIsPlainObject(p.derive) ? p.derive : { doc: null, ladder: {} },
+    away: workspaceIsPlainObject(p.away) ? p.away : { lastVisitMs: 0, seenIds: [] },
     preferences: workspaceIsPlainObject(p.preferences) ? p.preferences : {},
   };
 }
@@ -2049,9 +2104,10 @@ export function planWorkspacePreferences(p) {
   const out = {};
   if (!workspaceIsPlainObject(p)) return out;
   const inSet = (v, set) => set.includes(v);
-  if (typeof p.paletteName === "string") out.paletteName = p.paletteName;
-  if (typeof p.accentName === "string") out.accentName = p.accentName;
-  if (typeof p.customAccent === "string") out.customAccent = p.customAccent;
+  const shortString = (v) => typeof v === "string" && v.length <= 500;
+  if (shortString(p.paletteName)) out.paletteName = p.paletteName;
+  if (shortString(p.accentName)) out.accentName = p.accentName;
+  if (shortString(p.customAccent)) out.customAccent = p.customAccent;
   if (inSet(p.answerLength, ["short", "medium", "long"])) out.answerLength = p.answerLength;
   if (p.factCheck === "1" || p.factCheck === "0") out.factCheck = p.factCheck === "1";
   if (p.muted === "1" || p.muted === "0") out.muted = p.muted === "1";
@@ -2070,7 +2126,7 @@ export function planWorkspacePreferences(p) {
   if (typeof p.readingProfile === "string" && (p.readingProfile === "none" || READING_PROFILE_KEYS.includes(p.readingProfile))) out.readingProfile = p.readingProfile;
   if (p.typewriter === "1" || p.typewriter === "0") out.typewriter = p.typewriter === "1";
   if (workspaceIsPlainObject(p.notify)) { const n = { call: true, message: true, watch: true }; for (const k of ["call", "message", "watch"]) if (typeof p.notify[k] === "boolean") n[k] = p.notify[k]; out.notify = n; }
-  if (typeof p.ttsVoice === "string" && p.ttsVoice) out.ttsVoice = p.ttsVoice;
+  if (typeof p.ttsVoice === "string" && p.ttsVoice && p.ttsVoice.length <= 500) out.ttsVoice = p.ttsVoice;
   return out;
 }
 
@@ -2091,18 +2147,33 @@ export function planWorkspaceBenchState(b) {
      so the section reports itself invalid and the import planner
      refuses the whole file. A container of the wrong type keeps
      the older field by field refusal above. */
+  /* Count caps (2026-12-15): a hostile file could install a Bench
+     store with hundreds of thousands of entries and freeze every
+     later visit. The caps sit far above a real Bench, which holds
+     one record per field note entry. An oversized field refuses
+     the whole file, like a hostile entry already does. A field of
+     the wrong type keeps the field by field refusal, and the
+     import planner now reports it as skipped. */
   if (workspaceIsPlainObject(b.sessions)) {
+    if (Object.keys(b.sessions).length > 10000) return { invalid: true };
     if (!Object.values(b.sessions).every(workspaceIsPlainObject)) return { invalid: true };
     out.sessions = b.sessions;
   }
   if (typeof b.lastVisit === "string" && (b.lastVisit === "" || Number.isFinite(Number(b.lastVisit)))) out.lastVisit = b.lastVisit;
   else if (typeof b.lastVisit === "number" && Number.isFinite(b.lastVisit)) out.lastVisit = String(b.lastVisit);
-  if (Array.isArray(b.read) && b.read.every((x) => typeof x === "string")) out.read = b.read;
+  if (Array.isArray(b.read)) {
+    if (b.read.length > 10000) return { invalid: true };
+    if (b.read.every((x) => typeof x === "string" && x.length <= 500)) out.read = b.read;
+  }
   if (workspaceIsPlainObject(b.reviews)) {
+    if (Object.keys(b.reviews).length > 10000) return { invalid: true };
     if (!Object.values(b.reviews).every(workspaceIsPlainObject)) return { invalid: true };
     out.reviews = b.reviews;
   }
-  if (Array.isArray(b.days) && b.days.every((x) => typeof x === "string")) out.days = b.days;
+  if (Array.isArray(b.days)) {
+    if (b.days.length > 10000) return { invalid: true };
+    if (b.days.every((x) => typeof x === "string" && x.length <= 500)) out.days = b.days;
+  }
   return Object.keys(out).length ? out : null;
 }
 
@@ -2115,6 +2186,30 @@ export function planWorkspaceBenchState(b) {
    anything is applied. */
 export function planWorkspaceImport(data) {
   if (!workspaceIsPlainObject(data)) return { ok: false, error: "That file is not a Cerebrum workspace file. Nothing was imported." };
+  /* Honest sections (2026-12-15): a section the file carries but
+     cannot be read used to be dropped while the import announced
+     success, leaving the old store standing beside the new ones.
+     A present section of the wrong type now refuses the whole
+     file, naming the section. Null still means the file does not
+     carry that section, which is how older exports wrote an empty
+     checker, away record, Bench, and Nova section. Subfields that
+     are refused one by one, inside the Bench, inbox, and
+     preferences sections, are collected on plan.skipped so the
+     handler can say plainly what was left as it was. */
+  const present = (k) => data[k] !== undefined && data[k] !== null;
+  const damaged = (label) => ({ ok: false, error: "That file has a damaged " + label + " section. Nothing was imported." });
+  const tooBig = (label) => ({ ok: false, error: "That file holds more " + label + " than Cerebrum can import. Nothing was imported." });
+  const sectionKinds = [
+    ["saved", "saved papers", Array.isArray], ["history", "history", Array.isArray],
+    ["collections", "collections", Array.isArray], ["diagrams", "diagrams", Array.isArray],
+    ["profile", "profile", workspaceIsPlainObject], ["inbox", "inbox", workspaceIsPlainObject],
+    ["nova", "Nova progress", workspaceIsPlainObject], ["bench", "Bench", workspaceIsPlainObject],
+    ["derive", "step checker", workspaceIsPlainObject], ["away", "away news", workspaceIsPlainObject],
+    ["preferences", "preferences", workspaceIsPlainObject],
+  ];
+  for (const [key, label, kindOk] of sectionKinds) {
+    if (present(key) && !kindOk(data[key])) return damaged(label);
+  }
   /* Entry level validation (2026-12-14): checking only that each
      store is an array let a file like {"saved":[null]} install a
      null the Library dereferences on every visit, persisted. Each
@@ -2122,69 +2217,148 @@ export function planWorkspaceImport(data) {
      render or call methods on must be strings when present. Only
      what prevents a crash is required, so a current export, which
      writes exactly these shapes, still imports unchanged. One bad
-     entry refuses the whole file before anything is applied. */
+     entry refuses the whole file before anything is applied.
+     Count and length caps (2026-12-15) sit far above the account
+     limits the server already keeps, so a genuine export never
+     meets them, while a hostile file with hundreds of thousands
+     of entries or a megabyte title cannot plan ok and install a
+     library that freezes every later visit. */
   const refuse = () => ({ ok: false, error: "That file is not a Cerebrum workspace file. Nothing was imported." });
-  const stringsIfPresent = (o, keys) => keys.every((k) => o[k] == null || typeof o[k] === "string");
-  const idOk = (v) => (typeof v === "string" && v !== "") || (typeof v === "number" && Number.isFinite(v));
+  const stringsIfPresent = (o, keys, max) => keys.every((k) => o[k] == null || (typeof o[k] === "string" && o[k].length <= max));
+  const idOk = (v) => (typeof v === "string" && v !== "" && v.length <= 500) || (typeof v === "number" && Number.isFinite(v));
   const savedOk = (s) => workspaceIsPlainObject(s)
-    && stringsIfPresent(s, ["title", "authors", "journal", "url", "doi", "type", "abstract"])
+    && stringsIfPresent(s, ["title", "authors", "journal", "url", "doi", "type"], 5000)
+    && stringsIfPresent(s, ["abstract"], 50000)
     && (s.year == null || typeof s.year === "string" || typeof s.year === "number")
     && (s.id == null || idOk(s.id))
     && (s.collectionId == null || idOk(s.collectionId));
   const historyOk = (h) => workspaceIsPlainObject(h)
-    && stringsIfPresent(h, ["title"])
+    && stringsIfPresent(h, ["title"], 5000)
     && (h.id == null || idOk(h.id))
-    && (h.turns == null || (Array.isArray(h.turns)
-      && h.turns.every((t) => workspaceIsPlainObject(t) && stringsIfPresent(t, ["q", "title"]))))
-    && (h.allSources == null || (Array.isArray(h.allSources)
-      && h.allSources.every((t) => workspaceIsPlainObject(t) && stringsIfPresent(t, ["title"]))));
+    && (h.turns == null || (Array.isArray(h.turns) && h.turns.length <= 1000
+      && h.turns.every((t) => workspaceIsPlainObject(t) && stringsIfPresent(t, ["q", "title"], 50000))))
+    && (h.allSources == null || (Array.isArray(h.allSources) && h.allSources.length <= 1000
+      && h.allSources.every((t) => workspaceIsPlainObject(t) && stringsIfPresent(t, ["title"], 5000))));
   const collectionOk = (c) => workspaceIsPlainObject(c)
     && idOk(c.id)
-    && stringsIfPresent(c, ["name"])
-    && (c.paperKeys == null || Array.isArray(c.paperKeys));
+    && stringsIfPresent(c, ["name"], 1000)
+    && (c.paperKeys == null || (Array.isArray(c.paperKeys) && c.paperKeys.length <= 10000
+      && c.paperKeys.every((k) => typeof k === "string" || typeof k === "number")));
   const diagramOk = (d) => workspaceIsPlainObject(d)
     && idOk(d.id)
-    && stringsIfPresent(d, ["title"])
-    && Array.isArray(d.nodes) && d.nodes.every(workspaceIsPlainObject)
-    && (d.edges == null || (Array.isArray(d.edges) && d.edges.every(workspaceIsPlainObject)))
-    && (d.sources == null || Array.isArray(d.sources));
-  const profileOk = (pr) => stringsIfPresent(pr, ["name", "handle", "username", "display_name", "displayName", "affiliation", "degree", "bio", "avatar_base64", "link_site", "link_orcid", "link_scholar"])
+    && stringsIfPresent(d, ["title"], 1000)
+    && Array.isArray(d.nodes) && d.nodes.length <= 5000 && d.nodes.every(workspaceIsPlainObject)
+    && (d.edges == null || (Array.isArray(d.edges) && d.edges.length <= 5000 && d.edges.every(workspaceIsPlainObject)))
+    && (d.sources == null || (Array.isArray(d.sources) && d.sources.length <= 1000));
+  const profileOk = (pr) => stringsIfPresent(pr, ["name", "handle", "username", "display_name", "displayName", "affiliation", "degree", "bio", "link_site", "link_orcid", "link_scholar"], 5000)
+    && stringsIfPresent(pr, ["avatar_base64"], 1000000)
     && (pr.grad_year == null || typeof pr.grad_year === "string" || typeof pr.grad_year === "number")
-    && (pr.interests == null || (Array.isArray(pr.interests) && pr.interests.every((x) => typeof x === "string")))
-    && (pr.pinned == null || (Array.isArray(pr.pinned) && pr.pinned.every((x) => typeof x === "string")));
+    && (pr.interests == null || (Array.isArray(pr.interests) && pr.interests.length <= 1000 && pr.interests.every((x) => typeof x === "string" && x.length <= 1000)))
+    && (pr.pinned == null || (Array.isArray(pr.pinned) && pr.pinned.length <= 1000 && pr.pinned.every((x) => typeof x === "string" && x.length <= 1000)));
   const plan = { ok: true };
-  if (Array.isArray(data.saved)) { if (!data.saved.every(savedOk)) return refuse(); plan.saved = data.saved; }
-  if (Array.isArray(data.history)) { if (!data.history.every(historyOk)) return refuse(); plan.history = data.history; }
-  if (Array.isArray(data.collections)) { if (!data.collections.every(collectionOk)) return refuse(); plan.collections = data.collections; }
-  if (Array.isArray(data.diagrams)) { if (!data.diagrams.every(diagramOk)) return refuse(); plan.diagrams = data.diagrams; }
-  if (workspaceIsPlainObject(data.profile)) { if (!profileOk(data.profile)) return refuse(); plan.profile = data.profile; }
-  if (workspaceIsPlainObject(data.inbox)) {
+  const skipped = [];
+  if (present("saved")) {
+    if (data.saved.length > 10000) return tooBig("saved papers");
+    if (!data.saved.every(savedOk)) return refuse();
+    plan.saved = data.saved;
+  }
+  if (present("history")) {
+    if (data.history.length > 5000) return tooBig("history entries");
+    if (!data.history.every(historyOk)) return refuse();
+    plan.history = data.history;
+  }
+  if (present("collections")) {
+    if (data.collections.length > 1000) return tooBig("collections");
+    if (!data.collections.every(collectionOk)) return refuse();
+    plan.collections = data.collections;
+  }
+  if (present("diagrams")) {
+    if (data.diagrams.length > 1000) return tooBig("diagrams");
+    if (!data.diagrams.every(diagramOk)) return refuse();
+    plan.diagrams = data.diagrams;
+  }
+  if (present("profile")) {
+    if (!profileOk(data.profile)) return refuse();
+    plan.profile = data.profile;
+  }
+  if (present("inbox")) {
     const inbox = {};
-    if (workspaceIsPlainObject(data.inbox.drafts)) inbox.drafts = data.inbox.drafts;
-    if (workspaceIsPlainObject(data.inbox.outbox)) inbox.outbox = data.inbox.outbox;
+    const drafts = data.inbox.drafts;
+    if (drafts !== undefined && drafts !== null) {
+      const draftsOk = workspaceIsPlainObject(drafts) && Object.keys(drafts).length <= 10000
+        && Object.values(drafts).every((v) => typeof v === "string" && v.length <= 100000);
+      if (draftsOk) inbox.drafts = drafts;
+      else skipped.push("the inbox drafts");
+    }
+    const outbox = data.inbox.outbox;
+    if (outbox !== undefined && outbox !== null) {
+      const outboxOk = workspaceIsPlainObject(outbox) && Object.keys(outbox).length <= 10000
+        && Object.values(outbox).every((v) => Array.isArray(v) && v.length <= 1000
+          && v.every((e) => workspaceIsPlainObject(e) && stringsIfPresent(e, ["body"], 100000)));
+      if (outboxOk) inbox.outbox = outbox;
+      else skipped.push("the inbox outbox");
+    }
     if (Object.keys(inbox).length) plan.inbox = inbox;
   }
-  if (workspaceIsPlainObject(data.nova)) plan.nova = data.nova;
-  const bench = planWorkspaceBenchState(data.bench);
-  if (bench && bench.invalid) return refuse();
-  if (bench) plan.bench = bench;
-  const derive = planWorkspaceDeriveState(data.derive);
-  if (derive && derive.invalid) return refuse();
-  if (derive) plan.derive = derive;
+  if (present("nova")) plan.nova = data.nova;
+  if (present("bench")) {
+    const bench = planWorkspaceBenchState(data.bench);
+    if (bench && bench.invalid) return damaged("Bench");
+    if (bench) plan.bench = bench;
+    const benchLabels = { sessions: "the Bench sessions", lastVisit: "the Bench last visit", read: "the Bench read marks", reviews: "the Bench reviews", days: "the Bench days" };
+    let benchSkipped = false;
+    for (const field of Object.keys(benchLabels)) {
+      if (data.bench[field] !== undefined && data.bench[field] !== null && !(bench && field in bench)) {
+        skipped.push(benchLabels[field]);
+        benchSkipped = true;
+      }
+    }
+    if (!bench && !benchSkipped) skipped.push("the Bench section");
+  }
+  if (present("derive")) {
+    const derive = planWorkspaceDeriveState(data.derive);
+    if (!derive || derive.invalid) return damaged("step checker");
+    plan.derive = derive;
+  }
   /* The away section plans through its own validator when one is
      in scope; contexts that lift this planner without it (older
      test harnesses) simply leave the section unplanned, the same
      as a file that carries no away section at all. */
-  if (typeof planWorkspaceAwayState === "function") {
+  if (present("away") && typeof planWorkspaceAwayState === "function") {
     const away = planWorkspaceAwayState(data.away);
-    if (away) plan.away = away;
+    if (!away) return damaged("away news");
+    plan.away = away;
   }
-  if (workspaceIsPlainObject(data.preferences)) plan.preferences = planWorkspacePreferences(data.preferences);
+  if (present("preferences")) {
+    plan.preferences = planWorkspacePreferences(data.preferences);
+    const prefLabels = {
+      paletteName: "the palette preference", accentName: "the accent preference",
+      customAccent: "the custom accent preference", answerLength: "the answer length preference",
+      factCheck: "the fact check preference", muted: "the sound preference",
+      soundMode: "the sound mode preference", citationStyle: "the citation style preference",
+      animationMode: "the animation preference", dataDensity: "the density preference",
+      animSpeed: "the animation speed preference", highContrast: "the contrast preference",
+      fontSize: "the font size preference", reducedTransparency: "the transparency preference",
+      autoplay: "the autoplay preference", dyslexicFont: "the reading font preference",
+      lineSpacing: "the line spacing preference", focusHighlight: "the focus highlight preference",
+      readingProfile: "the reading profile preference", typewriter: "the typewriter preference",
+      notify: "the notification preference", ttsVoice: "the voice preference",
+    };
+    for (const key of Object.keys(data.preferences)) {
+      if (key in plan.preferences) continue;
+      if (key === "ttsVoice" && data.preferences[key] === "") continue;
+      const label = prefLabels[key] || "a preference";
+      if (!skipped.includes(label)) skipped.push(label);
+    }
+  }
+  if (skipped.length) plan.skipped = skipped;
   /* A file carrying only an empty profile or preferences that all
      failed validation would change nothing while announcing
      success (2026-12-15). Those two sections count only when they
      hold a value. An empty list store still counts: replacing the
-     library with an empty one is a real change the file asked for. */
+     library with an empty one is a real change the file asked for.
+     An empty checker or away section counts too: clearing that
+     target is the change the file asked for. */
   const stores = ["saved", "history", "collections", "diagrams", "inbox", "nova", "bench", "derive", "away"];
   const meaningful = stores.some((k) => k in plan)
     || (plan.profile && Object.keys(plan.profile).length > 0)
@@ -2242,15 +2416,22 @@ export function applyWorkspaceBenchState(bench, storage) {
    FieldNotesView, outside the sessions, saved, and history
    setters the clear handler drives, so the handler calls this
    alongside them; before this, the clear left every Bench store
-   standing. Removal is best effort per key: a storage that
-   refuses one key must not stop the rest of the clear. Storage
+   standing. Removal is per key: a storage that refuses one key
+   must not stop the rest of the clear, and the refused keys are
+   returned so the dialog can say what is still standing. Storage
    is any localStorage shaped object, like applyWorkspaceBenchState. */
 export function clearWorkspaceBenchState(storage) {
+  const keys = Object.values(WORKSPACE_BENCH_KEYS);
   const store = storage || (typeof localStorage !== "undefined" ? localStorage : null);
-  if (!store || typeof store.removeItem !== "function") return;
-  for (const key of Object.values(WORKSPACE_BENCH_KEYS)) {
-    try { store.removeItem(key); } catch { /* best effort per key; the clear continues */ }
+  if (!store || typeof store.removeItem !== "function") return keys.slice();
+  const failed = [];
+  for (const key of keys) {
+    try {
+      store.removeItem(key);
+      if (typeof store.getItem === "function" && store.getItem(key) != null) failed.push(key);
+    } catch { failed.push(key); }
   }
+  return failed;
 }
 
 /* Validate an imported derive section against the shape
@@ -2278,6 +2459,14 @@ export function planWorkspaceDeriveState(d) {
     && (st.source == null || (workspaceIsPlainObject(st.source) && stringsIfPresent(st.source, ["doi", "title"])))
     && (st.restsOn == null || (Array.isArray(st.restsOn) && st.restsOn.every((x) => typeof x === "string")))
     && (st.history == null || (Array.isArray(st.history) && st.history.every(workspaceIsPlainObject)));
+  /* A doc that is present but unreadable, or a ladder of the wrong
+     type, makes the whole section unreadable (2026-12-15). Planning
+     the readable half silently dropped the working while the
+     import announced success. An explicitly empty section is the
+     opposite case: it plans as a clear, so importing an empty
+     export removes the target working instead of resurrecting it. */
+  if (d.doc != null && !(workspaceIsPlainObject(d.doc) && Array.isArray(d.doc.steps))) return null;
+  if (d.ladder != null && !workspaceIsPlainObject(d.ladder)) return null;
   const doc = workspaceIsPlainObject(d.doc) && Array.isArray(d.doc.steps) ? d.doc : null;
   if (doc) {
     const docOk = stringsIfPresent(doc, ["id", "form"])
@@ -2290,8 +2479,8 @@ export function planWorkspaceDeriveState(d) {
     if (!docOk) return { invalid: true };
   }
   const ladder = workspaceIsPlainObject(d.ladder) ? d.ladder : {};
+  if (Object.keys(ladder).length > 1000) return { invalid: true };
   if (!Object.values(ladder).every(workspaceIsPlainObject)) return { invalid: true };
-  if (!doc && !Object.keys(ladder).length) return null;
   return { doc, ladder };
 }
 
@@ -2327,12 +2516,19 @@ export function applyWorkspaceDeriveState(derive, storage) {
    the derive store is written straight to localStorage by
    deriveStore.js, outside the setters the clear handler drives. */
 export function clearWorkspaceDeriveState(storage) {
-  const store = storage || (typeof localStorage !== "undefined" ? localStorage : null);
-  if (!store || typeof store.removeItem !== "function") return;
-  try { store.removeItem(WORKSPACE_DERIVE_KEY); } catch { /* best effort; the clear continues */ }
   /* The desk worked example's dispute record is the checker
      family's other local record; it clears with the working. */
-  try { store.removeItem("cerebrum-desk-example-disputed"); } catch { /* best effort; the clear continues */ }
+  const keys = [WORKSPACE_DERIVE_KEY, "cerebrum-desk-example-disputed"];
+  const store = storage || (typeof localStorage !== "undefined" ? localStorage : null);
+  if (!store || typeof store.removeItem !== "function") return keys.slice();
+  const failed = [];
+  for (const key of keys) {
+    try {
+      store.removeItem(key);
+      if (typeof store.getItem === "function" && store.getItem(key) != null) failed.push(key);
+    } catch { failed.push(key); }
+  }
+  return failed;
 }
 
 /* Validate an imported away section against the shape
@@ -2342,12 +2538,25 @@ export function clearWorkspaceDeriveState(storage) {
    section plans as absent. */
 export function planWorkspaceAwayState(d) {
   if (!workspaceIsPlainObject(d)) return null;
+  /* An explicitly empty section plans as a clear (2026-12-15), the
+     same as the checker section, so an empty export removes the
+     target reading position. A section carrying seen ids with no
+     readable stamp, a stamp that is not a number, or a seen list
+     of the wrong type is unreadable and plans as absent, which the
+     import planner now refuses instead of dropping silently. */
+  if (d.seenIds != null && !Array.isArray(d.seenIds)) return null;
+  if (Array.isArray(d.seenIds) && d.seenIds.length > 10000) return null;
+  const hasStamp = d.lastVisitMs != null && d.lastVisitMs !== "";
+  if (!hasStamp) {
+    return (!Array.isArray(d.seenIds) || !d.seenIds.length)
+      ? { lastVisitMs: 0, seenIds: [] }
+      : null;
+  }
   const lastVisitMs = Number(d.lastVisitMs);
   if (!Number.isFinite(lastVisitMs) || lastVisitMs < 0) return null;
   const seenIds = Array.isArray(d.seenIds)
     ? d.seenIds.filter((n) => Number.isFinite(Number(n))).map(Number).slice(-500)
     : [];
-  if (!lastVisitMs && !seenIds.length) return null;
   return { lastVisitMs: Math.floor(lastVisitMs), seenIds };
 }
 
@@ -2383,9 +2592,17 @@ export function applyWorkspaceAwayState(away, storage) {
    a cleared workspace as a returning reader who had seen news
    they never saw. */
 export function clearWorkspaceAwayState(storage) {
+  const keys = [WORKSPACE_AWAY_KEY];
   const store = storage || (typeof localStorage !== "undefined" ? localStorage : null);
-  if (!store || typeof store.removeItem !== "function") return;
-  try { store.removeItem(WORKSPACE_AWAY_KEY); } catch { /* best effort; the clear continues */ }
+  if (!store || typeof store.removeItem !== "function") return keys.slice();
+  const failed = [];
+  for (const key of keys) {
+    try {
+      store.removeItem(key);
+      if (typeof store.getItem === "function" && store.getItem(key) != null) failed.push(key);
+    } catch { failed.push(key); }
+  }
+  return failed;
 }
 
 /* The largest workspace file import will read (2026-12-15). A real
@@ -2468,19 +2685,44 @@ export function applyWorkspaceStorageSections(plan, novaState, storage) {
    live only in this browser, proven by their writers in inbox.jsx,
    CerebrumApp.jsx, and LearnView.jsx. Diagrams and the profile
    sync to the account, so they are not touched here; the dialog
-   names them as kept instead. Removal is best effort per key. */
+   names them as kept instead. Refused keys are returned, per key. */
 export function clearWorkspaceLocalRecords(storage) {
-  const store = storage || (typeof localStorage !== "undefined" ? localStorage : null);
-  if (!store || typeof store.removeItem !== "function") return;
   const keys = [
     WORKSPACE_INBOX_DRAFTS_KEY, WORKSPACE_INBOX_OUTBOX_KEY,
     "cb_composer_draft_v1",
     ...Object.values(WORKSPACE_LEARN_KEYS),
     "cerebrum-learn-xp",
   ];
+  const store = storage || (typeof localStorage !== "undefined" ? localStorage : null);
+  if (!store || typeof store.removeItem !== "function") return keys.slice();
+  const failed = [];
   for (const key of keys) {
-    try { store.removeItem(key); } catch { /* best effort per key; the clear continues */ }
+    try {
+      store.removeItem(key);
+      if (typeof store.getItem === "function" && store.getItem(key) != null) failed.push(key);
+    } catch { failed.push(key); }
   }
+  return failed;
+}
+
+/* Plain words for a clear this browser partly refused (2026-12-15).
+   The helpers above used to swallow every removeItem failure and
+   the dialog toasted Cleared either way, so records the person
+   asked to remove could still be standing under a success message.
+   Returns null when nothing failed, so the handler keeps its
+   success toast for a clear that really cleared. */
+export function clearEverythingFailureCopy(failedKeys) {
+  if (!Array.isArray(failedKeys) || !failedKeys.length) return null;
+  const has = (pred) => failedKeys.some(pred);
+  const parts = [];
+  if (has((k) => Object.values(WORKSPACE_BENCH_KEYS).includes(k))) parts.push("your Bench sessions and reviews");
+  if (has((k) => k === WORKSPACE_DERIVE_KEY || k === "cerebrum-desk-example-disputed")) parts.push("your step checker workings");
+  if (has((k) => k === WORKSPACE_AWAY_KEY)) parts.push("your away news record");
+  if (has((k) => [WORKSPACE_INBOX_DRAFTS_KEY, WORKSPACE_INBOX_OUTBOX_KEY, "cb_composer_draft_v1"].includes(k))) parts.push("your inbox drafts and unsent writing");
+  if (has((k) => Object.values(WORKSPACE_LEARN_KEYS).includes(k) || k === "cerebrum-learn-xp")) parts.push("your old Nova learning record");
+  if (!parts.length) parts.push("some records in this browser");
+  const list = parts.length === 1 ? parts[0] : parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1];
+  return "Cleared what this browser allowed. It would not remove " + list + ". That part is still here, so try clearing again.";
 }
 
 function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPaletteName, accentName, setAccentName, customAccent, setCustomAccent, answerLength, setAnswerLength, factCheck, setFactCheck, typewriter, setTypewriter, muted, setMuted, soundMode, setSoundMode, animationMode, setAnimationMode, animSpeed, setAnimSpeed, sfx, setSessions, setSaved, saved, history, setHistory, highContrast, setHighContrast, fontSize, setFontSize, reducedTransparency, setReducedTransparency, autoplay, setAutoplay, dyslexicFont, setDyslexicFont, lineSpacing, setLineSpacing, focusHighlight, setFocusHighlight, citationStyle, setCitationStyle, readingProfile, setReadingProfile, user, onSignOut, onAccountDeleted, onOpenAuth, initialTab, onTabChange, close, dataDensity, setDataDensity, collections, setCollections, flowcharts, setFlowcharts, profile, setProfile, vaultCtl, proStatus, onOpenPro, onProChanged, onRegisterPasskey }) {
@@ -3768,7 +4010,11 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
                         // import actually brings the workspace back whole.
                         if (plan.preferences) applyWorkspacePreferences(plan.preferences);
                         sfx();
-                        toast("Workspace imported.");
+                        if (plan.skipped && plan.skipped.length) {
+                          toast("Workspace imported. Some parts could not be read and were left as they were: " + plan.skipped.join(", ") + ".", { tone: "error" });
+                        } else {
+                          toast("Workspace imported.");
+                        }
                       } catch {
                         toast("Couldn't import that file. It isn't valid workspace JSON.", { tone: "error" });
                       }
@@ -3840,7 +4086,7 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
           </p>
           <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 20, flexWrap: "wrap" }}>
             <UIButton P={P} variant="ghost" onClick={() => setClearOpen(false)} style={{ padding: "12px 16px", minHeight: 48, fontSize: FONT_SIZES.label, fontWeight: 500, background: "transparent", color: P.ink2, border: `1px solid ${P.line2}`, borderRadius: RADIUS.md, cursor: "pointer", fontFamily: "var(--cb-font)" }}>Keep my data</UIButton>
-            <UIButton P={P} variant="ghost" onClick={() => { setSessions([]); setSaved([]); setHistory([]); clearWorkspaceBenchState(localStorage); clearWorkspaceDeriveState(localStorage); clearWorkspaceAwayState(localStorage); clearWorkspaceLocalRecords(localStorage); setClearOpen(false); sfx(); toast("Cleared. Your library, history and Bench are empty."); }} style={{ padding: "12px 16px", minHeight: 48, fontSize: FONT_SIZES.label, fontWeight: 500, background: "#d13438", color: "#fff", border: "none", borderRadius: RADIUS.md, cursor: "pointer", fontFamily: "var(--cb-font)" }}>Clear everything</UIButton>
+            <UIButton P={P} variant="ghost" onClick={() => { setSessions([]); setSaved([]); setHistory([]); const failed = [...clearWorkspaceBenchState(localStorage), ...clearWorkspaceDeriveState(localStorage), ...clearWorkspaceAwayState(localStorage), ...clearWorkspaceLocalRecords(localStorage)]; setClearOpen(false); sfx(); const failureCopy = clearEverythingFailureCopy(failed); if (failureCopy) toast(failureCopy, { tone: "error" }); else toast("Cleared. Your library, history and Bench are empty."); }} style={{ padding: "12px 16px", minHeight: 48, fontSize: FONT_SIZES.label, fontWeight: 500, background: "#d13438", color: "#fff", border: "none", borderRadius: RADIUS.md, cursor: "pointer", fontFamily: "var(--cb-font)" }}>Clear everything</UIButton>
           </div>
         </Dialog>
       )}
