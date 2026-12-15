@@ -138,15 +138,22 @@ export function jsonOk(data, headers) {
 }
 
 /**
- * Failure: { ok: false, error: { code, message } }.
+ * Failure: { ok: false, code, message, error: { code, message } }.
  *
  * `code` is a stable machine-readable category the UI can branch on;
  * `message` is written for a person. Neither ever carries safeErr() output
  * from an unexpected failure — those log server-side; the client gets the
  * static message passed in.
+ *
+ * The top level code and message are additive (2026-12-15): every other
+ * error family carries code at the top level, this one kept it nested,
+ * so no single read worked across endpoints. The nested error object
+ * stays exactly as it was for any reader that already uses it. No
+ * client in the tree reads error.code or error.message from these
+ * endpoints today; the tts and videos callers branch on status only.
  */
 export function jsonError(status, code, message, headers) {
-  return json({ ok: false, error: { code, message } }, status, headers);
+  return json({ ok: false, code, message, error: { code, message } }, status, headers);
 }
 
 /* ── input validation ────────────────────────────────────────────────── */

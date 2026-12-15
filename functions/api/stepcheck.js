@@ -46,7 +46,7 @@ function cleanStep(raw, idx) {
 
 export async function onRequest(context) {
   const { request, env } = context;
-  const cors = corsHeaders(request, env);
+  const cors = corsHeaders(request, env, { methods: "POST, OPTIONS" });
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: cors });
   }

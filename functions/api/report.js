@@ -93,8 +93,10 @@ export async function onRequest(context) {
     if (!requireTrustedOrigin(request, env)) return forbiddenOrigin(cors);
     return new Response(null, { status: 204, headers: cors });
   }
-  if (!requireTrustedOrigin(request, env)) return forbiddenOrigin(cors);
+  // Method before origin: a wrong method is a 405 whatever origin the
+  // caller sent. The origin gate still guards the real POST below.
   if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "Method not allowed.", cors);
+  if (!requireTrustedOrigin(request, env)) return forbiddenOrigin(cors);
 
   /* Reports are free-text writes into the operator's database. An
    * unauthenticated, unthrottled writer of arbitrary text is a spam and

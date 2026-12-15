@@ -184,6 +184,8 @@ await test("jsonError produces {ok:false, error:{code,message}}", async () => {
   assert.equal(res.headers.get("content-type"), "application/json; charset=utf-8");
   assert.deepEqual(await res.json(), {
     ok: false,
+    code: "rate_limited",
+    message: "Too many requests.",
     error: { code: "rate_limited", message: "Too many requests." },
   });
   assert.equal(res.headers.get("x-test"), "1", "custom headers lost");

@@ -62,6 +62,59 @@ export const APP_VIEWS = {
   derive: "derive",
 };
 
+/* Views without a path of their own carry their address in the
+   hash (Dec 15 2026): the Library at #view=library, Science news
+   at #view=news, and so on, using the plain names the sidebar
+   shows. A path per view would need a server rewrite rule per
+   slug in public/_redirects, and a slug without its rule 404s in
+   production, so the hash is the honest address these views can
+   keep on their own: reload and a copied link land back on the
+   same screen. The three routed views above keep their paths and
+   never take a hash view. Story links ride beside the news view
+   as #view=news&story=KEY, and a bare #story=KEY from an older
+   link still means the news view. */
+export const HASH_VIEWS = {
+  documents: "document",
+  diagrams: "studio",
+  answers: "investigations",
+  library: "library",
+  references: "refcheck",
+  news: "trending",
+  nova: "learn",
+  people: "people",
+  inbox: "inbox",
+  plan: "usage",
+  profile: "profile",
+  settings: "settings",
+};
+
+export function hashSlugForView(view) {
+  for (const slug of Object.keys(HASH_VIEWS)) {
+    if (HASH_VIEWS[slug] === view) return slug;
+  }
+  return null;
+}
+
+export function viewFromHash(hash) {
+  const raw = String(hash || "").replace(/^#/, "");
+  if (!raw) return null;
+  let params;
+  try { params = new URLSearchParams(raw); } catch { return null; }
+  const slug = params.get("view");
+  if (slug && Object.prototype.hasOwnProperty.call(HASH_VIEWS, slug)) return HASH_VIEWS[slug];
+  if (params.get("story")) return "trending";
+  return null;
+}
+
+export function storyKeyFromHash(hash) {
+  const raw = String(hash || "").replace(/^#/, "");
+  if (!raw) return null;
+  try {
+    const key = new URLSearchParams(raw).get("story");
+    return key ? key : null;
+  } catch { return null; }
+}
+
 export function classifyRoute(rawPath) {
   const path = (rawPath || "").replace(/\.html$/, "").replace(/\/+$/, "");
   const slug = path.replace(/^\//, "");

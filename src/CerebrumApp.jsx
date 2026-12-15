@@ -60,7 +60,8 @@ import { PAGES as LEGAL_PAGES, LEGAL_VERSION, LEGAL_UPDATED } from "./legalConte
    instead of a blank page. */
 import { MARKETING_PAGES, DEMO_QUESTIONS } from "./marketingContent.js";
 import { QuotaCalculator, LiveDemo, NovaFigure } from "./marketingWidgets.jsx";
-import { getDeepLinkQuery } from "./deepLink.js";
+import { getDeepLinkQuery, capQuestion, MAX_QUESTION_CHARS } from "./deepLink.js";
+import { viewFromHash, hashSlugForView, storyKeyFromHash } from "./routeClassify.js";
 import { staticFieldCss } from "./cerebrumField.js";
 /* The one list of databases, shared with the search handler. See the note
    where DATABASES is derived from it. */
@@ -2682,6 +2683,11 @@ function SignalComposer({
           >
             <Icon name="close" size={14} />
           </button>
+        </div>
+      )}
+      {String(input || "").trim().length > MAX_QUESTION_CHARS && (
+        <div role="status" style={{ fontSize: FONT_SIZES.caption, color: P.ink2, marginTop: 6, lineHeight: 1.55, fontFamily: "var(--cb-font)" }}>
+          Only the first 2000 characters will be searched. The rest will not be sent.
         </div>
       )}
       {shapeActive && shapeSignal && (
@@ -15106,11 +15112,15 @@ function TrendingView({ P, accent, at, isMobile, onAsk, onSaveStory, isStorySave
   // while the page is already open works too, and the back button
   // closes a story it opened. The first version restored once on load
   // and replaced state, so neither of those last two ever happened.
+  // Dec 15 2026: the hash also names the view, #view=news&story=KEY,
+  // so a cold link boots Science news instead of the Desk. A bare
+  // #story=KEY from an older link still opens the same story here
+  // and is normalized in place below.
   const syncFromHash = useCallback(() => {
     try {
-      const m = String(window.location.hash || "").match(/story=([^&]+)/);
-      if (m) {
-        const found = stories.find((x) => trendStoryKey(x) === decodeURIComponent(m[1]));
+      const key = storyKeyFromHash(window.location.hash);
+      if (key) {
+        const found = stories.find((x) => trendStoryKey(x) === key);
         if (found) { setExpanded(found); return; }
       }
       setExpanded((cur) => (cur ? null : cur));
@@ -15127,18 +15137,41 @@ function TrendingView({ P, accent, at, isMobile, onAsk, onSaveStory, isStorySave
     };
   }, [status, syncFromHash]);
   const prevExpandedRef = useRef(null);
+  /* True while the current history entry is one this view pushed
+     for an open story. Closing that story by hand steps back to
+     the entry under it instead of restamping this one, which left
+     two identical entries and a back press that did nothing
+     (Dec 15 2026). A story opened cold from a shared link pushed
+     nothing, so closing it only rewrites the hash in place and
+     back still leaves the way the reader came in. */
+  const storyPushedRef = useRef(false);
   useEffect(() => {
     try {
       const base = window.location.pathname + window.location.search;
       const prev = prevExpandedRef.current;
       if (expanded) {
-        const hash = `#story=${encodeURIComponent(trendStoryKey(expanded))}`;
+        const hash = `#view=news&story=${encodeURIComponent(trendStoryKey(expanded))}`;
         if (window.location.hash !== hash) {
-          if (!prev) window.history.pushState(null, "", `${base}${hash}`);
-          else window.history.replaceState(null, "", `${base}${hash}`);
+          /* A story the address already names arrived by link or
+             by back and forward. Normalize a bare older link in
+             place; pushing here would make closing step back onto
+             the same story and reopen it. */
+          if (!prev && storyKeyFromHash(window.location.hash) !== trendStoryKey(expanded)) {
+            window.history.pushState(window.history.state, "", `${base}${hash}`);
+            storyPushedRef.current = true;
+          } else {
+            window.history.replaceState(window.history.state, "", `${base}${hash}`);
+          }
         }
-      } else if (String(window.location.hash || "").includes("story=")) {
-        window.history.replaceState(null, "", base);
+      } else if (storyKeyFromHash(window.location.hash)) {
+        if (storyPushedRef.current) {
+          storyPushedRef.current = false;
+          window.history.back();
+        } else {
+          window.history.replaceState(window.history.state, "", `${base}#view=news`);
+        }
+      } else {
+        storyPushedRef.current = false;
       }
       prevExpandedRef.current = expanded;
     } catch { /* history is a nicety, not a dependency */ }
@@ -22606,6 +22639,18 @@ function App({ profileHandle = null, initialView = null } = {}) {
   // modal's sign-in button opens auth, so the highest-intent click in the
   // app doesn't dead-end at the sign-in wall.
   const [authReturnTo, setAuthReturnTo] = useState(null);
+  /* Signed in only views (Dec 15 2026): a guest tap on one of
+     these opens sign in with the destination carried through,
+     the way the Pro return already worked, instead of landing
+     the reader back where they were to find the place again.
+     The note says plainly why the sheet appeared. */
+  const GATED_VIEW_NAMES = { inbox: "Inbox", people: "People", usage: "Plan", profile: "Your profile" };
+  const openAuthForView = (viewKey) => {
+    setAuthInitialTab("login");
+    setAuthNote(`${GATED_VIEW_NAMES[viewKey] || "That page"} needs a free account. Sign in and we will take you there.`);
+    setAuthReturnTo(viewKey);
+    setAuthOpen(true);
+  };
   // Passkey graduation: one quiet offer after the first OTP sign-in.
   // Shown once (localStorage flag), only when the account has no passkey
   // yet and this browser supports WebAuthn.
@@ -22776,10 +22821,19 @@ function App({ profileHandle = null, initialView = null } = {}) {
      main.jsx is the boot view. The Desk is the home at "/", asking
      lives at "/ask", the step checker at "/derive". A ?q= deep
      link still boots into search, where its question runs. Profile
-     links pass no initial view and keep the old search boot. */
+     links pass no initial view and keep the old search boot.
+     Dec 15 2026: the address the reader arrived with wins over
+     the routed view. A ?q= link pasted onto the checker path
+     used to boot the checker and run the search unseen, and a
+     Science news story link or a hash view link cold booted the
+     Desk with the hash ignored. Question first, then the hash
+     view (a story hash means Science news), then the route. */
   const [view, setView] = useState(() => {
-    if (initialView && initialView !== "desk") return initialView;
-    try { if (getDeepLinkQuery(window.location.search)) return "search"; } catch { /* no window */ }
+    try {
+      if (getDeepLinkQuery(window.location.search)) return "search";
+      const hashView = viewFromHash(window.location.hash);
+      if (hashView) return hashView;
+    } catch { /* no window */ }
     return initialView || "search";
   }); // "desk" | "search" | "derive" | "profile" | "settings" | "trending" | "inbox"
   const [deriveSeedSignal, setDeriveSeedSignal] = useState(0);
@@ -23093,6 +23147,15 @@ function App({ profileHandle = null, initialView = null } = {}) {
       setProModalPlan("annual");
       setProModalReason(null);
       setProModalOpen(true);
+    } else if (authReturnTo && GATED_VIEW_NAMES[authReturnTo]) {
+      /* A guest tap on a signed in surface, a push link, or a
+         gated hash address carried its destination through sign
+         in (Dec 15 2026). Land there now that the session
+         exists. A pending inbox thread rides pendingThreadId. */
+      const dest = authReturnTo;
+      setAuthReturnTo(null);
+      setAuthNote(null);
+      setView(dest);
     }
     // Passkey graduation: one quiet offer after sign-in, only if this
     // account has no passkey yet, this browser supports WebAuthn, and we
@@ -23195,11 +23258,30 @@ function App({ profileHandle = null, initialView = null } = {}) {
       if (intent.threadId) setPendingThreadId(intent.threadId);
       setView("inbox");
     } else if (sessionKnown) {
+      /* Signed out push tap (Dec 15 2026): keep the thread and
+         the destination through sign in instead of consuming
+         the intent here and landing nowhere after. */
+      const threadId = intent.threadId;
       deepInboxRef.current = null;
-      setAuthInitialTab("login");
-      setAuthOpen(true);
+      if (threadId) setPendingThreadId(threadId);
+      openAuthForView("inbox");
     }
   }, [user, sessionKnown]);
+
+  /* A gated hash address opened cold (Dec 15 2026), like a
+     copied #view=inbox link: once the reader is through the
+     door and the session answer is known, a guest gets sign in
+     with the destination carried through, standing on search
+     behind the sheet instead of an empty signed in surface.
+     Signed in readers and every other view pass through. */
+  useEffect(() => {
+    if (!entered || !sessionKnown || user) return;
+    if (!GATED_VIEW_NAMES[view]) return;
+    const dest = view;
+    setView("search");
+    openAuthForView(dest);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entered, sessionKnown, user, view]);
 
   // Pro checkout return: Stripe redirects back with #pro=success&session_id=
   // (or #pro=cancelled). The redirect is never trusted — the session is
@@ -24497,6 +24579,13 @@ function App({ profileHandle = null, initialView = null } = {}) {
   // directly would read a stale closure).
   const deepLinkQRef = useRef(null);
   useEffect(() => {
+    /* The door holds the question too (Dec 15 2026). A returning
+       visitor with consent stored used to run the search behind
+       the door, unseen, with q already stripped so a reload
+       could not recover it. Nothing is consumed until entry:
+       q stays in the address behind the door, and on entry the
+       reader lands on search where the question runs. */
+    if (!entered) return;
     if (!deepLinkQRef.current) {
       const deepQ = getDeepLinkQuery(window.location.search);
       if (!deepQ) return;
@@ -24505,9 +24594,10 @@ function App({ profileHandle = null, initialView = null } = {}) {
         const url = new URL(window.location.href);
         url.searchParams.delete("q");
         const rest = url.searchParams.toString();
-        window.history.replaceState({}, "", url.pathname + (rest ? "?" + rest : "") + url.hash);
+        window.history.replaceState(window.history.state, "", url.pathname + (rest ? "?" + rest : "") + url.hash);
       } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: const url = new URL(window.location.href);:", cbErr); }
       setInput(deepQ);
+      setView("search");
     }
     // The consent gate is the price of admission: a deep link may prefill
     // the question, but it may not spend the visitor's anonymous quota or
@@ -24519,10 +24609,11 @@ function App({ profileHandle = null, initialView = null } = {}) {
     if (!legalOk) return;
     const q = deepLinkQRef.current;
     deepLinkQRef.current = null;
+    setView("search");
     const t = setTimeout(() => { try { askRef.current?.(q); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: askRef.current?.(deepQ); }:", cbErr); } }, 60);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [legalOk]);
+  }, [legalOk, entered]);
   /* Public Beta 2 announcement sequencing (2026-11-06, cold demo
      fix): the announcement opens only once consent is complete
      AND the first answer has rendered: entered, legalOk, no
@@ -24721,7 +24812,18 @@ function App({ profileHandle = null, initialView = null } = {}) {
     if (ar.slowTimer) { clearInterval(ar.slowTimer); ar.slowTimer = null; }
   };
   const ask = useCallback(async (q, opts = {}) => {
-    const question = (q ?? input).trim();
+    /* Screen and server agree on long questions (Dec 15 2026).
+       The endpoint reads the first 2000 characters and drops
+       the rest, so the cap happens here, once, and every later
+       use in this funnel (the turn heading, the payload, a
+       retry, the question handed back on failure) reads the
+       capped text the search actually ran on. The reader is
+       told plainly when their question was shortened. */
+    const capped = capQuestion(q ?? input);
+    const question = capped.question;
+    if (capped.shortened && !opts.fromAutoRetry) {
+      toast("Your question was shortened to the first 2000 characters before searching. The rest was not sent.");
+    }
     const imageToSend = attachedImage;
     const imageNameToSend = attachedImageName;
     if ((!question && !imageToSend) || busy) return;
@@ -25425,7 +25527,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
       // "delete everything" never survives a navigation.
       else if (e.key === "Escape") { setCmdOpen(false); setMobilePanel(false); setConfirmClearSaved(false); setHistoryConfirmId(null); setView((v) => (v === "search" ? v : "search")); }
       else if ((e.metaKey || e.ctrlKey) && e.key === "/") { e.preventDefault(); setSettingsInitialTab("account"); setSettingsOpenNonce((n) => n + 1); setView((v) => (v === "settings" ? "search" : "settings")); }
-      else if ((e.metaKey || e.ctrlKey) && e.key === "j") { e.preventDefault(); newSession(); }
+      else if ((e.metaKey || e.ctrlKey) && e.key === "j") { e.preventDefault(); newSession(); setView("search"); }
       else if ((e.metaKey || e.ctrlKey) && e.key === "d") { e.preventDefault(); setPaletteName(P.dark ? "Light" : "Dark"); }
       else if ((e.metaKey || e.ctrlKey) && e.key === "b") { e.preventDefault(); setView((v) => (v === "library" ? "search" : "library")); }
       /* Workstream E (2026-10-08): numbered navigation. Cmd+1 through
@@ -25788,12 +25890,12 @@ function App({ profileHandle = null, initialView = null } = {}) {
       case "library": setView("library"); break;
       case "refcheck": setView("refcheck"); break;
       case "learn": setView("learn"); break;
-      case "usage": if (user) setView("usage"); else { setAuthInitialTab("login"); setAuthOpen(true); } break;
+      case "usage": if (user) setView("usage"); else openAuthForView("usage"); break;
       case "collections": setLibraryTab("collections"); setView("library"); break;
       case "settings": openSettings(); break;
-      case "people": if (user) setView("people"); else { setAuthInitialTab("login"); setAuthOpen(true); } break;
-      case "inbox": if (user) setView("inbox"); else { setAuthInitialTab("login"); setAuthOpen(true); } break;
-      case "profile": if (user) setView("profile"); else { setAuthInitialTab("login"); setAuthOpen(true); } break;
+      case "people": if (user) setView("people"); else openAuthForView("people"); break;
+      case "inbox": if (user) setView("inbox"); else openAuthForView("inbox"); break;
+      case "profile": if (user) setView("profile"); else openAuthForView("profile"); break;
       default: break;
     }
   }
@@ -25883,21 +25985,41 @@ function App({ profileHandle = null, initialView = null } = {}) {
      them, so /ask and /derive are shareable and a reload lands
      back on the same surface. replaceState, not pushState: the
      view history layers above own the back button in this wave.
-     Profile links are left alone; their path carries the handle. */
+     Dec 15 2026: every other view keeps an honest address too,
+     in the hash (see HASH_VIEWS in src/routeClassify.js), so a
+     reload or a copied link lands on the screen showing instead
+     of the last routed one. A story key rides beside the news
+     view and is dropped on any other view. An open profile link
+     keeps its handle path; once the profile is closed the
+     address rewrites to the view actually showing, so a reload
+     does not reopen the profile over it. */
   useEffect(() => {
-    if (profileHandle) return;
-    const path = view === "desk" ? "/" : view === "search" ? "/ask" : view === "derive" ? "/derive" : null;
-    if (!path) return;
+    if (profileHandle && !profileLinkClosed) return;
     try {
-      if (window.location.pathname !== path) {
+      const routedPath = view === "desk" ? "/" : view === "search" ? "/ask" : view === "derive" ? "/derive" : null;
+      const slug = routedPath ? null : hashSlugForView(view);
+      if (!routedPath && !slug) return;
+      const currentPath = window.location.pathname;
+      const path = routedPath || (currentPath === "/" || currentPath === "/ask" || currentPath === "/derive" ? currentPath : "/");
+      const oldParams = new URLSearchParams(String(window.location.hash || "").replace(/^#/, ""));
+      const story = view === "trending" ? oldParams.get("story") : null;
+      const params = new URLSearchParams();
+      if (slug) params.set("view", slug);
+      if (story) params.set("story", story);
+      for (const [k, v] of oldParams) {
+        if (k !== "view" && k !== "story") params.append(k, v);
+      }
+      const hash = params.toString() ? "#" + params.toString() : "";
+      const target = path + window.location.search + hash;
+      if (currentPath + window.location.search + window.location.hash !== target) {
         /* Preserve the entry state: it carries the cbNav depth the
            view layer just pushed, and wiping it to null made the
            next dialog push restamp this entry as depth 0, which
            broke back to close and the close collapse alike. */
-        window.history.replaceState(window.history.state, "", path + window.location.search + window.location.hash);
+        window.history.replaceState(window.history.state, "", target);
       }
     } catch { /* no address bar to keep */ }
-  }, [view, profileHandle]);
+  }, [view, profileHandle, profileLinkClosed]);
 
   /* Diagram Studio save (2026-10-22, simplify audit D4 and R21): one
      save path for the page studio and the answer dialog. New diagrams
@@ -25972,7 +26094,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
   const isSaved = (s) => saved.some((x) => sourceKey(x) === sourceKey(s));
 
   const commands = [
-    { label: "New search", hint: kbdLabel("J"), run: () => newSession() },
+    { label: "New search", hint: kbdLabel("J"), run: () => { newSession(); setView("search"); } },
     { label: "Make a diagram in Diagram Studio", run: () => { setCmdOpen(false); setView("studio"); setStudioResetNonce((n) => n + 1); } },
     { label: "Open your library", hint: kbdLabel("B"), run: () => { setCmdOpen(false); setView("library"); } },
     { label: "Open the step checker", icon: "stepcheck", run: () => { setCmdOpen(false); setView("derive"); } },
@@ -26045,7 +26167,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
   })) : [];
   const paletteGroups = [
     ...(paletteRecents.length ? [{ title: "Recent", items: paletteRecents }] : []),
-    ...(cmdSuggest.length ? [{ title: "Ask a question", items: cmdSuggest.map((s) => ({ type: "ask", icon: "search", label: s, run: () => ask(s) })) }] : []),
+    ...(cmdSuggest.length ? [{ title: "Ask a question", items: cmdSuggest.map((s) => ({ type: "ask", icon: "search", label: s, run: () => { setCmdOpen(false); setView("search"); ask(s); } })) }] : []),
     ...(navResults.length ? [{ title: "Your work", items: navResults }] : []),
     ...(filteredCmds.length ? [{ title: "Commands", items: filteredCmds.map((c) => ({ type: "cmd", icon: c.icon, label: c.label, hint: c.hint, run: c.run })) }] : []),
   ];

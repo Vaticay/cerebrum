@@ -167,13 +167,17 @@ export function json(body, status, headers) {
  * name or a stack — those go to console.error, which is operator-only.
  */
 export function errorResponse(status, code, message, headers) {
-  return json({ error: message, code }, status, headers);
+  // ok:false is additive (2026-12-15): the errRes family and the
+  // resilience family already carried it, this family did not, so a
+  // client could not branch on one field across endpoints. error and
+  // code keep their exact old meaning and types.
+  return json({ ok: false, error: message, code }, status, headers);
 }
 
 /** Standard 429 with Retry-After. */
 export function tooManyRequests(headers, retryAfterSeconds = 30) {
   return json(
-    { error: "You're doing that very quickly. Give it a few seconds and try again.", code: "rate_limited" },
+    { ok: false, error: "You're doing that very quickly. Give it a few seconds and try again.", code: "rate_limited" },
     429,
     { ...(headers || {}), "Retry-After": String(retryAfterSeconds) }
   );
@@ -194,29 +198,75 @@ export function forbiddenOrigin(headers) {
  *
  * Two separate protections. Content-Length is checked first so an oversized
  * request is refused before it is buffered — but Content-Length is
- * client-supplied and may be absent on a chunked body, so the text is read and
- * measured too. `request.json()` on its own will happily buffer a body of any
+ * client-supplied and may be absent on a chunked body, so the stream is
+ * counted as it arrives and cancelled past the cap (readBodyTextCapped). `request.json()` on its own will happily buffer a body of any
  * size into a Worker's memory, which is a free denial-of-service.
  *
  * Returns { ok: true, body } or { ok: false, response }.
  */
-export async function readJsonBody(request, headers, maxBytes = 1_000_000) {
+/**
+ * Read a request body as text with a hard byte ceiling enforced while
+ * reading, not after. Content-Length is checked first so a declared
+ * oversized body is refused before any read, but the header can be
+ * absent (chunked) or lie, so the stream is counted chunk by chunk
+ * and cancelled the moment it crosses the cap. Before this, a chunked
+ * body was buffered whole by request.text() and only then measured,
+ * so the cap bounded what was accepted, not what was held in memory.
+ *
+ * Returns { ok: true, text }, { ok: false, tooLarge: true }, or
+ * { ok: false, tooLarge: false } when the body could not be read.
+ * The text under the cap is byte for byte what request.text() would
+ * return, which the Stripe webhook signature check depends on.
+ */
+export async function readBodyTextCapped(request, maxBytes) {
   const declared = Number(request.headers.get("Content-Length") || 0);
-  if (declared && declared > maxBytes) {
-    return { ok: false, response: errorResponse(413, "body_too_large", "That request is too large.", headers) };
+  if (declared && declared > maxBytes) return { ok: false, tooLarge: true };
+  const stream = request.body;
+  if (stream && typeof stream.getReader === "function") {
+    const reader = stream.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          try { await reader.cancel(); } catch { /* already gone */ }
+          return { ok: false, tooLarge: true };
+        }
+        chunks.push(value);
+      }
+    } catch {
+      return { ok: false, tooLarge: false };
+    } finally {
+      try { reader.releaseLock(); } catch { /* cancel already released it */ }
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    return { ok: true, text: new TextDecoder().decode(bytes) };
   }
+  // No stream to count (a stubbed request in tests): read and measure
+  // real bytes, because text length undercounts multibyte characters.
   let text;
   try {
     text = await request.text();
   } catch {
-    return { ok: false, response: errorResponse(400, "unreadable_body", "Couldn't read that request.", headers) };
+    return { ok: false, tooLarge: false };
   }
-  // text.length is UTF-16 code units, not bytes: a body of multibyte
-  // characters can be ~3x the "byte" ceiling in actual memory. Measure real
-  // bytes so the limit means what it says for every input.
-  if (new TextEncoder().encode(text).length > maxBytes) {
-    return { ok: false, response: errorResponse(413, "body_too_large", "That request is too large.", headers) };
+  if (new TextEncoder().encode(text).length > maxBytes) return { ok: false, tooLarge: true };
+  return { ok: true, text };
+}
+
+export async function readJsonBody(request, headers, maxBytes = 1_000_000) {
+  const read = await readBodyTextCapped(request, maxBytes);
+  if (!read.ok) {
+    return read.tooLarge
+      ? { ok: false, response: errorResponse(413, "body_too_large", "That request is too large.", headers) }
+      : { ok: false, response: errorResponse(400, "unreadable_body", "Couldn't read that request.", headers) };
   }
+  const text = read.text;
   try {
     const parsed = JSON.parse(text || "{}");
     // `null` is valid JSON, so JSON.parse succeeds and every downstream

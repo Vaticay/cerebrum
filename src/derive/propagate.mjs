@@ -67,9 +67,9 @@ export function propagateChain(steps, claimResult) {
         const claimResult = claimResultForStep;
         entry.state = claimResult.state;
         entry.reason = claimResult.state === "broken"
-          ? "The citing papers contradict this claim."
+          ? "The citing papers go against this paper. That count does not compare the words of your claim with the paper."
           : claimResult.state === "supported"
-            ? "The citing papers support this claim."
+            ? "The citing papers support this paper. That count does not compare the words of your claim with the paper."
             : (claimResult.reason || "The citing papers do not settle this claim.");
         entry.offset = entry.state === "broken" ? offsetAtDepth(0) : 0;
       } else {
@@ -97,7 +97,7 @@ export function propagateChain(steps, claimResult) {
           entry.offset = offsetAtDepth(entry.depth);
           entry.reason = "Broken through " + kindName(broken[0].step) + ". " +
             (broken[0].step.kind === "claim"
-              ? "The citing papers go against the claim, and this step rests on nothing else."
+              ? "The citing papers go against this paper, and this step rests on nothing else."
               : "That step is broken, and this step rests on nothing else.");
         } else if (doubtful.length) {
           entry.state = "cannot check";

@@ -45,7 +45,7 @@ import { ENTRY_REVIEW_STEPS_DAYS } from "../fieldNotes.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HISTORY_CAP = 12;
-const CLAIM_FAULT = "The citing papers contradict this claim.";
+const CLAIM_FAULT = "The citing papers go against this paper. That count does not compare the words of your claim with the paper.";
 
 /* The indices the stored document last recorded as broken. The
  * surface earns scars by comparing its previous broken set with

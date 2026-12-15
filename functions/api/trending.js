@@ -419,7 +419,7 @@ async function ensureTable(env) {
 
 export async function onRequest(context) {
   const { request, env, waitUntil } = context;
-  const cors = corsHeaders(request, env);
+  const cors = corsHeaders(request, env, { methods: "GET, OPTIONS" });
 
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   if (request.method !== "GET") return errRes("Method not allowed.", 405, "method_not_allowed", cors);

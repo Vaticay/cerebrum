@@ -268,7 +268,7 @@ await test("margin sentences name the fault in the exact words the surface rende
   const c = claimCases.find((x) => x.id === "sugar-raises");
   const claimResult = checkClaimStep(createStep({ ...c.step, position: 1 }), evidenceBank[c.id]);
   collect(claimResult);
-  assert.equal(faultSentence(claimResult), "The citing papers contradict this claim.");
+  assert.equal(faultSentence(claimResult), "The citing papers go against this paper. That count does not compare the words of your claim with the paper.");
 
   const held = checkSequence(toInputs(cleanProblem)).results[1];
   assert.equal(faultSentence(held), "", "a step that holds gets no sentence");

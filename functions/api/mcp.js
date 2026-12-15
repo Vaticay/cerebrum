@@ -21,7 +21,7 @@
 // protocol without any network. onRequest stays thin: method gate, rate
 // limit, body parse, dispatch.
 
-import { corsHeaders, clientIp, privacyKey, json } from "../lib/http.js";
+import { corsHeaders, clientIp, privacyKey, json, readBodyTextCapped } from "../lib/http.js";
 import { checkRateLimit, checkRateLimitMemoryOnly } from "../lib/rateLimit.js";
 import { normalizeDoi, readStatements } from "../lib/statements.js";
 
@@ -1327,23 +1327,17 @@ export async function onRequest(context) {
     return rateLimited();
   }
 
-  // Bounded body read (2026-10-16), the readJsonBody pattern from
-  // functions/lib/http.js: Content-Length is refused up front, then
-  // the text is measured in real bytes, because Content-Length can
-  // be absent and text length undercounts multibyte characters.
-  const declaredLength = Number(request.headers.get("Content-Length") || 0);
-  if (declaredLength && declaredLength > MCP_MAX_BODY_BYTES) {
-    return json(rpcError(null, -32600, "Request too large"), 413, cors);
+  // Bounded body read through the shared streaming cap: a declared
+  // oversized body is refused up front, and a chunked one is counted
+  // as it arrives and cancelled past the ceiling instead of being
+  // buffered whole and measured after.
+  const read = await readBodyTextCapped(request, MCP_MAX_BODY_BYTES);
+  if (!read.ok) {
+    return read.tooLarge
+      ? json(rpcError(null, -32600, "Request too large"), 413, cors)
+      : json(rpcError(null, -32700, "Parse error"), 400, cors);
   }
-  let text;
-  try {
-    text = await request.text();
-  } catch {
-    return json(rpcError(null, -32700, "Parse error"), 400, cors);
-  }
-  if (new TextEncoder().encode(text).length > MCP_MAX_BODY_BYTES) {
-    return json(rpcError(null, -32600, "Request too large"), 413, cors);
-  }
+  const text = read.text;
   const parsed = parseJsonRpcText(text);
   if (parsed.error) return json(parsed.error, 400, cors);
 

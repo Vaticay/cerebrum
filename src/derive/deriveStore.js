@@ -184,9 +184,9 @@ export function emptyDeriveStore() {
    (200 steps, 4000 characters a statement, 1000 a title), and
    everything else on a legitimate record rides through as
    stored. */
-const DERIVE_STEP_CAP = 200;
-const DERIVE_STATEMENT_CAP = 4000;
-const DERIVE_TITLE_CAP = 1000;
+export const DERIVE_STEP_CAP = 200;
+export const DERIVE_STATEMENT_CAP = 4000;
+export const DERIVE_TITLE_CAP = 1000;
 
 function deriveIsPlainObject(v) { return !!v && typeof v === "object" && !Array.isArray(v); }
 function deriveCappedString(v, cap) { return typeof v === "string" ? v.slice(0, cap) : ""; }

@@ -2180,8 +2180,16 @@ export function planWorkspaceImport(data) {
     if (away) plan.away = away;
   }
   if (workspaceIsPlainObject(data.preferences)) plan.preferences = planWorkspacePreferences(data.preferences);
-  const stores = ["saved", "history", "collections", "diagrams", "profile", "inbox", "nova", "bench", "derive", "away", "preferences"];
-  if (!stores.some((k) => k in plan)) return { ok: false, error: "That file does not look like a Cerebrum workspace file. Nothing was imported." };
+  /* A file carrying only an empty profile or preferences that all
+     failed validation would change nothing while announcing
+     success (2026-12-15). Those two sections count only when they
+     hold a value. An empty list store still counts: replacing the
+     library with an empty one is a real change the file asked for. */
+  const stores = ["saved", "history", "collections", "diagrams", "inbox", "nova", "bench", "derive", "away"];
+  const meaningful = stores.some((k) => k in plan)
+    || (plan.profile && Object.keys(plan.profile).length > 0)
+    || (plan.preferences && Object.keys(plan.preferences).length > 0);
+  if (!meaningful) return { ok: false, error: "That file does not look like a Cerebrum workspace file. Nothing was imported." };
   return plan;
 }
 
@@ -2378,6 +2386,101 @@ export function clearWorkspaceAwayState(storage) {
   const store = storage || (typeof localStorage !== "undefined" ? localStorage : null);
   if (!store || typeof store.removeItem !== "function") return;
   try { store.removeItem(WORKSPACE_AWAY_KEY); } catch { /* best effort; the clear continues */ }
+}
+
+/* The largest workspace file import will read (2026-12-15). A real
+   export is bounded by what this browser and the account hold, far
+   under this. The cap exists so a huge wrong file is refused with
+   plain words instead of freezing the tab while it is read whole. */
+export const WORKSPACE_IMPORT_MAX_BYTES = 50 * 1024 * 1024;
+
+/* Apply every storage section of an import plan as one transaction
+   (2026-12-15). Each section apply was already all or nothing for
+   its own keys, but the handler ran the library setters and the
+   inbox writes first, so a Bench refusal arrived after the library
+   had already been replaced while its copy claimed nothing had
+   changed, and an inbox write failure was only logged before the
+   success toast. Now the prior value of every key any section can
+   touch is snapshotted first, the sections run in one place, and
+   any refusal restores the snapshot, so the refusal copy is true
+   for the whole file. The caller runs the state setters only after
+   this returns ok, so a refused import changes nothing at all.
+   Storage is any localStorage shaped object. */
+export function applyWorkspaceStorageSections(plan, novaState, storage) {
+  const store = storage || (typeof localStorage !== "undefined" ? localStorage : null);
+  if (!store || typeof store.getItem !== "function" || typeof store.setItem !== "function") {
+    return { ok: false, error: "This browser would not store the import. Nothing was imported." };
+  }
+  const keys = [
+    WORKSPACE_INBOX_DRAFTS_KEY, WORKSPACE_INBOX_OUTBOX_KEY,
+    ...Object.values(WORKSPACE_LEARN_KEYS),
+    ...Object.values(WORKSPACE_BENCH_KEYS),
+    WORKSPACE_DERIVE_KEY, WORKSPACE_AWAY_KEY,
+  ];
+  let prior;
+  try { prior = keys.map((key) => [key, store.getItem(key)]); }
+  catch { return { ok: false, error: "This browser would not store the import. Nothing was imported." }; }
+  const rollback = () => {
+    for (const [key, raw] of prior) {
+      try {
+        if (raw == null) { if (typeof store.removeItem === "function") store.removeItem(key); }
+        else store.setItem(key, raw);
+      } catch { /* rollback is best effort; the failure is reported either way */ }
+    }
+  };
+  const fail = (error) => { rollback(); return { ok: false, error }; };
+  if (plan.inbox) {
+    const inboxEntries = [];
+    if (plan.inbox.drafts) inboxEntries.push([WORKSPACE_INBOX_DRAFTS_KEY, JSON.stringify(plan.inbox.drafts)]);
+    if (plan.inbox.outbox) inboxEntries.push([WORKSPACE_INBOX_OUTBOX_KEY, JSON.stringify(plan.inbox.outbox)]);
+    for (const [key, raw] of inboxEntries) {
+      try {
+        store.setItem(key, raw);
+        if (store.getItem(key) !== raw) throw new Error("stored value did not read back");
+      } catch {
+        return fail("Part of that file could not be saved in this browser. Nothing was imported.");
+      }
+    }
+  }
+  if (novaState) {
+    const appliedNova = applyCortexImport(novaState, store);
+    if (!appliedNova.ok) return fail(appliedNova.error);
+  }
+  if (plan.bench) {
+    const appliedBench = applyWorkspaceBenchState(plan.bench, store);
+    if (!appliedBench.ok) return fail(appliedBench.error);
+  }
+  if (plan.derive) {
+    const appliedDerive = applyWorkspaceDeriveState(plan.derive, store);
+    if (!appliedDerive.ok) return fail(appliedDerive.error);
+  }
+  if (plan.away) {
+    const appliedAway = applyWorkspaceAwayState(plan.away, store);
+    if (!appliedAway.ok) return fail(appliedAway.error);
+  }
+  return { ok: true };
+}
+
+/* Remove the local records Clear everything used to leave standing
+   unnamed (2026-12-15): inbox drafts and the unsent outbox, the
+   unsent question draft, and the retired Learn record export still
+   read back after a clear, legacy XP key included. All of these
+   live only in this browser, proven by their writers in inbox.jsx,
+   CerebrumApp.jsx, and LearnView.jsx. Diagrams and the profile
+   sync to the account, so they are not touched here; the dialog
+   names them as kept instead. Removal is best effort per key. */
+export function clearWorkspaceLocalRecords(storage) {
+  const store = storage || (typeof localStorage !== "undefined" ? localStorage : null);
+  if (!store || typeof store.removeItem !== "function") return;
+  const keys = [
+    WORKSPACE_INBOX_DRAFTS_KEY, WORKSPACE_INBOX_OUTBOX_KEY,
+    "cb_composer_draft_v1",
+    ...Object.values(WORKSPACE_LEARN_KEYS),
+    "cerebrum-learn-xp",
+  ];
+  for (const key of keys) {
+    try { store.removeItem(key); } catch { /* best effort per key; the clear continues */ }
+  }
 }
 
 function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPaletteName, accentName, setAccentName, customAccent, setCustomAccent, answerLength, setAnswerLength, factCheck, setFactCheck, typewriter, setTypewriter, muted, setMuted, soundMode, setSoundMode, animationMode, setAnimationMode, animSpeed, setAnimSpeed, sfx, setSessions, setSaved, saved, history, setHistory, highContrast, setHighContrast, fontSize, setFontSize, reducedTransparency, setReducedTransparency, autoplay, setAutoplay, dyslexicFont, setDyslexicFont, lineSpacing, setLineSpacing, focusHighlight, setFocusHighlight, citationStyle, setCitationStyle, readingProfile, setReadingProfile, user, onSignOut, onAccountDeleted, onOpenAuth, initialTab, onTabChange, close, dataDensity, setDataDensity, collections, setCollections, flowcharts, setFlowcharts, profile, setProfile, vaultCtl, proStatus, onOpenPro, onProChanged, onRegisterPasskey }) {
@@ -3623,16 +3726,18 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
                     const file = e.target.files?.[0];
                     e.target.value = "";
                     if (!file) return;
+                    if (file.size > WORKSPACE_IMPORT_MAX_BYTES) { toast("That file is too large to import here. Nothing was imported.", { tone: "error" }); return; }
                     const reader = new FileReader();
+                    reader.onerror = () => { toast("That file could not be read. Nothing was imported.", { tone: "error" }); };
                     reader.onload = () => {
-                      // Import replaces the current workspace — confirm before
-                      // touching anything, then validate the whole file into
-                      // a plan (planWorkspaceImport) so a malformed file can't
-                      // silently install garbage or half replace a store.
+                      /* Validate the whole file into a plan first, and
+                         only then ask to replace the workspace. The
+                         confirm used to fire before validation, so a
+                         file that was never going to import still
+                         asked permission to replace everything. */
                       let data;
                       try { data = JSON.parse(reader.result); }
                       catch { toast("Couldn't import that file. It isn't valid workspace JSON.", { tone: "error" }); return; }
-                      if (!window.confirm("Replace your current workspace (library, history, collections, diagrams, profile, Nova progress, Bench sessions and reviews, step checker workings, away news record, inbox drafts, preferences) with this file? This can't be undone.")) return;
                       try {
                         const plan = planWorkspaceImport(data);
                         if (!plan.ok) { toast(plan.error, { tone: "error" }); return; }
@@ -3646,43 +3751,19 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
                           if (!parsedNova.ok) { toast(parsedNova.error, { tone: "error" }); return; }
                           novaState = parsedNova.state;
                         }
+                        if (!window.confirm("Replace your current workspace (library, history, collections, diagrams, profile, Nova progress, Bench sessions and reviews, step checker workings, away news record, inbox drafts, preferences) with this file? This can't be undone.")) return;
+                        /* Every section that can refuse runs first, as
+                           one transaction with rollback. The state
+                           setters run only after all of it is stored,
+                           so a refusal leaves the library standing
+                           exactly as it was. */
+                        const applied = applyWorkspaceStorageSections(plan, novaState, localStorage);
+                        if (!applied.ok) { toast(applied.error, { tone: "error" }); return; }
                         if (plan.saved) setSaved(plan.saved);
                         if (plan.history) setHistory(plan.history);
                         if (plan.collections) setCollections(plan.collections);
                         if (plan.diagrams) setFlowcharts(plan.diagrams);
                         if (plan.profile) setProfile(plan.profile);
-                        if (plan.inbox) {
-                          if (plan.inbox.drafts) { try { localStorage.setItem(WORKSPACE_INBOX_DRAFTS_KEY, JSON.stringify(plan.inbox.drafts)); } catch (cbErr) { console.error("[Cerebrum] settings.jsx import: localStorage.setItem(WORKSPACE_INBOX_DRAFTS_KEY, ...); }:", cbErr); } }
-                          if (plan.inbox.outbox) { try { localStorage.setItem(WORKSPACE_INBOX_OUTBOX_KEY, JSON.stringify(plan.inbox.outbox)); } catch (cbErr) { console.error("[Cerebrum] settings.jsx import: localStorage.setItem(WORKSPACE_INBOX_OUTBOX_KEY, ...); }:", cbErr); } }
-                        }
-                        if (novaState) {
-                          const appliedNova = applyCortexImport(novaState, localStorage);
-                          if (!appliedNova.ok) { toast(appliedNova.error, { tone: "error" }); return; }
-                        }
-                        /* The bench section applies as one transaction
-                           of its own, after the Nova document: a file
-                           with no bench section never reaches this line,
-                           so older files leave Bench state untouched. */
-                        if (plan.bench) {
-                          const appliedBench = applyWorkspaceBenchState(plan.bench, localStorage);
-                          if (!appliedBench.ok) { toast(appliedBench.error, { tone: "error" }); return; }
-                        }
-                        /* The derive section applies the same way,
-                           after the Bench: a file with no derive
-                           section leaves the checker working exactly
-                           as it stands. */
-                        if (plan.derive) {
-                          const appliedDerive = applyWorkspaceDeriveState(plan.derive, localStorage);
-                          if (!appliedDerive.ok) { toast(appliedDerive.error, { tone: "error" }); return; }
-                        }
-                        /* The away section applies the same way,
-                           after the derive section: a file with no
-                           away section leaves the reading position
-                           exactly as it stands. */
-                        if (plan.away) {
-                          const appliedAway = applyWorkspaceAwayState(plan.away, localStorage);
-                          if (!appliedAway.ok) { toast(appliedAway.error, { tone: "error" }); return; }
-                        }
                         // Export writes preferences; restore them too so an
                         // import actually brings the workspace back whole.
                         if (plan.preferences) applyWorkspacePreferences(plan.preferences);
@@ -3752,14 +3833,14 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
       {clearOpen && (
         <Dialog label="Clear all data" onClose={() => setClearOpen(false)} zIndex={240}>
           <p style={{ fontSize: FONT_SIZES.body, fontWeight: 400, color: P.ink, lineHeight: 1.6, margin: "0 0 8px", fontFamily: "var(--cb-font)" }}>
-            Clear your conversations, saved articles, and search history, in this browser and in your account's synced copy, and your Bench sessions, Nova progress, and step checker workings in this browser, along with the record of which away news the Desk has already shown you.
+            Clear your conversations, saved articles, and search history, in this browser and in your account's synced copy, and your Bench sessions, Nova progress, and step checker workings in this browser, along with the record of which away news the Desk has already shown you. Your inbox drafts, unsent question draft, and old Nova learning record in this browser go too.
           </p>
           <p style={{ fontSize: FONT_SIZES.label, fontWeight: 400, color: P.ink2, lineHeight: 1.6, margin: 0, fontFamily: "var(--cb-font)" }}>
-            Preferences, watched topics, collections, documents, and this device's encryption keys are kept. This can't be undone.
+            Preferences, watched topics, collections, diagrams, your profile, documents, and this device's encryption keys are kept. This can't be undone.
           </p>
           <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 20, flexWrap: "wrap" }}>
             <UIButton P={P} variant="ghost" onClick={() => setClearOpen(false)} style={{ padding: "12px 16px", minHeight: 48, fontSize: FONT_SIZES.label, fontWeight: 500, background: "transparent", color: P.ink2, border: `1px solid ${P.line2}`, borderRadius: RADIUS.md, cursor: "pointer", fontFamily: "var(--cb-font)" }}>Keep my data</UIButton>
-            <UIButton P={P} variant="ghost" onClick={() => { setSessions([]); setSaved([]); setHistory([]); clearWorkspaceBenchState(localStorage); clearWorkspaceDeriveState(localStorage); clearWorkspaceAwayState(localStorage); setClearOpen(false); sfx(); }} style={{ padding: "12px 16px", minHeight: 48, fontSize: FONT_SIZES.label, fontWeight: 500, background: "#d13438", color: "#fff", border: "none", borderRadius: RADIUS.md, cursor: "pointer", fontFamily: "var(--cb-font)" }}>Clear everything</UIButton>
+            <UIButton P={P} variant="ghost" onClick={() => { setSessions([]); setSaved([]); setHistory([]); clearWorkspaceBenchState(localStorage); clearWorkspaceDeriveState(localStorage); clearWorkspaceAwayState(localStorage); clearWorkspaceLocalRecords(localStorage); setClearOpen(false); sfx(); toast("Cleared. Your library, history and Bench are empty."); }} style={{ padding: "12px 16px", minHeight: 48, fontSize: FONT_SIZES.label, fontWeight: 500, background: "#d13438", color: "#fff", border: "none", borderRadius: RADIUS.md, cursor: "pointer", fontFamily: "var(--cb-font)" }}>Clear everything</UIButton>
           </div>
         </Dialog>
       )}

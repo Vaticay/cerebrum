@@ -5,7 +5,7 @@
 // "disable on all devices" case). Always 200 — unsubscribing something
 // already gone is not an error.
 
-import { corsHeaders, readOriginAllowed, forbiddenOrigin, errorResponse, unauthorized, tooManyRequests, privacyKey } from "../../lib/http.js";
+import { corsHeaders, readOriginAllowed, forbiddenOrigin, errorResponse, unauthorized, tooManyRequests, privacyKey, readBodyTextCapped } from "../../lib/http.js";
 import { getSessionUser } from "../../lib/authHelpers.js";
 import { checkRateLimit } from "../../lib/rateLimit.js";
 import { PUSH_SUBSCRIPTIONS_DDL, removePushSubscription } from "../../lib/webpush.js";
@@ -33,14 +33,11 @@ export async function onRequest(context) {
     // all, exactly as a body that fails to parse did before. What
     // changed is only that an oversized body is no longer buffered
     // whole into worker memory on its way to being ignored.
-    const declared = Number(request.headers.get("Content-Length") || 0);
-    if (!(declared > 32 * 1024)) {
-      const text = await request.text();
-      if (new TextEncoder().encode(text).length <= 32 * 1024) {
-        const body = JSON.parse(text || "{}");
-        if (body && typeof body.endpoint === "string" && body.endpoint.length < 2000) {
-          endpoint = body.endpoint;
-        }
+    const read = await readBodyTextCapped(request, 32 * 1024);
+    if (read.ok) {
+      const body = JSON.parse(read.text || "{}");
+      if (body && typeof body.endpoint === "string" && body.endpoint.length < 2000) {
+        endpoint = body.endpoint;
       }
     }
   } catch { /* no body — remove all */ }

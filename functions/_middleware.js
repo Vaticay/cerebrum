@@ -102,6 +102,16 @@ export async function onRequest(context) {
   jsonLog("info", "request_end", { requestId, method, path, status: res.status, ms: Date.now() - t0 });
   // Unknown API paths fall through to the static HTML 404. Convert only
   // that shape. A handler that returns its own 404 JSON passes through.
+  // A 405 must carry Allow. Handlers build CORS with the exact methods
+  // the route accepts, so the stamp copies Access-Control-Allow-Methods
+  // rather than restating the list at every 405 site. A handler that
+  // set its own Allow (mcp) keeps it.
+  if (isApi && res.status === 405 && !res.headers.get("Allow")) {
+    const allow = res.headers.get("Access-Control-Allow-Methods");
+    if (allow) {
+      try { res.headers.set("Allow", allow); } catch { /* immutable headers, response matters more */ }
+    }
+  }
   if (isApi && res.status === 404 && (res.headers.get("Content-Type") || "").includes("text/html")) {
     return withId(errorResponse(404, "not_found", "That endpoint does not exist.", corsHeaders(context.request, context.env)));
   }

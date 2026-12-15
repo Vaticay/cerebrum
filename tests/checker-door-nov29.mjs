@@ -157,7 +157,7 @@ await test("the claim form says its lines are the reader's to write over", () =>
      example, and that what stands there is what gets checked. */
   assert.ok(surfaceSrc.includes("The claim and the paper start as an example."),
     "claim mode does not explain its form in one line");
-  assert.ok(surfaceSrc.includes("Type yours over them.") && surfaceSrc.includes("Whatever you leave in the two lines is what gets checked"),
+  assert.ok(surfaceSrc.includes("Type yours over them.") && surfaceSrc.includes("The count below is about the paper."),
     "claim mode does not tell the reader to write over the example");
 });
 

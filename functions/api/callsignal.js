@@ -162,6 +162,11 @@ export async function onRequest(context) {
   const { request, env } = context;
   const cors = corsHeaders(request, env);
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  // Method before origin and database: a DELETE used to answer 503
+  // with no database bound. GET and POST keep every gate below.
+  if (request.method !== "GET" && request.method !== "POST") {
+    return new Response(JSON.stringify({ ok: false, error: "Method not allowed.", code: "method_not_allowed" }), { status: 405, headers: cors });
+  }
   if (!readOriginAllowed(request, env)) {
     return new Response(JSON.stringify({ error: "Origin not allowed." }), { status: 403, headers: cors });
   }
@@ -353,7 +358,7 @@ export async function onRequest(context) {
       return new Response(JSON.stringify({ ok: true }), { status: 200, headers: cors });
     }
 
-    return new Response(JSON.stringify({ error: "Method not allowed." }), { status: 405, headers: cors });
+    return new Response(JSON.stringify({ ok: false, error: "Method not allowed.", code: "method_not_allowed" }), { status: 405, headers: cors });
   } catch (e) {
     console.error("Cerebrum call-signal endpoint error:", e);
     /* Returned HTTP 200 on a total failure, so every `res.ok` check on the

@@ -30,7 +30,7 @@ const LEVEL_PROMPTS = {
 };
 
 export async function onRequestPost({ request, env }) {
-  const cors = corsHeaders(request, env);
+  const cors = corsHeaders(request, env, { methods: "POST, OPTIONS" });
   if (!requireTrustedOrigin(request, env)) return forbiddenOrigin(cors);
 
   // 2026-11-06 (site debug, hostile inputs H5 and H6): this endpoint had
@@ -127,5 +127,5 @@ export async function onRequestPost({ request, env }) {
 }
 
 export async function onRequestOptions({ request, env }) {
-  return new Response(null, { status: 204, headers: corsHeaders(request, env) });
+  return new Response(null, { status: 204, headers: corsHeaders(request, env, { methods: "POST, OPTIONS" }) });
 }

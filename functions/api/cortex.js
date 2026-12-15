@@ -206,11 +206,13 @@ export async function onRequest(context) {
     if (!requireTrustedOrigin(request, env)) return forbiddenOrigin(cors);
     return new Response(null, { status: 204, headers: cors });
   }
-  if (!requireTrustedOrigin(request, env)) return forbiddenOrigin(cors);
-  if (request.method === "GET") return handleCatalogList(request, env, cors);
-  if (request.method !== "POST") {
+  // Method before origin for methods this route never accepts. GET and
+  // POST keep the origin gate exactly as before.
+  if (request.method !== "GET" && request.method !== "POST") {
     return errorResponse(405, "method_not_allowed", "Method not allowed.", cors);
   }
+  if (!requireTrustedOrigin(request, env)) return forbiddenOrigin(cors);
+  if (request.method === "GET") return handleCatalogList(request, env, cors);
   const parsed = await readJsonBody(request, cors, 32_000);
   if (!parsed.ok) return parsed.response;
   const action = parsed.body && parsed.body.action;

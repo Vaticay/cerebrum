@@ -627,6 +627,12 @@ export async function onRequest(context) {
   const cors = corsHeaders(request, env);
 
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  // Method before everything else: a DELETE used to meet the database
+  // check first and answer 503, which reads as an outage, not a wrong
+  // method. GET and POST keep every gate below in the same order.
+  if (request.method !== "GET" && request.method !== "POST") {
+    return errRes("Method not allowed.", 405, "method_not_allowed", cors);
+  }
 
   /* CSRF on the write path. Reads may omit Origin (same-origin GETs do);
    * writes must prove they came from one of our pages, because a cookie

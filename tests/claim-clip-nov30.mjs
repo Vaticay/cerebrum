@@ -64,7 +64,7 @@ await test("the claim statement is a textarea that wraps, not a single line inpu
 });
 
 await test("the claim statement textarea sizes its rows from its length, like the algebra steps", () => {
-  assert.ok(form.includes('rows={Math.max(1, Math.ceil((claimForm.statement || "").length / 60))}'),
+  assert.ok(form.includes('rows={statementRows(claimForm.statement)}'),
     "the claim statement rows are not sized from its length");
 });
 

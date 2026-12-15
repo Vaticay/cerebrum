@@ -18,8 +18,10 @@
  *
  *   2. Claims against a paper. An adapter over the statements
  *      pipeline shapes (functions/lib/statements.js readStatements
- *      output, or the raw stored rows): the claim passes only when
- *      held citing sentences support it and none contradict it.
+ *      output, or the raw stored rows). The stance counts describe
+ *      how citing sentences stand toward the paper. They do not
+ *      compare the words of the claim with the paper, and the copy
+ *      says so plainly instead of claiming a wording check.
  *
  * Every other kind returns cannot check, plainly. No generated
  * string in this module contains a dash character, per the copy
@@ -464,9 +466,9 @@ export function buildTutorCard(step, result) {
       ? String(result.citingContext.sentence).slice(0, 240)
       : "";
     question = "What do the papers that cite this paper actually say?";
-    why = "Papers that cite this one go against the claim." +
+    why = "Papers that cite this one go against this paper. That count does not compare the words of your claim with the paper." +
       (sentence ? " One of them reads: " + sentence : "");
-    nextMove = "Rewrite the claim so it matches what the citing papers say, or choose a paper the citing papers back up.";
+    nextMove = "Read the citing sentences below. Then decide whether this paper still backs the claim as you wrote it, or choose a paper the citing papers back up.";
   } else if (result.errorKind === "sign flip" && result.errorTerm) {
     question = "What sign should " + result.errorTerm + " carry in this step?";
     why = witnessText(result.witnessRaw, result.witnessVariable) + " The mistake is the sign on " + result.errorTerm + ".";
@@ -641,6 +643,27 @@ function normalizeEvidence(evidence) {
   return { items, counts, status };
 }
 
+/* The same DOI shape rule the statements store uses, mirrored here
+ * because this module also runs in the page. A DOI that does not
+ * normalize can never collect evidence, so it is named plainly
+ * instead of being reported as still collecting. */
+function normalizeClaimDoi(raw) {
+  const d = String(raw || "")
+    .trim()
+    .replace(/^doi:\s*/i, "")
+    .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")
+    .replace(/\/+$/, "")
+    .trim()
+    .replace(/[.,;:!?)\]]+$/, "");
+  return /^10\.\d{4,9}\//.test(d) ? d.toLowerCase() : null;
+}
+
+/* Said on every count based verdict. The counts prove how citing
+ * sentences stand toward the paper. Nothing here has read the
+ * claim against the paper, so the copy must not say it has. */
+const CLAIM_WORDING_NOTE =
+  "That count is about this paper. The checker has not compared the words of your claim with the paper.";
+
 export function checkClaimStep(step, evidence) {
   const ev = normalizeEvidence(evidence != null ? evidence : step.evidence);
   const { items, counts } = ev;
@@ -657,10 +680,19 @@ export function checkClaimStep(step, evidence) {
     });
   }
 
+  if (step.source && typeof step.source === "object" && "doi" in step.source &&
+      !normalizeClaimDoi(step.source.doi)) {
+    return finalize(step, {
+      ...base,
+      ...cannotCheck("That DOI does not look complete. Check it and try again.", "statements pipeline"),
+      counts,
+    });
+  }
+
   if (counts.supporting === 0 && counts.contradicting === 0 && counts.mentioning === 0) {
     return finalize(step, {
       ...base,
-      ...cannotCheck("No paper that cites this one has been read yet, so there is nothing to check the claim against.", "statements pipeline"),
+      ...cannotCheck("No paper that cites this one has been read yet, so there is nothing to check this paper against.", "statements pipeline"),
       counts,
     });
   }
@@ -670,7 +702,7 @@ export function checkClaimStep(step, evidence) {
       ...base,
       state: "supported",
       rule: "supporting citing sentences with none contradicting",
-      reason: "The sentences found in papers that cite this one support the claim, and none go against it.",
+      reason: "The sentences found in papers that cite this one support this paper, and none go against it. " + CLAIM_WORDING_NOTE,
       citingContext: firstOf("supporting"),
     });
   }
@@ -680,7 +712,7 @@ export function checkClaimStep(step, evidence) {
       ...base,
       state: "broken",
       rule: "contradicting citing sentences with none supporting",
-      reason: "The sentences found in papers that cite this one go against the claim, and none support it.",
+      reason: "The sentences found in papers that cite this one go against this paper, and none support it. " + CLAIM_WORDING_NOTE,
       citingContext: firstOf("contradicting"),
     };
     result.tutorCard = buildTutorCard(step, result);
@@ -691,8 +723,10 @@ export function checkClaimStep(step, evidence) {
     return finalize(step, {
       ...base,
       ...cannotCheck(
-        "Papers that cite this one point both ways on this claim: " + counts.supporting + " sentences support it and " +
-        counts.contradicting + " go against it. The checker will not call it either way.",
+        "Papers that cite this one point both ways on this paper: " + counts.supporting +
+        (counts.supporting === 1 ? " sentence supports it and " : " sentences support it and ") +
+        counts.contradicting + (counts.contradicting === 1 ? " goes against it. " : " go against it. ") +
+        "The checker will not call it either way. " + CLAIM_WORDING_NOTE,
         "statements pipeline"
       ),
       counts,
@@ -703,7 +737,7 @@ export function checkClaimStep(step, evidence) {
   return finalize(step, {
     ...base,
     ...cannotCheck(
-      "Papers cite this one, but none of their sentences support the claim or go against it, so the claim cannot be checked this way.",
+      "Papers cite this one, but none of their sentences support this paper or go against it, so this count cannot settle your claim. " + CLAIM_WORDING_NOTE,
       "statements pipeline"
     ),
     counts,

@@ -107,12 +107,12 @@ export function buildConfigReport(env) {
 
 export async function onRequest(context) {
   const { request, env } = context;
-  const cors = corsHeaders(request, env);
+  const cors = corsHeaders(request, env, { methods: "GET, OPTIONS" });
   if (!readOriginAllowed(request, env)) return forbiddenOrigin(cors);
 
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   if (request.method !== "GET") {
-    return new Response(JSON.stringify({ error: "Method not allowed." }), { status: 405, headers: cors });
+    return new Response(JSON.stringify({ ok: false, error: "Method not allowed.", code: "method_not_allowed" }), { status: 405, headers: cors });
   }
 
   // Founder-only, but still throttled: a credentialed probe loop against

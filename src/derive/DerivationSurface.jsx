@@ -275,6 +275,20 @@ function BreakRow({ result, reveal, onReveal, onDispute, disputed, offset }) {
  * doi.org link, capitals, a doi: prefix, surrounding spaces, or a
  * trailing full stop all find the same evidence as the bare DOI.
  * This mirrors normalizeDoi in functions/lib/statements.js. */
+/* Client caps, mirroring the store caps in deriveStore.js: a
+ * working holds 200 steps and a statement holds 4000 characters.
+ * A paste past either cap is cut with a plain note on the page,
+ * never silently, and a long line never asks for a wall of rows. */
+const STEP_CAP = 200;
+const STATEMENT_CAP = 4000;
+const DOI_CAP = 300;
+function cappedText(value, cap) {
+  return String(value || "").slice(0, cap);
+}
+function statementRows(text) {
+  return Math.min(8, Math.max(1, Math.ceil(String(text || "").length / 60)));
+}
+
 function normalizeDoiForLookup(raw) {
   const d = String(raw || "")
     .trim()
@@ -305,7 +319,15 @@ function citingMeta(item) {
  * paper, stance by stance, and name the collecting state plainly
  * when nothing is held yet. The counts are the endpoint's, over
  * the full stored set, never the page's own arithmetic. */
-function EvidenceCounts({ data, evidence }) {
+function EvidenceCounts({ data, evidence, doi }) {
+  if (doi !== undefined && !normalizeDoiForLookup(doi)) {
+    return (
+      <p className="dv-note">
+        <span className="dv-tag">Evidence</span>
+        No evidence can be collected until the DOI is complete.
+      </p>
+    );
+  }
   if (!data || data.failed) return null;
   const ev = evidence || { status: "collecting", counts: null, items: [] };
   let text;
@@ -313,9 +335,10 @@ function EvidenceCounts({ data, evidence }) {
     const total = ev.counts.supporting + ev.counts.contradicting + ev.counts.mentioning;
     text =
       total + (total === 1 ? " sentence" : " sentences") +
-      " from papers that cite this one. " + ev.counts.supporting + " support the claim. " +
+      " from papers that cite this one. " + ev.counts.supporting + " support this paper. " +
       ev.counts.contradicting + " go against it. " + ev.counts.mentioning + " only mention it.";
     if (ev.status === "collecting") text += " More are still being collected.";
+    text += " The checker has not compared the words of your claim with the paper.";
   } else if (ev.status === "empty") {
     text = "No sentences from citing papers yet. This paper has been read, and none were found.";
   } else if (ev.status === "unavailable") {
@@ -420,7 +443,7 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
         state: st.state,
         reason: st.reason,
         fault: st.state === "broken" && steps[i] && steps[i].kind === "claim"
-          ? "The citing papers contradict this claim."
+          ? "The citing papers go against this paper."
           : "",
         inheritedFrom: st.inheritedFrom,
       })),
@@ -430,10 +453,12 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
   }, [steps, states, scars, disputed, problem.title]);
 
   const setStepField = (i, field, value) => {
-    setSteps((prev) => prev.map((s, j) => (j === i ? { ...s, [field]: value } : s)));
+    const capped = cappedText(value, STATEMENT_CAP);
+    setSteps((prev) => prev.map((s, j) => (j === i ? { ...s, [field]: capped } : s)));
   };
   const setClaimDoi = (value) => {
-    setSteps((prev) => prev.map((s, j) => (j === claimIdx ? { ...s, source: { doi: value, title: "" } } : s)));
+    const capped = cappedText(value, DOI_CAP);
+    setSteps((prev) => prev.map((s, j) => (j === claimIdx ? { ...s, source: { doi: capped, title: "" } } : s)));
   };
 
   /* Step tools, the same set algebra mode offers (wave five,
@@ -487,7 +512,8 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
     setScars((cur) => cur.map((s) => (s === i ? j : s === j ? i : s)));
   };
   const addChainStep = () => {
-    setSteps((prev) => [
+    if (steps.length >= STEP_CAP) return;
+    setSteps((prev) => prev.length >= STEP_CAP ? prev : [
       ...prev,
       {
         id: "chainstep" + Date.now().toString(36) + prev.length,
@@ -516,7 +542,7 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
         <CheckerEyebrow />
         <h1>{problem.title}</h1>
         <p className="dv-purpose">
-          One claim, and the steps built on it. The claim is checked against what other papers say about its paper. If the claim fails, the steps built on it are marked too.
+          One claim, and the steps built on it. The paper under the claim is checked against what other papers say about it. If that count goes against the paper, the steps built on it are marked too.
         </p>
         {problem.starter ? (
           <p className="dv-note" style={{ marginTop: 10 }}>
@@ -553,9 +579,10 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
                     </span>
                     <textarea
                       className="dv-stmt"
-                      rows={Math.max(1, Math.ceil((s.statement || "").length / 60))}
+                      rows={statementRows(s.statement)}
                       style={s.kind === "note" ? { fontFamily: "var(--font)", fontSize: 17, lineHeight: 1.5 } : { lineHeight: 1.5 }}
                       value={s.statement}
+                      maxLength={STATEMENT_CAP}
                       aria-label={kindLabel(s) + " text"}
                       onChange={(e) => setStepField(i, "statement", e.target.value)}
                       spellCheck={false}
@@ -573,6 +600,7 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
                           rows={1}
                           style={{ fontSize: 16, overflowWrap: "anywhere" }}
                           value={s.source ? s.source.doi : ""}
+                          maxLength={DOI_CAP}
                           aria-label="Paper DOI"
                           placeholder="Paper DOI"
                           onChange={(e) => setClaimDoi(e.target.value)}
@@ -601,7 +629,7 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
                     </p>
                   )}
                   {s.kind === "claim" && (
-                    <EvidenceCounts data={claimData} evidence={claimEvidence} />
+                    <EvidenceCounts data={claimData} evidence={claimEvidence} doi={claimStep ? (claimStep.source ? claimStep.source.doi : "") : undefined} />
                   )}
                   <div className="dv-steptools">
                     {i > 0 && (
@@ -675,6 +703,12 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
             Add a step
           </button>
         </div>
+        {steps.length >= STEP_CAP && (
+          <p className="dv-note">
+            <span className="dv-tag">Steps</span>
+            This working holds 200 steps, which is the most it can hold.
+          </p>
+        )}
 
         {claimEvidence.items.length > 0 && (
           <div className="dv-evidence">
@@ -740,6 +774,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
     doi: claimCases[0].step.source.doi,
     title: claimCases[0].step.source.title || "",
   }));
+  const [pasteNote, setPasteNote] = useState("");
   const [claimReveal, setClaimReveal] = useState(0);
   const [claimDisputed, setClaimDisputed] = useState(false);
   const [drawn, setDrawn] = useState(0);
@@ -961,7 +996,8 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
   const segVisible = (i) => i < drawn && (breakSeg === null || i < breakSeg || breakRevealed);
 
   const setStepField = (i, field, value) => {
-    setSteps((prev) => prev.map((s, j) => (j === i ? { ...s, [field]: value } : s)));
+    const capped = cappedText(value, STATEMENT_CAP);
+    setSteps((prev) => prev.map((s, j) => (j === i ? { ...s, [field]: capped } : s)));
     if (field === "statement") {
       setDisputed((prev) => {
         if (!prev[i]) return prev;
@@ -1005,20 +1041,47 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
    * single line paste falls through to the ordinary behavior. */
   const pasteSteps = (e, i) => {
     const text = e.clipboardData ? e.clipboardData.getData("text") : "";
-    if (!text || !/\n/.test(text)) return;
+    if (!text) return;
     const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0);
-    if (lines.length < 2) return;
+    if (lines.length < 2) {
+      if (text.length <= STATEMENT_CAP) { setPasteNote(""); return; }
+      e.preventDefault();
+      setStepField(i, "statement", cappedText(lines[0] || text.trim(), STATEMENT_CAP));
+      setPasteNote("That line was longer than 4000 characters, so only the first 4000 were kept.");
+      return;
+    }
     e.preventDefault();
-    setSteps((prev) => [
-      ...prev.slice(0, i),
-      { ...prev[i], statement: lines[0] },
-      ...lines.slice(1).map((statement) => ({ kind: "algebra line", statement, justification: "" })),
-      ...prev.slice(i + 1),
-    ]);
+    const room = Math.max(0, STEP_CAP - (steps.length - 1));
+    const kept = lines.slice(0, room);
+    const shortened = kept.some((l) => l.length > STATEMENT_CAP);
+    const capped = kept.map((l) => l.slice(0, STATEMENT_CAP));
+    const notes = [];
+    if (kept.length < lines.length) {
+      notes.push(kept.length === 0
+        ? "No pasted lines were kept. A working holds 200 steps at most."
+        : kept.length === 1
+          ? "Only the first pasted line was kept. A working holds 200 steps at most."
+          : "Only the first " + kept.length + " pasted lines were kept. A working holds 200 steps at most.");
+    }
+    if (shortened) notes.push("Lines longer than 4000 characters were shortened to 4000.");
+    setPasteNote(notes.join(" "));
+    if (!capped.length) return;
+    setSteps((prev) => {
+      const roomNow = Math.max(0, STEP_CAP - (prev.length - 1));
+      const use = capped.slice(0, roomNow);
+      if (!use.length || !prev[i]) return prev;
+      return [
+        ...prev.slice(0, i),
+        { ...prev[i], statement: use[0] },
+        ...use.slice(1).map((statement) => ({ kind: "algebra line", statement, justification: "" })),
+        ...prev.slice(i + 1),
+      ];
+    });
   };
 
   const setClaimField = (field, value) => {
-    setClaimForm((prev) => ({ ...prev, [field]: value, ...(field === "doi" ? { title: "" } : {}) }));
+    const capped = cappedText(value, field === "doi" ? DOI_CAP : STATEMENT_CAP);
+    setClaimForm((prev) => ({ ...prev, [field]: capped, ...(field === "doi" ? { title: "" } : {}) }));
     setClaimReveal(0);
     setClaimDisputed(false);
   };
@@ -1099,6 +1162,12 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
 
         {mode === "algebra" && (
           <>
+            {pasteNote && (
+              <p className="dv-note" style={{ marginTop: 10 }}>
+                <span className="dv-tag">Paste</span>
+                {pasteNote}
+              </p>
+            )}
             <div className="dv-steps">
               {steps.map((s, i) => {
                 const r = results ? results[i] : null;
@@ -1137,6 +1206,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                         className="dv-just"
                         rows={1}
                         value={s.justification}
+                        maxLength={STATEMENT_CAP}
                         placeholder="The rule or reason for this move"
                         aria-label={"Step " + (i + 1) + " justification"}
                         onChange={(e) => setStepField(i, "justification", e.target.value)}
@@ -1161,6 +1231,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                         <input
                           className="dv-stmt"
                           value={s.statement}
+                          maxLength={STATEMENT_CAP}
                           aria-label={"Step " + (i + 1) + " statement"}
                           placeholder={s.statement ? undefined : i === 0 ? "Type a step, or paste your steps" : "Type a step"}
                           autoFocus={isBlankWorking && i === 0}
@@ -1204,11 +1275,17 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
               <button
                 type="button"
                 className="dv-add"
-                onClick={() => setSteps((prev) => [...prev, { kind: "algebra line", statement: "", justification: "" }])}
+                onClick={() => setSteps((prev) => prev.length >= STEP_CAP ? prev : [...prev, { kind: "algebra line", statement: "", justification: "" }])}
               >
                 Add a step
               </button>
             </div>
+            {steps.length >= STEP_CAP && (
+              <p className="dv-note">
+                <span className="dv-tag">Steps</span>
+                This working holds 200 steps, which is the most it can hold.
+              </p>
+            )}
           </>
         )}
 
@@ -1216,7 +1293,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
           <>
             <p className="dv-note" style={{ marginTop: 18 }}>
               <span className="dv-tag">Your claim</span>
-              The claim and the paper start as an example. Type yours over them. Whatever you leave in the two lines is what gets checked.
+              The claim and the paper start as an example. Type yours over them. The count below is about the paper. It does not compare the words of your claim with the paper.
             </p>
             <div className="dv-steps">
               <div className={"dv-row" + (claimResult ? " dv-checked" : "") + (claimBroken ? " dv-broken-row" : "")}>
@@ -1231,9 +1308,10 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                     <span className={"dv-no" + (claimBroken ? " dv-broken-no" : "")}>01</span>
                     <textarea
                       className="dv-stmt"
-                      rows={Math.max(1, Math.ceil((claimForm.statement || "").length / 60))}
+                      rows={statementRows(claimForm.statement)}
                       style={{ lineHeight: 1.5 }}
                       value={claimForm.statement}
+                      maxLength={STATEMENT_CAP}
                       aria-label="Your claim"
                       placeholder="The claim, in your own words"
                       onChange={(e) => setClaimField("statement", e.target.value)}
@@ -1252,6 +1330,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                       rows={1}
                       style={{ fontSize: 16, overflowWrap: "anywhere" }}
                       value={claimForm.doi}
+                      maxLength={DOI_CAP}
                       aria-label="Paper DOI"
                       placeholder="Paper DOI"
                       onChange={(e) => setClaimField("doi", e.target.value)}
@@ -1277,7 +1356,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                       {claimResult.reason}
                     </p>
                   )}
-                  <EvidenceCounts data={claimData} evidence={claimEvidence} />
+                  <EvidenceCounts data={claimData} evidence={claimEvidence} doi={claimForm.doi} />
                 </div>
               </div>
 

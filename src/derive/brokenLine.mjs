@@ -57,7 +57,7 @@ function witnessClause(result) {
 export function faultSentence(result) {
   if (!result || result.state !== "broken") return "";
   if (result.domain === "claim") {
-    return "The citing papers contradict this claim.";
+    return "The citing papers go against this paper. That count does not compare the words of your claim with the paper.";
   }
   const term = result.errorTerm || "a term";
   switch (result.errorKind) {

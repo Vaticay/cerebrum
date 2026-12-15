@@ -182,7 +182,7 @@ await test("push subscribe parses through the bounded reader, not request.json()
 });
 
 await test("push unsubscribe bounds the body it reads before ignoring it", () => {
-  assert.ok(unsubscribeSrc.includes("declared > 32 * 1024"), "unsubscribe has no declared size gate");
+  assert.ok(unsubscribeSrc.includes("readBodyTextCapped(request, 32 * 1024)"), "unsubscribe has no capped reader");
   assert.ok(!unsubscribeSrc.includes("await request.json()"), "unsubscribe still buffers raw JSON");
 });
 

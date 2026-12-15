@@ -18,7 +18,7 @@
 
 import {
   corsHeaders, requireTrustedOrigin, forbiddenOrigin, errorResponse,
-  tooManyRequests, unauthorized, json, readJsonBody, clientIp, privacyKey,
+  tooManyRequests, unauthorized, json, readJsonBody, readBodyTextCapped, clientIp, privacyKey,
 } from "../../lib/http.js";
 import { checkRateLimit } from "../../lib/rateLimit.js";
 import { getSessionUser } from "../../lib/authHelpers.js";
@@ -507,7 +507,19 @@ async function handleWebhook(context, cors) {
     return errorResponse(503, "no_db", "No database.", cors);
   }
   const sig = request.headers.get("stripe-signature") || "";
-  const raw = await request.text();
+  // Size cap before signature verification (2026-12-15): this read had
+  // no ceiling at all, so an unsigned caller could make the worker
+  // buffer any body size on its way to a 400. Stripe events are small
+  // JSON, well under 256 KB. Under the cap the text is byte for byte
+  // what request.text() returned, so verification is unchanged; over
+  // the cap nothing is verified and nothing is applied.
+  const read = await readBodyTextCapped(request, 256 * 1024);
+  if (!read.ok) {
+    return read.tooLarge
+      ? errorResponse(413, "body_too_large", "That request is too large.", cors)
+      : errorResponse(400, "bad_payload", "Bad payload.", cors);
+  }
+  const raw = read.text;
   // Stripe signs test-mode events with the test endpoint secret and live
   // events with the live one. Accept either configured secret so a single
   // endpoint serves both modes — a valid HMAC is still required.
@@ -613,11 +625,14 @@ export async function onRequest(context) {
     return handleWebhook(context, cors);
   }
 
-  if (!requireTrustedOrigin(request, env)) return forbiddenOrigin(cors);
-  if (request.method === "GET") return handleStatus(request, env, cors);
-  if (request.method !== "POST") {
+  // Method before origin for methods this route never accepts. GET and
+  // POST keep the origin gate exactly as before, and the webhook branch
+  // above still runs first on its signature alone.
+  if (request.method !== "GET" && request.method !== "POST") {
     return errorResponse(405, "method_not_allowed", "Method not allowed.", cors);
   }
+  if (!requireTrustedOrigin(request, env)) return forbiddenOrigin(cors);
+  if (request.method === "GET") return handleStatus(request, env, cors);
   const parsed = await readJsonBody(request, cors, 32_000);
   if (!parsed.ok) return parsed.response;
   const action = parsed.body && parsed.body.action;

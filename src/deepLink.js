@@ -19,6 +19,20 @@
  * @param {string} search window.location.search (with or without leading ?)
  * @returns {string|null} the trimmed query, or null when there is none
  */
+/* The search endpoint reads at most this many characters of a
+   question and quietly drops the rest (MAX_QUERY_LEN in
+   functions/api/search.js). The client caps to the same length
+   before asking, so the question on screen is the question that
+   was searched, and the reader is told when a cap happened
+   (Dec 15 2026). Keep the two numbers in step. */
+export const MAX_QUESTION_CHARS = 2000;
+
+export function capQuestion(raw) {
+  const question = String(raw == null ? "" : raw).trim();
+  if (question.length <= MAX_QUESTION_CHARS) return { question, shortened: false };
+  return { question: question.slice(0, MAX_QUESTION_CHARS), shortened: true };
+}
+
 export function getDeepLinkQuery(search) {
   let params;
   try {

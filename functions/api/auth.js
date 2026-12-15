@@ -590,7 +590,7 @@ export async function onRequest(context) {
   }
 
   if (request.method !== "POST") {
-    return json({ error: "Method not allowed." }, 405, cors);
+    return json({ ok: false, error: "Method not allowed.", code: "method_not_allowed" }, 405, cors);
   }
 
   // 2026-09-12: bounded body read — request.json() alone buffers any size.

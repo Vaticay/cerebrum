@@ -285,7 +285,7 @@ for (const wording of [
      the paper, stance by stance. */
   check("claim surfaces state what the store holds",
     surfaceSrc.includes("EvidenceCounts") && surfaceSrc.includes("from papers that cite this one") &&
-    surfaceSrc.includes("support the claim"));
+    surfaceSrc.includes("support this paper"));
   check("no Against label remains on the claim surfaces", !surfaceSrc.includes("Against:"));
   /* PIN UPDATED 2026-11-29 (checker words wave): the way back
      button was renamed in plain words, steps for working.

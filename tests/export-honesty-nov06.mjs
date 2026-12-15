@@ -392,7 +392,7 @@ await test("a malformed bench section is refused field by field, never applied w
 await test("the settings handlers wire the bench section through export and import", () => {
   assert.ok(settingsSrc.includes("bench: readWorkspaceBenchState(),"),
     "the workspace export does not build its bench section from the live Bench state");
-  assert.ok(settingsSrc.includes("applyWorkspaceBenchState(plan.bench, localStorage)"),
+  assert.ok(settingsSrc.includes("applyWorkspaceBenchState(plan.bench, store)"),
     "the workspace import does not apply a planned bench section");
   assert.ok(settingsSrc.includes("Bench sessions and reviews"),
     "the import confirm does not name the Bench state the file now replaces");
@@ -496,7 +496,7 @@ await test("a file with no derive section leaves the checker working untouched, 
 await test("the settings handlers wire the derive section through export and import", () => {
   assert.ok(settingsSrc.includes("derive: readWorkspaceDeriveState(),"),
     "the workspace export does not build its derive section from the live checker state");
-  assert.ok(settingsSrc.includes("applyWorkspaceDeriveState(plan.derive, localStorage)"),
+  assert.ok(settingsSrc.includes("applyWorkspaceDeriveState(plan.derive, store)"),
     "the workspace import does not apply a planned derive section");
   assert.ok(settingsSrc.includes("step checker workings"),
     "the import confirm and the clear dialog do not name the step checker workings they replace or clear");
