@@ -99,37 +99,74 @@ export function trendingMediaOf(item) {
   return { kind: "image", url, poster: null, credit: outlet, creditUrl: null, license: null, source: outlet, verified: false };
 }
 
+/* Query parameters that only record where a click came from. Every
+   other parameter stays in the key: some outlets put the article
+   identity itself in the query (story?id=1 against story?id=2), and
+   stripping the whole query collapsed those distinct articles into
+   one record. Keeping an unknown parameter can at worst keep two
+   copies of one story apart, which clustering then groups; dropping
+   an identifying one loses a story outright. */
+const TRENDING_TRACKING_PARAMS = new Set([
+  "fbclid", "gclid", "dclid", "msclkid", "mc_cid", "mc_eid",
+  "ref", "ref_src", "referrer", "source", "campaign", "medium",
+  "share", "shared", "output", "amp", "_ga", "igshid", "spm",
+]);
 export function normalizeTrendingUrl(url) {
-  return String(url || "").trim().toLowerCase()
-    .replace(/^https?:\/\//, "").replace(/^www\./, "")
-    .replace(/[?#].*$/, "").replace(/\/+$/, "");
+  const raw = String(url || "").trim().replace(/#.*$/, "");
+  const qAt = raw.indexOf("?");
+  const base = (qAt === -1 ? raw : raw.slice(0, qAt))
+    .toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "")
+    .replace(/\/+$/, "");
+  if (qAt === -1) return base;
+  const kept = raw.slice(qAt + 1).split("&").filter(Boolean).filter((pair) => {
+    const key = pair.split("=")[0].toLowerCase();
+    return !key.startsWith("utm_") && !TRENDING_TRACKING_PARAMS.has(key);
+  }).map((pair) => {
+    const eq = pair.indexOf("=");
+    return eq === -1 ? pair.toLowerCase() : pair.slice(0, eq).toLowerCase() + pair.slice(eq);
+  }).sort();
+  return kept.length ? base + "?" + kept.join("&") : base;
 }
 export function normalizeTrendingTitle(title) {
   return String(title || "").trim().toLowerCase().replace(/\s+/g, " ");
 }
 export function dedupeTrendingItems(items) {
+  const list = Array.isArray(items) ? items.filter((x) => x && typeof x === "object") : [];
   const seenUrls = new Set();
   const seenDois = new Set();
-  const titleOwner = new Map();
+  const seenTitles = new Set();
   const out = [];
-  for (const item of items) {
+  /* Titles that carry a DOI somewhere in the list, decided before
+     the walk so the result cannot depend on order. The old walk
+     kept both records when the DOI free copy came first and dropped
+     it when the DOI copy came first, so the same edition deduped
+     differently on feed order alone. DOIs compare lowercased, the
+     way clustering already compared them: a DOI differing only by
+     letter case is the same work. */
+  const titlesWithDoi = new Set();
+  for (const item of list) {
+    if (trendingDoiOf(item)) {
+      const t = normalizeTrendingTitle(item.title);
+      if (t) titlesWithDoi.add(t);
+    }
+  }
+  for (const item of list) {
     const urlKey = normalizeTrendingUrl(item.url);
-    const doiKey = trendingDoiOf(item);
+    const rawDoi = trendingDoiOf(item);
+    const doiKey = rawDoi ? rawDoi.trim().toLowerCase() : null;
     const titleKey = normalizeTrendingTitle(item.title);
     if (urlKey && seenUrls.has(urlKey)) continue;
     if (doiKey && seenDois.has(doiKey)) continue;
     // Same title, different DOI: two different records that happen to
-    // share a generic title. Only a title match with no DOI on either
-    // side still counts as the same record here; story level grouping
-    // below handles same event coverage.
-    if (titleKey && titleOwner.has(titleKey)) {
-      const ownerDoi = titleOwner.get(titleKey);
-      if (!ownerDoi && !doiKey) continue;
-      if (ownerDoi && !doiKey) continue;
-    }
+    // share a generic title, so DOI bearing copies all stay. A copy
+    // with no DOI beside a DOI bearing copy of the same title is the
+    // same record with less identity, whichever order they arrive
+    // in, and a second DOI free copy is a repeat. Story level
+    // grouping below handles same event coverage.
+    if (titleKey && !doiKey && (titlesWithDoi.has(titleKey) || seenTitles.has(titleKey))) continue;
     if (urlKey) seenUrls.add(urlKey);
     if (doiKey) seenDois.add(doiKey);
-    if (titleKey && !titleOwner.has(titleKey)) titleOwner.set(titleKey, doiKey);
+    if (titleKey) seenTitles.add(titleKey);
     out.push(item);
   }
   return out;
@@ -266,7 +303,8 @@ export function clusterTrendingItems(items) {
   return out;
 }
 export function trendStoryKey(item) {
-  return trendingDoiOf(item) || normalizeTrendingUrl(item && item.url) || normalizeTrendingTitle(item && item.title);
+  const doi = trendingDoiOf(item);
+  return (doi ? doi.trim().toLowerCase() : "") || normalizeTrendingUrl(item && item.url) || normalizeTrendingTitle(item && item.title);
 }
 
 /* The persistence label a story earns once it has been in the
@@ -274,9 +312,18 @@ export function trendStoryKey(item) {
    on its first day gets no label: while the archive is young every
    item reads 1, so the label would say nothing, and a missing or
    malformed trend field reads as day 1, never as a claim. */
+/* A day count is a whole number of edition days. Anything else
+   (a fraction, a negative, an exponent sized corrupt value) is
+   malformed and reads as no claim, the same as a missing field.
+   The cap is generous: the archive keeps fourteen editions, so a
+   count past a year of days cannot have come from it. */
+function cleanDaysPresent(item) {
+  const days = item && item.trend ? item.trend.daysPresent : null;
+  return Number.isInteger(days) && days >= 0 && days <= 366 ? days : null;
+}
 export function trendPersistenceLabel(item) {
-  const days = item && item.trend && Number.isFinite(item.trend.daysPresent) ? item.trend.daysPresent : 1;
-  return days > 1 ? `Day ${days} in the edition` : null;
+  const days = cleanDaysPresent(item);
+  return days !== null && days > 1 ? `Day ${days} in the edition` : null;
 }
 
 /* The edition's trend ordering, the client counterpart of the
@@ -287,11 +334,23 @@ export function trendPersistenceLabel(item) {
    through to its tiebreakers, which is the honest behavior on a
    young archive: it ranks by what the edition actually knows. */
 export function compareByTrend(a, b) {
-  const da = a && a.trend && Number.isFinite(a.trend.daysPresent) ? a.trend.daysPresent : 0;
-  const db = b && b.trend && Number.isFinite(b.trend.daysPresent) ? b.trend.daysPresent : 0;
-  if (db !== da) return db - da;
-  const ca = a && typeof a.citedByCount === "number" ? a.citedByCount : -1;
-  const cb = b && typeof b.citedByCount === "number" ? b.citedByCount : -1;
-  if (cb !== ca) return cb - ca;
-  return new Date((b && b.publishedAt) || 0).getTime() - new Date((a && a.publishedAt) || 0).getTime();
+  /* Corrupt counts and dates read as missing, never as NaN: a NaN
+     comparator result leaves sort order undefined, so one bad item
+     could shuffle the whole edition. A reported count is a finite
+     nonnegative number; anything else is unreported and ranks below
+     a reported zero, same as null. */
+  const da = cleanDaysPresent(a) || 0;
+  const db = cleanDaysPresent(b) || 0;
+  if (db !== da) return db > da ? 1 : -1;
+  const cleanCount = (x) => (x && Number.isFinite(x.citedByCount) && x.citedByCount >= 0 ? x.citedByCount : -1);
+  const ca = cleanCount(a);
+  const cb = cleanCount(b);
+  if (cb !== ca) return cb > ca ? 1 : -1;
+  const cleanTime = (x) => {
+    const t = new Date((x && x.publishedAt) || 0).getTime();
+    return Number.isFinite(t) ? t : 0;
+  };
+  const ta = cleanTime(a);
+  const tb = cleanTime(b);
+  return tb === ta ? 0 : tb > ta ? 1 : -1;
 }

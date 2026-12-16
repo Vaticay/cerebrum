@@ -39,17 +39,63 @@ export const HTML_NAMED_ENTITIES = {
   ndash: "–", mdash: "—", hellip: "…",
   lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”",
   trade: "™", reg: "®", copy: "©", deg: "°",
+  /* Greek letters and the common symbols abstracts actually carry.
+     The old table covered about twenty names, so an answer copying
+     &alpha;, &micro;, &plusmn; or &le; out of a source showed the
+     reader raw entity text. Keys are case sensitive where the
+     entity is: &Delta; and &delta; are different letters. */
+  Alpha: "Α", Beta: "Β", Gamma: "Γ", Delta: "Δ", Epsilon: "Ε", Zeta: "Ζ",
+  Eta: "Η", Theta: "Θ", Iota: "Ι", Kappa: "Κ", Lambda: "Λ", Mu: "Μ",
+  Nu: "Ν", Xi: "Ξ", Omicron: "Ο", Pi: "Π", Rho: "Ρ", Sigma: "Σ",
+  Tau: "Τ", Upsilon: "Υ", Phi: "Φ", Chi: "Χ", Psi: "Ψ", Omega: "Ω",
+  alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε", zeta: "ζ",
+  eta: "η", theta: "θ", iota: "ι", kappa: "κ", lambda: "λ", mu: "μ",
+  nu: "ν", xi: "ξ", omicron: "ο", pi: "π", rho: "ρ", sigma: "σ",
+  sigmaf: "ς", tau: "τ", upsilon: "υ", phi: "φ", chi: "χ", psi: "ψ",
+  omega: "ω", thetasym: "ϑ", upsih: "ϒ", piv: "ϖ", micro: "µ", plusmn: "±",
+  le: "≤", ge: "≥", ne: "≠", approx: "≈", times: "×", divide: "÷",
+  minus: "−", infin: "∞", radic: "√", prop: "∝", part: "∂", nabla: "∇",
+  isin: "∈", notin: "∉", ni: "∋", prod: "∏", sum: "∑", lowast: "∗",
+  bull: "•", prime: "′", Prime: "″", oline: "‾", frasl: "⁄", real: "ℜ",
+  image: "ℑ", alefsym: "ℵ", larr: "←", uarr: "↑", rarr: "→", darr: "↓",
+  harr: "↔", crarr: "↵", forall: "∀", exist: "∃", empty: "∅", and: "∧",
+  or: "∨", cap: "∩", cup: "∪", int: "∫", there4: "∴", sim: "∼",
+  cong: "≅", equiv: "≡", sub: "⊂", sup: "⊃", nsub: "⊄", sube: "⊆",
+  supe: "⊇", oplus: "⊕", otimes: "⊗", perp: "⊥", sdot: "⋅", lceil: "⌈",
+  rceil: "⌉", lfloor: "⌊", rfloor: "⌋", lang: "⟨", rang: "⟩", loz: "◊",
+  spades: "♠", clubs: "♣", hearts: "♥", diams: "♦", iexcl: "¡", cent: "¢",
+  pound: "£", curren: "¤", yen: "¥", brvbar: "¦", sect: "§", uml: "¨",
+  ordf: "ª", laquo: "«", not: "¬", shy: "\u00ad", macr: "¯", acute: "´",
+  para: "¶", middot: "·", cedil: "¸", sup1: "¹", sup2: "²", sup3: "³",
+  ordm: "º", raquo: "»", frac14: "¼", frac12: "½", frac34: "¾", iquest: "¿",
+  Agrave: "À", Aacute: "Á", Acirc: "Â", Atilde: "Ã", Auml: "Ä", Aring: "Å",
+  AElig: "Æ", Ccedil: "Ç", Egrave: "È", Eacute: "É", Ecirc: "Ê", Euml: "Ë",
+  Igrave: "Ì", Iacute: "Í", Icirc: "Î", Iuml: "Ï", ETH: "Ð", Ntilde: "Ñ",
+  Ograve: "Ò", Oacute: "Ó", Ocirc: "Ô", Otilde: "Õ", Ouml: "Ö", Oslash: "Ø",
+  Ugrave: "Ù", Uacute: "Ú", Ucirc: "Û", Uuml: "Ü", Yacute: "Ý", THORN: "Þ",
+  szlig: "ß", agrave: "à", aacute: "á", acirc: "â", atilde: "ã", auml: "ä",
+  aring: "å", aelig: "æ", ccedil: "ç", egrave: "è", eacute: "é", ecirc: "ê",
+  euml: "ë", igrave: "ì", iacute: "í", icirc: "î", iuml: "ï", eth: "ð",
+  ntilde: "ñ", ograve: "ò", oacute: "ó", ocirc: "ô", otilde: "õ", ouml: "ö",
+  oslash: "ø", ugrave: "ù", uacute: "ú", ucirc: "û", uuml: "ü", yacute: "ý",
+  thorn: "þ", yuml: "ÿ", OElig: "Œ", oelig: "œ", Scaron: "Š", scaron: "š",
+  Yuml: "Ÿ", fnof: "ƒ", circ: "ˆ", tilde: "˜", zwnj: "\u200c", zwj: "\u200d",
+  lrm: "\u200e", rlm: "\u200f", sbquo: "‚", bdquo: "„", dagger: "†", Dagger: "‡",
+  permil: "‰", lsaquo: "‹", rsaquo: "›", euro: "€",
 };
 export function decodeHtmlEntities(s) {
   return String(s == null ? "" : s).replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);/g, (m, ent) => {
     if (ent[0] === "#") {
       const code = ent[1] === "x" || ent[1] === "X" ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
-      if (Number.isFinite(code) && code > 0 && code < 0x110000) {
+      /* A surrogate code point is not a character; decoding it
+         planted a lone surrogate in the answer text. Leave the raw
+         entity standing instead. */
+      if (Number.isFinite(code) && code > 0 && code < 0x110000 && !(code >= 0xd800 && code <= 0xdfff)) {
         try { return String.fromCodePoint(code); } catch { return m; }
       }
       return m;
     }
-    const named = HTML_NAMED_ENTITIES[ent.toLowerCase()];
+    const named = HTML_NAMED_ENTITIES[ent] !== undefined ? HTML_NAMED_ENTITIES[ent] : HTML_NAMED_ENTITIES[ent.toLowerCase()];
     return named !== undefined ? named : m;
   });
 }
@@ -149,6 +195,22 @@ export function historyEntryLabel(h, fallback = "Untitled answer") {
 // state (bug). Falling back to `url` before giving up keeps two different
 // untitled papers distinct in the overwhelmingly common case where they at
 // least have different URLs.
+/* Title identity, shared by sourceKey and sourceKeys so the two
+   cannot drift. Letters and numbers in any script count: the old
+   a to z filter stripped a Chinese, Arabic, or Cyrillic title down
+   to nothing, so two different papers with no DOI and no URL both
+   keyed to the empty url key and dedupe, save, and pin state
+   treated them as one paper. Accents still fold through NFKD. */
+function normalizedSourceTitle(s) {
+  const title = s && (typeof s.title === "string" || typeof s.title === "number") ? String(s.title) : "";
+  return title.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/\s+/g, " ");
+}
+function normalizedSourceDoi(s) {
+  const raw = s && (typeof s.doi === "string" || typeof s.doi === "number" ? s.doi : s.DOI);
+  const doi = String(raw || "").replace(/^https?:\/\/(dx\.)?doi\.org\//i, "").toLowerCase().replace(/\/+$/, "").trim().replace(/[.,;:!?)\]]+$/, "");
+  return /^10\.\d{4,9}\//.test(doi) ? doi : "";
+}
 export function sourceKey(s) {
   // DOI first when present: the backend dedupes on DOI-vs-title key
   // intersection, so the frontend key must agree or the same paper (one
@@ -157,11 +219,11 @@ export function sourceKey(s) {
   // does (case/punctuation/whitespace-insensitive) so both ends collapse
   // the same pairs.
   if (!s) return "";
-  const doi = String(s.doi || s.DOI || "").replace(/^https?:\/\/(dx\.)?doi\.org\//i, "").toLowerCase().replace(/\/+$/, "").trim().replace(/[.,;:!?)\]]+$/, "");
-  if (/^10\.\d{4,9}\//.test(doi)) return "doi:" + doi;
-  const t = String(s.title || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+  const doi = normalizedSourceDoi(s);
+  if (doi) return "doi:" + doi;
+  const t = normalizedSourceTitle(s);
   if (t) return "title:" + t;
-  return "url:" + String(s.url || "").toLowerCase().trim();
+  return "url:" + String(typeof s.url === "string" ? s.url : "").toLowerCase().trim();
 }
 
 /* Every key a source record carries, strongest first — the frontend mirror
@@ -174,11 +236,11 @@ export function sourceKeys(s) {
   const keys = [];
   const push = (k) => { if (k && !keys.includes(k)) keys.push(k); };
   if (s) {
-    const doi = String(s.doi || s.DOI || "").replace(/^https?:\/\/(dx\.)?doi\.org\//i, "").toLowerCase().replace(/\/+$/, "").trim().replace(/[.,;:!?)\]]+$/, "");
-    if (/^10\.\d{4,9}\//.test(doi)) push("doi:" + doi);
-    const t = String(s.title || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+    const doi = normalizedSourceDoi(s);
+    if (doi) push("doi:" + doi);
+    const t = normalizedSourceTitle(s);
     if (t) push("title:" + t);
-    const u = String(s.url || "").toLowerCase().trim();
+    const u = String(typeof s.url === "string" ? s.url : "").toLowerCase().trim();
     if (u) push("url:" + u);
   }
   return keys.length ? keys : [""];
@@ -222,9 +284,28 @@ export function stripMarkdown(md) {
 export const YT_ID_RE = /^[\w-]{11}$/;
 export function getYouTubeId(v) {
   if (v && v.id && YT_ID_RE.test(v.id)) return v.id;
-  const url = (v && v.url) || "";
-  const m = url.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|shorts\/|embed\/))([\w-]{11})/);
-  return m ? m[1] : null;
+  /* The host must actually be YouTube, and the id must be the whole
+     segment or parameter. The old pattern matched a youtube.com
+     path on any host and took the first 11 characters of a longer
+     id, embedding a video nobody named. */
+  let parsed;
+  try { parsed = new URL(String((v && v.url) || "")); } catch { return null; }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+  const host = parsed.hostname.toLowerCase();
+  const segment = parsed.pathname.split("/").filter(Boolean);
+  if (host === "youtu.be" || host === "www.youtu.be") {
+    return segment.length === 1 && YT_ID_RE.test(segment[0]) ? segment[0] : null;
+  }
+  const youtubeHosts = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com"]);
+  if (!youtubeHosts.has(host)) return null;
+  if (segment.length === 1 && segment[0] === "watch") {
+    const id = parsed.searchParams.get("v") || "";
+    return YT_ID_RE.test(id) ? id : null;
+  }
+  if (segment.length === 2 && ["shorts", "embed", "live", "v"].includes(segment[0])) {
+    return YT_ID_RE.test(segment[1]) ? segment[1] : null;
+  }
+  return null;
 }
 
 /* Journal-name display casing.
@@ -272,20 +353,35 @@ export function formatJournalName(raw) {
    the APIs never returned. So: positive counts always show; an honest
    zero shows only when the paper is old enough that zero means something;
    otherwise nothing renders, and unknown stays unknown. */
-export function formatCitationCount(citations, year, noun) {
-  if (typeof citations !== "number" || citations < 0) return "";
-  if (citations > 0) return `${citations.toLocaleString()} ${noun}${citations === 1 ? "" : "s"}`;
+export function formatCitationCount(citations, year, noun = "citation") {
+  /* A count is a whole number or it is unknown. NaN used to fall
+     through to the zero branch and print an invented 0 citations,
+     Infinity printed as an infinity count, and a fraction printed
+     as a fraction of a citation. Unknown stays unknown: nothing
+     renders. */
+  if (!Number.isInteger(citations) || citations < 0) return "";
+  const word = typeof noun === "string" && noun ? noun : "citation";
+  if (citations > 0) return `${citations.toLocaleString()} ${word}${citations === 1 ? "" : "s"}`;
   const y = parseInt(year, 10);
-  if (y && y <= new Date().getFullYear() - 2) return `0 ${noun}s`;
+  if (y && y <= new Date().getFullYear() - 2) return `0 ${word}s`;
   return "";
 }
 export function formatCitation(source, style, index) {
-  const s = source || {};
-  const authors = s.authors || "";
-  const title = s.title || "Untitled";
-  const journal = formatJournalName(s.journal || "");
-  const year = s.year || "n.d.";
-  const url = s.url || "";
+  const s = source && typeof source === "object" ? source : {};
+  /* Stored and server records do not all carry authors as one
+     string; an array of names threw on authors.trim and took the
+     whole bibliography export down. Names join the way the string
+     form already reads, and anything unusable reads as no authors
+     rather than as object text. The other fields get the same
+     guard for the same reason. */
+  const textField = (v) => (typeof v === "string" || typeof v === "number" ? String(v) : "");
+  const authors = Array.isArray(s.authors)
+    ? s.authors.map((a) => textField(a && typeof a === "object" ? (a.name || a.fullName) : a).trim()).filter(Boolean).join(", ")
+    : textField(s.authors);
+  const title = textField(s.title) || "Untitled";
+  const journal = formatJournalName(textField(s.journal));
+  const year = textField(s.year) || "n.d.";
+  const url = textField(s.url);
   // v28 fix: every style below used to unconditionally append ". " after
   // `authors` — fine when authors is a plain name list ("Smith J, Doe A"),
   // but the backend's own authors string sometimes already ends in "et
@@ -335,7 +431,7 @@ export function formatCitation(source, style, index) {
       // generator in this file, toBibTeX() above, already gets this right —
       // `cerebrum${s.year || ""}_${i+1}` — so the two exports disagreed for
       // any undated source. Match that convention here.
-      const key = "cerebrum" + (s.year || "") + "_" + index;
+      const key = "cerebrum" + (year === "n.d." ? "" : year) + "_" + index;
       const fields = [];
       if (authors) fields.push(`  author = {${authors}}`);
       if (title) fields.push(`  title = {${title}}`);
@@ -350,7 +446,7 @@ export function formatCitation(source, style, index) {
 }
 
 export function formatBibliography(sources, style) {
-  return (sources || [])
+  return (Array.isArray(sources) ? sources : [])
     .map((s, i) => formatCitation(s, style, i + 1))
     .join(style === "bibtex" ? "\n\n" : "\n\n");
 }

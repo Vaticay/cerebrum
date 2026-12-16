@@ -53,32 +53,52 @@ const KIND_ALIASES = {
 };
 
 export function normalizeKind(kind) {
-  const k = String(kind || "").trim().toLowerCase();
-  return KIND_ALIASES[k] || k;
+  const k = typeof kind === "string" ? kind.trim().toLowerCase() : "";
+  /* Own keys only. A plain lookup let prototype names through:
+   * normalizeKind of constructor returned the Object function,
+   * and that function text was then printed in checker copy
+   * (morning wave Dec 16, lane C). */
+  return Object.hasOwn(KIND_ALIASES, k) ? KIND_ALIASES[k] : k;
+}
+
+/* Only written words count as words. An object justification used
+ * to coerce to the text [object Object] and pass the gate that
+ * requires a recorded reason (morning wave Dec 16, lane C). */
+function textOf(value) {
+  return typeof value === "string" ? value : "";
+}
+
+function plainObject(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 
 export function createStep(input = {}) {
+  const step = plainObject(input);
   return {
-    id: input.id != null ? String(input.id) : null,
-    projectId: input.projectId != null ? String(input.projectId) : null,
-    position: Number.isFinite(input.position) ? input.position : null,
-    kind: normalizeKind(input.kind),
-    statement: String(input.statement || ""),
-    justification: String(input.justification || ""),
-    source: input.source || null,
-    evidence: input.evidence || null,
+    id: step.id != null && (typeof step.id === "string" || typeof step.id === "number")
+      ? String(step.id) : null,
+    projectId: step.projectId != null &&
+      (typeof step.projectId === "string" || typeof step.projectId === "number")
+      ? String(step.projectId) : null,
+    position: Number.isFinite(step.position) ? step.position : null,
+    kind: normalizeKind(step.kind),
+    statement: textOf(step.statement),
+    justification: textOf(step.justification),
+    source: step.source || null,
+    evidence: step.evidence || null,
     state: "unchecked",
     history: [],
   };
 }
 
 export function disputeStep(step, note) {
+  const s = plainObject(step);
   return {
-    ...step,
+    ...s,
     state: "disputed",
     history: [
-      ...(Array.isArray(step.history) ? step.history : []),
-      { action: "dispute", note: String(note || ""), previousState: step.state || "unchecked" },
+      ...(Array.isArray(s.history) ? s.history : []),
+      { action: "dispute", note: textOf(note), previousState: s.state || "unchecked" },
     ],
   };
 }
@@ -163,6 +183,15 @@ const MAX_SIGN_CHAIN = 100;
 const TOO_TANGLED = "This step is too tangled for the checker to read yet.";
 
 function tokenize(side) {
+  /* A space inside a number is not decoration. Stripping every
+   * space first read 2 3 as 23, a number nobody wrote, and a
+   * false step passed on it (evening wave Dec 15, item 10). A
+   * digit, space, digit run reads cannot check instead, and so
+   * does a space splitting a decimal point from its digits. Spaces
+   * around operators and before a variable stay ordinary. */
+  if (/[0-9]\s+[0-9]|[0-9]\s+\.[0-9]|[0-9]\.\s+[0-9]|(^|[^0-9])\.\s+[0-9]/.test(String(side))) {
+    throw new CannotCheck("This step has a space inside a number, so the checker cannot tell which number was meant.");
+  }
   const s = String(side)
     .replace(/−/g, "-")
     .replace(/×/g, "*")
@@ -352,9 +381,17 @@ function sideEqual(s1, s2) { return feq(s1.a, s2.a) && feq(s1.b, s2.b); }
 function termPhrase(line, side, term, value) {
   if (term === "a") {
     const coef = feq(value, F1) ? "" : formatFraction(value);
-    return "the term " + coef + line.variable;
+    /* A huge coefficient is named in words, and the words need
+     * their space before the variable: a number with 41 digits x,
+     * never digitsx (morning wave Dec 16, lane C). */
+    const joiner = coef.includes(" ") ? " " : "";
+    return "the term " + coef + joiner + line.variable;
   }
   return "the constant " + formatFraction(value);
+}
+
+function linesSameSides(p, c) {
+  return sideEqual(p.L, c.L) && sideEqual(p.R, c.R);
 }
 
 /* Try to name the single slip that turns the line above into this
@@ -363,41 +400,43 @@ function identifyError(prev, curr) {
   const sides = ["L", "R"];
   const terms = ["a", "b"];
 
+  /* Exact shape first. Equivalence alone cannot tell a term that
+   * crossed the equals sign keeping its sign from a term whose
+   * sign flipped in place: both candidate lines give the same
+   * answer, so the moved reading used to win every time and an
+   * in place flip was worded as a crossing (morning wave Dec 16,
+   * lane C). When the candidate sides match this line side for
+   * side, the shape itself says which slip happened. */
+  const candidates = [];
   for (const side of sides) {
     const other = side === "L" ? "R" : "L";
     for (const term of terms) {
       const value = prev[side][term];
       if (fzero(value)) continue;
-      const cand = cloneLine(prev);
-      cand[other][term] = fadd(cand[other][term], value);
-      cand[side][term] = F0;
-      if (linesEquivalent(cand, curr)) {
-        return { kind: "sign flip", term: termPhrase(prev, side, term, value), moved: true };
-      }
+      const moved = cloneLine(prev);
+      moved[other][term] = fadd(moved[other][term], value);
+      moved[side][term] = F0;
+      candidates.push({ cand: moved, kind: "sign flip", term: termPhrase(prev, side, term, value), moved: true });
+      const inplace = cloneLine(prev);
+      inplace[side][term] = fneg(value);
+      candidates.push({ cand: inplace, kind: "sign flip", term: termPhrase(prev, side, term, value), moved: false });
+      const dropped = cloneLine(prev);
+      dropped[side][term] = F0;
+      candidates.push({ cand: dropped, kind: "term dropped", term: termPhrase(prev, side, term, value) });
     }
   }
-
-  for (const side of sides) {
-    for (const term of terms) {
-      const value = prev[side][term];
-      if (fzero(value)) continue;
-      const cand = cloneLine(prev);
-      cand[side][term] = fneg(value);
-      if (linesEquivalent(cand, curr)) {
-        return { kind: "sign flip", term: termPhrase(prev, side, term, value), moved: false };
-      }
+  for (const c of candidates) {
+    if (linesSameSides(c.cand, curr)) {
+      return { kind: c.kind, term: c.term, moved: Boolean(c.moved) };
     }
   }
-
-  for (const side of sides) {
-    for (const term of terms) {
-      const value = prev[side][term];
-      if (fzero(value)) continue;
-      const cand = cloneLine(prev);
-      cand[side][term] = F0;
-      if (linesEquivalent(cand, curr)) {
-        return { kind: "term dropped", term: termPhrase(prev, side, term, value) };
-      }
+  /* No exact shape: the slip arrived with a rearrangement, and
+   * equivalence is all that can be read. A sign flip found this
+   * way is named without claiming the term crossed, because the
+   * crossing reading and the in place reading are equivalent. */
+  for (const c of candidates) {
+    if (linesEquivalent(c.cand, curr)) {
+      return { kind: c.kind, term: c.term, moved: false };
     }
   }
 
@@ -462,8 +501,8 @@ export function buildTutorCard(step, result) {
   let nextMove;
 
   if (result.domain === "claim") {
-    const sentence = result.citingContext && result.citingContext.sentence
-      ? String(result.citingContext.sentence).slice(0, 240)
+    const sentence = result.citingContext && typeof result.citingContext.sentence === "string"
+      ? result.citingContext.sentence.slice(0, 240)
       : "";
     question = "What do the papers that cite this paper actually say?";
     why = "Papers that cite this one go against this paper. That count does not compare the words of your claim with the paper." +
@@ -508,7 +547,7 @@ export function buildTutorCard(step, result) {
  * ------------------------------------------------------------------ */
 
 function finalize(step, result) {
-  if (result.state === "supported" && !String(step.justification || "").trim()) {
+  if (result.state === "supported" && !textOf(step && step.justification).trim()) {
     return {
       ...result,
       state: "cannot check",
@@ -531,7 +570,7 @@ function cannotCheck(reason, method) {
  * ------------------------------------------------------------------ */
 
 function checkAlgebraStep(step, previousStep) {
-  if (!previousStep || !String(previousStep.statement || "").trim()) {
+  if (!previousStep || !textOf(previousStep.statement).trim()) {
     return cannotCheck("There is no step above this one to check it against.", "deterministic rule");
   }
   let prev;
@@ -608,16 +647,17 @@ function checkAlgebraStep(step, previousStep) {
 function normalizeEvidence(evidence) {
   const items = [];
   let counts = null;
+  let countsValid = true;
   let status = null;
 
   const pushItem = (raw) => {
-    if (!raw) return;
-    const sentence = String(raw.sentence || raw.context || "").trim();
-    const stance = String(raw.stance || "").trim().toLowerCase();
+    if (!raw || typeof raw !== "object") return;
+    const sentence = textOf(raw.sentence || raw.context).trim();
+    const stance = textOf(raw.stance).trim().toLowerCase();
     if (!sentence || !["supporting", "contradicting", "mentioning"].includes(stance)) return;
-    const citing = raw.citing
-      ? { title: raw.citing.title || null, year: raw.citing.year || null, doi: raw.citing.doi || null }
-      : { title: raw.citing_title || null, year: raw.citing_year || null, doi: raw.citing_doi || null };
+    const citing = raw.citing && typeof raw.citing === "object"
+      ? { title: textOf(raw.citing.title) || null, year: raw.citing.year || null, doi: textOf(raw.citing.doi) || null }
+      : { title: textOf(raw.citing_title) || null, year: raw.citing_year || null, doi: textOf(raw.citing_doi) || null };
     items.push({ sentence, stance, citing });
   };
 
@@ -628,11 +668,23 @@ function normalizeEvidence(evidence) {
     if (Array.isArray(evidence.items)) evidence.items.forEach(pushItem);
     if (Array.isArray(evidence.rows)) evidence.rows.forEach(pushItem);
     if (evidence.counts && typeof evidence.counts === "object") {
-      counts = {
-        supporting: Number(evidence.counts.supporting) || 0,
-        contradicting: Number(evidence.counts.contradicting) || 0,
-        mentioning: Number(evidence.counts.mentioning) || 0,
-      };
+      /* Counts are counts. A fractional, negative, or non finite
+       * count is corrupt evidence, not a verdict: half a
+       * supporting sentence used to read supported, and a
+       * negative contradicting count produced a reason claiming
+       * no paper took a side (morning wave Dec 16, lane C). A
+       * missing field still reads as zero, as before. */
+      counts = { supporting: 0, contradicting: 0, mentioning: 0 };
+      for (const key of Object.keys(counts)) {
+        const value = evidence.counts[key];
+        if (value === undefined) continue;
+        if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+          countsValid = false;
+          counts[key] = 0;
+        } else {
+          counts[key] = value;
+        }
+      }
     }
   }
 
@@ -640,7 +692,7 @@ function normalizeEvidence(evidence) {
     counts = { supporting: 0, contradicting: 0, mentioning: 0 };
     for (const item of items) counts[item.stance]++;
   }
-  return { items, counts, status };
+  return { items, counts, countsValid, status };
 }
 
 /* The same DOI shape rule the statements store uses, mirrored here
@@ -648,7 +700,7 @@ function normalizeEvidence(evidence) {
  * normalize can never collect evidence, so it is named plainly
  * instead of being reported as still collecting. */
 function normalizeClaimDoi(raw) {
-  const d = String(raw || "")
+  const d = textOf(raw)
     .trim()
     .replace(/^doi:\s*/i, "")
     .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")
@@ -665,32 +717,51 @@ const CLAIM_WORDING_NOTE =
   "That count is about this paper. The checker has not compared the words of your claim with the paper.";
 
 export function checkClaimStep(step, evidence) {
-  const ev = normalizeEvidence(evidence != null ? evidence : step.evidence);
+  const s = plainObject(step);
+  const ev = normalizeEvidence(evidence != null ? evidence : s.evidence);
   const { items, counts } = ev;
   const firstOf = (stance) => items.find((i) => i.stance === stance) || null;
+  /* The verdict names the claim it belongs to, so propagation can
+   * refuse a verdict handed to a different claim or paper
+   * instead of serving it blindly (evening wave Dec 15, item
+   * 12). Additive fields only. */
   const base = { domain: "claim", method: "statements pipeline", counts };
+  const ownDoi = s.source && typeof s.source === "object"
+    ? normalizeClaimDoi(s.source.doi) : null;
+  if (ownDoi) base.doi = ownDoi;
+  if (s.id != null && (typeof s.id === "string" || typeof s.id === "number")) {
+    base.stepId = String(s.id);
+  }
 
   /* No claim written, no verdict, whatever the counts say. The
    * counts alone used to pass an emptied claim as supported. */
-  if (!String(step.statement || "").trim()) {
-    return finalize(step, {
+  if (!textOf(s.statement).trim()) {
+    return finalize(s, {
       ...base,
       ...cannotCheck("Write the claim first, then the checker can check it against the paper.", "statements pipeline"),
       counts,
     });
   }
 
-  if (step.source && typeof step.source === "object" && "doi" in step.source &&
-      !normalizeClaimDoi(step.source.doi)) {
-    return finalize(step, {
+  if (s.source && typeof s.source === "object" && "doi" in s.source &&
+      !normalizeClaimDoi(s.source.doi)) {
+    return finalize(s, {
       ...base,
       ...cannotCheck("That DOI does not look complete. Check it and try again.", "statements pipeline"),
       counts,
     });
   }
 
+  if (!ev.countsValid) {
+    return finalize(s, {
+      ...base,
+      ...cannotCheck("The citation counts held for this paper do not read as whole counts, so this claim cannot be checked from them.", "statements pipeline"),
+      counts,
+    });
+  }
+
   if (counts.supporting === 0 && counts.contradicting === 0 && counts.mentioning === 0) {
-    return finalize(step, {
+    return finalize(s, {
       ...base,
       ...cannotCheck("No paper that cites this one has been read yet, so there is nothing to check this paper against.", "statements pipeline"),
       counts,
@@ -698,7 +769,7 @@ export function checkClaimStep(step, evidence) {
   }
 
   if (counts.supporting > 0 && counts.contradicting === 0) {
-    return finalize(step, {
+    return finalize(s, {
       ...base,
       state: "supported",
       rule: "supporting citing sentences with none contradicting",
@@ -715,12 +786,12 @@ export function checkClaimStep(step, evidence) {
       reason: "The sentences found in papers that cite this one go against this paper, and none support it. " + CLAIM_WORDING_NOTE,
       citingContext: firstOf("contradicting"),
     };
-    result.tutorCard = buildTutorCard(step, result);
-    return finalize(step, result);
+    result.tutorCard = buildTutorCard(s, result);
+    return finalize(s, result);
   }
 
   if (counts.supporting > 0 && counts.contradicting > 0) {
-    return finalize(step, {
+    return finalize(s, {
       ...base,
       ...cannotCheck(
         "Papers that cite this one point both ways on this paper: " + counts.supporting +
@@ -734,7 +805,7 @@ export function checkClaimStep(step, evidence) {
     });
   }
 
-  return finalize(step, {
+  return finalize(s, {
     ...base,
     ...cannotCheck(
       "Papers cite this one, but none of their sentences support this paper or go against it, so this count cannot settle your claim. " + CLAIM_WORDING_NOTE,
@@ -761,44 +832,64 @@ export function checkClaimStep(step, evidence) {
  * the store held settled evidence for the paper (proven
  * 2026-11-29 against the endpoint's exact call shape). */
 function claimEvidenceFor(step, context) {
-  let ev = context.statements != null ? context.statements : context.evidence;
+  const ctx = plainObject(context);
+  let ev = ctx.statements != null ? ctx.statements : ctx.evidence;
   if (
     ev && typeof ev === "object" && !Array.isArray(ev) &&
     !Array.isArray(ev.items) && !Array.isArray(ev.rows) && !ev.counts &&
-    step.source && step.source.doi
+    step.source && typeof step.source === "object" && step.source.doi
   ) {
-    const doi = String(step.source.doi).trim();
-    const byDoi = ev[doi] || ev[doi.toLowerCase()] || null;
-    if (byDoi) ev = byDoi;
+    /* Resolve by the step own normalized DOI, own keys only. A
+     * map holding other papers, or no entry for this one, is
+     * missing evidence for this claim and reads cannot check.
+     * It is never read as this claim evidence, and a prototype
+     * name is never read as an entry (morning wave Dec 16). */
+    const raw = textOf(step.source.doi).trim();
+    const normalized = normalizeClaimDoi(raw);
+    let found = null;
+    for (const key of [normalized, raw, raw.toLowerCase()]) {
+      if (key && Object.hasOwn(ev, key)) { found = ev[key]; break; }
+    }
+    ev = found;
   }
   return ev;
 }
 
 export function checkStep(step, context = {}) {
-  const s = { ...createStep(step), state: step && step.state, history: (step && step.history) || [] };
+  const raw = plainObject(step);
+  const ctx = plainObject(context);
+  const s = { ...createStep(raw), state: raw.state, history: raw.history || [] };
   const kind = normalizeKind(s.kind);
   if (kind === "algebra line") {
-    const previousStep = context.previousStep ||
-      (context.previousStatement ? { statement: context.previousStatement } : null);
+    const previousStep = ctx.previousStep ||
+      (ctx.previousStatement ? { statement: ctx.previousStatement } : null);
     return checkAlgebraStep(s, previousStep);
   }
   if (kind === "claim against a paper") {
-    return checkClaimStep(s, claimEvidenceFor(s, context));
+    return checkClaimStep(s, claimEvidenceFor(s, ctx));
   }
+  /* Only a known kind is named. The raw kind used to be echoed
+   * into this sentence, so a dashed or prototype kind printed
+   * verbatim, native function text included (morning wave
+   * Dec 16, lane C). */
+  const named = STEP_KINDS.includes(kind) ? "a step of kind " + kind : "this kind of step";
   return cannotCheck(
-    "This checker cannot check a step of kind " + (kind || "unknown") + " yet. So far it checks algebra steps and claims against a paper.",
+    "This checker cannot check " + named + " yet. So far it checks algebra steps and claims against a paper.",
     "none"
   );
 }
 
 export function applyResult(step, result) {
+  const s = plainObject(step);
+  const r = plainObject(result);
+  const state = typeof r.state === "string" ? r.state : "cannot check";
   return {
-    ...step,
-    state: result.state,
+    ...s,
+    state,
     lastCheck: result,
     history: [
-      ...(Array.isArray(step.history) ? step.history : []),
-      { action: "check", state: result.state, rule: result.rule || null },
+      ...(Array.isArray(s.history) ? s.history : []),
+      { action: "check", state, rule: r.rule || null },
     ],
   };
 }
@@ -811,7 +902,8 @@ export function checkSequence(steps, context = {}) {
   let previousWritten = null;
 
   list.forEach((raw, idx) => {
-    const step = createStep({ ...raw, position: raw.position != null ? raw.position : idx + 1 });
+    const rawStep = plainObject(raw);
+    const step = createStep({ ...rawStep, position: rawStep.position != null ? rawStep.position : idx + 1 });
     let result;
     /* Unwritten lines stay silent (checker words wave, 2026-11-29).
      * An algebra line with nothing written in it is not judged at
@@ -823,7 +915,7 @@ export function checkSequence(steps, context = {}) {
      * it. The reading of a written line is unchanged: the first
      * written line is the starting line, and every written line
      * after it is checked against the last written line above it. */
-    if (normalizeKind(step.kind) === "algebra line" && !String(step.statement || "").trim()) {
+    if (normalizeKind(step.kind) === "algebra line" && !textOf(step.statement).trim()) {
       result = { state: "unchecked", method: "none", rule: null, reason: "" };
       results.push(result);
       outSteps.push(applyResult(step, result));

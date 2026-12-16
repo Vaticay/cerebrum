@@ -165,8 +165,9 @@ t("D3: ask() lists askMode in its useCallback deps", () => {
   const deps = SRC.slice(lineStart, depsAt);
   assert.ok(/(^|[,\s])askMode([,\s]|$)/.test(deps), "askMode missing from ask() deps: " + deps);
 });
-t("ask() sends the state mode in the request body", () => {
-  assert.match(SRC, /const searchBody = \{ query: question, mode: askMode,/, "request body does not read askMode");
+t("ask() sends the resolved mode in the request body", () => {
+  assert.match(SRC, /const searchBody = \{ query: question, mode: effectiveAskMode,/, "request body does not read the resolved mode");
+  assert.match(SRC, /resolveAskMode\(question, askMode, opts, q != null\)/, "ask() does not resolve the mode for this ask");
 });
 
 console.log("\nSearch UI fixes — D1 follow up button selector");

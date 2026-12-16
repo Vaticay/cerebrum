@@ -2127,7 +2127,7 @@ export function normalizePaperTitle(t) {
     .normalize("NFKD")
     .replace(/[̀-ͯ]/g, "")
     .replace(/[\u2018\u2019\u201c\u201d]/g, "'")
-    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim()
     .replace(/\s+/g, " ");
 }
@@ -19165,8 +19165,8 @@ function claimNamesSentence(claim, sentence, sourceIndex) {
  * computed line it contradicted. */
 const SERVER_SECTION_LABELS = [
   "Summary", "The short answer", "What the research shows", "Where researchers disagree",
-  "Where the studies disagree", "How solid is this", "What this does not establish",
-  "What would change this", "Core synthesis", "Evidence and mechanisms", "Divergent findings and gaps",
+  "Where the studies disagree", "Where they actually differ", "How solid is this", "What this does not establish",
+  "What would change this (hypothetical)", "What would change this", "Core synthesis", "Evidence and mechanisms", "Divergent findings and gaps",
   "Methodological confidence", "Key evidence", "What we know", "Bottom line",
   "What changed", "Limitations", "Methods",
 ];
@@ -19175,7 +19175,8 @@ export function splitGluedServerHeading(headingText) {
   const t = String(headingText || "").trim();
   if (!t || t.length <= 70) return { head: t, body: "" };
   for (const label of SERVER_SECTION_LABELS) {
-    const re = new RegExp("^" + label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b[\\s:.?\u2014-]*", "i");
+    const tail = /[A-Za-z0-9]$/.test(label) ? "\\b" : "";
+    const re = new RegExp("^" + label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + tail + "[\\s:.?\u2014-]*", "i");
     const m = t.match(re);
     if (m) {
       const body = t.slice(m[0].length).trim();

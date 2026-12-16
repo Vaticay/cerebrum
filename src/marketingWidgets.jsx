@@ -23,7 +23,11 @@ export function QuotaCalculator({ P, accent, isMobile }) {
   const [perWeek, setPerWeek] = React.useState(20);
   const WEEKLY_CAPACITY = 70; // 50 answers per 5 days
   const covers = perWeek <= WEEKLY_CAPACITY;
-  const daysPerCap = Math.max(1, Math.round(350 / perWeek));
+  /* Exact cap interval, one decimal: 50 answers per 5 days against
+     perWeek questions a week hits the cap every 350/perWeek days.
+     Rounding to whole days said every 4 days at 100 a week, where
+     the true interval is 3.5, and at 99 a week too. */
+  const daysPerCap = (350 / perWeek).toFixed(1).replace(/\.0$/, "");
   return (
     <div style={{
       marginTop: 18, padding: isMobile ? "20px 18px" : "24px 26px",

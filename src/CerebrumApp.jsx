@@ -78,6 +78,7 @@ import {
   describeConvergence,
   extractOpenQuestions,
   classifyVennPapers,
+  stanceRelationOf,
 } from "./answerInsights.js";
 /* Document Mode reader helpers: SSE streaming with a no-partial-answer
    contract, HTML text extraction, highlight guards, durable reading state. */
@@ -93,7 +94,7 @@ import { fcCompressStep, fcExtractSteps } from "./fcLabel.js";
 import {
   splitGluedHeadingText, answerSectionsInOrder, partitionSources, sourceCountsLabel,
   synthesisByline, namedSetStats, describeNamedSetStats, indexesAnswered, indexesSentence,
-  NO_GAPS_PHRASE, disagreementKicker,
+  NO_GAPS_PHRASE, disagreementKicker, DISAGREEMENT_LABELS,
 } from "./answerPresentation.js";
 import { trendingDoiOf, cleanMediaUrl, cleanMediaText, verifiedMediaOf, trendingMediaOf, normalizeTrendingUrl, normalizeTrendingTitle, dedupeTrendingItems, clusterTrendingItems, trendStoryKey, trendTitleTokens, trendPersistenceLabel, compareByTrend } from "./trendingUtils.js";
 /* Design system primitives (extracted 2026-10-07, monolith split). */
@@ -2253,6 +2254,61 @@ function predictAskMode(text) {
   return null;
 }
 
+/* The mode one ask runs in. Typing in the composer already predicted
+   as the words arrived, and the badge undo is the reader's call, so a
+   composer ask and a retry keep the mode they have. Every other way a
+   question arrives, a deep link, a chip, the follow up box, never ran
+   that prediction, so it starts from explain and lets the question
+   itself decide instead of inheriting the last question's mode. */
+function resolveAskMode(question, currentMode, opts, explicitQuestion) {
+  const o = opts || {};
+  if (o.fromAutoRetry || o.fromComposer || o.stressExclude || o.stressFilter || o.stressBaseClaims) return currentMode;
+  if (!explicitQuestion && !o.predictMode) return currentMode;
+  const signal = predictAskMode(question);
+  return signal ? signal.key : "explain";
+}
+
+/* Smart follow up questions arrive from the server as plain text the
+   reader sees and taps, so they cross the same dash cleanup the
+   answer does, plus the hyphen inside a compound word, which the
+   answer cleanup keeps and a chip must not render. A range keeps its
+   meaning as words. */
+function cleanFollowUpQuestion(text) {
+  return String(text || "")
+    .replace(/\u00AD/g, "")
+    .replace(/(\d)\s*[-\u2010-\u2015\u2212]\s*(\d)/g, "$1 to $2")
+    .replace(/\s*[-\u2010-\u2015\u2212]\s*/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/\s+([,.;:!?])/g, "$1")
+    .trim();
+}
+function smartFollowUpChips(data) {
+  const list = data && Array.isArray(data.smartFollowUps) ? data.smartFollowUps : [];
+  const chips = [];
+  for (const item of list) {
+    const q = cleanFollowUpQuestion(item && item.q);
+    if (q && !chips.some((c) => c.query === q)) chips.push({ label: q, query: q });
+    if (chips.length >= 3) break;
+  }
+  return chips;
+}
+
+/* The topic the follow up box names. A thread drifts, so the latest
+   real question names it, not the first turn forever. A context ask
+   like a summary request is about the thread, not a new topic, so it
+   never takes the name over. */
+function followUpTopicQ(turns) {
+  const list = Array.isArray(turns) ? turns : [];
+  let fallback = "";
+  for (let i = list.length - 1; i >= 0; i--) {
+    const q = String((list[i] && list[i].q) || "").trim();
+    if (!q || contextAction(q)) continue;
+    if (q.length >= 10) return q;
+    if (!fallback) fallback = q;
+  }
+  return fallback;
+}
+
 /* ── Citation aware composer: identifier detection ───────────────────────
    DOI, PMID (with prefix only, so typing a year never triggers it), arXiv
    ID, or a paper URL. Returns the cleaned value plus the raw matched text
@@ -2260,19 +2316,42 @@ function predictAskMode(text) {
 function detectPaperIdent(text) {
   const t = String(text || "");
   let m = t.match(/10\.\d{4,9}\/[-._;()/:A-Z0-9]+/i);
-  if (m) return { kind: "DOI", value: m[0].replace(/[.,;:!?)\]]+$/, ""), raw: m[0] };
+  if (m) return { kind: "DOI", value: m[0].replace(/[.,;:!?)\]]+$/, ""), raw: m[0], index: m.index };
   m = t.match(/\barxiv:\s*(\d{4}\.\d{4,5}(v\d+)?)\b/i);
-  if (m) return { kind: "arXiv ID", value: m[1], raw: m[0] };
+  if (m) return { kind: "arXiv ID", value: m[1], raw: m[0], index: m.index };
   m = t.match(/\bPMID[:\s]*(\d{1,8})\b/i);
-  if (m) return { kind: "PMID", value: m[1], raw: m[0] };
+  if (m) return { kind: "PMID", value: m[1], raw: m[0], index: m.index };
   m = t.match(/\bhttps?:\/\/[^\s<>"']+/i);
   if (m) {
     const raw = m[0].replace(/[.,;:!?)\]]+$/, "");
     const doiInUrl = raw.match(/10\.\d{4,9}\/[-._;()/:A-Z0-9]+/i);
-    if (doiInUrl) return { kind: "DOI", value: doiInUrl[0].replace(/[.,;:!?)\]]+$/, ""), raw };
-    return { kind: "URL", value: raw, raw };
+    if (doiInUrl) return { kind: "DOI", value: doiInUrl[0].replace(/[.,;:!?)\]]+$/, ""), raw, index: m.index };
+    return { kind: "URL", value: raw, raw, index: m.index };
   }
   return null;
+}
+
+/* Whether a detected identifier may become a chip yet. Detection runs
+   on every keystroke and the patterns accept fragments, so chipping
+   on sight cut a hand typed DOI, PMID, or URL off mid entry and the
+   rest landed as loose text. A chip now waits for a settled entry: a
+   paste, a delimiter after the identifier, or a fixed length id typed
+   to its full length. A DOI or URL still being typed at the end of
+   the box is never settled, because its suffix can always grow. */
+function identChipReady(text, ident, settled) {
+  if (!ident) return false;
+  if (settled) return true;
+  const t = String(text || "");
+  const start = typeof ident.index === "number" ? ident.index : t.indexOf(ident.raw);
+  if (start < 0) return false;
+  const after = t.slice(start + ident.raw.length);
+  if (after) return /^[\s,;:!?)\]}>"']/.test(after);
+  // The identifier ends the box. Trailing punctuation the value
+  // stripped off is a delimiter the reader typed after it.
+  if (ident.raw.length > ident.value.length && /[.,;:!?)\]]$/.test(ident.raw) && ident.kind === "DOI") return true;
+  if (ident.kind === "PMID") return ident.value.length >= 8;
+  if (ident.kind === "arXiv ID") return /^\d{4}\.\d{5}(v\d+)?$/.test(ident.value);
+  return false;
 }
 
 /* 2026-10-22 (simplify audit SH8): SearchNameplate deleted.
@@ -2413,8 +2492,8 @@ function SignalComposer({
       const ref = m.title ? m.title + (m.year ? " (" + m.year + ")" : "") : chip.value;
       chipKeyRef.current = null;
       setChip(null);
-      if (!t) ask("What did this paper find? " + ref);
-      else ask(t + " About this paper: " + ref);
+      if (!t) ask("What did this paper find? " + ref, { fromComposer: true });
+      else ask(t + " About this paper: " + ref, { fromComposer: true });
       return;
     }
     if (chip) {
@@ -2423,7 +2502,7 @@ function SignalComposer({
       const q = (t ? t + " " : "") + chip.value;
       chipKeyRef.current = null;
       setChip(null);
-      ask(q);
+      ask(q, { fromComposer: true });
       return;
     }
     ask();
@@ -2526,10 +2605,16 @@ function SignalComposer({
     setChip(null);
     setTimeout(() => inputRef.current?.focus(), 30);
   };
-  const handleComposerChange = (v) => {
+  /* A paste is a settled entry, so an identifier inside it may chip
+     at once. The paste event lands before the change it causes, so
+     the flag rides one change and is spent there. */
+  const pasteRef = useRef(false);
+  const handleComposerChange = (v, opts = {}) => {
+    const settled = !!opts.settled || pasteRef.current;
+    pasteRef.current = false;
     if (!paperChipRef.current) {
       const ident = detectPaperIdent(v);
-      if (ident) {
+      if (ident && identChipReady(v, ident, settled)) {
         const stripped = v.replace(ident.raw, "").replace(/[ \t]{2,}/g, " ").trim();
         setInput(stripped);
         resolvePaperChip(ident);
@@ -2611,6 +2696,7 @@ function SignalComposer({
             value={input}
             rows={1}
             onChange={(e) => handleComposerChange(e.target.value)}
+            onPaste={() => { pasteRef.current = true; }}
             onFocus={() => { setFocused(true); setRecentActive(-1); if (engageRef.current && recents.length > 0) setRecentOpen(true); }}
             onBlur={() => {
               engageRef.current = false;
@@ -2621,6 +2707,9 @@ function SignalComposer({
               blurTimer.current = setTimeout(() => setRecentOpen(false), 160);
             }}
             onKeyDown={(e) => {
+              /* An Enter that confirms an IME candidate is part of
+                 typing the question, never a submit. */
+              if (e.isComposing || (e.nativeEvent && e.nativeEvent.isComposing) || e.keyCode === 229) return;
               /* A keypress in the field is the visitor's own hand:
                  this episode is engaged from here on. */
               engageRef.current = true;
@@ -2670,7 +2759,7 @@ function SignalComposer({
           ><Icon name="image" size={17} /></button>
           {/* The voice button brings its own 34px square styling; the ghost
               wrapper gives it the same 44px hit area as its neighbours. */}
-          <span className="cb-ask-mic"><MicButton onTranscript={(t) => setInput(t)} getInput={() => input} accent={accent} P={P} /></span>
+          <span className="cb-ask-mic"><MicButton onTranscript={(t, done) => handleComposerChange(t, { settled: !!done })} getInput={() => input} accent={accent} P={P} /></span>
           <button
             onClick={doAsk}
             disabled={busy}
@@ -3525,8 +3614,8 @@ function stripStrayHashes(s) {
    sentence at an arbitrary word. */
 const SECTION_LABELS = [
   "Summary", "The short answer", "What the research shows", "Where researchers disagree",
-  "Where the studies disagree", "How solid is this", "What this does not establish",
-  "What would change this", "What would change this (hypothetical)", "Core synthesis", "Evidence and mechanisms", "Divergent findings and gaps",
+  "Where the studies disagree", "Where they actually differ", "How solid is this", "What this does not establish",
+  "What would change this (hypothetical)", "What would change this", "Core synthesis", "Evidence and mechanisms", "Divergent findings and gaps",
   "Methodological confidence", "Key evidence", "What we know", "Bottom line",
   "What changed", "Limitations", "Methods",
 ];
@@ -3542,7 +3631,8 @@ function splitGluedHeading(line) {
     // this separator class the match ended before it and the "?" leaked
     // onto the front of the body, rendering as a stray glyph under the
     // masthead (Public Beta 1 QA screenshot).
-    const re = new RegExp("^" + label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b[\\s:.?\u2014-]*", "i");
+    const tail = /[A-Za-z0-9]$/.test(label) ? "\\b" : "";
+    const re = new RegExp("^" + label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + tail + "[\\s:.?\u2014-]*", "i");
     const m = t.match(re);
     if (m) {
       const body = t.slice(m[0].length).trim();
@@ -6944,7 +7034,7 @@ function Bibliography({ sources, answer = "", query = "", P, accent, citationSty
     try {
       /* Stance words from the same classification the ledger rows
          carry (2026-10-19, S2 / M18), in the ledger's own vocabulary. */
-      const relWord = { supports: "Supports", qualifies: "Qualifies", conflicts: "Contests" };
+      const relWord = { supports: "Supports", qualifies: "Qualifies", conflicts: "Contests", unclear: "No clear signal" };
       // L7-6 (2026-10-23): the workbook covers the cited set only.
       const citedEntries = (sources || []).map((s, i) => ({ s, n: i + 1 })).filter(({ s }) => !(s && s.uncited));
       /* 2026-11-06 (exports audit catalog 3): the stance words are
@@ -7274,7 +7364,7 @@ function Bibliography({ sources, answer = "", query = "", P, accent, citationSty
             const doi = normalizeSourceDoi(s);
             return <BibEntry key={i} source={s} index={i + 1} P={P} accent={accent} style={citationStyle} last={pos === rows.length - 1}
               onOpen={() => onOpenPaper(i + 1)} alphaAnchor={anchor} onShare={onSharePaper ? () => onSharePaper(s) : null}
-              rel={relOf ? relOf(i + 1) : "supports"} active={activeCite === i + 1} onActivate={onActivateCite}
+              rel={relOf ? relOf(i + 1) : "unclear"} active={activeCite === i + 1} onActivate={onActivateCite}
               tally={doi && tallies[doi] ? tallies[doi] : null} retraction={doi && retractions[doi] ? retractions[doi] : null}
               stmt={doi && stmtByDoi[doi] ? stmtByDoi[doi] : null} terms={bibTerms} />;
           });
@@ -8548,7 +8638,8 @@ function extractDisagreement(answer, sources) {
      part of the disagreement body, and a card in the panel ended with a
      literal "## How solid is this?" hanging off it — which is exactly what
      showed up in a real answer. Tolerate the glued form. */
-  const m = answer.match(/##\s*(?:Where researchers disagree|Where they actually differ)\s*\n?([\s\S]*?)(?=\s*#{1,6}\s+\w|$)/i);
+  const labelAlt = DISAGREEMENT_LABELS.map((l) => l.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  const m = answer.match(new RegExp("##\\s*(?:" + labelAlt + ")\\s*\\n?([\\s\\S]*?)(?=\\s*#{1,6}\\s+\\w|$)", "i"));
   if (!m) return null;
   const body = stripStrayHashes(m[1]).trim();
   if (body.length < 60) return null;
@@ -8661,6 +8752,7 @@ function StanceLedger({ turn, P, accent, onOpenPaper = () => {} }) {
 
   const sources = turn.sources || [];
   const src = (n) => sources[n - 1] || {};
+  const unclearIds = (model.unclear || []).filter((n) => !(sources[n - 1] && sources[n - 1].uncited));
 
   const groups = [
     { key: "agree", label: "Supports the direction", ids: model.agree, numColor: accentInk(P, accent) },
@@ -8707,16 +8799,16 @@ function StanceLedger({ turn, P, accent, onOpenPaper = () => {} }) {
             <div>{g.ids.map((n) => paperRow(n, g.numColor))}</div>
           </div>
         ))}
-        {model.unclear.length > 0 && (
+        {unclearIds.length > 0 && (
           <div>
             <div style={{
               fontSize: FONT_SIZES.caption, color: P.faint,
               fontFamily: "var(--cb-font)", marginBottom: 6,
             }}>
-              No clear signal {"\u00b7"} {model.unclear.length}
+              No clear signal {"\u00b7"} {unclearIds.length}
             </div>
             <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, lineHeight: 1.7 }}>
-              {model.unclear.map((n) => (
+              {unclearIds.map((n) => (
                 <button key={n} type="button" onClick={() => onOpenPaper(n)}
                   aria-label={"[" + n + "] open this paper"}
                   style={{
@@ -9702,7 +9794,7 @@ function EvidenceBand({ t, P, accent, tab, setTab, citationStyle, setCitationSty
       return classifyVennPapers({ answer: t.answer, sources: t.sources, factCheck: t.factCheck, conflicts: t.literatureConflicts });
     } catch { return { agree: [], disagree: [], middle: [], unclear: [] }; }
   }, [t.answer, t.sources, t.factCheck, t.literatureConflicts]);
-  const relOf = (n) => (venn.disagree || []).includes(n) ? "conflicts" : (venn.middle || []).includes(n) ? "qualifies" : "supports";
+  const relOf = (n) => stanceRelationOf(venn, sources, n);
   return (
     <AnswerSection
       /* Pass 6: the evidence header is a quiet instrument kicker, not the
@@ -10707,7 +10799,7 @@ function EvidenceRail({ t, P, accent, venn, claimSink, activeCite, onActivate, o
   const closeRef = useRef(null);
   const panelRef = useRef(null);
   const isMobile = useIsMobile();
-  const relOf = (n) => (venn.disagree || []).includes(n) ? "conflicts" : (venn.middle || []).includes(n) ? "qualifies" : "supports";
+  const relOf = (n) => stanceRelationOf(venn, sources, n);
   const claimsOf = (n) => (claimSink || []).filter((c) => c.cites.includes(n)).map((c) => c.claim);
   /* The paper's own cited claim, for the row's why line (2026-10-19,
      S2 / M17): the fact check claim whose cites include this paper,
@@ -10793,7 +10885,7 @@ function EvidenceRail({ t, P, accent, venn, claimSink, activeCite, onActivate, o
     const claimsLine = s.uncited
       ? "Further reading, not cited by the answer"
       : claims.length
-        ? `${rel === "conflicts" ? "Contested in" : "Supports"} claim${claims.length === 1 ? "" : "s"} ${claims.join(", ")}`
+        ? `${rel === "conflicts" ? "Contested in" : rel === "qualifies" ? "Qualifies" : rel === "supports" ? "Supports" : "Cited in"} claim${claims.length === 1 ? "" : "s"} ${claims.join(", ")}`
         : "Cited by the answer";
     const citedClaim = s.uncited ? null : citedClaimOf(n);
     const why = s.uncited
@@ -11120,7 +11212,7 @@ function AnswerSourcesPanel({ t, P, accent, onJumpToBibliography }) {
         <span style={{ fontSize: 12, fontWeight: 500, letterSpacing: "0.12em", textTransform: "uppercase", color: P.faint, fontFamily: "var(--cb-font)" }}>The papers under this</span>
         <button type="button" onClick={onJumpToBibliography}
           style={{ minHeight: 44, padding: "6px 4px", fontSize: FONT_SIZES.label, fontWeight: 500, background: "none", border: "none", color: accentInk(P, accent), cursor: "pointer", fontFamily: "var(--cb-font)" }}>
-          {sourceCountsLabel(sources)}
+          {sourceCountsLabel(t.sources || [])}
         </button>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10 }}>
@@ -24936,7 +25028,14 @@ function App({ profileHandle = null, initialView = null } = {}) {
     const imageToSend = attachedImage;
     const imageNameToSend = attachedImageName;
     if ((!question && !imageToSend) || busy) return;
-    lastAskRef.current = { q: question, opts };
+    /* A question handed in whole, from a deep link, a chip, or the
+       follow up box, never ran the composer prediction while typing.
+       Resolve its mode here, from explain, and keep the visible mode
+       in step. A retry of a typed question remembers it came from the
+       composer, so the reader's badge undo survives the retry. */
+    const effectiveAskMode = resolveAskMode(question, askMode, opts, q != null);
+    if (effectiveAskMode !== askMode) setAskMode(effectiveAskMode);
+    lastAskRef.current = { q: question, opts: q == null ? { ...opts, fromComposer: true } : opts };
     if (!opts.fromAutoRetry) clearAutoRetry();
     // Commit 85 — auto-read is for an answer the reader just asked for, not
     // for one restored from history. Reopening a saved investigation was
@@ -25038,7 +25137,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
          opts.evidenceFilter overrides the live filter — the zero-result
          "clear the filter and retry" path uses it. */
       const effEvidenceFilter = opts.evidenceFilter || evidenceFilter;
-      const searchBody = { query: question, mode: askMode, image: imageToSend || undefined, history: prior, settings: { answerLength, factCheck, evidenceFilter: effEvidenceFilter !== "all" ? effEvidenceFilter : undefined }, pinnedSources, corrections,
+      const searchBody = { query: question, mode: effectiveAskMode, image: imageToSend || undefined, history: prior, settings: { answerLength, factCheck, evidenceFilter: effEvidenceFilter !== "all" ? effEvidenceFilter : undefined }, pinnedSources, corrections,
         /* A stress test is the same request with constraints attached, not a
            second endpoint — the point is that the answer being compared is
            produced by identical machinery. */
@@ -25169,7 +25268,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
          the further reading entries ride behind them with their
          uncited flags, so the bibliography fold works as before. */
       const responseSources = [...(data.sources || []), ...(Array.isArray(data.furtherReading) ? data.furtherReading : [])];
-      const nt = { id: turnId, fresh: true, ts: Date.now(), answerId: data.answerId || "", synthesisMode: data.synthesisMode || "extractive", impact: data.impact || null, answerSeconds: parseFloat(elapsedS()), responseKind: data.responseKind || "research", /* ANSWER TIER (2026-10-08): the backend names which fallback tier produced this answer so VerdictReadout can render "Background only" / "Limited sources" instead of the vague "Unverified". */ answerTier: data.answerTier || "research", aiQuota: data.aiQuota || null, sourcesQueried: Array.isArray(data.sourcesQueried) ? data.sourcesQueried : null, q: question || "What does this image show?", hasImage: !!imageToSend, answer: data.answer || "", sources: responseSources, furtherReading: Array.isArray(data.furtherReading) ? data.furtherReading : [], relevanceGatedOut: data.relevanceGatedOut || 0, /* Bug 4 fix (2026-10-08): the evidence tier filter is real now — carry the backend's filter accounting onto the turn so the zero-results copy can state the exact count withheld. */ evidenceFilterApplied: data.evidenceFilterApplied || null, evidenceFilteredOut: data.evidenceFilteredOut || 0, videos: data.videos || [], /* The /api/videos fetch races synthesis: until it settles the Videos tab shows an honest "reading" state rather than a false empty verdict. Absent (older cached turns) means settled. */ videosSettled: false, source: data.source || "", factCheck: data.factCheck || null, literatureConflicts: data.literature_conflicts || null, evidenceStructure: data.evidenceStructure || null, stress: data.stress || null, related: data.related || [], suggestions: data.suggestions || [],
+      const nt = { id: turnId, fresh: true, ts: Date.now(), answerId: data.answerId || "", synthesisMode: data.synthesisMode || "extractive", impact: data.impact || null, answerSeconds: parseFloat(elapsedS()), responseKind: data.responseKind || "research", /* ANSWER TIER (2026-10-08): the backend names which fallback tier produced this answer so VerdictReadout can render "Background only" / "Limited sources" instead of the vague "Unverified". */ answerTier: data.answerTier || "research", aiQuota: data.aiQuota || null, sourcesQueried: Array.isArray(data.sourcesQueried) ? data.sourcesQueried : null, q: question || "What does this image show?", hasImage: !!imageToSend, answer: data.answer || "", sources: responseSources, furtherReading: Array.isArray(data.furtherReading) ? data.furtherReading : [], relevanceGatedOut: data.relevanceGatedOut || 0, /* Bug 4 fix (2026-10-08): the evidence tier filter is real now — carry the backend's filter accounting onto the turn so the zero-results copy can state the exact count withheld. */ evidenceFilterApplied: data.evidenceFilterApplied || null, evidenceFilteredOut: data.evidenceFilteredOut || 0, videos: data.videos || [], /* The /api/videos fetch races synthesis: until it settles the Videos tab shows an honest "reading" state rather than a false empty verdict. Absent (older cached turns) means settled. */ videosSettled: false, source: data.source || "", factCheck: data.factCheck || null, literatureConflicts: data.literature_conflicts || null, evidenceStructure: data.evidenceStructure || null, stress: data.stress || null, related: data.related || [], suggestions: [...(data.suggestions || []), ...smartFollowUpChips(data)],
         /* Answer instruments (QueryAutopsy, AnswerArc, OpenQuestions) read
            these. All three degrade honestly when absent — older cached
            answers simply omit the instruments rather than inventing data. */
@@ -27310,10 +27409,10 @@ function App({ profileHandle = null, initialView = null } = {}) {
                       placeholder. The first person product placeholder
                       ("I remember the whole thread") is gone. */}
                   <div style={{ ...S.followShell, ...(hover === "f" ? S.searchShellActive : {}) }} onMouseEnter={() => setHover("f")} onMouseLeave={() => setHover("")}>
-                    <input style={S.searchInput} value={input} data-cb-followup="true" aria-label={turns[0] && turns[0].q ? `Follow up question on ${String(turns[0].q).slice(0, 80)}` : "Follow up question"} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey || !e.shiftKey)) ask(); }} placeholder={turns[0] && turns[0].q ? `Follow up on ${shortSubject(turns[0].q)}` : "Ask a follow up"} />
+                    <input style={S.searchInput} value={input} data-cb-followup="true" aria-label={followUpTopicQ(turns) ? `Follow up question on ${followUpTopicQ(turns).slice(0, 80)}` : "Follow up question"} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.isComposing || (e.nativeEvent && e.nativeEvent.isComposing) || e.keyCode === 229) return; if (e.key === "Enter" && (e.metaKey || e.ctrlKey || !e.shiftKey)) ask(input, { predictMode: true }); }} placeholder={followUpTopicQ(turns) ? `Follow up on ${shortSubject(followUpTopicQ(turns))}` : "Ask a follow up"} />
                     <button onClick={() => imageInputRef.current?.click()} title="Attach an image" aria-label="Attach an image" style={{ background: "none", border: "none", cursor: "pointer", color: attachedImage ? accent : P.faint, display: "flex", alignItems: "center", padding: 4, flexShrink: 0 }}><Icon name="image" size={17} /></button>
                     <MicButton onTranscript={(t) => setInput(t)} getInput={() => input} accent={accent} P={P} />
-                    <button style={S.searchBtn} onClick={() => ask()}>Ask</button>
+                    <button style={S.searchBtn} onClick={() => ask(input, { predictMode: true })}>Ask</button>
                   </div>
                   {/* A thread on screen used to offer no visible way to
                       abandon it and start over: the reset lived in the
@@ -32012,6 +32111,7 @@ button.cb-cite { min-height: 0; min-width: 0; }
 .cb-ledger-row[data-rel="supports"] .cb-ledger-num { color: var(--cb-accent-ink, #9fbd9f); }
 .cb-ledger-row[data-rel="conflicts"] .cb-ledger-num { color: var(--cb-stance-conflict, ${STANCE_TOKENS.retracted}); }
 .cb-ledger-row[data-rel="qualifies"] .cb-ledger-num { color: var(--cb-stance-qualify, ${STANCE_TOKENS.concern}); }
+.cb-ledger-row[data-rel="unclear"] .cb-ledger-num { color: var(--cb-faint, inherit); }
 .cb-ledger-row[data-active="true"] { background: rgba(127,127,127,0.07); }
 
 /* Underlined editorial tab row — replaces pill tab bars everywhere. */

@@ -1,16 +1,28 @@
 // Shared by the composer and API so editing an answer never becomes a topic search.
 export function contextAction(query) {
   let q = String(query || '').trim().toLowerCase().replace(/[’]/g, "'").replace(/[?!.]+$/g, '').trim();
-  q = q.replace(/,?\s+please$/, '').trim();
+  // Trailing courtesies come off in any order: "summarize that for me",
+  // "shorter please", "explain this for me please".
+  const stripTail = (s) => s.replace(/,?\s+(?:please|for me)$/, '').trim();
+  q = stripTail(stripTail(q));
   q = q.replace(/^(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?/, '');
   if (/^(?:give|write)\s+me\s+/.test(q)) q = q.replace(/^(?:give|write)\s+me\s+/, '');
-  if (/^(?:a\s+)?(?:tl\s*;?\s*dr|too long[;,]? didn't read)(?:\s+(?:of|for)\s+(?:this|that|it|the (?:previous|last) (?:answer|response)))?$/.test(q)) return 'summary';
-  if (/^(?:summari[sz]e|recap|shorten|condense)(?:\s+(?:this|that|it|the (?:previous|last) (?:answer|response)))?(?:\s+(?:briefly|please|in (?:\d+|three|two|five) (?:sentences|bullets|words)))?$/.test(q)) return 'summary';
-  if (/^(?:a\s+)?(?:summary|recap)\s+of\s+(?:this|that|it|the (?:previous|last) (?:answer|response))$/.test(q)) return 'summary';
-  if (/^(?:make|explain|rewrite|rephrase|simplify)\s+(?:this|that|it|the (?:previous|last) (?:answer|response))(?:\s+(?:simpler|shorter|more simply|in (?:plain|simple) (?:english|language)|like i'm (?:five|5)))?$/.test(q) || /^(?:explain (?:more simply|in simpler terms)|what does that mean|simplify|eli5)$/.test(q)) return 'explain';
-  if (/^(?:put|turn|format|rewrite)\s+(?:this|that|it|the (?:previous|last) (?:answer|response))\s+(?:in|into|as)\s+(?:a\s+)?(?:table|bullet points|bullets|numbered list|step.by.step list)$/.test(q)) return 'format';
-  if (/^translate\s+(?:this|that|it|the (?:previous|last) (?:answer|response))\s+(?:to|into)\s+[a-z -]{2,40}$/.test(q)) return 'translate';
+  q = stripTail(stripTail(q));
+  const object = '(?:this|that|it|the (?:previous|last) (?:answer|response))';
+  if (new RegExp(`^(?:(?:a|the)\\s+)?(?:tl\\s*;?\\s*dr|too long[;,]? didn't read)(?:\\s+(?:of|for)\\s+${object})?$`).test(q)) return 'summary';
+  // The length clause covers the plain forms people actually type:
+  // one sentence, a paragraph, 3 bullet points, two sentences.
+  if (new RegExp(`^(?:summari[sz]e|recap|shorten|condense)(?:\\s+${object})?(?:\\s+(?:briefly|in brief|in (?:a few|one|a|an|\\d+|two|three|four|five) (?:sentence|sentences|paragraph|paragraphs|bullet point|bullet points|bullets|words)))?$`).test(q)) return 'summary';
+  if (new RegExp(`^(?:(?:a|the)\\s+)?(?:summary|recap)\\s+of\\s+${object}$`).test(q)) return 'summary';
+  if (new RegExp(`^(?:make|explain|rewrite|rephrase|simplify)\\s+${object}(?:\\s+(?:simpler|shorter|more simply|in (?:plain|simple) (?:english|language)|like i(?:'m| am) (?:five|5)))?$`).test(q)
+    || /^(?:explain (?:more simply|in simpler terms|in (?:plain|simple) (?:english|language)|like i(?:'m| am) (?:five|5))|what does that mean|simplify|shorter|(?:in )?(?:plain|simple) (?:english|language))$/.test(q)
+    || new RegExp(`^eli5(?:\\s+${object})?$`).test(q)) return 'explain';
+  if (new RegExp(`^(?:put|turn|format|rewrite)\\s+${object}\\s+(?:in|into|as)\\s+(?:a\\s+)?(?:table|bullet points|bullets|numbered list|step.by.step list)$`).test(q)) return 'format';
+  if (new RegExp(`^translate\\s+${object}\\s+(?:to|into)\\s+[a-z -]{2,40}$`).test(q)) return 'translate';
   if (/^(?:(?:list|show)(?: me)?|where are|what are)\s+(?:the\s+)?(?:sources|citations|references|papers)(?:\s+(?:you (?:used|cited|found)|for (?:this|that|the (?:previous|last) answer)))?$/.test(q)) return 'sources';
+  // A bare "sources?" in a thread is asking for the previous answer's
+  // papers, the same ask as "show me the sources" with the verb left off.
+  if (/^(?:the\s+)?(?:sources|citations|references)$/.test(q)) return 'sources';
   return null;
 }
 
@@ -90,17 +102,32 @@ export async function answerFromContext(query, history, env, action, ledger = nu
       return (await r.json())?.choices?.[0]?.message?.content;
     } finally { clearTimeout(timer); }
   });
-  for (const job of jobs.slice(0, 2)) {
+  // Every configured provider gets its turn. Stopping after two jobs
+  // gave up with providers untried and the caller turned that into a
+  // 503, against the answers always come out bar.
+  for (const job of jobs) {
     try {
       let timer;
       let answer;
       try { answer = await Promise.race([job(), new Promise((_,reject) => { timer = setTimeout(() => reject(new Error('Context timeout')), 13000); })]); }
       finally { clearTimeout(timer); }
       if (typeof answer !== 'string' || !answer.trim()) continue;
-      // Reject invented numbered citations rather than silently making them look valid.
-      if ([...answer.matchAll(/\[(\d+)\]/g)].some(m => +m[1] < 1 || +m[1] > sources.length)) continue;
-      answer = answer.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-      if (answer) return { ...base, answer, sources };
+      // Reasoning blocks come off before anything else reads the text,
+      // closed or not: a citation mentioned inside reasoning is not a
+      // citation in the answer, and an unclosed block is reasoning
+      // that never finished, never answer text for the reader.
+      answer = answer
+        .replace(/<think>[\s\S]*?<\/think>/gi, '')
+        .replace(/<think>[\s\S]*$/i, '')
+        .trim();
+      if (!answer) continue;
+      // Reject invented numbered citations rather than silently making
+      // them look valid. Only a bracketed number inside the sane
+      // citation range counts as a citation at all: a bracketed year
+      // or another out of range number is ordinary text, not a
+      // reference the model invented.
+      if ([...answer.matchAll(/\[(\d+)\]/g)].some(m => +m[1] >= 1 && +m[1] <= 99 && +m[1] > sources.length)) continue;
+      return { ...base, answer, sources };
     } catch { /* Try the next configured provider, never a literal paper search. */ }
   }
   return null;

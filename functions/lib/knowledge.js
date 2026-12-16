@@ -1914,8 +1914,8 @@ export function generateSmartFollowUps(papers, gaps, temporal, sampleData) {
   });
   if (!hasHighTier && list.length >= 3) {
     followUps.push({
-      q: "Is there a meta-analysis or systematic review on this topic?",
-      why: "No high-tier synthesis detected in current sources.",
+      q: "Is there a meta analysis or systematic review on this topic?",
+      why: "No top tier synthesis detected in current sources.",
     });
   }
   

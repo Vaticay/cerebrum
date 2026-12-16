@@ -79,9 +79,9 @@ test("paste and typing are both watched on the way in", () => {
   assert.ok(surfaceSrc.includes("clipboardData"), "paste reads the clipboard text");
 });
 
-test("all four claim and chain fields carry the cut watch", () => {
+test("all six claim and chain fields carry the cut watch", () => {
   const watches = surfaceSrc.match(/\{\.\.\.cutHandlers\(/g) || [];
-  assert.equal(watches.length, 4, "cutHandlers spread count " + watches.length);
+  assert.equal(watches.length, 6, "cutHandlers spread count " + watches.length);
   assert.ok(surfaceSrc.includes("cutHandlers(s.statement, STATEMENT_CAP"), "chain statement");
   assert.ok(surfaceSrc.includes("cutHandlers(s.source ? s.source.doi : \"\", DOI_CAP"), "chain DOI");
   assert.ok(surfaceSrc.includes("cutHandlers(claimForm.statement, STATEMENT_CAP"), "claim statement");

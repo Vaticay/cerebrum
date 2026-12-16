@@ -116,6 +116,11 @@ export function isUsableCachePayload(parsed) {
 // Exported for unit tests — pure function of (fetchedAt, now).
 export function classifyCacheAge(fetchedAt, now) {
   const age = now - (Number(fetchedAt) || 0);
+  /* A small future stamp is clock skew between writers and clamps
+     to fresh. A stamp far in the future is corrupt: reading it as
+     fresh suppressed every refresh until that date arrived, so it
+     reads ancient instead and the live path rebuilds the row. */
+  if (age < -5 * 60 * 1000) return { state: "ancient", ageMs: MAX_CACHE_AGE_MS + 1 };
   if (age < 0) return { state: "fresh", ageMs: 0 };
   if (age <= REFRESH_AFTER_MS) return { state: "fresh", ageMs: age };
   if (age <= MAX_CACHE_AGE_MS) return { state: "stale", ageMs: age };
@@ -400,9 +405,17 @@ async function backfillTrendingMedia(env) {
     if (parsed.items.every((it) => it && it.media)) return;
     const items = await enrichTrendingMedia(env, parsed.items);
     const body = JSON.stringify({ items, generatedAt: parsed.generatedAt, sourceHealth: parsed.sourceHealth || undefined });
+    /* The backfill only adds media to the edition it read; it does
+       not make that edition newer. The write keeps the original
+       fetched_at (stamping now made an old payload read fresh for
+       another full refresh window) and is guarded on the fetched_at
+       value that was read, so a slow backfill racing a background
+       refresh cannot overwrite the newer edition with the older
+       one. If the row moved, the update matches nothing and the
+       newer edition stands. */
     await env.DB.prepare(
-      "INSERT INTO trending_cache (id, payload, fetched_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at"
-    ).bind(body, Date.now()).run();
+      "INSERT INTO trending_cache (id, payload, fetched_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload WHERE trending_cache.fetched_at = ?"
+    ).bind(body, parsed.fetchedAt, parsed.fetchedAt).run();
   } catch (e) {
     console.error("Cerebrum trending media backfill failed:", e);
   }

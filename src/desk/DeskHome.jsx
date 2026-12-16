@@ -13,8 +13,11 @@ import {
  * DOIs the user's held work rests on, builds the lines from what
  * changed since the last visit stamp, and only then advances the
  * stamp and records the shown event ids, so the news is delivered
- * once. A failed fetch advances nothing: undelivered news is not
- * discarded. A first visit stamps silently, because nothing was
+ * once. The fetch asks in batches of 20 DOIs and answers null
+ * unless every batch landed whole, so a failed or cut batch
+ * advances nothing: undelivered news is not discarded, and the
+ * stamp only moves past news that was actually delivered. A
+ * first visit stamps silently, because nothing was
  * held across an absence yet. */
 
 export default function DeskHome({ saved, history, collections, onOpenItem, onAsk, onIntakeAction, onOpenProject, onNewWork }) {

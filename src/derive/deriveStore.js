@@ -198,6 +198,17 @@ export const DERIVE_TITLE_CAP = 1000;
 function deriveIsPlainObject(v) { return !!v && typeof v === "object" && !Array.isArray(v); }
 function deriveCappedString(v, cap) { return typeof v === "string" ? v.slice(0, cap) : ""; }
 
+function cleanLoadedHistoryEntry(entry) {
+  if (!deriveIsPlainObject(entry)) return null;
+  const out = {
+    state: deriveCappedString(entry.state, DERIVE_TITLE_CAP),
+    reason: deriveCappedString(entry.reason, DERIVE_STATEMENT_CAP),
+    at: typeof entry.at === "number" && Number.isFinite(entry.at) ? entry.at : null,
+  };
+  if (entry.recheck === true) out.recheck = true;
+  return out;
+}
+
 function cleanLoadedStep(step) {
   if (!deriveIsPlainObject(step)) return null;
   const out = {
@@ -205,45 +216,79 @@ function cleanLoadedStep(step) {
     statement: deriveCappedString(step.statement, DERIVE_STATEMENT_CAP),
     justification: deriveCappedString(step.justification, DERIVE_STATEMENT_CAP),
   };
-  for (const k of ["id", "kind", "title", "lastState", "lastReason", "lastFault", "inheritedFrom"]) {
-    if (out[k] != null && typeof out[k] !== "string") delete out[k];
+  for (const k of ["id", "kind", "title", "lastState", "inheritedFrom"]) {
+    if (out[k] != null) {
+      if (typeof out[k] === "string") out[k] = out[k].slice(0, DERIVE_TITLE_CAP);
+      else delete out[k];
+    }
+  }
+  for (const k of ["lastReason", "lastFault"]) {
+    if (out[k] != null) {
+      if (typeof out[k] === "string") out[k] = out[k].slice(0, DERIVE_STATEMENT_CAP);
+      else delete out[k];
+    }
   }
   if (step.source != null) {
     if (deriveIsPlainObject(step.source)) {
       out.source = {
-        ...step.source,
         doi: deriveCappedString(step.source.doi, DERIVE_STATEMENT_CAP),
         title: deriveCappedString(step.source.title, DERIVE_TITLE_CAP),
       };
     } else delete out.source;
   }
   if (step.restsOn != null) {
-    if (Array.isArray(step.restsOn)) out.restsOn = step.restsOn.filter((x) => typeof x === "string");
-    else delete out.restsOn;
+    if (Array.isArray(step.restsOn)) {
+      out.restsOn = step.restsOn
+        .filter((x) => typeof x === "string")
+        .slice(0, DERIVE_STEP_CAP)
+        .map((x) => x.slice(0, DERIVE_TITLE_CAP));
+    } else delete out.restsOn;
   }
   if (step.history != null) {
-    if (Array.isArray(step.history)) out.history = step.history.filter(deriveIsPlainObject).slice(-HISTORY_CAP);
-    else delete out.history;
+    if (Array.isArray(step.history)) {
+      out.history = step.history
+        .map(cleanLoadedHistoryEntry)
+        .filter(Boolean)
+        .slice(-HISTORY_CAP);
+    } else delete out.history;
   }
   return out;
 }
 
+/* Scars and disputes are step positions. Only whole numbers
+   that point at a step the loaded working actually holds may
+   stand, each once, in order. Anything else is corrupt record
+   keeping and drops at load instead of marking a wrong line. */
+function cleanLoadedPositions(value, stepCount) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  for (const i of value) {
+    if (Number.isInteger(i) && i >= 0 && i < stepCount) seen.add(i);
+  }
+  return [...seen].sort((a, b) => a - b);
+}
+
 function cleanLoadedDoc(doc) {
   if (!deriveIsPlainObject(doc) || !Array.isArray(doc.steps)) return null;
+  const steps = doc.steps.map(cleanLoadedStep).filter(Boolean).slice(0, DERIVE_STEP_CAP);
   const out = {
     ...doc,
     title: typeof doc.title === "string" && doc.title ? doc.title.slice(0, DERIVE_TITLE_CAP) : "Untitled steps",
     prompt: deriveCappedString(doc.prompt, DERIVE_STATEMENT_CAP),
-    steps: doc.steps.map(cleanLoadedStep).filter(Boolean).slice(0, DERIVE_STEP_CAP),
-    scars: Array.isArray(doc.scars) ? doc.scars : [],
-    disputes: Array.isArray(doc.disputes) ? doc.disputes : [],
+    steps,
+    scars: cleanLoadedPositions(doc.scars, steps.length),
+    disputes: cleanLoadedPositions(doc.disputes, steps.length),
   };
   for (const k of ["id", "form"]) {
     if (out[k] != null && typeof out[k] !== "string") delete out[k];
   }
   if (doc.seedStatements != null) {
-    if (Array.isArray(doc.seedStatements)) out.seedStatements = doc.seedStatements.filter((x) => typeof x === "string");
-    else delete out.seedStatements;
+    if (Array.isArray(doc.seedStatements)) {
+      out.seedStatements = doc.seedStatements
+        .filter((x) => typeof x === "string")
+        .slice(0, DERIVE_STEP_CAP)
+        .map((x) => x.slice(0, DERIVE_STATEMENT_CAP));
+    } else delete out.seedStatements;
   }
   return out;
 }
@@ -258,9 +303,15 @@ function cleanLoadedLadder(ladder) {
       if (clean[k] != null) clean[k] = deriveCappedString(clean[k], DERIVE_STATEMENT_CAP);
     }
     if (clean.title != null) clean.title = deriveCappedString(clean.title, DERIVE_TITLE_CAP);
-    for (const k of ["rung", "brokenAt", "dueAt", "mendedAt"]) {
+    for (const k of ["brokenAt", "dueAt", "mendedAt"]) {
       if (clean[k] != null && !(typeof clean[k] === "number" && Number.isFinite(clean[k]))) clean[k] = null;
     }
+    /* The rung indexes the review cadence. A corrupt rung
+       outside it made the next due date NaN, so the record
+       never came due. Clamp it back onto the ladder. */
+    clean.rung = typeof clean.rung === "number" && Number.isFinite(clean.rung)
+      ? Math.min(ENTRY_REVIEW_STEPS_DAYS.length - 1, Math.max(0, Math.floor(clean.rung)))
+      : 0;
     out[key] = clean;
   }
   return out;
@@ -310,11 +361,34 @@ export function applyWork(store, work, now = Date.now()) {
     if (r && typeof r.state === "string") return { state: r.state, reason: String(r.reason || ""), fault: "", inheritedFrom: null };
     return null;
   };
+  /* A step keeps its check history by identity, never by
+     position. Match the stored step by id first, then by its
+     exact statement, each stored step claimed once. A line
+     pasted or typed over another line is a new line with a
+     fresh history, and a moved line carries its own record
+     with it instead of inheriting the record of the line that
+     used to sit in its place. */
+  const claimedPrev = new Set();
+  const matchedPrev = work.steps.map((s) => {
+    const step = s && typeof s === "object" ? s : {};
+    let idx = -1;
+    if (typeof step.id === "string" && step.id) {
+      idx = prevSteps.findIndex((p, j) => !claimedPrev.has(j) && p && p.id === step.id);
+    }
+    if (idx < 0 && typeof step.statement === "string") {
+      idx = prevSteps.findIndex(
+        (p, j) => !claimedPrev.has(j) && p && p.statement === step.statement
+      );
+    }
+    if (idx < 0) return null;
+    claimedPrev.add(idx);
+    return prevSteps[idx];
+  });
   const doc = {
     ...store.doc,
     form: typeof work.form === "string" ? work.form : store.doc.form,
     steps: work.steps.map((s, i) => {
-      const kept = storedStep(s, i, prevSteps[i]);
+      const kept = storedStep(s, i, matchedPrev[i]);
       const cur = stateAt(i);
       if (cur) {
         kept.lastState = cur.state;
@@ -323,7 +397,7 @@ export function applyWork(store, work, now = Date.now()) {
         else delete kept.lastFault;
         if (cur.inheritedFrom) kept.inheritedFrom = cur.inheritedFrom;
         else delete kept.inheritedFrom;
-        const prev = prevSteps[i];
+        const prev = matchedPrev[i];
         if (!prev || prev.lastState !== cur.state) {
           const history = Array.isArray(kept.history) ? [...kept.history] : [];
           history.push({ state: cur.state, reason: cur.reason, at: now });
@@ -356,12 +430,14 @@ export function applyWork(store, work, now = Date.now()) {
      report is a missing verdict, not a mend, and stays open. */
   const prevKeys = new Set(prevSteps.map((s) => hashText(s && s.statement)));
   /* Two identical lines share one record key, so a supported copy
-     must not mend the record while its twin still stands broken
-     in the same report, whichever order they sit in. */
-  const brokenKeys = new Set();
+     must not mend the record while a twin still stands broken,
+     cannot check, or without a verdict in the same report,
+     whichever order they sit in. Every live copy must read
+     supported before the shared record closes. */
+  const unmendedKeys = new Set();
   doc.steps.forEach((step, i) => {
     const cur = stateAt(i);
-    if (cur && cur.state === "broken") brokenKeys.add(hashText(step.statement));
+    if (!cur || cur.state !== "supported") unmendedKeys.add(hashText(step.statement));
   });
   doc.steps.forEach((step, i) => {
     const key = hashText(step.statement);
@@ -369,20 +445,31 @@ export function applyWork(store, work, now = Date.now()) {
     const cur = stateAt(i);
     const rec = ladder[key];
     if (cur && cur.state === "broken") {
+      const freshFault = cur.fault || cur.reason || "";
       if (!rec || rec.mendedAt) {
         ladder[key] = {
           key,
           statement: step.statement,
           title: doc.title,
-          fault: cur.fault || cur.reason || "",
+          fault: freshFault,
           rung: 0,
           brokenAt: now,
           dueAt: now + ENTRY_REVIEW_STEPS_DAYS[0] * DAY_MS,
           mendedAt: null,
         };
         ladderChanged = true;
+      } else if ((freshFault && freshFault !== rec.fault) || doc.title !== rec.title) {
+        /* Still broken, but the fault may have moved. Refresh
+           what the record says without touching its rung, its
+           due date, or the day it first broke. */
+        ladder[key] = {
+          ...rec,
+          title: doc.title,
+          fault: freshFault || rec.fault || "",
+        };
+        ladderChanged = true;
       }
-    } else if (cur && cur.state === "supported" && !brokenKeys.has(key) && rec && !rec.mendedAt) {
+    } else if (cur && cur.state === "supported" && !unmendedKeys.has(key) && rec && !rec.mendedAt) {
       ladder[key] = { ...rec, mendedAt: now, dueAt: null };
       ladderChanged = true;
     }

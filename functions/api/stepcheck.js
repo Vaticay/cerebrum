@@ -27,21 +27,63 @@ const RATE_LIMIT = 30;
 const RATE_WINDOW_MS = 60000;
 const MAX_STEPS = 50;
 
+/* Only written words are words. clampText coerces, so an object
+ * justification used to arrive as the text [object Object] and
+ * pass the gate that requires a recorded reason. A field that
+ * is present but not text makes the whole step unreadable, and
+ * the caller answers it cannot check in its own position
+ * instead of dropping it (morning wave Dec 16, lane C). */
+function textField(value, max) {
+  if (value === undefined || value === null) return "";
+  if (typeof value !== "string") return null;
+  return clampText(value, max);
+}
+
 function cleanStep(raw, idx) {
-  if (!raw || typeof raw !== "object") return null;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const kind = textField(raw.kind, 60);
+  const statement = textField(raw.statement, 4000);
+  const justification = textField(raw.justification, 4000);
+  if (kind === null || statement === null || justification === null) return null;
   const step = {
-    kind: clampText(raw.kind, 60) || "algebra line",
-    statement: clampText(raw.statement, 4000),
-    justification: clampText(raw.justification, 4000),
+    kind: kind || "algebra line",
+    statement,
+    justification,
     position: idx + 1,
   };
-  if (raw.source && typeof raw.source === "object") {
+  if (typeof raw.id === "string" || typeof raw.id === "number") step.id = raw.id;
+  if (raw.source !== undefined && raw.source !== null) {
+    if (typeof raw.source !== "object" || Array.isArray(raw.source)) return null;
+    const doi = textField(raw.source.doi, 300);
+    const title = textField(raw.source.title, 500);
+    if (doi === null || title === null) return null;
     step.source = {
-      doi: normalizeDoi(clampText(raw.source.doi, 300)) || clampText(raw.source.doi, 300),
-      title: clampText(raw.source.title, 500),
+      doi: normalizeDoi(doi) || doi,
+      title,
     };
   }
   return step;
+}
+
+function unreadableResult(idx) {
+  return {
+    state: "cannot check",
+    method: "none",
+    rule: null,
+    reason: "This step could not be read, so it cannot be checked.",
+    position: idx + 1,
+  };
+}
+
+function pastCapResult(idx) {
+  return {
+    state: "cannot check",
+    method: "none",
+    rule: null,
+    reason: "This step was past the checker limit of " + MAX_STEPS +
+      " steps in one request, so it was not checked.",
+    position: idx + 1,
+  };
 }
 
 export async function onRequest(context) {
@@ -62,12 +104,23 @@ export async function onRequest(context) {
       ...cors, "Retry-After": "30",
     });
   }
+  let submittedSteps = 0;
   try {
     const parsed = await readJsonBody(request, cors, 64 * 1024);
     if (!parsed.ok) return parsed.response;
     const body = parsed.body || {};
     const rawSteps = Array.isArray(body.steps) ? body.steps : [];
-    const steps = rawSteps.slice(0, MAX_STEPS).map(cleanStep).filter(Boolean);
+    submittedSteps = rawSteps.length;
+    /* One result per submitted step, in position. The endpoint
+     * used to slice to the cap and filter out unreadable steps,
+     * so results silently shifted against the steps sent and
+     * the cap was never named (evening wave Dec 15, low family).
+     * Readable steps inside the cap are checked as one sequence
+     * exactly as before; unreadable steps and steps past the
+     * cap answer cannot check in their own positions. */
+    const cleaned = rawSteps.map((raw, idx) =>
+      idx < MAX_STEPS ? cleanStep(raw, idx) : null);
+    const steps = cleaned.filter(Boolean);
 
     const dois = [];
     const seen = new Set();
@@ -82,7 +135,19 @@ export async function onRequest(context) {
       evidence[doi] = statements[doi] || { status: "unavailable", counts: null, items: [] };
     }
 
-    const { results } = checkSequence(steps, { statements: evidence });
+    const { results: checked } = checkSequence(steps, { statements: evidence });
+    const results = [];
+    let checkedIdx = 0;
+    rawSteps.forEach((raw, idx) => {
+      if (idx >= MAX_STEPS) {
+        results.push(pastCapResult(idx));
+      } else if (!cleaned[idx]) {
+        results.push(unreadableResult(idx));
+      } else {
+        results.push({ ...checked[checkedIdx], position: idx + 1 });
+        checkedIdx++;
+      }
+    });
 
     /* Schedule ingestion for whatever the store cannot serve yet,
      * off path, capped per request, same discipline as statements. */
@@ -108,10 +173,26 @@ export async function onRequest(context) {
       }
     }
 
-    return jsonOk({ results, evidence }, cors);
+    return jsonOk({
+      results,
+      evidence,
+      stepLimit: MAX_STEPS,
+      submittedSteps,
+      truncated: submittedSteps > MAX_STEPS,
+    }, cors);
   } catch (e) {
     console.error("Cerebrum stepcheck endpoint error:", safeErr(e));
-    // Never a 500: missing results render as cannot check on the surface.
-    return jsonOk({ results: [], evidence: {} }, cors);
+    /* Never a 500. When the submitted count is known, every
+     * submitted step still answers cannot check in position;
+     * before the body is read there is nothing to align to. */
+    const results = Array.from({ length: submittedSteps }, (_, idx) =>
+      idx < MAX_STEPS ? unreadableResult(idx) : pastCapResult(idx));
+    return jsonOk({
+      results,
+      evidence: {},
+      stepLimit: MAX_STEPS,
+      submittedSteps,
+      truncated: submittedSteps > MAX_STEPS,
+    }, cors);
   }
 }

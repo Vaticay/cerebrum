@@ -25,10 +25,23 @@
    glued headings through it. */
 export const SECTION_LABELS = [
   "Summary", "The short answer", "What the research shows", "Where researchers disagree",
-  "Where the studies disagree", "How solid is this", "What this does not establish",
-  "What would change this", "Core synthesis", "Evidence and mechanisms", "Divergent findings and gaps",
+  "Where the studies disagree", "Where they actually differ", "How solid is this", "What this does not establish",
+  /* The hypothetical form must come before the plain label, or the
+     plain label matches first and the qualifier leaks into the body
+     as a stray parenthetical (Dec 16 2026). */
+  "What would change this (hypothetical)", "What would change this", "Core synthesis", "Evidence and mechanisms", "Divergent findings and gaps",
   "Methodological confidence", "Key evidence", "What we know", "Bottom line",
   "What changed", "Limitations", "Methods",
+];
+
+/* Every approved disagreement heading, in one list (Dec 16 2026).
+   The stance tools and the disagreement panel read this list instead
+   of carrying a second hand written pattern, so a heading the
+   synthesis is allowed to emit can never be invisible to them. */
+export const DISAGREEMENT_LABELS = [
+  "Where researchers disagree",
+  "Where the studies disagree",
+  "Where they actually differ",
 ];
 
 const HEADING_MAX = 70;
@@ -45,7 +58,11 @@ export function splitGluedHeadingText(line) {
   if (!t) return { head: "", body: "" };
   if (t.length <= HEADING_MAX) return { head: t, body: "" };
   for (const label of SECTION_LABELS) {
-    const re = new RegExp("^" + escapeRe(label) + "\\b[\\s:.?\u2014-]*", "i");
+    /* A label ending in a closing paren has no word boundary after
+       it, so the boundary is only required for labels ending in a
+       word character (Dec 16 2026). */
+    const tail = /[A-Za-z0-9]$/.test(label) ? "\\b" : "";
+    const re = new RegExp("^" + escapeRe(label) + tail + "[\\s:.?\u2014-]*", "i");
     const m = t.match(re);
     if (m) {
       const body = t.slice(m[0].length).trim();
@@ -145,9 +162,23 @@ export function synthesisByline(mode) {
    years, journals and citation total were computed over. */
 export function namedSetStats(entries, setName) {
   const list = Array.isArray(entries) ? entries : [];
-  const years = list.map((e) => Number(e.source && e.source.year)).filter((y) => y > 1500);
-  const journals = new Set(list.map((e) => String((e.source && e.source.journal) || "").trim()).filter(Boolean));
-  const citations = list.reduce((sum, e) => sum + (Number(e.source && e.source.citations) || 0), 0);
+  /* Bounds (Dec 16 2026): a corrupt or drifted record must not print
+     impossible values. Years read the same bound the era grouper
+     uses, journals count only when they are strings, and citation
+     counts only add when finite and not negative. */
+  const maxYear = new Date().getFullYear() + 1;
+  const years = list
+    .map((e) => Number(e && e.source && e.source.year))
+    .filter((y) => Number.isInteger(y) && y > 1500 && y <= maxYear);
+  const journals = new Set(
+    list
+      .map((e) => (e && e.source && typeof e.source.journal === "string" ? e.source.journal.trim() : ""))
+      .filter(Boolean)
+  );
+  const citations = list.reduce((sum, e) => {
+    const c = Number(e && e.source && e.source.citations);
+    return sum + (Number.isFinite(c) && c > 0 ? Math.floor(c) : 0);
+  }, 0);
   return {
     setName,
     count: list.length,
@@ -185,10 +216,19 @@ export function indexesSentence(sourcesQueried) {
 
 /* L7-17 (2026-10-23): one title renderer. Full title, or truncation at
    a word boundary with an ellipsis marker. Never a mid word cut. */
+/* Cut at a code unit offset without splitting a surrogate pair
+   (Dec 16 2026): a title with an emoji at the boundary used to come
+   back carrying a lone surrogate before the ellipsis. */
+export function surrogateSafeSlice(s, end) {
+  const cut = String(s || "").slice(0, end);
+  const last = cut.charCodeAt(cut.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+}
+
 export function renderTitleText(title, max = 120) {
   const s = String(title || "Untitled").replace(/\s+/g, " ").trim() || "Untitled";
   if (s.length <= max) return s;
-  const cut = s.slice(0, max);
+  const cut = surrogateSafeSlice(s, max);
   const sp = cut.lastIndexOf(" ");
   return (sp > 40 ? cut.slice(0, sp) : cut).trim() + "\u2026";
 }

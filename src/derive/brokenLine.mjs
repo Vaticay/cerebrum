@@ -14,9 +14,9 @@
  *                    checker's own fields, dry and short, and never
  *                    narrates state the line already shows.
  *   nextScars        the memory of mends. A transition that was
- *                    broken and no longer is leaves a scar on the
- *                    line, and a scar, once earned, is not erased
- *                    by later clean work.
+ *                    broken and now reads supported leaves a scar
+ *                    on the line, and a scar, once earned, is not
+ *                    erased by later clean work.
  *
  * No string in this module contains a dash character.
  */
@@ -33,7 +33,9 @@ export const CLAIM_OFFSET = 12;
 export function offsetForResult(result) {
   if (!result || result.state !== "broken") return 0;
   if (result.domain === "claim") return CLAIM_OFFSET;
-  return ALGEBRA_OFFSETS[result.errorKind] || 7;
+  return Object.hasOwn(ALGEBRA_OFFSETS, result.errorKind)
+    ? ALGEBRA_OFFSETS[result.errorKind]
+    : 7;
 }
 
 function capitalise(text) {
@@ -92,7 +94,9 @@ export function unverifiedAfterBreak(results) {
   const list = Array.isArray(results) ? results : [];
   const brokenIdx = list.findIndex((r) => r && r.state === "broken");
   return list.map((r, i) => {
-    if (brokenIdx < 0 || i <= brokenIdx || !r) {
+    /* A blank line under a break stays silent. It was never
+       checked, so it carries no verdict and no scolding note. */
+    if (brokenIdx < 0 || i <= brokenIdx || !r || r.state === "unchecked") {
       return { state: r ? r.state : "unchecked", reason: r ? r.reason || "" : "" };
     }
     return {
@@ -106,13 +110,14 @@ export function unverifiedAfterBreak(results) {
 /* current: scarred transition indices already on record.
  * previouslyBroken: step indices the last check but one called
  * broken. results: the latest check, index aligned with steps.
- * A previously broken index whose latest result is anything other
- * than broken has been mended, and joins the record. */
+ * Only a supported verdict is a mend. Cannot check, unchecked,
+ * and a missing result earn no scar, because nothing was
+ * rechecked and found to hold. */
 export function nextScars(current, previouslyBroken, results) {
   const out = new Set(Array.isArray(current) ? current : []);
   for (const i of previouslyBroken || []) {
     const r = results ? results[i] : null;
-    if (!r || r.state !== "broken") out.add(i);
+    if (r && r.state === "supported") out.add(i);
   }
   return [...out].sort((a, b) => a - b);
 }

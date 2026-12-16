@@ -1056,13 +1056,24 @@ export function attachTrendHistory(items, priorEditions, currentEditionId) {
 }
 
 export function compareByTrend(a, b) {
-  const da = a && a.trend && Number.isFinite(a.trend.daysPresent) ? a.trend.daysPresent : 0;
-  const db = b && b.trend && Number.isFinite(b.trend.daysPresent) ? b.trend.daysPresent : 0;
-  if (db !== da) return db - da;
-  const ca = a && typeof a.citedByCount === "number" ? a.citedByCount : -1;
-  const cb = b && typeof b.citedByCount === "number" ? b.citedByCount : -1;
-  if (cb !== ca) return cb - ca;
-  return new Date((b && b.publishedAt) || 0).getTime() - new Date((a && a.publishedAt) || 0).getTime();
+  const cleanDays = (x) => {
+    const d = x && x.trend ? x.trend.daysPresent : null;
+    return Number.isInteger(d) && d >= 1 && d <= 366 ? d : 0;
+  };
+  const da = cleanDays(a);
+  const db = cleanDays(b);
+  if (db !== da) return db > da ? 1 : -1;
+  const cleanCount = (x) => (x && Number.isFinite(x.citedByCount) && x.citedByCount >= 0 ? x.citedByCount : -1);
+  const ca = cleanCount(a);
+  const cb = cleanCount(b);
+  if (cb !== ca) return cb > ca ? 1 : -1;
+  const cleanTime = (x) => {
+    const t = new Date((x && x.publishedAt) || 0).getTime();
+    return Number.isFinite(t) ? t : 0;
+  };
+  const ta = cleanTime(a);
+  const tb = cleanTime(b);
+  return tb === ta ? 0 : tb > ta ? 1 : -1;
 }
 
 export async function fetchTrendingFeed() {

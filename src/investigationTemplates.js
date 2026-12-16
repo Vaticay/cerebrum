@@ -25,7 +25,7 @@ export const INVESTIGATION_TEMPLATES = [
     starterQuestions: [
       "What is the molecular mechanism of action of {topic}?",
       "What preclinical evidence supports {topic}'s mechanism of action?",
-      "What are the known off-target effects of {topic}?",
+      "What are the known off target effects of {topic}?",
       "How does {topic} compare mechanistically to alternatives in its class?",
     ],
   },
@@ -38,7 +38,7 @@ export const INVESTIGATION_TEMPLATES = [
       "What were the design and primary endpoints of the key clinical trials for {topic}?",
       "Did the trial results for {topic} reach statistical and clinical significance?",
       "What were the main limitations or biases in the {topic} trials?",
-      "How do the trial populations for {topic} compare to real-world patients?",
+      "How do the trial populations for {topic} compare to real world patients?",
     ],
   },
   {
@@ -57,6 +57,13 @@ export const INVESTIGATION_TEMPLATES = [
 
 /** Fill a template's {topic} placeholder. Returns the starter questions. */
 export function templateQuestions(template, topic) {
-  const t = String(topic || "this topic").trim() || "this topic";
-  return template.starterQuestions.map((q) => q.split("{topic}").join(t));
+  if (!template || !Array.isArray(template.starterQuestions)) return [];
+  /* A topic that is, or contains, the placeholder text itself must
+     not leave a literal {topic} in a question that then gets asked
+     as written. It reads as no topic named, same as a blank. */
+  const raw = typeof topic === "string" || typeof topic === "number" ? String(topic) : "";
+  const t = raw.split("{topic}").join(" ").trim().replace(/\s+/g, " ") || "this topic";
+  return template.starterQuestions
+    .filter((q) => typeof q === "string")
+    .map((q) => q.split("{topic}").join(t));
 }

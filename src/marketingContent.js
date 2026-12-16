@@ -26,7 +26,16 @@
  */
 export const SLOGAN = "Ask a real research question. Every claim traces to a paper you can open.";
 
-import { CORPUS_COUNT } from "../functions/lib/product.js";
+import { CORPUS_COUNT, HEADLINE_SOURCES } from "../functions/lib/product.js";
+
+/* The named sources in public copy come from product.js headline
+   list, never a hand typed roster: the old sentence named thirteen
+   services plus and more beside a lede saying 11 scholarly corpora,
+   and two of the names were fanout slots querying a corpus already
+   named, so a reader adding the list up got a bigger number than
+   the product searches. Headline names plus the corpus count is
+   the honest shape, and it cannot drift from the code. */
+const HEADLINE_LIST = HEADLINE_SOURCES.join(", ");
 
 const SOFTWARE_APP_BASE = {
   softwareApp: true,
@@ -43,7 +52,7 @@ export const MARKETING_PAGES = {
     blocks: [
       {
         h: "What happens when you ask",
-        p: SLOGAN + " You ask in plain language; Cerebrum queries Europe PMC, PubMed, OpenAlex, Semantic Scholar, Crossref, arXiv, bioRxiv, DOAJ, PLOS, CORE, BASE, PMC full text, OpenAIRE and more in parallel, scores the results for relevance, and writes a summary constrained by what those papers actually say.",
+        p: SLOGAN + ` You ask in plain language; Cerebrum searches ${CORPUS_COUNT} scholarly corpora in parallel, including ${HEADLINE_LIST}, scores the results for relevance, and writes a summary constrained by what those papers actually say.`,
       },
       {
         h: "What is in Cerebrum",
@@ -127,7 +136,7 @@ export const MARKETING_PAGES = {
       },
       {
         q: "Where do the answers come from?",
-        a: `From ${CORPUS_COUNT} scholarly corpora, including PubMed, Europe PMC, OpenAlex, Semantic Scholar, Crossref, arXiv, and bioRxiv, searched in parallel. Every claim in an answer links to a real paper you can open.`,
+        a: `From ${CORPUS_COUNT} scholarly corpora, including ${HEADLINE_LIST}, searched in parallel. Every claim in an answer links to a real paper you can open.`,
       },
       {
         q: "Do I need an account?",
@@ -289,7 +298,7 @@ export const MARKETING_PAGES = {
         h: "Built for real work",
         list: [
           "One screen, one diagram: edit the step list and the diagram follows.",
-          "Steps can be plain steps, decisions, or evidence tied to a real paper.",
+          "Steps can be plain steps, or evidence tied to a real paper.",
           "Diagrams save to your Library and sync to your account.",
           "Export to SVG or PNG for papers, slides, and posters, or a text outline you can paste anywhere.",
         ],
@@ -298,7 +307,7 @@ export const MARKETING_PAGES = {
     faq: [
       {
         q: "Which diagram types are supported?",
-        a: "One kind: a chain of steps with arrows, running down the page or across it. Steps can be marked as decisions or as evidence where the source supports that.",
+        a: "One kind: a chain of steps with arrows, running down the page or across it. Steps can be marked as evidence where the source supports that.",
       },
       {
         q: "Can I export my diagrams?",

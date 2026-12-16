@@ -404,7 +404,7 @@ function EvidenceCounts({ data, evidence, doi }) {
 function ChainWorking({ problem, theme = "light", onWork = null }) {
   const [steps, setSteps] = useState(() => problem.steps.map((s) => ({ ...s })));
   const [cutNotes, setCutNotes] = useState({});
-  const [claimData, setClaimData] = useState(null);
+  const [claimDataStored, setClaimData] = useState(null);
   const [scars, setScars] = useState(() => (Array.isArray(problem.scars) ? [...problem.scars] : []));
   const [disputed, setDisputed] = useState(() => {
     const o = {};
@@ -413,11 +413,19 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
   });
   const claimIdx = steps.findIndex((s) => s.kind === "claim");
   const claimStep = claimIdx >= 0 ? steps[claimIdx] : null;
-  const claimKey = claimStep ? claimStep.statement + "|" + (claimStep.source ? claimStep.source.doi : "") : "";
+  const claimKey = claimStep
+    ? claimStep.statement + "|" + (claimStep.source ? claimStep.source.doi : "") + "|" + (claimStep.justification || "")
+    : "";
+  /* A verdict belongs to the exact claim, paper, and reason it
+     was checked under. The moment any of those changes, the old
+     verdict stops driving the page, even before the next check
+     comes back. */
+  const claimData = claimDataStored && claimDataStored.key === claimKey ? claimDataStored : null;
 
   useEffect(() => {
     if (!claimStep) return undefined;
     let cancelled = false;
+    const key = claimKey;
     const timer = setTimeout(async () => {
       try {
         const res = await fetch("/api/stepcheck", {
@@ -438,9 +446,9 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
         const result = data && Array.isArray(data.results) ? data.results[0] : null;
         const doi = normalizeDoiForLookup(claimStep.source ? claimStep.source.doi : null);
         const evidence = (data && data.evidence && doi && data.evidence[doi]) || null;
-        setClaimData({ result: result || null, evidence, failed: !result });
+        setClaimData({ key, result: result || null, evidence, failed: !result });
       } catch {
-        if (!cancelled) setClaimData({ result: null, evidence: null, failed: true });
+        if (!cancelled) setClaimData({ key, result: null, evidence: null, failed: true });
       }
     }, 700);
     return () => { cancelled = true; clearTimeout(timer); };
@@ -514,13 +522,37 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
   };
   const setStepField = (i, field, value) => {
     const capped = cappedText(value, STATEMENT_CAP);
-    if (capped.length < STATEMENT_CAP) clearCutNote(i + ":statement");
-    setSteps((prev) => prev.map((s, j) => (j === i ? { ...s, [field]: capped } : s)));
+    if (capped.length < STATEMENT_CAP && field === "statement") clearCutNote(i + ":statement");
+    if (capped.length < STATEMENT_CAP && field === "justification") clearCutNote(i + ":justification");
+    const isClaim = steps[i] && steps[i].kind === "claim";
+    const statementChanged = field === "statement" && steps[i] && capped !== steps[i].statement;
+    if (isClaim && (statementChanged || field === "justification")) setClaimData(null);
+    if (statementChanged) {
+      setDisputed((prev) => {
+        if (!prev[i]) return prev;
+        const next = { ...prev };
+        delete next[i];
+        return next;
+      });
+    }
+    setSteps((prev) => prev.map((s, j) => {
+      if (j !== i) return s;
+      /* A new claim does not inherit the old claim reason. The
+         example reason is cleared the moment the words change,
+         and the field below is where the reader writes their
+         own. */
+      if (isClaim && statementChanged) return { ...s, statement: capped, justification: "" };
+      return { ...s, [field]: capped };
+    }));
   };
   const setClaimDoi = (value) => {
     const capped = cappedText(value, DOI_CAP);
     if (capped.length < DOI_CAP) clearCutNote(claimIdx + ":doi");
-    setSteps((prev) => prev.map((s, j) => (j === claimIdx ? { ...s, source: { doi: capped, title: "" } } : s)));
+    const doiChanged = claimStep && capped !== (claimStep.source ? claimStep.source.doi : "");
+    if (doiChanged) setClaimData(null);
+    setSteps((prev) => prev.map((s, j) => (j === claimIdx
+      ? { ...s, source: { doi: capped, title: "" }, ...(doiChanged ? { justification: "" } : {}) }
+      : s)));
   };
 
   /* Step tools, the same set algebra mode offers (wave five,
@@ -549,6 +581,14 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
     };
     setDisputed((prev) => shift(prev));
     setScars((cur) => cur.filter((s) => s !== i).map((s) => (s > i ? s - 1 : s)));
+    /* The previous broken set is positional too. Shift it with
+       the lines, or a break that only moved up a row reads as
+       mended and earns a scar it never earned. */
+    if (prevBrokenRef.current) {
+      prevBrokenRef.current = prevBrokenRef.current
+        .filter((n) => n !== i)
+        .map((n) => (n > i ? n - 1 : n));
+    }
     setCutNotes({});
   };
   const moveChainStep = (i, dir) => {
@@ -573,6 +613,9 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
     };
     setDisputed((prev) => swap(prev));
     setScars((cur) => cur.map((s) => (s === i ? j : s === j ? i : s)));
+    if (prevBrokenRef.current) {
+      prevBrokenRef.current = prevBrokenRef.current.map((n) => (n === i ? j : n === j ? i : n));
+    }
     setCutNotes({});
   };
   const addChainStep = () => {
@@ -684,6 +727,26 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
                         <p className="dv-note" role="status">
                           <span className="dv-tag">Limit</span>
                           {cutNotes[i + ":doi"]}
+                        </p>
+                      )}
+                      <div className="dv-stepline" style={{ marginTop: 4 }}>
+                        <span className="dv-no" aria-hidden="true" />
+                        <textarea
+                          className="dv-just"
+                          rows={1}
+                          value={s.justification || ""}
+                          maxLength={STATEMENT_CAP}
+                          aria-label="Claim justification"
+                          placeholder="Why you believe this claim"
+                          onChange={(e) => setStepField(i, "justification", e.target.value)}
+                          {...cutHandlers(s.justification || "", STATEMENT_CAP, (note) => setCutNote(i + ":justification", note))}
+                          spellCheck={false}
+                        />
+                      </div>
+                      {cutNotes[i + ":justification"] && (
+                        <p className="dv-note" role="status">
+                          <span className="dv-tag">Limit</span>
+                          {cutNotes[i + ":justification"]}
                         </p>
                       )}
                     </>
@@ -899,13 +962,18 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
    * claim or its paper changes. Until the answer lands, or if it
    * cannot, the claim reads as unchecked and its evidence list is
    * empty. */
-  const [claimData, setClaimData] = useState(null);
-  const claimKey = claimForm.statement + "|" + claimForm.doi;
+  const [claimDataStored, setClaimData] = useState(null);
+  const claimKey = claimForm.statement + "|" + claimForm.doi + "|" + (claimForm.justification || "");
+  /* Same rule as the chain claim. A verdict is tagged with the
+     claim, paper, and reason it belongs to, and an edit leaves
+     the old verdict behind at once. */
+  const claimData = claimDataStored && claimDataStored.key === claimKey ? claimDataStored : null;
   useEffect(() => {
     if (mode !== "claim" || suspended) return undefined;
     let cancelled = false;
     setClaimData(null);
     const form = claimForm;
+    const key = claimKey;
     const timer = setTimeout(async () => {
       try {
         const res = await fetch("/api/stepcheck", {
@@ -926,9 +994,9 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
         const result = data && Array.isArray(data.results) ? data.results[0] : null;
         const doi = normalizeDoiForLookup(form.doi);
         const evidence = (data && data.evidence && doi && data.evidence[doi]) || null;
-        setClaimData({ result: result || null, evidence, failed: !result });
+        setClaimData({ key, result: result || null, evidence, failed: !result });
       } catch {
-        if (!cancelled) setClaimData({ result: null, evidence: null, failed: true });
+        if (!cancelled) setClaimData({ key, result: null, evidence: null, failed: true });
       }
     }, 700);
     return () => { cancelled = true; clearTimeout(timer); };
@@ -941,8 +1009,8 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
     : { status: "collecting", counts: null, items: [] };
 
   /* Mends leave scars. When a transition the previous check called
-   * broken comes back as anything else, the junction joins the
-   * record and stays there. */
+   * broken comes back supported, the junction joins the record
+   * and stays there. Cannot check earns nothing. */
   const prevBrokenRef = useRef(null);
   useEffect(() => {
     if (!results) {
@@ -1112,6 +1180,11 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
     setDisputed((prev) => shift(prev));
     setReveal((prev) => shift(prev));
     setScars((cur) => cur.filter((s) => s !== i).map((s) => (s > i ? s - 1 : s)));
+    if (prevBrokenRef.current) {
+      prevBrokenRef.current = prevBrokenRef.current
+        .filter((n) => n !== i)
+        .map((n) => (n > i ? n - 1 : n));
+    }
   };
 
   /* Paste is a primary way in (panel wave, 2026-11-29): pasted
@@ -1145,13 +1218,43 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
     if (shortened) notes.push("Lines longer than 4000 characters were shortened to 4000.");
     setPasteNote(notes.join(" "));
     if (!capped.length) return;
+    /* Positional records move with their lines. Lines below the
+       paste point shift down by the lines inserted under it.
+       The pasted over line is a new line, so its scar, dispute,
+       reveal, previous break, and justification do not carry
+       onto words they never belonged to. A first pasted line
+       that matches the line already there keeps its records. */
+    const inserted = capped.length - 1;
+    const sameFirst = Boolean(steps[i]) && capped[0] === steps[i].statement;
+    const shiftPositions = (list) => (list || [])
+      .filter((n) => n < i || n > i || sameFirst)
+      .map((n) => (n > i ? n + inserted : n));
+    const shiftRecord = (obj) => {
+      const next = {};
+      for (const k of Object.keys(obj || {})) {
+        const n = Number(k);
+        if (n < i || (n === i && sameFirst)) next[n] = obj[k];
+        else if (n > i) next[n + inserted] = obj[k];
+      }
+      return next;
+    };
+    setScars((cur) => shiftPositions(cur));
+    setDisputed((prev) => shiftRecord(prev));
+    setReveal((prev) => shiftRecord(prev));
+    if (prevBrokenRef.current) {
+      prevBrokenRef.current = shiftPositions(prevBrokenRef.current);
+    }
     setSteps((prev) => {
       const roomNow = Math.max(0, STEP_CAP - (prev.length - 1));
       const use = capped.slice(0, roomNow);
       if (!use.length || !prev[i]) return prev;
       return [
         ...prev.slice(0, i),
-        { ...prev[i], statement: use[0] },
+        {
+          ...prev[i],
+          statement: use[0],
+          justification: use[0] === prev[i].statement ? prev[i].justification : "",
+        },
         ...use.slice(1).map((statement) => ({ kind: "algebra line", statement, justification: "" })),
         ...prev.slice(i + 1),
       ];
@@ -1172,11 +1275,23 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
         return next;
       });
     }
-    setClaimForm((prev) => ({ ...prev, [field]: capped, ...(field === "doi" ? { title: "" } : {}) }));
+    if (field === "statement" || field === "doi" || field === "justification") setClaimData(null);
+    setClaimForm((prev) => {
+      const changed = capped !== prev[field];
+      return {
+        ...prev,
+        [field]: capped,
+        ...(field === "doi" ? { title: "" } : {}),
+        /* The example reason never becomes the reader reason for
+           a claim or a paper they typed over it. */
+        ...((field === "statement" || field === "doi") && changed ? { justification: "" } : {}),
+      };
+    });
     setClaimReveal(0);
     setClaimDisputed(false);
   };
   const loadExample = (c) => {
+    setClaimData(null);
     setClaimForm({
       statement: c.step.statement,
       justification: c.step.justification || "",
@@ -1267,7 +1382,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                  * line under it renders unverified, whatever its
                  * local check says (panel wave, 2026-11-29). */
                 const isBroken = i === brokenIdx;
-                const isUnverified = brokenIdx >= 0 && i > brokenIdx;
+                const isUnverified = brokenIdx >= 0 && i > brokenIdx && !(r && r.state === "unchecked");
                 const isCannot = Boolean(r && r.state === "cannot check") && !isUnverified;
                 const shifted = isBroken || isUnverified;
                 const rows = [];
@@ -1442,6 +1557,26 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                     <p className="dv-note" role="status">
                       <span className="dv-tag">Limit</span>
                       {claimCutNotes.doi}
+                    </p>
+                  )}
+                  <div className="dv-stepline" style={{ marginTop: 4 }}>
+                    <span className="dv-no" aria-hidden="true" />
+                    <textarea
+                      className="dv-just"
+                      rows={1}
+                      value={claimForm.justification || ""}
+                      maxLength={STATEMENT_CAP}
+                      aria-label="Claim justification"
+                      placeholder="Why you believe this claim"
+                      onChange={(e) => setClaimField("justification", e.target.value)}
+                      {...cutHandlers(claimForm.justification || "", STATEMENT_CAP, (note) => setClaimCutNote("justification", note))}
+                      spellCheck={false}
+                    />
+                  </div>
+                  {claimCutNotes.justification && (
+                    <p className="dv-note" role="status">
+                      <span className="dv-tag">Limit</span>
+                      {claimCutNotes.justification}
                     </p>
                   )}
                   {!claimData && (

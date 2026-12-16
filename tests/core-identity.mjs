@@ -282,7 +282,7 @@ group("No dashes in app copy (whole app guard)");
   // not copy, and the exemption cannot hide anything else.
   const { parse } = await import("@babel/parser");
   const DASH = /[—–]/;
-  const CODE_NOT_COPY = new Set(["\\b[\\s:.?—-]*"]);
+  const CODE_NOT_COPY = new Set(["\\b[\\s:.?—-]*", "[\\s:.?—-]*"]);
   const stripCssComments = (v) => v.replace(/\/\*[\s\S]*?\*\//g, " ");
   const copyStrings = (src) => {
     const ast = parse(src, { sourceType: "module", plugins: ["jsx"] });

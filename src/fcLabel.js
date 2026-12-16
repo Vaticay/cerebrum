@@ -12,7 +12,11 @@
  *
  *   fcCompressStep(sentence, maxChars) -> string
  *     Shrinks one step to a few words by deleting words: leading
- *     filler phrases, parenthetical asides, trailing adjuncts.
+ *     filler phrases and definitional parenthetical asides. Scope
+ *     is never deleted: a parenthetical or adjunct phrase that
+ *     bounds who, where, or under what condition the claim holds
+ *     makes the sentence incompressible, so it passes whole when
+ *     it fits the budget and yields no label when it does not.
  *     Deletion is NOT meaning preserving in general (corrected
  *     2026-10-23, logic audit L5-15): a deleted parenthetical or
  *     trailing clause can carry a negation, a qualifier, or a
@@ -47,7 +51,7 @@ const TRAIL_FILLER_RES = [
 ];
 
 const TRAIL_ADJUNCT_RE =
-  /\s+(?:in|for|with|without|among|across|between|during|over|versus|vs\.?|compared\s+(?:with|to)|relative\s+to)\s+[^,;—–()]{3,}$/i;
+  /\s+(?:in|for|with|without|among|across|between|during|over|at|under|within|before|after|following|versus|vs\.?|compared\s+(?:with|to)|relative\s+to)\s+[^,;—–()]{3,}$/i;
 
 const STRONG_BREAK_RES = [/[;—–]/, /,\s*which\s+/i, /,\s*that\s+/i, /\s+while\s+/i, /\s+whereas\s+/i];
 
@@ -68,9 +72,62 @@ const FC_QUALIFIER_RE =
 const FC_CONTRAST_RE =
   /\b(but|however|although|though|whereas|while|yet|despite|in contrast|on the other hand|versus|vs\.)\b/i;
 
+/* Scope phrases (morning Dec 16, lane E item 3): deleting a
+ * parenthetical or adjunct that bounds the claim widens it, so a
+ * sentence carrying one is incompressible. A definitional aside
+ * with no scope words in it, such as a drug class in brackets,
+ * may still drop. Any other parenthetical is treated as scope,
+ * since the safe reading is the narrow one. */
+const FC_SCOPE_TERMS_RE =
+  /\b(children|child|adults?|men|women|males?|females?|patients?|people|participants?|infants?|adolescents?|older|young|elderly|pregnan\w*|mice|mouse|rats?|animals?|cells?|culture|vitro|vivo|cohort|population|subgroup|disease|diabetes|hypertension|cancer|syndrome|impairment|kidney|renal|dose|daily|weekly|aged|years?|months?|weeks?)\b/i;
+const FC_SCOPE_PREP_RE = /\b(in|among|for|with|without|during|over|at|under|within|between|across|versus|vs\.?|compared|relative|before|after|following)\b/i;
+
+export function fcSentenceHasScope(sentence) {
+  const t = String(sentence || "").replace(/\s+/g, " ").trim();
+  if (!t) return false;
+  for (const m of t.matchAll(/\(([^()]*)\)/g)) {
+    const content = m[1].trim();
+    if (!content) continue;
+    const definitional = /^(a|an|the)\b/i.test(content)
+      && !FC_SCOPE_TERMS_RE.test(content)
+      && !FC_SCOPE_PREP_RE.test(content)
+      && !/\d/.test(content)
+      && !FC_NEGATION_RE.test(content)
+      && !FC_QUALIFIER_RE.test(content)
+      && !FC_CONTRAST_RE.test(content);
+    if (!definitional) return true;
+  }
+  /* Trailing filler about the study itself is provenance, not scope. */
+  let core = t.replace(/[.;:]+$/, "");
+  for (const re of TRAIL_FILLER_RES) core = core.replace(re, "").trim();
+  if (TRAIL_ADJUNCT_RE.test(core)) return true;
+  if (/^(?:in|among|for|during|within)\s+[^,;]{3,},/i.test(core)) return true;
+  if (/,\s*(?:in|among|for|with|during)\s+[^,;]{3,},/i.test(core)) return true;
+  /* A clause after a strong break can carry the scope the head
+     clause lacks, so keeping only the head would widen it. */
+  const tail = core.split(/[;—–]|,\s*(?:which|that)\s+/i).slice(1).join(" ");
+  if (tail && (FC_SCOPE_TERMS_RE.test(tail) || FC_SCOPE_PREP_RE.test(tail))) return true;
+  return false;
+}
+
 export function fcSentenceIncompressible(sentence) {
   const t = String(sentence || "");
-  return FC_NEGATION_RE.test(t) || FC_QUALIFIER_RE.test(t) || FC_CONTRAST_RE.test(t);
+  return FC_NEGATION_RE.test(t) || FC_QUALIFIER_RE.test(t) || FC_CONTRAST_RE.test(t)
+    || fcSentenceHasScope(t);
+}
+
+/* The whole sentence with only provenance filler removed. Scope,
+   qualifiers, and every content word stay exactly as written. */
+function fcWholeSentence(raw) {
+  let s = String(raw || "").replace(/\s+/g, " ").trim().replace(/[.;:]+$/, "");
+  let prev;
+  do {
+    prev = s;
+    for (const re of LEAD_FILLER_RES) s = s.replace(re, "");
+    s = s.trim();
+  } while (s !== prev);
+  for (const re of TRAIL_FILLER_RES) s = s.replace(re, "");
+  return s.trim().replace(/[.;:]+$/, "").trim();
 }
 
 /**
@@ -101,10 +158,14 @@ export function fcCompressStep(raw, max = 52) {
   // negation forms) pass through whole, the fallback L5-15
   // allows and L7-13 does not govern.
   if (fcSentenceIncompressible(raw)) {
-    const whole = String(raw || "")
-      .replace(/\s+/g, " ")
-      .trim()
-      .replace(/[.;:]+$/, "");
+    const whole = fcWholeSentence(raw);
+    /* Scope alone does not earn a long label: when the whole
+       scoped sentence cannot fit the budget, the step is skipped
+       rather than widened. Qualifier sentences keep the older
+       whole pass through, since the qualifier is the claim. */
+    const budget = Number.isFinite(max) ? max : 52;
+    if (fcSentenceHasScope(raw) && !FC_QUALIFIER_RE.test(String(raw || ""))
+        && whole.length > budget) return "";
     return cap1(whole);
   }
   let s = String(raw || "")
@@ -161,7 +222,26 @@ export function fcCompressStep(raw, max = 52) {
   return cap1(s);
 }
 
-const CITE_RE = /\[(\d+(?:,\s*\d+)*)\]/g;
+const CITE_RE = /\[(\d+(?:\s*[-–—]\s*\d+)?(?:\s*,\s*\d+(?:\s*[-–—]\s*\d+)?)*)\]/g;
+
+/* Citation indices a piece of text carried, ranges expanded.
+   A range wider than a hundred papers is capped at a hundred
+   entries so a corrupt marker cannot blow up the step. */
+function fcParseCites(rawStr) {
+  const cites = [];
+  for (const m of String(rawStr || "").matchAll(CITE_RE)) {
+    for (const part of m[1].split(",")) {
+      const bits = part.split(/[-–—]/).map((x) => parseInt(x.trim(), 10));
+      if (!bits.length || !(bits[0] > 0)) continue;
+      const lo = Math.min(bits[0], bits[1] || bits[0]);
+      const hi = Math.min(Math.max(bits[0], bits[1] || bits[0]), lo + 99);
+      for (let n = lo; n <= hi && cites.length < 100; n += 1) {
+        if (!cites.includes(n)) cites.push(n);
+      }
+    }
+  }
+  return cites;
+}
 
 /**
  * Extract the answer's own steps. Returns at most `maxSteps` entries of
@@ -176,13 +256,7 @@ export function fcExtractSteps(text, maxSteps = 7) {
   const seen = new Set();
   const push = (raw) => {
     const rawStr = String(raw || "");
-    const cites = [];
-    for (const m of rawStr.matchAll(CITE_RE)) {
-      for (const n of m[1].split(",")) {
-        const idx = parseInt(n.trim(), 10);
-        if (idx > 0 && !cites.includes(idx)) cites.push(idx);
-      }
-    }
+    const cites = fcParseCites(rawStr);
     const s = rawStr
       .replace(CITE_RE, "")
       .replace(/\s+/g, " ")
@@ -230,14 +304,23 @@ export function fcExtractSteps(text, maxSteps = 7) {
 
 export const FC_LABEL_MAX = 120;
 
-/* Word wrap a label into lines of about maxChars each. */
+/* Word wrap a label into lines of about maxChars each. A single
+   word longer than the budget is broken across lines, so no line
+   can spill out of its box however the label was written. */
 export function fcWrapText(label, maxChars) {
+  const budget = Number.isFinite(maxChars) ? Math.max(1, Math.floor(maxChars)) : 24;
   const words = String(label || "").split(/\s+/).filter(Boolean);
   const lines = [];
   let cur = "";
-  for (const w of words) {
+  for (let w of words) {
+    while (w.length > budget) {
+      if (cur) { lines.push(cur); cur = ""; }
+      lines.push(w.slice(0, budget));
+      w = w.slice(budget);
+    }
+    if (!w) continue;
     const next = cur ? cur + " " + w : w;
-    if (next.length > maxChars && cur) { lines.push(cur); cur = w; }
+    if (next.length > budget && cur) { lines.push(cur); cur = w; }
     else cur = next;
   }
   if (cur) lines.push(cur);
@@ -248,12 +331,13 @@ export function fcWrapText(label, maxChars) {
    boundary and the last kept line carries an ellipsis, so a label can
    never spill out of a box of a known height. */
 export function fcWrapBounded(label, maxChars, maxLines) {
-  const lines = fcWrapText(label, maxChars);
-  const budget = Math.max(1, maxLines || 1);
-  if (lines.length <= budget) return lines;
-  const kept = lines.slice(0, budget);
+  const budget = Number.isFinite(maxChars) ? Math.max(1, Math.floor(maxChars)) : 24;
+  const lines = fcWrapText(label, budget);
+  const lineBudget = Number.isFinite(maxLines) ? Math.max(1, Math.floor(maxLines)) : 1;
+  if (lines.length <= lineBudget) return lines;
+  const kept = lines.slice(0, lineBudget);
   let last = kept[kept.length - 1];
-  if (last.length > maxChars - 1) last = last.slice(0, maxChars - 1).trim();
+  if (last.length > budget - 1) last = last.slice(0, Math.max(0, budget - 1)).trim();
   kept[kept.length - 1] = last + "…";
   return kept;
 }
@@ -264,13 +348,33 @@ export function fcCoerceStepType(t) {
   return t === "evidence" ? "evidence" : "process";
 }
 
+/* Corrupt stored fields coerce to safe values on load: label and
+   detail are strings or empty, never an object reaching an input,
+   and a source index counts only as a nonnegative integer. */
+function fcStringField(v) {
+  if (typeof v === "string") return v;
+  if ((typeof v === "number" && Number.isFinite(v)) || typeof v === "boolean") return String(v);
+  return "";
+}
+function fcSourceIdxField(v) {
+  return Number.isInteger(v) && v >= 0 ? v : undefined;
+}
+function fcIdField(v, fallback) {
+  if (typeof v === "string" && v) return v;
+  if (typeof v === "number" && Number.isFinite(v)) return String(v);
+  return fallback;
+}
+
 export function fcStepFromNode(n, fallbackId) {
+  const sourceIdx = fcSourceIdxField(n && n.sourceIdx);
+  const type = fcCoerceStepType(n && n.type);
   return {
-    id: (n && n.id) || fallbackId || "step",
-    label: (n && n.label) || "",
-    type: fcCoerceStepType(n && n.type),
-    detail: (n && n.detail) || "",
-    sourceIdx: n && typeof n.sourceIdx === "number" ? n.sourceIdx : undefined,
+    id: fcIdField(n && n.id, fcIdField(fallbackId, "step")),
+    label: fcStringField(n && n.label),
+    /* Evidence with no paper behind it is a plain step. */
+    type: type === "evidence" && sourceIdx === undefined ? "process" : type,
+    detail: fcStringField(n && n.detail),
+    sourceIdx,
   };
 }
 
@@ -279,40 +383,70 @@ export function fcStepFromNode(n, fallbackId) {
    by y then x. Start and end nodes are skipped. */
 export function fcStepsFromChart(chart, makeId) {
   if (!chart || !Array.isArray(chart.nodes)) return [];
-  const all = chart.nodes.filter((n) => n && n.id);
+  const all = chart.nodes.filter((n) => n && fcIdField(n.id, ""));
   const edges = Array.isArray(chart.edges) ? chart.edges : [];
-  const byId = new Map(all.map((n) => [n.id, n]));
+  /* Edge targets resolve to the first node carrying an id. Later
+     duplicates still load as their own steps below, with deduped
+     ids, instead of vanishing into the map. */
+  const byId = new Map();
+  for (const n of all) {
+    const key = String(n.id);
+    if (!byId.has(key)) byId.set(key, n);
+  }
   const incoming = new Set();
   const outMap = new Map();
   for (const e of edges) {
-    if (!e || !byId.has(e.from) || !byId.has(e.to)) continue;
-    incoming.add(e.to);
-    if (!outMap.has(e.from)) outMap.set(e.from, []);
-    outMap.get(e.from).push(e.to);
+    if (!e || !byId.has(String(e.from)) || !byId.has(String(e.to))) continue;
+    incoming.add(String(e.to));
+    if (!outMap.has(String(e.from))) outMap.set(String(e.from), []);
+    outMap.get(String(e.from)).push(String(e.to));
   }
-  const byPos = (a, b) => (a.y || 0) - (b.y || 0) || (a.x || 0) - (b.x || 0);
-  const roots = all.filter((n) => !incoming.has(n.id)).sort(byPos);
+  const pos = (v) => (Number.isFinite(v) ? v : 0);
+  const byPos = (a, b) => pos(a.y) - pos(b.y) || pos(a.x) - pos(b.x);
+  const roots = all.filter((n) => !incoming.has(String(n.id))).sort(byPos);
   const ordered = [];
   const visited = new Set();
-  const visit = (startId) => {
-    const stack = [startId];
-    while (stack.length) {
-      const id = stack.shift();
-      if (!id || visited.has(id)) continue;
-      visited.add(id);
-      const node = byId.get(id);
-      if (!node) continue;
+  const visit = (startNode) => {
+    const queue = [startNode];
+    const queued = new Set([startNode]);
+    for (let qi = 0; qi < queue.length; qi += 1) {
+      const node = queue[qi];
+      if (!node || visited.has(node)) continue;
+      visited.add(node);
       ordered.push(node);
-      const outs = outMap.get(id) || [];
-      for (const outId of outs) if (!visited.has(outId)) stack.push(outId);
+      for (const outId of outMap.get(String(node.id)) || []) {
+        const target = byId.get(outId);
+        if (target && !visited.has(target) && !queued.has(target)) {
+          queued.add(target);
+          queue.push(target);
+        }
+      }
     }
   };
-  for (const root of roots) visit(root.id);
-  const rest = all.filter((n) => !visited.has(n.id)).sort(byPos);
+  for (const root of roots) visit(root);
+  const rest = all.filter((n) => !visited.has(n)).sort(byPos);
   for (const n of rest) ordered.push(n);
-  return ordered
+  const sourceCount = fcChartSources(chart).length;
+  const steps = ordered
     .filter((n) => n.type !== "start" && n.type !== "end")
     .map((n) => fcStepFromNode(n, makeId ? makeId() : undefined));
+  const seenIds = new Set();
+  for (const step of steps) {
+    /* A source index that does not resolve inside the chart own
+       sources grounds nothing: the step loads plain and the stale
+       index is dropped rather than pointing at the wrong paper. */
+    if (step.sourceIdx !== undefined && step.sourceIdx >= sourceCount) {
+      step.sourceIdx = undefined;
+      if (step.type === "evidence") step.type = "process";
+    }
+    if (seenIds.has(step.id)) {
+      let k = 2;
+      while (seenIds.has(`${step.id}#${k}`)) k += 1;
+      step.id = `${step.id}#${k}`;
+    }
+    seenIds.add(step.id);
+  }
+  return steps;
 }
 
 /* The sources a chart was saved with, and nothing else. A missing or
@@ -339,25 +473,51 @@ export function fcMoveStep(steps, id, delta) {
   return arr;
 }
 
-/* Older charts the step model cannot hold without loss: edges that
-   are not a simple chain, edge labels, or input and output kinds.
-   These open read only with a conversion offer (huge audit Bug 7). */
+/* Older or corrupt charts the step model cannot hold without loss:
+   edges that are not a simple chain, edge labels, input and output
+   kinds, cycles, self loops, duplicate node ids, and edges that
+   point at a node that is not there. These open read only with a
+   conversion offer instead of being silently rewritten (huge
+   audit Bug 7, morning Dec 16 lane E item 8). */
 export function fcChartNeedsConversion(chart) {
   if (!chart || !Array.isArray(chart.nodes)) return false;
-  const nodes = chart.nodes.filter((n) => n && n.id);
+  const nodes = chart.nodes.filter((n) => n && fcIdField(n.id, ""));
   if (nodes.some((n) => n.type === "io")) return true;
+  const ids = new Set();
+  for (const n of nodes) {
+    const key = String(n.id);
+    if (ids.has(key)) return true;
+    ids.add(key);
+  }
+  if (chart.edges != null && !Array.isArray(chart.edges)) return true;
   const edges = Array.isArray(chart.edges) ? chart.edges : [];
-  if (edges.some((e) => e && e.label && String(e.label).trim())) return true;
   const outCount = {};
   const inCount = {};
+  const adjacency = new Map([...ids].map((id) => [id, []]));
+  const indegree = new Map([...ids].map((id) => [id, 0]));
   for (const e of edges) {
-    if (!e) continue;
+    if (!e || !ids.has(String(e.from)) || !ids.has(String(e.to))) return true;
+    if (String(e.from) === String(e.to)) return true;
+    if (e.label && String(e.label).trim()) return true;
     outCount[e.from] = (outCount[e.from] || 0) + 1;
     inCount[e.to] = (inCount[e.to] || 0) + 1;
+    adjacency.get(String(e.from)).push(String(e.to));
+    indegree.set(String(e.to), indegree.get(String(e.to)) + 1);
   }
   if (Object.values(outCount).some((c) => c > 1)) return true;
   if (Object.values(inCount).some((c) => c > 1)) return true;
-  return false;
+  /* A cycle is structure the step list cannot hold. Kahn walk:
+     nodes left with incoming edges after peeling roots sit on one. */
+  const queue = [...ids].filter((id) => indegree.get(id) === 0);
+  let peeled = 0;
+  for (let qi = 0; qi < queue.length; qi += 1) {
+    peeled += 1;
+    for (const next of adjacency.get(queue[qi])) {
+      indegree.set(next, indegree.get(next) - 1);
+      if (indegree.get(next) === 0) queue.push(next);
+    }
+  }
+  return peeled < ids.size;
 }
 
 /* Split source text into plain sentences, keeping the citation
@@ -371,13 +531,7 @@ export function fcSplitSentences(text) {
   const out = [];
   const parts = clean.split(/(?<=[.!?])\s+/);
   for (const part of parts) {
-    const cites = [];
-    for (const m of String(part).matchAll(CITE_RE)) {
-      for (const n of m[1].split(",")) {
-        const idx = parseInt(n.trim(), 10);
-        if (idx > 0 && !cites.includes(idx)) cites.push(idx);
-      }
-    }
+    const cites = fcParseCites(part);
     const s = String(part).replace(CITE_RE, "").replace(/\s+/g, " ").trim().replace(/[.;:]+$/, "");
     if (s.length >= 8) out.push({ text: s, cites });
   }
@@ -385,14 +539,19 @@ export function fcSplitSentences(text) {
 }
 
 /* A label for a sentence a user picked by hand: compressed when that
-   is safe, otherwise cut at a word boundary at the label limit. */
+   is safe, whole when scope or a qualifier makes it incompressible
+   and it fits the label limit, and empty when no honest label fits.
+   Empty is the skip signal every caller already honors. */
 export function fcLabelFromSentence(text) {
-  const compressed = fcCompressStep(text);
-  const raw = compressed || String(text || "").replace(/\s+/g, " ").trim().replace(/[.;:]+$/, "");
-  if (raw.length <= FC_LABEL_MAX) return cap1(raw);
-  const cut = raw.slice(0, FC_LABEL_MAX);
-  const sp = cut.lastIndexOf(" ");
-  return cap1((sp > FC_LABEL_MAX * 0.55 ? cut.slice(0, sp) : cut).trim().replace(/[.;:,-]+$/, ""));
+  /* Unsafe sentences yield no label at all, so every caller skips
+     the step. There is no raw cut fallback: a cut label is exactly
+     how a scope limit at the end of a sentence used to vanish. */
+  if (fcCompressionUnsafe(text)) return "";
+  if (fcSentenceIncompressible(text)) {
+    const whole = fcWholeSentence(text);
+    return whole && whole.length <= FC_LABEL_MAX ? cap1(whole) : "";
+  }
+  return fcCompressStep(text) || "";
 }
 
 /* Turn steps into the node and edge chain the canvas and the exports
@@ -400,23 +559,47 @@ export function fcLabelFromSentence(text) {
    one node; this builder grows each box to fit its wrapped label, and
    node and edge ids derive from step ids and chain position so they
    stay steady while the steps stay the same. */
-export function fcBuildChain(steps, direction, makeNode) {
+export function fcBuildChain(steps, direction, makeNode, sources) {
   const list = Array.isArray(steps) ? steps : [];
+  /* When the caller passes the active sources, an evidence step
+     keeps that kind only while its index resolves to a real paper
+     in the list. Without a list, a valid index is taken as given. */
+  const sourceCount = Array.isArray(sources) ? sources.length : null;
   const nodes = [];
+  const seenNodeIds = new Set();
   let cursor = 40;
-  for (const step of list) {
-    const type = fcCoerceStepType(step.type);
-    const lines = fcWrapBounded(step.label || "", 24, 99);
+  list.forEach((rawStep, i) => {
+    const step = rawStep && typeof rawStep === "object" ? rawStep : {};
+    const label = fcStringField(step.label);
+    const detail = fcStringField(step.detail);
+    let sourceIdx = fcSourceIdxField(step.sourceIdx);
+    if (sourceCount !== null && sourceIdx !== undefined && sourceIdx >= sourceCount) {
+      sourceIdx = undefined;
+    }
+    let type = fcCoerceStepType(step.type);
+    if (type === "evidence" && sourceIdx === undefined) type = "process";
+    const lines = fcWrapBounded(label, 24, 99);
     const extra = {};
-    if (step.detail) extra.detail = step.detail;
-    if (typeof step.sourceIdx === "number") extra.sourceIdx = step.sourceIdx;
+    if (detail) extra.detail = detail;
+    if (sourceIdx !== undefined) extra.sourceIdx = sourceIdx;
     const across = direction === "across";
-    const node = makeNode(type, across ? cursor : 420, across ? 120 : cursor, step.label || "", extra);
-    node.id = "dsn-" + step.id;
-    node.h = Math.max(node.h || 0, lines.length * 18 + 36);
+    const node = makeNode(type, across ? cursor : 420, across ? 120 : cursor, label, extra);
+    node.type = type;
+    if (sourceIdx === undefined) delete node.sourceIdx;
+    /* Duplicate step ids still build distinct nodes, so the chain
+       edge joins two steps instead of pointing at itself. */
+    let nodeId = "dsn-" + fcIdField(step.id, `step${i + 1}`);
+    if (seenNodeIds.has(nodeId)) {
+      let k = 2;
+      while (seenNodeIds.has(`${nodeId}#${k}`)) k += 1;
+      nodeId = `${nodeId}#${k}`;
+    }
+    seenNodeIds.add(nodeId);
+    node.id = nodeId;
+    node.h = Math.max(Number.isFinite(node.h) ? node.h : 0, lines.length * 18 + 36);
     nodes.push(node);
-    cursor += across ? (node.w || 200) + 100 : node.h + 84;
-  }
+    cursor += across ? (Number.isFinite(node.w) ? node.w : 200) + 100 : node.h + 84;
+  });
   const edges = [];
   for (let i = 0; i + 1 < nodes.length; i += 1) {
     edges.push({ id: "dse-" + i, from: nodes[i].id, to: nodes[i + 1].id, label: "" });

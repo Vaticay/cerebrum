@@ -461,14 +461,26 @@ function fcDraftFromAnswer(text, sources) {
 function fcEsc(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
+/* Stored charts can carry corrupt geometry, and the Library export
+   passes stored nodes straight in. Bounds read every coordinate
+   through a finite guard, so a bad value becomes a plain default
+   box instead of NaN in the exported file. The guard lives inside
+   each export helper so the helpers stay self contained. */
 function fcBounds(nodes, pad = 60) {
-  if (!nodes.length) return { x: 0, y: 0, w: 800, h: 600 };
+  const num = (v, fallback) => (Number.isFinite(v) ? v : fallback);
+  const list = (Array.isArray(nodes) ? nodes : []).map((n) => {
+    const node = n && typeof n === "object" ? n : {};
+    const w = num(node.w, 200), h = num(node.h, 92);
+    return { x: num(node.x, 0), y: num(node.y, 0), w: w > 0 ? w : 200, h: h > 0 ? h : 92 };
+  });
+  if (!list.length) return { x: 0, y: 0, w: 800, h: 600 };
+  const safePad = num(pad, 60);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const n of nodes) {
+  for (const n of list) {
     x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y);
     x1 = Math.max(x1, n.x + n.w); y1 = Math.max(y1, n.y + n.h);
   }
-  return { x: x0 - pad, y: y0 - pad, w: x1 - x0 + pad * 2, h: y1 - y0 + pad * 2 };
+  return { x: x0 - safePad, y: y0 - safePad, w: x1 - x0 + safePad * 2, h: y1 - y0 + safePad * 2 };
 }
 /* Standalone file default only: an exported SVG that leaves the app
    cannot read a live palette, so fcSvgString keeps these literal
@@ -525,44 +537,76 @@ function fcNodeSvg(n, colors, index) {
 }
 function fcSvgString(nodes, edges, title, colors) {
   const C = colors || FC_EXPORT_COLORS;
-  const b = fcBounds(nodes);
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  const edgeSvg = edges.map((e) => {
-    const a = byId.get(e.from), bb = byId.get(e.to);
+  const num = (v, fallback) => (Number.isFinite(v) ? v : fallback);
+  const oneLine = (v) => (typeof v === "string" ? v : Number.isFinite(v) ? String(v) : "")
+    .replace(/[\r\n]+/g, " ").trim();
+  const safeNodes = (Array.isArray(nodes) ? nodes : []).map((n, i) => {
+    const node = n && typeof n === "object" ? n : {};
+    const w = num(node.w, 200), h = num(node.h, 92);
+    return {
+      id: typeof node.id === "string" && node.id ? node.id
+        : Number.isFinite(node.id) ? String(node.id) : `node${i + 1}`,
+      type: typeof node.type === "string" ? node.type : "process",
+      label: typeof node.label === "string" ? node.label
+        : Number.isFinite(node.label) ? String(node.label) : "",
+      x: num(node.x, 0), y: num(node.y, 0),
+      w: w > 0 ? w : 200, h: h > 0 ? h : 92,
+    };
+  });
+  const safeEdges = (Array.isArray(edges) ? edges : []).filter((e) => e && typeof e === "object");
+  const b = fcBounds(safeNodes);
+  const byId = new Map(safeNodes.map((n) => [n.id, n]));
+  const edgeSvg = safeEdges.map((e) => {
+    const a = byId.get(String(e.from)), bb = byId.get(String(e.to));
     if (!a || !bb) return "";
     const g = fcEdgeGeom(a, bb);
-    const lbl = e.label ? `<text x="${g.mx}" y="${(g.my - 7).toFixed(1)}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="11" font-style="italic" fill="${C.edge}">${fcEsc(e.label)}</text>` : "";
+    const edgeLabel = oneLine(e.label);
+    const lbl = edgeLabel ? `<text x="${g.mx}" y="${(g.my - 7).toFixed(1)}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="11" font-style="italic" fill="${C.edge}">${fcEsc(edgeLabel)}</text>` : "";
     return `<path d="${g.d}" fill="none" stroke="${C.edge}" stroke-width="2" marker-end="url(#fcArrow)"/>${lbl}`;
   }).join("");
-  const nodeSvg = nodes.map((n, i) => fcNodeSvg(n, C, i)).join("");
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(b.w)}" height="${Math.ceil(b.h)}" viewBox="${b.x} ${b.y} ${b.w} ${b.h}"><title>${fcEsc(title || "Untitled diagram")}</title><defs><marker id="fcArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 9 5 L 0 9 z" fill="${C.edge}"/></marker></defs><rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="${C.bg}"/>${edgeSvg}${nodeSvg}</svg>`;
+  const nodeSvg = safeNodes.map((n, i) => fcNodeSvg(n, C, i)).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(b.w)}" height="${Math.ceil(b.h)}" viewBox="${b.x} ${b.y} ${b.w} ${b.h}"><title>${fcEsc(oneLine(title) || "Untitled diagram")}</title><defs><marker id="fcArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 9 5 L 0 9 z" fill="${C.edge}"/></marker></defs><rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="${C.bg}"/>${edgeSvg}${nodeSvg}</svg>`;
 }
 function fcToMarkdown(nodes, edges, title) {
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  const out = new Map(nodes.map((n) => [n.id, []]));
-  const incoming = new Map(nodes.map((n) => [n.id, 0]));
-  for (const e of edges) {
-    if (e.from !== e.to && byId.has(e.from) && byId.has(e.to)) {
-      out.get(e.from).push(e);
-      incoming.set(e.to, incoming.get(e.to) + 1);
+  /* Newlines in a title or label must not inject extra headings
+     or list items into the exported outline. */
+  const oneLine = (v) => (typeof v === "string" ? v : Number.isFinite(v) ? String(v) : "")
+    .replace(/[\r\n]+/g, " ").trim();
+  const safeNodes = (Array.isArray(nodes) ? nodes : [])
+    .filter((n) => n && typeof n === "object" && (typeof n.id === "string" ? n.id : Number.isFinite(n.id)))
+    .map((n) => ({ ...n, id: String(n.id), label: oneLine(n.label) }));
+  const byId = new Map(safeNodes.map((n) => [n.id, n]));
+  const out = new Map(safeNodes.map((n) => [n.id, []]));
+  const incoming = new Map(safeNodes.map((n) => [n.id, 0]));
+  for (const e of Array.isArray(edges) ? edges : []) {
+    if (!e || typeof e !== "object") continue;
+    const from = String(e.from), to = String(e.to);
+    if (from !== to && byId.has(from) && byId.has(to)) {
+      out.get(from).push({ to, label: oneLine(e.label) });
+      incoming.set(to, incoming.get(to) + 1);
     }
   }
-  const roots = nodes.filter((n) => incoming.get(n.id) === 0);
-  const startNodes = roots.length ? roots : nodes.slice(0, 1);
-  const lines = [`# ${title || "Untitled diagram"}`, ""];
+  const roots = safeNodes.filter((n) => incoming.get(n.id) === 0);
+  const startNodes = roots.length ? roots : safeNodes.slice(0, 1);
+  const lines = [`# ${oneLine(title) || "Untitled diagram"}`, ""];
   const seen = new Set();
   const tag = { start: "Start", end: "End", decision: "Decision", io: "Input/Output", evidence: "Evidence", process: "Step" };
-  const walk = (n, depth, viaLabel) => {
-    if (!n) return;
-    if (seen.has(n.id)) { lines.push(`${"  ".repeat(depth)}- ↺ *${n.label}* (see above)`); return; }
+  /* Iterative walk with an explicit stack: a diagram with thousands
+     of steps in a chain must export, not overflow the call stack. */
+  const stack = startNodes.map((n) => ({ n, depth: 0, viaLabel: "" })).reverse();
+  while (stack.length) {
+    const { n, depth, viaLabel } = stack.pop();
+    if (!n) continue;
+    if (seen.has(n.id)) { lines.push(`${"  ".repeat(depth)}- ↺ *${n.label}* (see above)`); continue; }
     seen.add(n.id);
     lines.push(`${"  ".repeat(depth)}- ${viaLabel ? `*${viaLabel}* → ` : ""}**${tag[n.type] || "Step"}:** ${n.label}`);
-    for (const e of out.get(n.id)) walk(byId.get(e.to), depth + 1, e.label);
-  };
-  startNodes.forEach((n) => walk(n, 0, ""));
+    const children = out.get(n.id) || [];
+    for (let i = children.length - 1; i >= 0; i -= 1) {
+      stack.push({ n: byId.get(children[i].to), depth: depth + 1, viaLabel: children[i].label });
+    }
+  }
   return lines.join("\n");
 }
-
 /* Mini static preview for Library cards. */
 function FcThumb({ chart, accent }) {
   const nodes = chart.nodes || [];
@@ -672,8 +716,8 @@ function dsStepsFromDraft(draft) {
 
 /* Turn steps into the node and edge chain the canvas and the exports
    share, through fcBuildChain (src/fcLabel.js). */
-function dsBuild(steps, direction) {
-  return fcBuildChain(steps, direction, fcNewNode);
+function dsBuild(steps, direction, sources) {
+  return fcBuildChain(steps, direction, fcNewNode, sources);
 }
 
 function dsPaperText(paper) {
@@ -777,7 +821,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
     if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest" });
   }, [selectedId, isMobile]);
 
-  const built = dsBuild(steps, direction);
+  const built = dsBuild(steps, direction, activeSources);
   const nodes = built.nodes;
   const edges = built.edges;
   const bounds = fcBounds(nodes, 48);
@@ -804,7 +848,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
         sourceIdx: 0,
       })).filter((st) => st.label)
     : [];
-  const exampleBuilt = exampleSteps.length >= 2 ? dsBuild(exampleSteps, "down") : null;
+  const exampleBuilt = exampleSteps.length >= 2 ? dsBuild(exampleSteps, "down", [examplePaper]) : null;
 
   const pushHistory = () => {
     setPast((prev) => [...prev.slice(-49), { steps, title, sources: activeSources, id: currentId, direction, readOnly }]);
@@ -972,7 +1016,17 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
   };
 
   const updateStep = (id, patch) => {
-    applySteps(steps.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+    applySteps(steps.map((s) => {
+      if (s.id !== id) return s;
+      const next = { ...s, ...patch };
+      /* A step can claim paper backing only while a real paper in
+         the active list stands behind its source index. */
+      if (next.type === "evidence"
+          && !(Number.isInteger(next.sourceIdx) && activeSources[next.sourceIdx])) {
+        next.type = "process";
+      }
+      return next;
+    }));
   };
 
   const deleteStep = (id) => {
@@ -1010,7 +1064,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
     setSaveNote("");
     const snapAtSave = currentSnap();
     try {
-      const fresh = dsBuild(steps, direction);
+      const fresh = dsBuild(steps, direction, activeSources);
       let result = null;
       if (onSave) {
         result = await onSave({ id: currentId, title: title.trim() || "Untitled diagram", nodes: fresh.nodes, edges: fresh.edges, sources: activeSources, direction });
@@ -1059,14 +1113,14 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
 
   const doExportSVG = () => {
     if (!guardExport()) return;
-    const fresh = dsBuild(steps, direction);
+    const fresh = dsBuild(steps, direction, activeSources);
     download(fcSlug(title) + ".svg", fcSvgString(fresh.nodes, fresh.edges, title, exportColors()));
     setExportOpen(false);
   };
 
   const doExportPNG = () => {
     if (!guardExport()) return;
-    const fresh = dsBuild(steps, direction);
+    const fresh = dsBuild(steps, direction, activeSources);
     const svg = fcSvgString(fresh.nodes, fresh.edges, title, exportColors());
     const b = fcBounds(fresh.nodes);
     const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
@@ -1107,7 +1161,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
 
   const doExportText = () => {
     if (!guardExport()) return;
-    const fresh = dsBuild(steps, direction);
+    const fresh = dsBuild(steps, direction, activeSources);
     download(fcSlug(title) + ".md", fcToMarkdown(fresh.nodes, fresh.edges, title));
     setExportOpen(false);
   };
@@ -1164,7 +1218,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
   const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
   const doShare = async () => {
     if (!guardExport()) return;
-    const fresh = dsBuild(steps, direction);
+    const fresh = dsBuild(steps, direction, activeSources);
     try {
       if (typeof navigator.canShare === "function") {
         const file = new File([fcSvgString(fresh.nodes, fresh.edges, title, exportColors())], fcSlug(title) + ".svg", { type: "image/svg+xml" });
@@ -1576,7 +1630,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
                   style={{ ...fieldStyle, flexShrink: 0, fontSize: 16, background: P.surface }}
                 >
                   <option value="process">Plain step</option>
-                  <option value="evidence">Step backed by a paper</option>
+                  <option value="evidence" disabled={!stepSource}>Step backed by a paper</option>
                 </select>
               );
               return (
@@ -1785,4 +1839,4 @@ function ModalChrome({ label, eyebrow, title, actions, onClose, accent, zIndex =
 }
 
 export { ChromeHeader, ModalChrome };
-export { fcId, mergeFlowcharts, fcSlug, fcSvgString, fcPaletteColors };
+export { fcId, mergeFlowcharts, fcSlug, fcSvgString, fcToMarkdown, fcPaletteColors };

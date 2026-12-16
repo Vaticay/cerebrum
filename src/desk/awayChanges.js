@@ -291,21 +291,81 @@ export function buildAwayLines(events, { doc = null, saved = [] } = {}, seenIds 
   return lines;
 }
 
-/* Fetch the log for the held DOIs since a stamp. Any failure
- * returns null, which the caller treats as no delivery: the
- * stamp must not advance past news nobody saw. */
+/* The endpoint keeps at most 20 DOIs per request and at most
+ * 50 events per response. Both caps are mirrored here so the
+ * reader never asks a question the answer can silently cut. */
+const AWAY_DOIS_PER_REQUEST = 20;
+const AWAY_EVENTS_PER_RESPONSE = 50;
+
+/* One batch of at most 20 DOIs, sent in the POST body form so
+ * a DOI holding a comma survives whole. The GET form joins on
+ * commas, and the server decodes before it splits, so such a
+ * DOI used to arrive as fragments matching nothing.
+ *
+ * A response sitting on the 50 event cap may be cut, and the
+ * endpoint gives no sign either way, so the batch splits in
+ * half and asks again until every answer sits under the cap
+ * and completeness is proven. One DOI alone on the cap cannot
+ * be proven complete, so it fails the fetch: the stamp holds
+ * and the news waits, instead of advancing past a cut tail.
+ * Any failure returns null, never a partial batch. */
+async function fetchAwayBatch(dois, since, doFetch) {
+  let events;
+  try {
+    const res = await doFetch("/api/events", {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ dois, since: Number(since) || 0 }),
+    });
+    if (!res || !res.ok) return null;
+    const j = await res.json();
+    if (!Array.isArray(j && j.events)) return null;
+    events = j.events;
+  } catch {
+    return null;
+  }
+  if (events.length < AWAY_EVENTS_PER_RESPONSE) return events;
+  if (dois.length === 1) return null;
+  const mid = Math.ceil(dois.length / 2);
+  const first = await fetchAwayBatch(dois.slice(0, mid), since, doFetch);
+  if (first === null) return null;
+  const second = await fetchAwayBatch(dois.slice(mid), since, doFetch);
+  if (second === null) return null;
+  return [...first, ...second];
+}
+
+/* Fetch the log for the held DOIs since a stamp, in batches of
+ * 20, because a library past 20 papers is the normal case and
+ * the old single request dropped every DOI past the cap while
+ * the caller still advanced the stamp, losing that news for
+ * good. Batches run one at a time and merge newest first, the
+ * log order the lines are built in. Any batch failing returns
+ * null for the whole fetch, which the caller treats as no
+ * delivery: the stamp must not advance past news nobody saw. */
 export async function fetchAwayEvents(dois, since, fetchImpl) {
   if (!Array.isArray(dois) || !dois.length) return [];
   const doFetch = fetchImpl || (typeof fetch === "function" ? fetch : null);
   if (!doFetch) return null;
-  try {
-    const url = "/api/events?dois=" + dois.map((d) => encodeURIComponent(d)).join(",") +
-      "&since=" + (Number(since) || 0);
-    const res = await doFetch(url, { headers: { Accept: "application/json" } });
-    if (!res || !res.ok) return null;
-    const j = await res.json();
-    return Array.isArray(j && j.events) ? j.events : [];
-  } catch {
-    return null;
+  const merged = [];
+  const seen = new Set();
+  for (let i = 0; i < dois.length; i += AWAY_DOIS_PER_REQUEST) {
+    const batch = await fetchAwayBatch(dois.slice(i, i + AWAY_DOIS_PER_REQUEST), since, doFetch);
+    if (batch === null) return null;
+    for (const event of batch) {
+      if (event && event.id != null) {
+        if (seen.has(event.id)) continue;
+        seen.add(event.id);
+      }
+      merged.push(event);
+    }
   }
+  merged.sort((a, b) => {
+    const byWhen = (Number(b && b.changedAt) || 0) - (Number(a && a.changedAt) || 0);
+    if (byWhen) return byWhen;
+    const ai = a && a.id;
+    const bi = b && b.id;
+    if (Number.isFinite(Number(ai)) && Number.isFinite(Number(bi))) return Number(bi) - Number(ai);
+    return String(bi == null ? "" : bi).localeCompare(String(ai == null ? "" : ai));
+  });
+  return merged;
 }

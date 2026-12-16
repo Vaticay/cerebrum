@@ -1,7 +1,7 @@
 /* L7-4 (2026-10-23): the glued heading splitter is the shared one in
    answerPresentation.js, the same list and rule the renderer and the
    server sectioniser use. */
-import { splitGluedHeadingText } from "./answerPresentation.js";
+import { splitGluedHeadingText, DISAGREEMENT_LABELS, surrogateSafeSlice } from "./answerPresentation.js";
 
 /**
  * answerInsights.js — deterministic, UI-free helpers behind the answer
@@ -36,6 +36,13 @@ export function sanitizeFunnel(raw) {
   const cited = funnelNum(raw.cited);
   const all = [gathered, deduped, excludedWeak, excludedNonEnglish, excludedRetracted, cited];
   if (all.some((v) => v === null)) return null;
+  /* Impossible shapes hide the funnel instead of printing a stage
+     strip that cannot be true (Dec 16 2026): deduped never exceeds
+     gathered, the weak exclusions never exceed the deduped pool,
+     and cited never exceeds everything gathered. Cited may pass
+     deduped when a late source joins the bibliography, so that
+     shape still prints as shipped. */
+  if (deduped > gathered || excludedWeak > deduped || cited > gathered) return null;
   return { gathered, deduped, excludedWeak, excludedNonEnglish, excludedRetracted, cited };
 }
 
@@ -143,7 +150,7 @@ const ERA_NAMES = ["Earliest", "Middle", "Most recent"];
 const truncateTitle = (t, max = 90) => {
   const s = String(t || "Untitled").replace(/\s+/g, " ").trim() || "Untitled";
   if (s.length <= max) return s;
-  const cut = s.slice(0, max - 1);
+  const cut = surrogateSafeSlice(s, max - 1);
   const sp = cut.lastIndexOf(" ");
   return (sp > 40 ? cut.slice(0, sp) : cut) + "…";
 };
@@ -204,7 +211,14 @@ export function groupSourcesIntoEras(sources) {
 /* Citation indices used inside the disagreement section, bounded by the
  * bibliography so they always resolve to a real paper. */
 export function disagreementCitedIndices(answer, sourceCount) {
-  const sec = splitAnswerSections(answer).find((s) => /where researchers disagree|where they actually differ/i.test(s.heading));
+  /* Every approved disagreement label, from the shared list
+     (Dec 16 2026). Matching only two of the three headings made a
+     divided literature read as clean support whenever synthesis
+     picked the third. */
+  const labels = new Set(DISAGREEMENT_LABELS.map((l) => l.toLowerCase()));
+  const sec = splitAnswerSections(answer).find((s) =>
+    labels.has(String(s.heading || "").trim().toLowerCase().replace(/[?.:]+$/, ""))
+  );
   if (!sec) return [];
   return extractCitedIndices(sec.body, sourceCount);
 }
@@ -344,24 +358,43 @@ const ANGLE_STOPWORDS = new Set(
   "what which does have with from that this these those there their about into under over between among how why when are was were been being does do does and the for are has had can could would should will shall may might must than then than such only also very more most other than its its".split(" ")
 );
 
-const cleanCiteText = (s) => String(s || "").replace(/\[\d{1,2}\]/g, "").replace(/\s+([.,;])/g, "$1").trim();
+const cleanCiteText = (s) => String(s || "").replace(/\[\d{1,4}\]/g, "").replace(/\s+([.,;])/g, "$1").trim();
 
 /* A sub-question counts as covered when at least half of its significant
  * terms appear in the answer. Nothing to judge (no significant terms) means
- * covered — never invent a gap. */
+ * covered — never invent a gap. A sub question written outside the
+ * Latin alphabet is judged on its own terms instead of counting as
+ * covered by default (Dec 16 2026): spaced scripts by word, CJK by
+ * character bigrams, since those questions carry no word spaces. */
 export function isCoveredByAnswer(subQ, answerLower) {
-  const terms = String(subQ || "").toLowerCase().match(/[a-z]{4,}/g) || [];
+  const q = String(subQ || "").toLowerCase();
+  const answer = String(answerLower || "");
+  const terms = q.match(/[a-z]{4,}/g) || [];
   const sig = [...new Set(terms.filter((t) => !ANGLE_STOPWORDS.has(t)))];
-  if (sig.length === 0) return true;
-  const hits = sig.filter((t) => String(answerLower || "").includes(t)).length;
-  return hits >= Math.max(1, Math.ceil(sig.length / 2));
+  if (sig.length > 0) {
+    const hits = sig.filter((t) => answer.includes(t)).length;
+    return hits >= Math.max(1, Math.ceil(sig.length / 2));
+  }
+  const cjk = q.match(/[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/g) || [];
+  if (cjk.length >= 2) {
+    const bigrams = [...new Set(cjk.slice(0, -1).map((ch, i) => ch + cjk[i + 1]))];
+    const hits = bigrams.filter((b) => answer.includes(b)).length;
+    return hits >= Math.max(1, Math.ceil(bigrams.length / 2));
+  }
+  const otherTerms = [...new Set(q.match(/[^\x00-\x7f]{3,}/g) || [])];
+  if (otherTerms.length > 0) {
+    const hits = otherTerms.filter((t) => answer.includes(t)).length;
+    return hits >= Math.max(1, Math.ceil(otherTerms.length / 2));
+  }
+  return true;
 }
 
 const MAX_CARDS = 6;
 
 /* Deterministic gap extraction. Sources, in priority order:
- *  1. gap sentences from the answer's 3rd–4th sections (and map mode's
- *     "What is still open"), matched against fixed hedge patterns;
+ *  1. gap sentences from the answer's disagreement, confidence and
+ *     limits sections, found by heading (and map mode's "What is
+ *     still open"), matched against fixed hedge patterns;
  *  2. thin/unsupported fact-check claims ("single-study claim" fragility);
  *  3. query-plan sub-questions the answer never takes up.
  * Every card quotes its source sentence. Returns [] when nothing surfaces —
@@ -385,13 +418,18 @@ export function extractOpenQuestions(answer, factCheck, sources, selfReasoning) 
       }))
       .filter((e) => e.title && e.title !== "Untitled");
 
-  // 1 — gap sentences. Sections 3–4 (0-based 2–3) carry the disagreement /
-  // confidence / falsification material in every mode; map mode's "What is
-  // still open" is the dedicated gap section.
+  // 1 — gap sentences, found by heading, not by position
+  // (Dec 16 2026): a shorter answer whose disagreement section sits
+  // second used to yield no cards for the same sentence a four
+  // section answer surfaced. The named sections carry the
+  // disagreement, confidence and falsification material in every
+  // mode, and map mode's "What is still open" is the dedicated gap
+  // section. Only when no heading is recognised at all does the old
+  // positional window apply, so an unlabelled answer keeps its cards.
   const sections = splitAnswerSections(answer);
-  const targets = sections.slice(2, 4);
-  const stillOpen = sections.find((s) => /what is still open/i.test(s.heading));
-  if (stillOpen && !targets.includes(stillOpen)) targets.push(stillOpen);
+  const GAP_HEADING = /disagree|actually differ|how solid|confidence|does not establish|still open|divergent|limitations|what would change/i;
+  let targets = sections.filter((s) => GAP_HEADING.test(s.heading));
+  if (targets.length === 0) targets = sections.slice(2, 4);
   for (const sec of targets) {
     for (const sent of splitSentences(sec.body)) {
       const sig = GAP_SIGNALS.find((g) => g.re.test(sent));
@@ -492,8 +530,13 @@ export function classifyVennPapers({ answer, sources, factCheck, conflicts }) {
   // taxonomy paper does not "support" a name query. They take no stance, so
   // everything goes to unclear. This keeps every consumer (KeyFigures,
   // StanceLedger, ConsensusMeter) honest without per-site special cases.
+  /* Further reading takes no stance on any surface (Dec 16 2026):
+     an uncited paper is placed in no bucket, unclear included, so
+     the ledger, the counts and the rail all read the cited set. */
+  const isCited = (i) => !(srcArr[i - 1] && srcArr[i - 1].uncited);
+
   if (/^##\s*couldn't find a direct answer/i.test(String(answer || ""))) {
-    return { agree: [], disagree: [], middle: [], unclear: Array.from({ length: n }, (_, i) => i + 1) };
+    return { agree: [], disagree: [], middle: [], unclear: Array.from({ length: n }, (_, i) => i + 1).filter(isCited) };
   }
 
   const agree = new Set();
@@ -513,7 +556,7 @@ export function classifyVennPapers({ answer, sources, factCheck, conflicts }) {
     }
     const si = Number(c.sourceIndex);
     if (Number.isFinite(si) && si >= 1 && si <= n) idxSet.add(si);
-    const idx = [...idxSet];
+    const idx = [...idxSet].filter(isCited);
     const st = String(c.status || "").toLowerCase();
     for (const i of idx) {
       if (st === "supported") { agree.add(i); }
@@ -529,7 +572,7 @@ export function classifyVennPapers({ answer, sources, factCheck, conflicts }) {
   // anywhere else in the answer places nothing: being used to build
   // the answer is not a stance, so a body cited paper with no verdict
   // stays in unclear below.
-  const disagSet = new Set(disagreementCitedIndices(answer, n));
+  const disagSet = new Set(disagreementCitedIndices(answer, n).filter(isCited));
   for (const i of disagSet) {
     if (disagree.has(i)) continue;
     agree.delete(i);
@@ -553,7 +596,7 @@ export function classifyVennPapers({ answer, sources, factCheck, conflicts }) {
     for (const c of conflicts) {
       for (const k of ["idxA", "idxB"]) {
         const i = Number(c && c[k]);
-        if (Number.isFinite(i) && i >= 1 && i <= n) {
+        if (Number.isFinite(i) && i >= 1 && i <= n && isCited(i)) {
           agree.delete(i);
           disagree.delete(i);
           middle.add(i);
@@ -565,9 +608,24 @@ export function classifyVennPapers({ answer, sources, factCheck, conflicts }) {
   const placed = new Set([...agree, ...disagree, ...middle]);
   const unclear = [];
   for (let i = 1; i <= n; i++) {
-    if (!placed.has(i)) unclear.push(i);
+    if (isCited(i) && !placed.has(i)) unclear.push(i);
   }
 
   const sort = (s) => [...s].sort((a, b) => a - b);
   return { agree: sort(agree), disagree: sort(disagree), middle: sort(middle), unclear };
+}
+
+/* The one relation a paper wears on the bibliography and the rail
+   (Dec 16 2026). Only a paper the classification actually placed in
+   agree reads supports. Unclear papers and uncited further reading
+   read unclear, which carries no stance colour, instead of wearing
+   supports by default. */
+export function stanceRelationOf(venn, sources, n) {
+  const src = Array.isArray(sources) ? sources[n - 1] : null;
+  if (src && src.uncited) return "unclear";
+  const v = venn || {};
+  if ((v.disagree || []).includes(n)) return "conflicts";
+  if ((v.middle || []).includes(n)) return "qualifies";
+  if ((v.agree || []).includes(n)) return "supports";
+  return "unclear";
 }
