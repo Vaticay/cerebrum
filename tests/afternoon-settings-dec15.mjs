@@ -224,7 +224,7 @@ await test("a genuine full export still plans clean with nothing skipped", () =>
     collections: [{ id: "c1", name: "Reading", paperKeys: ["p1"] }],
     diagrams: [{ id: "d1", title: "Map", nodes: [{ id: "n1" }], edges: [] }],
     profile: { name: "Dusty", handle: "dusty", interests: ["science"] },
-    inbox: { drafts: { t1: "a draft" }, outbox: { t2: [{ body: "queued" }] } },
+    inbox: { drafts: { t1: "a draft" }, outbox: { t2: [{ clientMsgId: "c1", text: "queued" }] } },
     nova: null,
     bench: { sessions: {}, lastVisit: "", read: [], reviews: {}, days: [] },
     derive: { doc: null, ladder: {} },

@@ -71,6 +71,36 @@ function cleanYear(v) {
   return cleanText(v);
 }
 
+/* Saved stamps arrive in more than one shape (afternoon wave
+   Dec 16, hunter item 7): epoch numbers from this app, ISO
+   strings from sync and workspace import, and epoch numbers
+   carried as strings. Sorting on Number(stamp) read every ISO
+   stamp as 0, so an old epoch paper outranked a fresh ISO one
+   and the reading row never read as carried. Parse like bench
+   toMs, but stricter about garbage: only a positive finite
+   number, a plain numeric string, an ISO date, or a date with
+   a month name counts. Anything else (objects, arrays, booleans,
+   NaN, zero, negatives, free text) reads as 0 and sorts last
+   instead of poisoning the order, and a garbage savedAt no
+   longer blocks a readable createdAt behind it. */
+function stampMs(v) {
+  if (typeof v === "number") return Number.isFinite(v) && v > 0 ? v : 0;
+  if (typeof v !== "string") return 0;
+  const s = v.trim();
+  if (!s) return 0;
+  if (/^\d+(\.\d+)?$/.test(s)) {
+    const n = Number(s);
+    return n > 0 ? n : 0;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}([T ]|$)/.test(s) &&
+      !/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(s)) return 0;
+  const t = Date.parse(s);
+  return Number.isFinite(t) && t > 0 ? t : 0;
+}
+function savedStampMs(row) {
+  return stampMs(row.savedAt) || stampMs(row.createdAt);
+}
+
 export function buildDeskData({ saved = [], history = [], collections = [], away = [] } = {}) {
   const now = Date.now();
   const todayStart = startOfToday(now);
@@ -162,7 +192,7 @@ export function buildDeskData({ saved = [], history = [], collections = [], away
       done: rowState === "done",
       state: rowState,
       current: isCurrent && !doc.done,
-      carried: !isCurrent && !doc.done && doc.updatedAt < todayStart,
+      carried: !isCurrent && !doc.done && stampMs(doc.updatedAt) > 0 && stampMs(doc.updatedAt) < todayStart,
       /* The shipped example keeps its marker even when the row's
          line is the break (huge audit Dec 07, wave 3): the break
          used to replace the starter label, so the fixture read as
@@ -173,11 +203,11 @@ export function buildDeskData({ saved = [], history = [], collections = [], away
 
   const savedRows = (Array.isArray(saved) ? saved : [])
     .filter((s) => isRow(s) && cleanText(s.title))
-    .sort((a, b) => (Number(b.savedAt || b.createdAt) || 0) - (Number(a.savedAt || a.createdAt) || 0));
+    .sort((a, b) => savedStampMs(b) - savedStampMs(a));
   if (savedRows.length) {
     const top = savedRows[0];
     const meta = [cleanText(top.journal), cleanYear(top.year)].filter(Boolean).join(", ");
-    const savedMs = Number(top.savedAt || top.createdAt) || 0;
+    const savedMs = savedStampMs(top);
     queue.push({
       id: "reading-top",
       kind: "reading",

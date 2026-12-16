@@ -150,6 +150,23 @@ const BIB_TYPES = {
   "dataset": "misc", "patent": "misc", "news-article": "misc",
   "blog-post": "misc", "software": "misc",
 };
+/* The Zotero side of the same map (2026-12-16): zoteroItemOf used to
+   hardcode journalArticle, so a book saved to Zotero was filed as a
+   journal article with its publisher as the journal, even though
+   the RIS and BibTeX writers above already carried the real type.
+   Unknown and journal types keep journalArticle, so ordinary papers
+   send byte for byte as before. The venue field follows the type
+   in zoteroItemOf: publisher for a book, bookTitle for a chapter or
+   a proceedings article (the container title, as the BibTeX writer
+   puts it in booktitle), publicationTitle for the rest. */
+const ZOTERO_TYPES = {
+  "journal": "journalArticle", "journal-article": "journalArticle",
+  "book": "book", "monograph": "book", "edited-book": "book",
+  "book-chapter": "bookSection",
+  "proceedings-article": "conferencePaper",
+  "dissertation": "thesis", "report": "report", "webpage": "webpage",
+  "dataset": "dataset", "patent": "patent",
+};
 function typeKeyOf(s) {
   return String((s && s.type) || "").trim().toLowerCase().replace(/[\s_]+/g, "-");
 }
@@ -239,14 +256,20 @@ export function toCSV(sources) {
  * creators, and the DOI under its Zotero key. The old inline builder
  * in CerebrumApp.jsx split the display string and carried no DOI key
  * at all, so even a paper that had a DOI lost it on the way to
- * Zotero (exports audit, catalog 1). */
+ * Zotero (exports audit, catalog 1). The item type and the venue
+ * field follow the stored type through ZOTERO_TYPES (2026-12-16);
+ * every other field keeps its old key and value. */
 export function zoteroItemOf(s) {
   const src = s || {};
+  const itemType = ZOTERO_TYPES[typeKeyOf(src)] || "journalArticle";
+  const venueField = itemType === "book" ? "publisher"
+    : (itemType === "bookSection" || itemType === "conferencePaper") ? "bookTitle"
+    : "publicationTitle";
   const item = {
-    itemType: "journalArticle",
+    itemType,
     title: src.title || "",
     creators: citationAuthorNames(src).map((name) => ({ creatorType: "author", name })),
-    publicationTitle: src.journal || "",
+    [venueField]: src.journal || "",
     date: String(src.year || ""),
     url: src.url || "",
   };

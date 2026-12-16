@@ -344,6 +344,41 @@ export function normalizePeopleQuery(raw) {
   return String(raw || "").trim().replace(/^@+/, "").trim();
 }
 
+/* Profile handle shape, duplicated server side from HANDLE_PATTERN and
+ * isValidHandle in src/routeClassify.js (the route classifier the shared
+ * /people/<handle> link has to pass). The server cannot import from src,
+ * so the shape lives here too with this pointer back to its source: 2 to
+ * 40 letters, digits, dots or underscores, a letter or digit at both
+ * ends, no consecutive dots, no .html ending. A handle outside this shape
+ * saved fine before and its copied link 404ed. */
+const HANDLE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._]{0,38}[A-Za-z0-9]$/;
+export function isValidProfileHandle(handle) {
+  return typeof handle === "string" && HANDLE_PATTERN.test(handle) && !handle.includes("..") && !/\.html$/i.test(handle);
+}
+
+/* Case insensitive handle uniqueness. users.username TEXT UNIQUE is case
+ * sensitive under SQLite binary collation, while the public profile
+ * lookups match LOWER(username), so Dusty and dusty could both exist and
+ * the link resolved to whichever row came first. Writes now lowercase
+ * and check LOWER(username) first, and this unique index on
+ * LOWER(username) is the backstop, created at runtime on the normal
+ * request path the same self healing way ensureUserProfileColumns
+ * creates idx_users_email_lower. Guarded and memoized per isolate: if
+ * case variant duplicates already exist the index cannot build, that
+ * failure is logged and swallowed so no request crashes, the lowercase
+ * write plus conflict check still stop new variants, and a later isolate
+ * retries once the duplicates are resolved. */
+let _usernameLowerIndexEnsured = false;
+export async function ensureUsernameLowerIndex(env) {
+  if (_usernameLowerIndexEnsured) return;
+  _usernameLowerIndexEnsured = true;
+  try {
+    await env.DB.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users(LOWER(username))");
+  } catch (e) {
+    console.error("Could not create unique index on LOWER(users.username) (likely pre-existing case variant duplicates):", e);
+  }
+}
+
 function peopleTokens(text) {
   return String(text || "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 }
@@ -691,6 +726,7 @@ export async function onRequest(context) {
     if (!targetId && !handleParam) return errRes("Missing id.", 400, "missing_id", cors);
     try {
       await ensureUserProfileColumns(env);
+      await ensureUsernameLowerIndex(env);
       if (!targetId && handleParam) {
         const byHandle = await env.DB.prepare(
           "SELECT id FROM users WHERE LOWER(username) = LOWER(?)"
@@ -762,6 +798,7 @@ export async function onRequest(context) {
     // to call unconditionally rather than threading it into only the
     // branches that need it, since every call after the first is a no-op.
     await ensureUserProfileColumns(env);
+    await ensureUsernameLowerIndex(env);
     await ensureSocialTables(env);
 
     if (request.method === "GET") {
@@ -2224,8 +2261,25 @@ export async function onRequest(context) {
       // never as "", since `username` is UNIQUE and SQLite only treats NULL
       // (not "") as exempt from that constraint. Two people both clearing
       // their username to "" would otherwise collide with each other.
-      let username = typeof body.username === "string" ? body.username.trim().replace(/^@+/, "").slice(0, MAX_USERNAME_LEN) : undefined;
+      let username = typeof body.username === "string" ? body.username.trim().replace(/^@+/, "").toLowerCase() : undefined;
       if (username === "") username = null;
+      /* Refuse a handle the profile route cannot carry, in plain words,
+         instead of saving it and handing back a copied link that 404s.
+         Stored lowercase so case variants cannot both exist. Clearing
+         the handle (empty, stored NULL) stays allowed. */
+      if (username !== undefined && username !== null && !isValidProfileHandle(username)) {
+        /* One exception: restating the handle already stored on this
+           account. The client profile sync resends the stored username
+           with every profile edit, so refusing a legacy invalid handle
+           outright would break every other profile save for that
+           account and toast on load. Restating it claims nothing new;
+           changing to any other invalid handle is refused. */
+        const current = await env.DB.prepare("SELECT username FROM users WHERE id = ?").bind(user.id).first();
+        const storedHandle = String((current && current.username) || "").trim().replace(/^@+/, "").toLowerCase();
+        if (storedHandle !== username) {
+          return errRes("Use 2 to 40 letters, numbers, dots or underscores. Start and end with a letter or number, and do not use two dots in a row.", 400, "bad_request", cors);
+        }
+      }
       const affiliation = typeof body.affiliation === "string" ? body.affiliation.trim().slice(0, MAX_AFFILIATION_LEN) : undefined;
       // Academic CV fields — free text, not validated against a controlled
       // vocabulary (a real degree/institution list would need its own
@@ -2356,11 +2410,21 @@ export async function onRequest(context) {
       }
 
       if (!sets.length) return errRes("Nothing to update.", 400, "bad_request", cors);
+      /* Case insensitive conflict check, so a case variant of a held
+         handle is refused even on a database where the LOWER(username)
+         index could not build over older duplicates. The index and the
+         catch below cover the race between this check and the write. */
+      if (username !== undefined && username !== null) {
+        const holder = await env.DB.prepare(
+          "SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id <> ?"
+        ).bind(username, user.id).first();
+        if (holder) return errRes("That username is already taken.", 409, "conflict", cors);
+      }
       binds.push(user.id);
       try {
         await env.DB.prepare(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`).bind(...binds).run();
       } catch (e) {
-        if (username !== undefined && username !== null && /UNIQUE constraint failed:\s*users\.username/i.test(String(e && e.message))) {
+        if (username !== undefined && username !== null && /UNIQUE constraint failed:.*(users\.username|idx_users_username_lower)/i.test(String(e && e.message))) {
           return errRes("That username is already taken.", 409, "conflict", cors);
         }
         throw e;

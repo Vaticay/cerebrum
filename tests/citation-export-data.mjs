@@ -248,7 +248,7 @@ await test("a stored comma separated author list is never written verbatim into 
 group("Excel: full authors, DOI backstop, and the stance pairing (catalog 1, 3)");
 
 await test("exportExcel prefers authorsFull and mines the DOI from the URL as a backstop", () => {
-  assert.ok(excelSrc.includes("paper.authorsFull != null ? paper.authorsFull : paper.authors"),
+  assert.ok(excelSrc.includes("citationAuthorNames({") && excelSrc.includes("authorsFull: readable(paper.authorsFull)"),
     "the Authors cell does not prefer authorsFull");
   assert.ok(excelSrc.includes("match(/doi\\.org\\/(.+)$/i)"), "doiOf lost the URL backstop");
 });

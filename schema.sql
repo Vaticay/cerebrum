@@ -136,6 +136,15 @@ CREATE TABLE IF NOT EXISTS users (
   stripe_customer_id TEXT        -- cus_* — links the account to Stripe billing
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users(email_lower);
+-- Handles are unique without regard to case: the public profile lookups
+-- match LOWER(username), so Dusty and dusty must not both exist. Writes
+-- lowercase and check LOWER(username) first, and functions/api/data.js
+-- and functions/api/auth.js also create this index at runtime on the
+-- normal request path, guarded so pre-existing case variant duplicates
+-- log instead of crashing requests. Running this file by hand against a
+-- database that already holds case variant duplicates fails at this
+-- statement until those rows are resolved.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users(LOWER(username));
 
 -- ============================================================
 -- Multiplayer Academic Network — follows, accolades, and messaging.

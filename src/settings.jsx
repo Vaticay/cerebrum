@@ -1939,11 +1939,18 @@ function ConfigStatus({ P, accent }) {
 }
 
 /* ── Workspace export and import (2026-11-06, export honesty) ────
-   The Workspace section promises "Everything, as JSON", and the
-   document now carries every store the app keeps in this browser:
-   the library (saved, history), collections, diagrams, the account
-   profile, inbox drafts and outbox, the Nova learning record, and
-   preferences. The Nova section is the versioned Nova progress
+   The Workspace section names what the document carries, and the
+   document carries those stores: the library (saved, history),
+   collections, diagrams, the account profile, inbox drafts and
+   outbox, the Nova learning record, and preferences. It does not
+   carry the documents shelf, the watched topics, or what Nova
+   remembers about visits in this browser, and the section footer
+   says so plainly (2026-12-16). Watched topics live on the
+   account server, so an import could not restore them inside the
+   storage transaction, and the documents shelf merges snapshots
+   against tombstones, so replacing it wholesale from a file
+   could resurrect documents the reader deleted. Naming the
+   coverage honestly is the safe half of that pair. The Nova section is the versioned Nova progress
    document itself, built, validated, and applied by LearnView's own
    export module (buildCortexExport, parseCortexImport,
    applyCortexImport), never a parallel shape invented here.
@@ -2142,6 +2149,59 @@ export function planWorkspacePreferences(p) {
 export function planWorkspaceBenchState(b) {
   if (!workspaceIsPlainObject(b)) return null;
   const out = {};
+  /* Numeric fields (2026-12-16): a review record is arithmetic the
+     Bench does later, step plus one, attempts plus one, dueAt
+     compared to now. A record carrying step "x", attempts "y", and
+     dueAt [] used to plan clean, read as due now, then persist
+     step NaN and attempts "y1" after one answer, killing that
+     entry ladder for good. A numeric field that is present must
+     now be a finite number at or above zero, with a numeric string
+     accepted and written back as the number it names, the same
+     sane variant the last visit stamp already allows. A review
+     field that is absent takes the zero the scheduler defaults a
+     missing record to, so a partial record cannot turn attempts
+     into NaN either. A field holding a record that fails is left
+     out of the plan and named on plan.skipped by the caller, the
+     field by field refusal the rest of this planner already uses,
+     so one bad record never installs and never sinks the file. */
+  const benchNumber = (v) => {
+    if (typeof v === "number" && Number.isFinite(v) && v >= 0) return v;
+    if (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)) && Number(v) >= 0) return Number(v);
+    return null;
+  };
+  const sessionOk = (rec) => {
+    if (!workspaceIsPlainObject(rec)) return null;
+    const copy = { ...rec };
+    for (const field of ["openedAt", "answeredAt", "updatedAt"]) {
+      if (rec[field] == null) continue;
+      const n = benchNumber(rec[field]);
+      if (n === null) return null;
+      copy[field] = n;
+    }
+    if (rec.correct != null && typeof rec.correct !== "boolean") return null;
+    return copy;
+  };
+  const reviewOk = (rec) => {
+    if (!workspaceIsPlainObject(rec)) return null;
+    const copy = { ...rec };
+    for (const field of ["step", "attempts", "dueAt"]) {
+      if (rec[field] == null) { copy[field] = 0; continue; }
+      const n = benchNumber(rec[field]);
+      if (n === null) return null;
+      copy[field] = n;
+    }
+    if (rec.lastCorrect != null && typeof rec.lastCorrect !== "boolean") return null;
+    return copy;
+  };
+  const recordMapOk = (map, check) => {
+    const outMap = {};
+    for (const [id, rec] of Object.entries(map)) {
+      const checked = check(rec);
+      if (!checked) return null;
+      outMap[id] = checked;
+    }
+    return outMap;
+  };
   /* Entry level check (2026-12-14): sessions and reviews are maps
      of records. A value that is not a plain object would be
      installed as a session or review the Bench then dereferences,
@@ -2158,7 +2218,8 @@ export function planWorkspaceBenchState(b) {
   if (workspaceIsPlainObject(b.sessions)) {
     if (Object.keys(b.sessions).length > 10000) return { invalid: true };
     if (!Object.values(b.sessions).every(workspaceIsPlainObject)) return { invalid: true };
-    out.sessions = b.sessions;
+    const sessions = recordMapOk(b.sessions, sessionOk);
+    if (sessions) out.sessions = sessions;
   }
   if (typeof b.lastVisit === "string" && (b.lastVisit === "" || Number.isFinite(Number(b.lastVisit)))) out.lastVisit = b.lastVisit;
   else if (typeof b.lastVisit === "number" && Number.isFinite(b.lastVisit)) out.lastVisit = String(b.lastVisit);
@@ -2169,7 +2230,8 @@ export function planWorkspaceBenchState(b) {
   if (workspaceIsPlainObject(b.reviews)) {
     if (Object.keys(b.reviews).length > 10000) return { invalid: true };
     if (!Object.values(b.reviews).every(workspaceIsPlainObject)) return { invalid: true };
-    out.reviews = b.reviews;
+    const reviews = recordMapOk(b.reviews, reviewOk);
+    if (reviews) out.reviews = reviews;
   }
   if (Array.isArray(b.days)) {
     if (b.days.length > 10000) return { invalid: true };
@@ -2227,9 +2289,20 @@ export function planWorkspaceImport(data) {
   const refuse = () => ({ ok: false, error: "That file is not a Cerebrum workspace file. Nothing was imported." });
   const stringsIfPresent = (o, keys, max) => keys.every((k) => o[k] == null || (typeof o[k] === "string" && o[k].length <= max));
   const idOk = (v) => (typeof v === "string" && v !== "" && v.length <= 500) || (typeof v === "number" && Number.isFinite(v));
+  /* authorsFull and summary (2026-12-16): the export writes both
+     as plain strings, and the citation writers tolerate a list of
+     author names, so a string or a list of strings is accepted.
+     Anything else used to plan clean and surface later as the
+     literal text [object Object] in an Excel cell or a summary
+     the Library renders as garbage. */
+  const stringOrStringList = (v, max) => v == null
+    || (typeof v === "string" && v.length <= max)
+    || (Array.isArray(v) && v.length <= 1000 && v.every((x) => typeof x === "string" && x.length <= max));
   const savedOk = (s) => workspaceIsPlainObject(s)
     && stringsIfPresent(s, ["title", "authors", "journal", "url", "doi", "type"], 5000)
     && stringsIfPresent(s, ["abstract"], 50000)
+    && stringOrStringList(s.authorsFull, 5000)
+    && stringOrStringList(s.summary, 50000)
     && (s.year == null || typeof s.year === "string" || typeof s.year === "number")
     && (s.id == null || idOk(s.id))
     && (s.collectionId == null || idOk(s.collectionId));
@@ -2293,9 +2366,31 @@ export function planWorkspaceImport(data) {
     }
     const outbox = data.inbox.outbox;
     if (outbox !== undefined && outbox !== null) {
+      /* The fields the consumer requires (2026-12-16): the inbox
+         loader keeps an entry only when it carries a clientMsgId
+         string and a text string, drops encrypted entries and
+         duplicate ids, and drops an empty text with no readable
+         attachment. This check used to look at a body field the
+         export never writes, so an entry the loader would drop on
+         sight still planned clean and the import announced success
+         for unsent messages that vanished. The check now mirrors
+         the loader, so what plans is what survives the load. */
+      const attachmentOk = (a) => a == null || (workspaceIsPlainObject(a)
+        && typeof a.kind === "string" && a.kind !== "" && a.kind.length <= 500
+        && stringsIfPresent(a, ["title", "data", "url"], 100000));
+      const entryOk = (e) => workspaceIsPlainObject(e)
+        && typeof e.clientMsgId === "string" && e.clientMsgId !== "" && e.clientMsgId.length <= 500
+        && typeof e.text === "string" && e.text.length <= 100000
+        && !e.encrypted
+        && attachmentOk(e.attachment)
+        && (e.text !== "" || e.attachment != null);
+      const threadOk = (threadId, entries) => threadId !== ""
+        && threadId !== "__proto__" && threadId !== "constructor" && threadId !== "prototype"
+        && Array.isArray(entries) && entries.length <= 1000
+        && entries.every(entryOk)
+        && new Set(entries.map((e) => e.clientMsgId)).size === entries.length;
       const outboxOk = workspaceIsPlainObject(outbox) && Object.keys(outbox).length <= 10000
-        && Object.values(outbox).every((v) => Array.isArray(v) && v.length <= 1000
-          && v.every((e) => workspaceIsPlainObject(e) && stringsIfPresent(e, ["body"], 100000)));
+        && Object.entries(outbox).every(([threadId, entries]) => threadOk(threadId, entries));
       if (outboxOk) inbox.outbox = outbox;
       else skipped.push("the inbox outbox");
     }
@@ -2693,6 +2788,12 @@ export function clearWorkspaceLocalRecords(storage) {
     "cb_composer_draft_v1",
     ...Object.values(WORKSPACE_LEARN_KEYS),
     "cerebrum-learn-xp",
+    /* What Nova remembers about the reader in this browser
+       (2026-12-16): her quirks memory of visits and pokes, the
+       tips already seen, and the tour stamp. None of the three
+       was named here, so Clear everything left her remembering
+       the reader while the dialog said her progress goes. */
+    "cerebrum-learn2-quirks", "cerebrum-learn2-seentips", "cerebrum-nova-tour-v2",
   ];
   const store = storage || (typeof localStorage !== "undefined" ? localStorage : null);
   if (!store || typeof store.removeItem !== "function") return keys.slice();
@@ -2741,6 +2842,7 @@ export function clearEverythingFailureCopy(failedKeys) {
   if (has((k) => k === WORKSPACE_AWAY_KEY)) parts.push("your away news record");
   if (has((k) => [WORKSPACE_INBOX_DRAFTS_KEY, WORKSPACE_INBOX_OUTBOX_KEY, "cb_composer_draft_v1"].includes(k))) parts.push("your inbox drafts and unsent writing");
   if (has((k) => Object.values(WORKSPACE_LEARN_KEYS).includes(k) || k === "cerebrum-learn-xp")) parts.push("your old Nova learning record");
+  if (has((k) => ["cerebrum-learn2-quirks", "cerebrum-learn2-seentips", "cerebrum-nova-tour-v2"].includes(k))) parts.push("what Nova remembers about your visits");
   if (has((k) => k === "cb_docmode_docs_v1")) parts.push("your documents");
   if (!parts.length) parts.push("some records in this browser");
   const list = parts.length === 1 ? parts[0] : parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1];
@@ -3079,7 +3181,7 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
     ["Desktop notifications", "privacy", "permission browser alerts push"],
     ["Incoming calls", "privacy", "ring call video audio"],
     ["Direct messages", "privacy", "inbox dm chat message"],
-    ["Watched topics", "privacy", "papers literature alerts new research"],
+    ["Watched topics", "privacy", "papers literature alerts new research watchlist unwatch topics manage"],
     ["High contrast", "appearance", "contrast vision legibility"],
     ["Text size", "appearance", "font size larger bigger zoom"],
     ["Line spacing", "appearance", "leading line height readability"],
@@ -3096,7 +3198,6 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
     ["Recovery phrase", "privacy", "recovery phrase backup restore"],
     ["Devices", "privacy", "devices remove revoke"],
     ["Saved articles", "privacy", "papers sources saved storage"],
-    ["Watched topics list", "privacy", "watchlist unwatch topics manage"],
     ["Export workspace", "privacy", "backup download json export"],
     ["Import workspace", "privacy", "restore upload json import"],
     ["Reset all settings", "privacy", "defaults restore factory reset"],
@@ -3172,6 +3273,11 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
   // with no idea which one you were looking for.
   /* Commit 84 — delegates to UIRow. The only thing this still owns is
      the search-jump highlight, which is Settings-specific. */
+  const litStyle = {
+    background: withAlpha(accent, 0.16),
+    boxShadow: `none`,
+    transition: "background-color 350ms var(--cb-ease)",
+  };
   const Row = ({ icon, label, desc, control, onClick, last, destructive, searchKey }) => {
     // The membership row's label is JSX (badge + tier name), so a plain
     // string comparison can never match it. searchKey gives such rows a
@@ -3186,11 +3292,7 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
           /* Pass 4 — compact preference-table rows: tighter padding and
              no side gutters, so the rows read as one ledger. */
           padding: "9px 2px", minHeight: 48,
-          ...(lit ? {
-            background: withAlpha(accent, 0.16),
-            boxShadow: `none`,
-            transition: "background-color 350ms var(--cb-ease)",
-          } : { transition: "background-color 350ms var(--cb-ease)" }),
+          ...(lit ? litStyle : { transition: "background-color 350ms var(--cb-ease)" }),
         }}
       />
     );
@@ -3557,7 +3659,16 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
                 is, so the voice and key pickers live here. Auto-read (the
                 when) lives under Sound & motion. */}
             <Section title="Read aloud" footer="The voice that comes with your browser is free and needs no setup. Answers are read aloud on this device using your browser's voice.">
-              <TtsVoiceSetting P={P} accent={accent} at={at} S={S} sfx={sfx} />
+              {/* The voice picker is not a Row, so the settings search
+                  highlight for "Text to speech" lands on this wrapper
+                  the way a Row searchKey would land it (2026-12-16).
+                  Without it the jump switched tab and lit nothing. */}
+              <div style={{
+                padding: "9px 2px",
+                ...(highlight === "Text to speech" ? litStyle : { transition: "background-color 350ms var(--cb-ease)" }),
+              }}>
+                <TtsVoiceSetting P={P} accent={accent} at={at} S={S} sfx={sfx} />
+              </div>
             </Section>
 
           </>)}
@@ -3944,8 +4055,8 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
               </Section>
             )}
 
-            <Section title="Workspace" footer="Everything, as JSON. Reimport it anywhere. Note: this exports your data decrypted. If Private Vault is on, the file is readable by anyone who gets it.">
-              <Row label="Export workspace" desc="Download all your data as JSON" control={
+            <Section title="Workspace" footer="Your library, history, collections, diagrams, profile, inbox drafts and unsent messages, Nova progress, Bench sessions and reviews, step checker workings, away news record, and preferences, as JSON. Reimport it anywhere. Documents you opened, watched topics, and what Nova remembers about your visits are not in the file. Note: this exports your data decrypted. If Private Vault is on, the file is readable by anyone who gets it.">
+              <Row label="Export workspace" desc="Download your workspace as JSON" control={
                 <button onClick={() => {
                   let ttsVoice = "";
                   try { ttsVoice = localStorage.getItem("cb_tts_voice") || ""; } catch (cbErr) { console.error("[Cerebrum] settings.jsx: ttsVoice = localStorage.getItem('cb_tts_voice') || ''; }:", cbErr); }
@@ -4101,7 +4212,7 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
       {clearOpen && (
         <Dialog label="Clear all data" onClose={() => setClearOpen(false)} zIndex={240}>
           <p style={{ fontSize: FONT_SIZES.body, fontWeight: 400, color: P.ink, lineHeight: 1.6, margin: "0 0 8px", fontFamily: "var(--cb-font)" }}>
-            Clear your conversations, saved articles, and search history, in this browser and in your account's synced copy, and your Bench sessions, Nova progress, and step checker workings in this browser, along with the record of which away news the Desk has already shown you. Your inbox drafts, unsent question draft, and old Nova learning record in this browser go too, and so do the documents you opened in this browser.
+            Clear your conversations, saved articles, and search history, in this browser and in your account's synced copy, and your Bench sessions, Nova progress, and step checker workings in this browser, along with the record of which away news the Desk has already shown you. Your inbox drafts, unsent question draft, and old Nova learning record in this browser go too, and so do the documents you opened in this browser. What Nova remembers about your visits goes too.
           </p>
           <p style={{ fontSize: FONT_SIZES.label, fontWeight: 400, color: P.ink2, lineHeight: 1.6, margin: 0, fontFamily: "var(--cb-font)" }}>
             Preferences, watched topics, collections, diagrams, your profile, and this device's encryption keys are kept. This can't be undone.

@@ -752,6 +752,17 @@ export function checkClaimStep(step, evidence) {
     });
   }
 
+  /* No source DOI, no pass and no break (afternoon wave Dec 16,
+   * lane G). Evidence handed in directly used to settle a claim
+   * that named no paper at all. */
+  if (!ownDoi) {
+    return finalize(s, {
+      ...base,
+      ...cannotCheck("Name the paper this claim rests on with its DOI, then the checker can check it against that paper.", "statements pipeline"),
+      counts,
+    });
+  }
+
   if (!ev.countsValid) {
     return finalize(s, {
       ...base,
@@ -760,10 +771,51 @@ export function checkClaimStep(step, evidence) {
     });
   }
 
-  if (counts.supporting === 0 && counts.contradicting === 0 && counts.mentioning === 0) {
+  /* The evidence status is part of the verdict (afternoon wave
+   * Dec 16, lane G). Counts held under an unavailable or empty
+   * read cannot pass or break a claim, because the read itself
+   * says those counts are not a settled picture of the paper.
+   * A collecting read may still speak from what is held, and the
+   * reason names that it rests on the sentences held so far. A
+   * counted sentence missing from the page shown is named too,
+   * since counts cover the full stored set and the page is
+   * capped. Ready evidence keeps its exact old wording when the
+   * counted sentence is on the page. */
+  const totalCounts = counts.supporting + counts.contradicting + counts.mentioning;
+  const evStatus = typeof ev.status === "string" ? ev.status.toLowerCase() : null;
+  const collecting = evStatus === "collecting" || evStatus === "throttled" || evStatus === "error";
+  const heldNote = collecting && totalCounts > 0
+    ? "More sentences are still being collected, so this rests on the " + totalCounts +
+      (totalCounts === 1 ? " sentence" : " sentences") + " held so far. "
+    : "";
+  const pageNote = (stance, label) => counts[stance] > 0 && !firstOf(stance)
+    ? "The " + label + " sentence counted here is not in the page of sentences shown here. "
+    : "";
+
+  if ((evStatus === "unavailable" || evStatus === "empty") && totalCounts > 0) {
     return finalize(s, {
       ...base,
-      ...cannotCheck("No paper that cites this one has been read yet, so there is nothing to check this paper against.", "statements pipeline"),
+      ...cannotCheck(
+        evStatus === "unavailable"
+          ? "The sentences held for this paper cannot be read right now, so this claim cannot be checked from them yet."
+          : "The record for this paper says no citing sentences were found, so the counts held for it cannot settle this claim.",
+        "statements pipeline"
+      ),
+      counts,
+    });
+  }
+
+  if (totalCounts === 0) {
+    const zeroReason = collecting
+      ? "Sentences from papers that cite this one are still being collected, and none are held yet, so there is nothing to check this paper against yet."
+      : evStatus === "unavailable"
+        ? "The sentences from papers that cite this one cannot be read right now, so there is nothing to check this paper against yet."
+        : evStatus === "empty"
+          ? "This paper has been read and no sentences from citing papers were found, so there is nothing to check this paper against."
+          : "No paper that cites this one has been read yet, so there is nothing to check this paper against.";
+    return finalize(s, {
+      ...base,
+      ...cannotCheck(zeroReason, "statements pipeline"),
       counts,
     });
   }
@@ -773,7 +825,8 @@ export function checkClaimStep(step, evidence) {
       ...base,
       state: "supported",
       rule: "supporting citing sentences with none contradicting",
-      reason: "The sentences found in papers that cite this one support this paper, and none go against it. " + CLAIM_WORDING_NOTE,
+      reason: "The sentences found in papers that cite this one support this paper, and none go against it. " +
+        heldNote + pageNote("supporting", "supporting") + CLAIM_WORDING_NOTE,
       citingContext: firstOf("supporting"),
     });
   }
@@ -783,7 +836,8 @@ export function checkClaimStep(step, evidence) {
       ...base,
       state: "broken",
       rule: "contradicting citing sentences with none supporting",
-      reason: "The sentences found in papers that cite this one go against this paper, and none support it. " + CLAIM_WORDING_NOTE,
+      reason: "The sentences found in papers that cite this one go against this paper, and none support it. " +
+        heldNote + pageNote("contradicting", "contradicting") + CLAIM_WORDING_NOTE,
       citingContext: firstOf("contradicting"),
     };
     result.tutorCard = buildTutorCard(s, result);
@@ -797,7 +851,9 @@ export function checkClaimStep(step, evidence) {
         "Papers that cite this one point both ways on this paper: " + counts.supporting +
         (counts.supporting === 1 ? " sentence supports it and " : " sentences support it and ") +
         counts.contradicting + (counts.contradicting === 1 ? " goes against it. " : " go against it. ") +
-        "The checker will not call it either way. " + CLAIM_WORDING_NOTE,
+        "The checker will not call it either way. " + heldNote +
+        pageNote("supporting", "supporting") + pageNote("contradicting", "contradicting") +
+        CLAIM_WORDING_NOTE,
         "statements pipeline"
       ),
       counts,
@@ -808,7 +864,8 @@ export function checkClaimStep(step, evidence) {
   return finalize(s, {
     ...base,
     ...cannotCheck(
-      "Papers cite this one, but none of their sentences support this paper or go against it, so this count cannot settle your claim. " + CLAIM_WORDING_NOTE,
+      "Papers cite this one, but none of their sentences support this paper or go against it, so this count cannot settle your claim. " +
+      heldNote + pageNote("mentioning", "mentioning") + CLAIM_WORDING_NOTE,
       "statements pipeline"
     ),
     counts,

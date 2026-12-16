@@ -231,6 +231,43 @@ export async function runOtpAttempt(store, emailLower, { codeHash, flowHash, now
   return decision;
 }
 
+/* Signup handle derivation. The derived handle has to pass the profile
+ * route shape in src/routeClassify.js (HANDLE_PATTERN there, duplicated
+ * in functions/api/data.js): 2 to 40 letters, digits, dots or
+ * underscores, a letter or digit at both ends. The old derivation only
+ * stripped to letters, digits and underscores, so a@x.com got the one
+ * letter handle a and _ab@x.com got _ab, and both copied profile links
+ * 404ed. Now: lowercase, strip to letters digits underscores (dots and
+ * hyphens in the local part go, as before), trim underscores off both
+ * ends, fall back to user when nothing usable is left, pad a single
+ * character, and cap at 30 so the four digit collision suffix below
+ * stays valid and inside 40. Exported for unit tests. */
+export function deriveSignupUsername(emailLower) {
+  let base = String(emailLower || "").split("@")[0].toLowerCase().replace(/[^a-z0-9_]/g, "");
+  base = base.replace(/^_+|_+$/g, "").slice(0, 30).replace(/_+$/g, "");
+  if (!base) base = "user";
+  if (base.length === 1) base = base + "1";
+  return base;
+}
+
+/* Case insensitive handle uniqueness backstop, the same guarded runtime
+ * index functions/api/data.js ensures: CREATE UNIQUE INDEX on
+ * LOWER(username), memoized per isolate, failure logged and swallowed
+ * so pre-existing case variant duplicates cannot crash signup. The
+ * lowercase derivation plus the LOWER(username) conflict check in the
+ * signup loop stop new variants even where the index cannot build yet,
+ * and a later isolate retries the index. */
+let _usernameLowerIndexEnsured = false;
+export async function ensureUsernameLowerIndex(env) {
+  if (_usernameLowerIndexEnsured) return;
+  _usernameLowerIndexEnsured = true;
+  try {
+    await env.DB.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users(LOWER(username))");
+  } catch (e) {
+    console.error("Could not create unique index on LOWER(users.username) (likely pre-existing case variant duplicates):", e);
+  }
+}
+
 function pendingCookieHeader(token, isSecure) {
   return `${PENDING_COOKIE}=${token}; Path=/; Max-Age=${Math.floor(OTP_TTL_MS / 1000)}; HttpOnly; SameSite=Lax${isSecure ? "; Secure" : ""}`;
 }
@@ -751,6 +788,7 @@ export async function onRequest(context) {
       {
         await ensureOtpTable(env);
         await auth.ensureUserProfileColumns(env);
+        await ensureUsernameLowerIndex(env);
         await auth.ensureSocialTables(env);
         // Computed unconditionally, even when no row exists: a uniform cost
         // here means the presence or absence of a pending code does not leak
@@ -786,10 +824,22 @@ export async function onRequest(context) {
           // later. Retry with a short random suffix on that specific
           // failure rather than letting a collision surface as a raw 500
           // on what should be a routine signup.
-          const baseUsername = (emailLower.split("@")[0] || "user").replace(/[^a-z0-9_]/gi, "").slice(0, 30) || "user";
+          const baseUsername = deriveSignupUsername(emailLower);
           let username = baseUsername;
           let inserted = false;
           for (let attempt = 0; attempt < 6 && !inserted; attempt++) {
+            /* Case insensitive conflict check first: a held handle in
+               any case counts as taken, even where the LOWER(username)
+               index could not build over older duplicates. Suffixing
+               the capped base keeps the result valid and inside 40. */
+            const holder = await env.DB.prepare(
+              "SELECT id FROM users WHERE LOWER(username) = LOWER(?)"
+            ).bind(username).first();
+            if (holder) {
+              if (attempt === 5) throw new Error("Could not pick a free username at signup.");
+              username = `${baseUsername}${Math.floor(1000 + Math.random() * 9000)}`;
+              continue;
+            }
             try {
               await env.DB.prepare(
                 "INSERT INTO users (id, email, email_lower, username, name, affiliation, created_at, last_login_at) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?)"
@@ -798,7 +848,7 @@ export async function onRequest(context) {
                 .run();
               inserted = true;
             } catch (e) {
-              if (attempt === 5 || !/UNIQUE constraint failed:\s*users\.username/i.test(String(e && e.message))) throw e;
+              if (attempt === 5 || !/UNIQUE constraint failed:.*(users\.username|idx_users_username_lower)/i.test(String(e && e.message))) throw e;
               username = `${baseUsername}${Math.floor(1000 + Math.random() * 9000)}`;
             }
           }

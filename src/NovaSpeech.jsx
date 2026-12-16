@@ -757,18 +757,23 @@ export function speechOffer(state, offer, env) {
 
 /* Move time forward: end the current line when its display
    time has run out, and give the stage to the next queued
-   caused line in the same step. The promoted line still
-   respects the typing rule (a queued search reaction does
-   not land while the learner is typing; a lesson line
-   does). Returns what ended and what was promoted so the
-   caller can log or react. */
+   caused line in the same step. The stage may already be
+   free, with no current line, when a dismissal or a context
+   change ended the line that was up and left a live queued
+   line behind: that survivor promotes here too, under the
+   same staleness checks, instead of waiting stranded for a
+   later line to end. The promoted line still respects the
+   typing rule (a queued search reaction does not land while
+   the learner is typing; a lesson line does). Returns what
+   ended and what was promoted so the caller can log or
+   react. */
 export function speechAdvance(state, env) {
   const s = state && typeof state === "object" ? state : createSpeechState();
   const e = env && typeof env === "object" ? env : {};
   const now = typeof e.now === "number" ? e.now : 0;
-  if (!s.current) return { state: s, ended: null, promoted: null };
-  if (now - s.current.shownAt < s.current.durationMs) return { state: s, ended: null, promoted: null };
-  const ended = s.current;
+  if (!s.current && !(s.queue && s.queue.length)) return { state: s, ended: null, promoted: null };
+  if (s.current && now - s.current.shownAt < s.current.durationMs) return { state: s, ended: null, promoted: null };
+  const ended = s.current || null;
   let rest = { ...s, current: null };
   while (rest.queue.length) {
     const head = rest.queue[0];
@@ -979,15 +984,22 @@ export function useNovaSpeech({ enabled = true } = {}) {
   }, []);
 
   const anyCurrent = snapshot.current;
+  /* The clock also runs while the queue alone holds a line:
+     a dismissal or a context change can free the stage with
+     a live survivor still queued, and that survivor promotes
+     on the next tick instead of waiting stranded. A tick that
+     only drains stale queued lines still commits, so the
+     queue clears and the clock can stop. */
+  const anyQueued = !!(snapshot.queue && snapshot.queue.length);
   useEffect(() => {
-    if (!anyCurrent) return undefined;
+    if (!anyCurrent && !anyQueued) return undefined;
     const iv = setInterval(() => {
       const adv = speechAdvance(speechStore, { typing: userIsTypingSpeech(), ...speechPromotionEnv() });
-      if (adv.ended || adv.promoted) speechCommit(adv.state);
+      if (adv.ended || adv.promoted || adv.state !== speechStore) speechCommit(adv.state);
       setPulse((p) => p + 1);
     }, 60);
     return () => clearInterval(iv);
-  }, [anyCurrent]);
+  }, [anyCurrent, anyQueued]);
 
   const say = (offer) => {
     if (!enabledRef.current) return "denied";

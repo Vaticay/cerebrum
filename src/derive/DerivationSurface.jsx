@@ -425,8 +425,19 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
   useEffect(() => {
     if (!claimStep) return undefined;
     let cancelled = false;
+    let timer = null;
+    let tries = 0;
     const key = claimKey;
-    const timer = setTimeout(async () => {
+    /* A first check against a paper the store does not hold yet
+     * answers collecting while ingestion runs off path, and a
+     * failed request answers nothing at all. Both used to dead
+     * end until the reader edited the claim. Mirror the
+     * statements panel cadence: poll twice more at a slow
+     * interval under the same key, stop on settle, and let the
+     * cleanup stop everything when the key changes. */
+    const load = async () => {
+      let failed = false;
+      let evidence = null;
       try {
         const res = await fetch("/api/stepcheck", {
           method: "POST",
@@ -445,13 +456,22 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
         if (cancelled) return;
         const result = data && Array.isArray(data.results) ? data.results[0] : null;
         const doi = normalizeDoiForLookup(claimStep.source ? claimStep.source.doi : null);
-        const evidence = (data && data.evidence && doi && data.evidence[doi]) || null;
-        setClaimData({ key, result: result || null, evidence, failed: !result });
+        evidence = (data && data.evidence && doi && data.evidence[doi]) || null;
+        failed = !result;
+        setClaimData({ key, result: result || null, evidence, failed });
       } catch {
-        if (!cancelled) setClaimData({ key, result: null, evidence: null, failed: true });
+        if (cancelled) return;
+        failed = true;
+        setClaimData({ key, result: null, evidence: null, failed: true });
       }
-    }, 700);
-    return () => { cancelled = true; clearTimeout(timer); };
+      const collecting = Boolean(evidence && evidence.status === "collecting");
+      if (!cancelled && (collecting || failed) && tries < 2) {
+        tries += 1;
+        timer = setTimeout(load, 25000);
+      }
+    };
+    timer = setTimeout(load, 700);
+    return () => { cancelled = true; if (timer) clearTimeout(timer); };
     // The claim key carries everything the check depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [claimKey]);
@@ -971,10 +991,19 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
   useEffect(() => {
     if (mode !== "claim" || suspended) return undefined;
     let cancelled = false;
+    let timer = null;
+    let tries = 0;
     setClaimData(null);
     const form = claimForm;
     const key = claimKey;
-    const timer = setTimeout(async () => {
+    /* Same bounded poll as the chain claim above, on the
+     * statements panel cadence: while the evidence is still
+     * collecting, or the request failed, ask twice more at a
+     * slow interval under the same key. Settled evidence stops
+     * the poll, and the cleanup stops it when the key changes. */
+    const load = async () => {
+      let failed = false;
+      let evidence = null;
       try {
         const res = await fetch("/api/stepcheck", {
           method: "POST",
@@ -993,13 +1022,22 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
         if (cancelled) return;
         const result = data && Array.isArray(data.results) ? data.results[0] : null;
         const doi = normalizeDoiForLookup(form.doi);
-        const evidence = (data && data.evidence && doi && data.evidence[doi]) || null;
-        setClaimData({ key, result: result || null, evidence, failed: !result });
+        evidence = (data && data.evidence && doi && data.evidence[doi]) || null;
+        failed = !result;
+        setClaimData({ key, result: result || null, evidence, failed });
       } catch {
-        if (!cancelled) setClaimData({ key, result: null, evidence: null, failed: true });
+        if (cancelled) return;
+        failed = true;
+        setClaimData({ key, result: null, evidence: null, failed: true });
       }
-    }, 700);
-    return () => { cancelled = true; clearTimeout(timer); };
+      const collecting = Boolean(evidence && evidence.status === "collecting");
+      if (!cancelled && (collecting || failed) && tries < 2) {
+        tries += 1;
+        timer = setTimeout(load, 25000);
+      }
+    };
+    timer = setTimeout(load, 700);
+    return () => { cancelled = true; if (timer) clearTimeout(timer); };
     // The claim key carries everything the check depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, claimKey, suspended]);

@@ -345,7 +345,27 @@ export async function readStatements(env, dois, now = Date.now()) {
     const counts = { supporting: 0, contradicting: 0, mentioning: 0 };
     for (const r of all) if (counts[r.stance] != null) counts[r.stance]++;
     const citingPapers = new Set(all.map((r) => r.citing_id)).size;
-    const items = all.slice(0, STATEMENTS_RESPONSE_CAP).map((r) => {
+    /* The page holds one sentence of each counted stance when the
+     * store holds one (afternoon wave Dec 16, lane G). Counts cover
+     * the full stored set while the page is capped, so a lone
+     * supporting sentence past the cap left a supported verdict
+     * with no supporting sentence anywhere the reader could see.
+     * The swap takes the last page slot whose stance still has
+     * another sentence on the page, so the influential first order
+     * otherwise stands. */
+    const page = all.slice(0, STATEMENTS_RESPONSE_CAP);
+    for (const stance of ["supporting", "contradicting", "mentioning"]) {
+      if (!counts[stance] || page.some((r) => r.stance === stance)) continue;
+      const held = all.find((r) => r.stance === stance);
+      if (!held) continue;
+      for (let i = page.length - 1; i >= 0; i--) {
+        if (page.filter((r) => r.stance === page[i].stance).length > 1) {
+          page[i] = held;
+          break;
+        }
+      }
+    }
+    const items = page.map((r) => {
       let intents = [];
       try { intents = JSON.parse(r.intents || "[]"); } catch {}
       return {
@@ -363,8 +383,21 @@ export async function readStatements(env, dois, now = Date.now()) {
     else if (ing.status === "empty") status = "empty";
     else if (ing.status === "collecting") status = "collecting";
     else status = "collecting"; /* throttled or error: a retry is due or running */
+    /* A ready or empty row past the fresh window reads collecting
+     * with its held rows still served (afternoon wave Dec 16, lane
+     * G). Both endpoints schedule ingestion only for a collecting
+     * read, so an aged row that kept reading ready never refreshed
+     * and its counts froze at first ingest. The waitUntil runner
+     * rechecks needsIngest before it runs, and a fresh row keeps
+     * its settled status, so nothing churns inside the window.
+     * The stale flag names why a held set reads collecting. */
+    const stale = Boolean(ing) &&
+      (ing.status === "ready" || ing.status === "empty") &&
+      now - (Number(ing.fetched_at) || 0) > STATEMENTS_FRESH_MS;
+    if (stale) status = "collecting";
     out[doi] = {
       status,
+      ...(stale ? { stale: true } : {}),
       counts: all.length ? counts : null,
       citingPapers: all.length ? citingPapers : 0,
       totalCitations: ing ? Number(ing.citations_seen) || 0 : 0,

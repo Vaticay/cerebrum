@@ -186,7 +186,7 @@ storage.setItem("cerebrum-learn2-profile", JSON.stringify(SEEDED_LEARN.profile))
 storage.setItem("cerebrum-learn2-progress", JSON.stringify(SEEDED_LEARN.builtinProgress));
 storage.setItem("cerebrum-learn2-sound", JSON.stringify(SEEDED_LEARN.sound));
 const SEEDED_DRAFTS = { "thread-1": "a draft kept mid sentence" };
-const SEEDED_OUTBOX = { "thread-2": [{ body: "queued reply", at: 123 }] };
+const SEEDED_OUTBOX = { "thread-2": [{ clientMsgId: "c1", text: "queued reply", attachment: null, state: "failed", createdAt: 123 }] };
 storage.setItem("cb_inbox_drafts_v1", JSON.stringify(SEEDED_DRAFTS));
 storage.setItem("cb_inbox_outbox_v1", JSON.stringify(SEEDED_OUTBOX));
 
@@ -381,7 +381,7 @@ await test("a file with no bench section leaves Bench state untouched", () => {
 await test("a malformed bench section is refused field by field, never applied whole", () => {
   const plan = planWorkspaceImport({ bench: { sessions: [1, 2], lastVisit: "not a stamp", read: "entry-1", reviews: { "entry-9": { step: 0 } }, days: [1, 2] } });
   assert.equal(plan.ok, true);
-  assert.deepEqual(plain(plan.bench), { reviews: { "entry-9": { step: 0 } } },
+  assert.deepEqual(plain(plan.bench), { reviews: { "entry-9": { step: 0, attempts: 0, dueAt: 0 } } },
     "only the field shaped like its store may enter the plan");
   assert.equal(planWorkspaceImport({ bench: { sessions: [] } }).ok, false,
     "a bench section with no readable field is not a workspace file on its own");

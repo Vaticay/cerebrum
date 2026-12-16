@@ -737,13 +737,18 @@ function structuredStatementPaper(doi, entry) {
   const e = isObject(entry) ? entry : {};
   const status = typeof e.status === "string" && e.status ? e.status : "collecting";
   const ready = status === "ready";
-  const items = ready && Array.isArray(e.items) ? e.items : [];
+  // A stale held set reads collecting while its refresh is due, and
+  // the sentences already held still serve, named as held so far in
+  // the text. A fresh collection with nothing held keeps counts
+  // null, so collecting never reads as an empty result.
+  const held = ready || (status === "collecting" && e.stale === true);
+  const items = held && Array.isArray(e.items) ? e.items : [];
   return {
     doi,
     status,
-    counts: ready ? statementCountsOf(e) : null,
-    heldSentences: ready ? (Number.isInteger(e.kept) ? e.kept : items.length) : 0,
-    citingPapers: ready ? intOrZero(e.citingPapers) : 0,
+    counts: held ? statementCountsOf(e) : null,
+    heldSentences: held ? (Number.isInteger(e.kept) ? e.kept : items.length) : 0,
+    citingPapers: held ? intOrZero(e.citingPapers) : 0,
     totalCitations: intOrZero(e.totalCitations),
     sentences: items.map(structuredStatementSentence),
   };
@@ -775,6 +780,22 @@ function statementPaperTextLines(p) {
         if (from.length) line += ` From: ${from.join(", ")}.`;
         if (s.influential) line += " Marked influential by Semantic Scholar.";
         lines.push(line);
+      }
+      if (p.heldSentences > p.sentences.length) {
+        lines.push(`Showing the first ${p.sentences.length} of ${p.heldSentences} held sentences.`);
+      }
+    }
+  } else if (p.status === "collecting" && p.counts) {
+    const c = p.counts;
+    lines.push(
+      `Status: collecting. A refresh of this paper is due, and the sentences held so far ` +
+      `come from ${p.citingPapers} citing paper${p.citingPapers === 1 ? "" : "s"}: ` +
+      `${c.supporting} supporting, ${c.contradicting} contradicting, ${c.mentioning} mentioning.`
+    );
+    if (p.sentences.length) {
+      lines.push("Citing sentences held so far:");
+      for (const s of p.sentences) {
+        lines.push(`- "${s.sentence}" Stance: ${s.stance}.`);
       }
       if (p.heldSentences > p.sentences.length) {
         lines.push(`Showing the first ${p.sentences.length} of ${p.heldSentences} held sentences.`);
@@ -878,7 +899,7 @@ export function formatReceptionToolResult(data) {
   };
 
   const sections = [`Reception report for ${doi}`];
-  if (paper.status === "ready" && paper.counts) {
+  if ((paper.status === "ready" || paper.status === "collecting") && paper.counts) {
     sections.push(
       `Citation statements held by Cerebrum: ${paper.counts.supporting} supporting, ` +
       `${paper.counts.contradicting} contradicting, ${paper.counts.mentioning} mentioning, ` +

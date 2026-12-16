@@ -742,7 +742,7 @@ await test("the default statements runner reads the D1 store through readStateme
   // end to end through the protocol, including the counts the read
   // computes over the held rows.
   const ingestRows = [{
-    anchor_doi: "10.1000/held.one", status: "ready", fetched_at: 1792000000000,
+    anchor_doi: "10.1000/held.one", status: "ready", fetched_at: Date.now(),
     next_try: 0, citations_seen: 55, statements_kept: 2,
   }];
   // The store read orders its rows in SQL (influential first, then

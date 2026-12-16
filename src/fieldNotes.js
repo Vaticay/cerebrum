@@ -399,7 +399,7 @@ function markForms(mark) {
   return forms;
 }
 
-function textMatchesEntry(text, entry) {
+export function textMatchesEntry(text, entry) {
   const words = new Set(String(text || "").toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
   if (!words.size) return false;
   return (entry.marks || []).some((mark) => {

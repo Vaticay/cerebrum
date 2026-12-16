@@ -61,7 +61,7 @@ import { PAGES as LEGAL_PAGES, LEGAL_VERSION, LEGAL_VERSION_LABEL, LEGAL_UPDATED
 import { MARKETING_PAGES, DEMO_QUESTIONS } from "./marketingContent.js";
 import { QuotaCalculator, LiveDemo, NovaFigure } from "./marketingWidgets.jsx";
 import { getDeepLinkQuery, capQuestion, MAX_QUESTION_CHARS } from "./deepLink.js";
-import { viewFromHash, hashSlugForView, storyKeyFromHash } from "./routeClassify.js";
+import { viewFromHash, hashSlugForView, storyKeyFromHash, profilePathForHandle } from "./routeClassify.js";
 import { staticFieldCss } from "./cerebrumField.js";
 /* The one list of databases, shared with the search handler. See the note
    where DATABASES is derived from it. */
@@ -1662,9 +1662,14 @@ function WatchList({ P, accent, at, user, onAsk, refreshKey, deck = false, onCou
 // date math on it, or a string timestamp silently becomes NaN and every
 // saved paper looks "stale".
 function toMs(v) {
-  if (typeof v === "number") return v;
-  const t = Date.parse(v);
-  return Number.isNaN(t) ? 0 : t;
+  if (typeof v === "number" && Number.isFinite(v)) return v;
+  if (typeof v === "string") {
+    const n = Number(v);
+    if (Number.isFinite(n) && n > 0) return n;
+    const t = Date.parse(v);
+    return Number.isFinite(t) ? t : 0;
+  }
+  return 0;
 }
 
 // Counts a number up when it first appears. Purely presentational — it
@@ -17271,7 +17276,11 @@ function ProfileView({ P, accent, at, isMobile, user, profile, setProfile, profi
   };
   // Your profile link: one real address, built from the stored handle.
   const ownHandle = (profile.username || emailLocal || "").trim().replace(/^@+/, "");
-  const profileLink = ownHandle ? `${window.location.origin}/people/${ownHandle}` : "";
+  /* Built through profilePathForHandle so a stored handle the profile
+     route refuses never becomes a copied dead link. Null means no copy
+     action is offered below. */
+  const ownProfilePath = profilePathForHandle(ownHandle);
+  const profileLink = ownProfilePath ? `${window.location.origin}${ownProfilePath}` : "";
   const [linkCopied, setLinkCopied] = useState(false);
   const copyProfileLink = async () => {
     if (!profileLink) return;
@@ -18125,7 +18134,10 @@ function PublicProfile({ P, accent, at, isMobile, userId, username = null, onClo
     } finally { setBlockBusy(false); }
   };
   const signedIn = !!currentUser;
-  const profileLink = u && u.username ? `${window.location.origin}/people/${u.username}` : "";
+  /* Same rule as the own profile copy link: profilePathForHandle or no
+     copy action, never a raw handle link the route would 404. */
+  const publicProfilePath = u ? profilePathForHandle(u.username) : null;
+  const profileLink = publicProfilePath ? `${window.location.origin}${publicProfilePath}` : "";
   const [linkCopied, setLinkCopied] = useState(false);
   const copyProfileLink = async () => {
     if (!profileLink) return;
@@ -18361,6 +18373,7 @@ function PublicProfile({ P, accent, at, isMobile, userId, username = null, onClo
                       }}
                     >{verifyBusy ? "Saving…" : isVerified ? "✓ Verified" : "Verify account"}</button>
                   )}
+                  {profileLink && (
                   <button
                     onClick={copyProfileLink}
                     className="cb-press"
@@ -18370,12 +18383,14 @@ function PublicProfile({ P, accent, at, isMobile, userId, username = null, onClo
                       background: "transparent", color: P.ink, border: `1px solid ${P.line}`,
                     }}
                   >{linkCopied ? "Link copied" : "Copy profile link"}</button>
+                  )}
                 </div>
                 ) : (
                   <div style={{ marginTop: 20 }}>
                     <div style={{ fontSize: FONT_SIZES.label, color: P.faint, lineHeight: 1.6, marginBottom: 12 }}>
                       Sign in to follow or message this person.
                     </div>
+                    {profileLink && (
                     <button
                       onClick={copyProfileLink}
                       className="cb-press"
@@ -18385,6 +18400,7 @@ function PublicProfile({ P, accent, at, isMobile, userId, username = null, onClo
                         background: "transparent", color: P.ink, border: `1px solid ${P.line}`,
                       }}
                     >{linkCopied ? "Link copied" : "Copy profile link"}</button>
+                    )}
                   </div>
                 )}
 
@@ -24485,7 +24501,9 @@ function App({ profileHandle = null, initialView = null } = {}) {
     if (librarySort === "year") return list.sort((x, y) => (Number(y.year) || 0) - (Number(x.year) || 0));
     // "recent" = when YOU saved it. savedAt was added in Commit 67; anything
     // predating that falls back to createdAt so old libraries still order.
-    return list.sort((x, y) => (y.savedAt || y.createdAt || 0) - (x.savedAt || x.createdAt || 0));
+    // Through toMs: saved rows can carry ISO string stamps, and raw
+    // subtraction on those is NaN, which left the order arbitrary.
+    return list.sort((x, y) => toMs(y.savedAt || y.createdAt) - toMs(x.savedAt || x.createdAt));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saved, libraryQuery, librarySort, zkIndexReady, collections]);
 

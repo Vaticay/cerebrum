@@ -10,7 +10,7 @@
  * managers export:
  *   - BibTeX (.bib): @article, @book, @inproceedings, @incollection,
  *     @proceedings, @misc, @phdthesis, @mastersthesis, @techreport, @manual
- *   - RIS (.ris): TY/AU/A1/TI/T1/JO/JF/PY/Y1/DO/UR
+ *   - RIS (.ris): TY/AU/A1/TI/T1/JO/JF/T2/PY/Y1/DO/UR
  *
  * Paper shape matches the library's saved papers:
  *   { authors (string), title, journal, year, url, doi, type }
@@ -588,7 +588,13 @@ export function parseRIS(text) {
          tertiary and subsidiary authors. */
       authors: risAuthors([...all("AU"), ...all("A1"), ...all("A3"), ...all("A4")]),
       title,
-      journal: first("JO") || first("JF"),
+      /* T2 is the standard RIS tag for the container title, the book
+         a chapter sits in or the journal a paper sits in
+         (2026-12-16). It was known to the tag reader but never read
+         into the record, so a chapter exported by another manager
+         with its book in T2 imported with an empty journal and the
+         round trip lost the book. JO and JF keep priority. */
+      journal: first("JO") || first("JF") || first("T2"),
       year: yearOf(first("PY") || first("Y1")),
       url,
       doi,

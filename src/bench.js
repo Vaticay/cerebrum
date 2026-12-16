@@ -16,21 +16,33 @@
  * never calls the fleet: everything below runs on cached data.
  */
 
+import { textMatchesEntry } from "./fieldNotes.js";
+
 export const BENCH_TAGLINE = "Science, one spark at a time.";
 export const BENCH_LAST_VISIT_KEY = "cerebrum-bench-lastvisit";
 export const BENCH_SESSIONS_KEY = "cerebrum-bench-sessions";
 
 const DAY_MS = 86400000;
 
+/* Stamp parsing aligned with stampMs in src/desk/deskData.js
+ * (afternoon wave Dec 16, lane G handoff from lane E): a positive
+ * finite number, a plain numeric string, an ISO date string, or a
+ * date string carrying a month name. Everything else reads as no
+ * stamp, so garbage like a negative or zero string can no longer
+ * parse into a year 2000 or 2001 date and rank as a real save. */
 export function toMs(v) {
-  if (typeof v === "number" && Number.isFinite(v)) return v;
-  if (typeof v === "string") {
-    const n = Number(v);
-    if (Number.isFinite(n) && n > 0) return n;
-    const t = Date.parse(v);
-    return Number.isFinite(t) ? t : 0;
+  if (typeof v === "number") return Number.isFinite(v) && v > 0 ? v : 0;
+  if (typeof v !== "string") return 0;
+  const s = v.trim();
+  if (!s) return 0;
+  if (/^\d+(\.\d+)?$/.test(s)) {
+    const n = Number(s);
+    return n > 0 ? n : 0;
   }
-  return 0;
+  if (!/^\d{4}-\d{2}-\d{2}([T ]|$)/.test(s) &&
+      !/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(s)) return 0;
+  const t = Date.parse(s);
+  return Number.isFinite(t) && t > 0 ? t : 0;
 }
 
 function startOfDay(ms) {
@@ -62,8 +74,8 @@ export function benchFacts({ saved = [], history = [], readIds = [], reviewState
   const since = lastVisitMs || 0;
 
   const newSaved = savedRows
-    .filter((s) => since && toMs(s.savedAt || s.createdAt) > since)
-    .sort((a, b) => toMs(b.savedAt || b.createdAt) - toMs(a.savedAt || a.createdAt));
+    .filter((s) => since && (toMs(s.savedAt) || toMs(s.createdAt)) > since)
+    .sort((a, b) => (toMs(b.savedAt) || toMs(b.createdAt)) - (toMs(a.savedAt) || toMs(a.createdAt)));
 
   const recentHist = [...histRows].sort((a, b) => toMs(b.ts) - toMs(a.ts));
   const lastHist = recentHist[0] || null;
@@ -92,10 +104,11 @@ export function benchFacts({ saved = [], history = [], readIds = [], reviewState
 
   /* What she puts on the bench. A due review first, because she
    * promised it would come back around. Then an entry whose marks
-   * touch the reader own recent work, matched the same plain way
-   * the answer imprint matched them. Then the newest unread entry.
-   * Then the newest entry of all, because the bench is never empty
-   * while the notebook holds anything. */
+   * touch the reader own recent work, matched whole word the same
+   * way the notebook line matches them, so been never counts as
+   * bee and gutter never counts as gut. Then the newest unread
+   * entry. Then the newest entry of all, because the bench is
+   * never empty while the notebook holds anything. */
   let onBench = null;
   let onBenchWhy = null;
   if (dueEntries.length) { onBench = dueEntries[0]; onBenchWhy = "review"; }
@@ -103,10 +116,10 @@ export function benchFacts({ saved = [], history = [], readIds = [], reviewState
     const hay = [
       ...savedRows.map((s) => String(s.title || "")),
       ...recentHist.slice(0, 5).map((h) => String(h.title || (h.turns && h.turns[0] && h.turns[0].q) || "")),
-    ].join(" ").toLowerCase();
+    ].join(" ");
     if (hay.trim()) {
       for (const e of entries || []) {
-        if ((e.marks || []).some((m) => hay.includes(m))) { onBench = e; onBenchWhy = "match"; break; }
+        if (textMatchesEntry(hay, e)) { onBench = e; onBenchWhy = "match"; break; }
       }
     }
   }

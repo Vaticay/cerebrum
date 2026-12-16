@@ -105,6 +105,83 @@ const SUPPORT_CUES = [
    * replication of the cited result. */
   /\bresults? supports? (previous|prior|earlier|previously)\b/,
   /\bsuccessful replications? of\b/,
+  /* Agreement with a named anchor, the shape a null result agreement
+   * takes: "No effect was observed, consistent with Smith (2020)."
+   * The name plus year, or findings of a name, keeps a bare
+   * "consistent with expectations" from reading as support. */
+  /\b(consistent|in line|in agreement|aligned|aligns|aligning) with (the )?(findings?|results?|conclusions?|observations?|work|study|report) of\b/,
+  /\b(consistent|in line|in agreement|aligned|aligns|aligning) with [a-z][a-z'’-]+( et al\.?)? ?\(\d{4}\)/,
+  /\b(consistent|in line|in agreement|aligned|aligns|aligning) with (previous|prior|earlier) (work|findings?|results?|studies|research|literature)\b/,
+  /* An own or null result stated to match what the anchor
+   * reported: "There is no link between dose and outcome, as
+   * Smith (2020) reported." The own or null framing before it
+   * keeps a plain attribution from reading as support. */
+  /\b(no|not|never|same|similar|we|our (results?|findings?|data))\b[^.]{0,90}\bas [a-z][a-z'’-]+( et al\.?)? ?\(\d{4}\) (reported|found|observed|showed|noted)\b/,
+  /\b(no|not|never|same|similar|we|our (results?|findings?|data))\b[^.]{0,90}\bas (reported|found|observed|shown) by\b/,
+  /\b(mirroring|echoing) [a-z][a-z'’-]+( et al\.?)? ?\(\d{4}\)/,
+];
+
+/* Negation and scope guard (afternoon wave Dec 16, lane G). The cue
+ * lists above match agreement and contrast words wherever they sit,
+ * so a negated sentence flipped both ways: "our results do not
+ * support Smith" read supporting, "our data do not contradict
+ * Smith" read contradicting, and a null result stated to agree with
+ * the anchor read contradicting because the null cue fired first.
+ * The guard runs before either cue family returns:
+ *
+ * Negated support is contradicting, when the negation binds the
+ * agreement verb itself. Negated contrast and no evidence against
+ * shapes are struck from the text the contrast cues read, so the
+ * sentence falls through to support, then mentioning. A contrast
+ * opener aimed at expectations, a hypothesis, or earlier studies
+ * other than the anchor, and a null result cue, are struck only
+ * when the sentence also states agreement with the anchor, so
+ * "in contrast to earlier reports, the association was absent"
+ * keeps its contradicting read while the same opener beside
+ * "consistent with Smith" does not flip a supporting sentence.
+ * Criticisms the anchor paper itself raised against a third paper
+ * are struck the same way; criticisms of a named paper stay. */
+const NEGATED_SUPPORT = [
+  /\b(do|does|did|is|are|was|were|has|have|had|could|can|cannot|will|would) not (be )?(support|confirm|corroborat|replicat|reproduc|agree|consistent|in agreement|in line|aligned)/,
+  /\b\w+n['’]t (support|confirm|corroborat|replicat|reproduc|agree|consistent|in agreement|in line|aligned)/,
+  /\bnot (consistent with|in agreement with|in line with|aligned with)\b/,
+  /\bnever (consistent with|in agreement with|in line with|aligned with)\b/,
+  /\b(fail|fails|failed|failing) to (support|confirm|corroborat\w*|replicat\w*|reproduc\w*|agree)\b/,
+  /\bunable to (support|confirm|corroborat\w*|replicat\w*|reproduc\w*)\b/,
+  /\bno support (for|from)\b[^.]{0,40}\b(findings?|results?|claim|work|study|effect)\b/,
+];
+
+/* Agreement stated against the anchor itself, used to scope the
+ * contrast and null cues. Expectations and a hypothesis are not
+ * the anchor, so they never count here. */
+const ANCHOR_AGREEMENT =
+  /\b(consistent|in line|in agreement|aligned|aligns|aligning|agrees?|agreed) with (the )?(findings?|results?|conclusions?|observations?|work|study|report) of\b|\b(consistent|in line|in agreement|aligned|aligns|aligning|agrees?|agreed) with [a-z][a-z'’-]+( et al\.?)? ?\(\d{4}\)|\b(consistent|in line|in agreement|aligned|aligns|aligning) with (previous|prior|earlier) (work|findings?|results?|studies|research|literature)\b|\bas [a-z][a-z'’-]+( et al\.?)? ?\(\d{4}\) (reported|found|observed|showed|noted)\b|\bas (reported|found|observed|shown) by\b|\b(mirroring|echoing) [a-z][a-z'’-]+( et al\.?)? ?\(\d{4}\)/;
+
+/* Phrases struck from the contrast read in every sentence: the
+ * negation binds the contrast word, so what is left is not a
+ * sentence set against the anchor. */
+const NEGATED_CONTRAST_STRIPS = [
+  /\b(do|does|did|is|are|was|were|has|have|had|could|can|cannot|will|would) not (contradict|disagree|refute|challenge|undermine|inconsistent|contrary|at odds|in contrast)\b[^.,;]*/g,
+  /\b\w+n['’]t (contradict|disagree|refute|challenge|undermine)\b[^.,;]*/g,
+  /\bnot (inconsistent with|contrary to|at odds with|in contrast (to|with))\b[^.,;]*/g,
+  /\b(no|not any|little|scant|weak) evidence (against|contradicting|to contradict|that contradicts)\b[^.,;]*/g,
+  /\bno (contradiction|disagreement|conflict) (with|between)\b[^.,;]*/g,
+  /\b(fail|fails|failed|unable) to (contradict|refute|challenge)\b[^.,;]*/g,
+  /\bevidence against\b[^.,;]*\b(is|was) (lacking|absent|weak|scant)\b/g,
+];
+
+/* Phrases struck only beside anchor agreement: a contrast opener
+ * aimed somewhere other than the anchor, and the null result cues
+ * a sentence can state while agreeing with the anchor that
+ * reported the same null. */
+const SCOPED_CONTRAST_STRIPS = [
+  /\b(contrary to|in contrast (to|with)|as opposed to) (our |the |these |initial |prior )?(expectations?|hypothes[ie]s|predictions?)\b/g,
+  /\b(contrary to|in contrast (to|with)) (earlier|previous|prior|other|some|several) (studies|study|reports?|work|findings?|results?|research|literature)\b/g,
+  /\bfound no (evidence|support|significant|effect|association|difference|link)\b[^.,;]*/g,
+  /\bno (significant )?(difference|effect|association) was (found|observed|detected|seen)\b/g,
+  /\bno (causal )?(link|association|relationship) (between|with)\b[^.,;]*/g,
+  /\bno significant (effect|difference|association)\b/g,
+  /\bevidence that there is no\b[^.,;]*/g,
 ];
 
 /* Method use markers: present alone they confirm mentioning, and they
@@ -122,16 +199,57 @@ export function classifyStatement(rawText, intents) {
   const intentList = Array.isArray(intents) ? intents.map((i) => String(i || "").toLowerCase()) : [];
   const cues = [];
 
-  for (const re of CONTRAST_CUES) {
-    if (has(re, lower)) { cues.push("contrast:" + re.source.slice(0, 40)); break; }
+  /* Negated support first: the agreement word is present but the
+   * sentence withholds it, which is the citing paper set against
+   * the anchor. A negation aimed at a null ("do not support a
+   * null effect, consistent with Smith") is not withheld support
+   * for the anchor, so that shape is left to the cues below. */
+  for (const re of NEGATED_SUPPORT) {
+    const m = lower.match(re);
+    if (!m) continue;
+    const after = lower.slice(m.index + m[0].length, m.index + m[0].length + 40);
+    if (/^\s+(a |the )?(null|no effect|no association|no difference|absence)\b/.test(after) &&
+        ANCHOR_AGREEMENT.test(lower)) continue;
+    return { stance: "contradicting", cues: ["negated-support:" + re.source.slice(0, 40)] };
   }
-  if (cues.length) return { stance: "contradicting", cues };
 
   const methodOnly = intentList.length > 0 && intentList.every((i) => i === "methodology");
+  /* The support cues read a copy with null support phrases struck,
+   * so "we found no evidence supporting the claim" cannot fire a
+   * support cue on the word supporting inside the null. An
+   * agreement phrase after the comma survives the strike. */
+  const supportText = lower
+    .replace(/\bfound no\b[^.,;]*/g, " ")
+    .replace(/\bno evidence (supporting|for|to support)\b[^.,;]*/g, " ")
+    .replace(/\bno support\b[^.,;]*/g, " ");
   let supportHit = null;
   for (const re of SUPPORT_CUES) {
-    if (has(re, lower)) { supportHit = re; break; }
+    if (has(re, supportText)) { supportHit = re; break; }
   }
+
+  /* The contrast cues read a guarded copy: negated contrast and
+   * no evidence against phrases struck always, scoped openers and
+   * null cues struck beside anchor agreement, and criticisms the
+   * cited paper raised against a third paper struck when their
+   * object is not a named paper. */
+  let guarded = lower;
+  for (const re of NEGATED_CONTRAST_STRIPS) guarded = guarded.replace(re, " ");
+  if (supportHit || ANCHOR_AGREEMENT.test(lower)) {
+    for (const re of SCOPED_CONTRAST_STRIPS) guarded = guarded.replace(re, " ");
+  }
+  const raisedByName =
+    /(?:^|[.;]\s*)[A-Z][\w'’-]+(?: et al\.)?(?: \(\d{4}\))? (raised|made|voiced|offered|levelled|leveled|directed)\b/.test(text) ||
+    /\bcriticisms? (raised|made|voiced) by [A-Z]/.test(text);
+  if (raisedByName && !/\bcriticisms? (of|towards|toward|against|directed at) [A-Z][\w'’-]+(?: et al\.)? ?\(\d{4}\)/.test(text)) {
+    guarded = guarded
+      .replace(/\bmethodological criticisms\b/g, " ")
+      .replace(/\bcriticisms (of|towards|toward|against|directed at)\b[^.,;]*/g, " ");
+  }
+
+  for (const re of CONTRAST_CUES) {
+    if (has(re, guarded)) { cues.push("contrast:" + re.source.slice(0, 40)); break; }
+  }
+  if (cues.length) return { stance: "contradicting", cues };
   if (supportHit) {
     const methodHit = METHOD_CUES.some((re) => has(re, lower));
     /* A sentence whose only move is adopting the cited method is method

@@ -83,23 +83,46 @@ function newClientMsgId() {
    before it could be opened. Linkify both. A DOI becomes its resolver
    link and reads as the paper's permanent address. */
 const MSG_LINK_RE = /((?:https?:\/\/|www\.)[^\s<]+|doi:\s*10\.[^\s<]+|10\.\d{4,9}\/[^\s<]+)/gi;
+/* Split sentence punctuation off the end of a matched link
+   (afternoon wave Dec 16, hunter item 8): the URL branch always
+   did this, the DOI branches did not, so a DOI pasted at the end
+   of a sentence linked with the full stop inside the resolver
+   address. Closing brackets need care, since a DOI can
+   legitimately end in a bracket pair: a balanced closing
+   bracket stays in the link, an unbalanced one (the sentence
+   wrapped the DOI in brackets) moves to the suffix, and the
+   scan repeats so mixed tails like ")." or ".," split whole. */
+function splitLinkTrail(part) {
+  let end = part.length;
+  while (end > 0) {
+    const ch = part[end - 1];
+    if (".,;:!?".includes(ch)) { end--; continue; }
+    if (ch === ")" || ch === "]" || ch === "}") {
+      const open = ch === ")" ? "(" : ch === "]" ? "[" : "{";
+      const body = part.slice(0, end);
+      const opens = body.split(open).length - 1;
+      const closes = body.split(ch).length - 1;
+      if (closes > opens) { end--; continue; }
+    }
+    break;
+  }
+  return [part.slice(0, end), part.slice(end)];
+}
 function renderLinkedText(text) {
   const parts = String(text || "").split(MSG_LINK_RE);
   return parts.map((part, i) => {
     if (!part) return null;
     const isLink = /^(?:https?:\/\/|www\.)/i.test(part) || /^doi:\s*10\./i.test(part) || /^10\.\d{4,9}\//.test(part);
     if (!isLink) return <React.Fragment key={i}>{part}</React.Fragment>;
-    let href = part;
-    let label = part;
-    let suffix = "";
-    if (/^(?:https?:\/\/|www\.)/i.test(part)) {
-      const trail = part.match(/[.,;:!?)\]]+$/);
-      if (trail) { href = part.slice(0, part.length - trail[0].length); label = href; suffix = trail[0]; }
+    const [core, suffix] = splitLinkTrail(part);
+    let href = core;
+    const label = core;
+    if (/^(?:https?:\/\/|www\.)/i.test(core)) {
       if (/^www\./i.test(href)) href = "https://" + href;
-    } else if (/^doi:/i.test(part)) {
-      href = "https://doi.org/" + part.replace(/^doi:\s*/i, "");
+    } else if (/^doi:/i.test(core)) {
+      href = "https://doi.org/" + core.replace(/^doi:\s*/i, "");
     } else {
-      href = "https://doi.org/" + part;
+      href = "https://doi.org/" + core;
     }
     return (
       <React.Fragment key={i}>

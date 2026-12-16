@@ -20,6 +20,7 @@
  */
 
 import ExcelJS from "exceljs";
+import { citationAuthorNames } from "./citationExport.js";
 
 const MAX_PAPERS = 20;
 const DEFAULT_FILENAME = "cerebrum-papers.xlsx";
@@ -57,9 +58,22 @@ function cleanText(v) {
   return String(v).replace(/\s+/g, " ").trim();
 }
 
-function authorsText(authors) {
-  if (Array.isArray(authors)) return cleanText(authors.filter(Boolean).join(", "));
-  return cleanText(authors);
+/* The Authors cell goes through citationAuthorNames (2026-12-16),
+   the same reader the citation writers use, so a stored shredded
+   list like "Doe, Jane, Smith, John" leaves as "Jane Doe, John
+   Smith" here too instead of verbatim, and a trailing et al. is
+   treated as the marker it is. A value that is neither a string
+   nor a list of strings is dropped before the reader sees it, so
+   an object in authorsFull can never print as [object Object]. */
+function authorsText(paper) {
+  const readable = (v) => (typeof v === "string" ? v
+    : Array.isArray(v) ? v.filter((x) => typeof x === "string")
+    : undefined);
+  return cleanText(citationAuthorNames({
+    authorsFull: readable(paper.authorsFull),
+    allAuthors: readable(paper.allAuthors),
+    authors: readable(paper.authors),
+  }).join(", "));
 }
 
 function accentArgb(accent) {
@@ -234,7 +248,7 @@ export async function buildPapersWorkbook(papers, opts = {}) {
     row.getCell(2).value = cleanText(paper.title) || "Untitled";
     row.getCell(2).alignment = { vertical: "center", wrapText: true };
 
-    row.getCell(3).value = authorsText(paper.authorsFull != null ? paper.authorsFull : paper.authors);
+    row.getCell(3).value = authorsText(paper);
     row.getCell(3).alignment = { vertical: "center", wrapText: true };
 
     row.getCell(4).value = cleanText(paper.journal);
