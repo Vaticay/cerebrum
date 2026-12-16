@@ -473,22 +473,33 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
   useEffect(() => { onWorkRef.current = onWork; });
   useEffect(() => {
     if (!onWorkRef.current) return;
+    /* The steps save right away, but the states ride only once a
+       claim verdict has actually landed. Before that, and when
+       the check fails to come back, the chain reads cannot check
+       because nothing has been read yet, and folding that as a
+       check result would overwrite the stored states and history
+       on a mere open (evening wave Dec 15, hunter item 1). The
+       store also refuses to close a ladder record without a
+       supported verdict, so this is the second lock, not the
+       only one. A working with no claim step has no verdict to
+       wait for and reports its states as they stand. */
+    const verdictLanded = !claimStep || Boolean(claimData && claimData.result);
     onWorkRef.current({
       title: problem.title,
       form: "chain",
       steps,
-      states: states.map((st, i) => ({
+      states: verdictLanded ? states.map((st, i) => ({
         state: st.state,
         reason: st.reason,
         fault: st.state === "broken" && steps[i] && steps[i].kind === "claim"
           ? "The citing papers go against this paper."
           : "",
         inheritedFrom: st.inheritedFrom,
-      })),
+      })) : null,
       scars,
       disputes: Object.keys(disputed).filter((k) => disputed[k]).map(Number),
     });
-  }, [steps, states, scars, disputed, problem.title]);
+  }, [steps, states, scars, disputed, problem.title, claimStep, claimData]);
 
   const setCutNote = (key, note) => {
     setCutNotes((prev) => (prev[key] === note ? prev : { ...prev, [key]: note }));

@@ -65,7 +65,13 @@ export function propagateChain(steps, claimResult) {
       const claimResultForStep = verdictFor(step);
       if (claimResultForStep) {
         const claimResult = claimResultForStep;
-        entry.state = claimResult.state;
+        /* Only the checker's own three states are verdicts. Any
+           other word arriving here is a missing verdict wearing a
+           label, and it reads cannot check, so nothing resting on
+           it can read supported (evening wave Dec 15, item 1). */
+        entry.state = ["supported", "broken", "cannot check"].includes(claimResult.state)
+          ? claimResult.state
+          : "cannot check";
         entry.reason = claimResult.state === "broken"
           ? "The citing papers go against this paper. That count does not compare the words of your claim with the paper."
           : claimResult.state === "supported"

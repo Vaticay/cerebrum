@@ -181,14 +181,14 @@ await test("parses JOUR and BOOK records with AU/A1 and TI/T1 variants", () => {
   const { papers, errors } = parseRIS(RIS_TWO);
   assert.equal(errors.length, 0, JSON.stringify(errors));
   assert.equal(papers.length, 2);
-  assert.equal(papers[0].authors, "Jiang, F., Doudna, J. A.");
+  assert.equal(papers[0].authors, "F. Jiang, J. A. Doudna");
   assert.equal(papers[0].title, "CRISPR-Cas9 structures and mechanisms");
   assert.equal(papers[0].journal, "Annual Review of Biophysics");
   assert.equal(papers[0].year, "2017");
   assert.equal(papers[0].doi, "10.1146/annurev-biophys-062215-010822");
   assert.equal(papers[0].type, "journal-article");
   assert.equal(papers[1].type, "book");
-  assert.equal(papers[1].authors, "Doe, Jane");
+  assert.equal(papers[1].authors, "Jane Doe");
   assert.equal(papers[1].year, "2020");
 });
 

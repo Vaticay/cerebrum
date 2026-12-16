@@ -9,10 +9,17 @@
  * The ladder: a step the checker calls broken joins the ladder at
  * the first rung of the Bench cadence (1, 3, 7, 16, 35 days, from
  * fieldNotes.js) and comes due on the desk. A step that is checked
- * again and no longer broken is mended: its record closes, and if
- * the same line breaks again it reopens at the first rung. Records
- * are keyed by the step's own words, so an edited line is a new
- * record and the old one closes as mended.
+ * again and reads supported is mended: its record closes, and if
+ * the same line breaks again it reopens at the first rung. Only a
+ * supported verdict closes a record. A cannot check, an unchecked
+ * line, or a report with no verdict at all leaves the record open
+ * with its rung and due date untouched, so merely opening a
+ * working, or a claim check that never came back, can never claim
+ * a mend that did not happen. Records are keyed by the step's own
+ * words, so a line the learner edits or removes in the report
+ * being folded is a new line and the old record closes with it; a
+ * record whose line was already gone before the report leaves
+ * that record alone.
  *
  * Production run revision, 2026-11-29. Three things the first
  * version could not hold, now held:
@@ -338,6 +345,24 @@ export function applyWork(store, work, now = Date.now()) {
   const ladder = { ...(store.ladder || {}) };
   let ladderChanged = false;
   const liveKeys = new Set();
+  /* Ladder honesty (evening wave Dec 15, hunter item 1): a record
+     closes only on a supported verdict for its own line. Cannot
+     check, unchecked, a missing state, and a failed claim fetch
+     all leave the record open exactly as it stood, rung and due
+     date included. The one other close is a line the learner
+     edited or removed in this very report, known because its key
+     stood in the stored steps and no longer stands in the new
+     ones. A record whose line was already absent before this
+     report is a missing verdict, not a mend, and stays open. */
+  const prevKeys = new Set(prevSteps.map((s) => hashText(s && s.statement)));
+  /* Two identical lines share one record key, so a supported copy
+     must not mend the record while its twin still stands broken
+     in the same report, whichever order they sit in. */
+  const brokenKeys = new Set();
+  doc.steps.forEach((step, i) => {
+    const cur = stateAt(i);
+    if (cur && cur.state === "broken") brokenKeys.add(hashText(step.statement));
+  });
   doc.steps.forEach((step, i) => {
     const key = hashText(step.statement);
     liveKeys.add(key);
@@ -357,13 +382,13 @@ export function applyWork(store, work, now = Date.now()) {
         };
         ladderChanged = true;
       }
-    } else if (rec && !rec.mendedAt) {
+    } else if (cur && cur.state === "supported" && !brokenKeys.has(key) && rec && !rec.mendedAt) {
       ladder[key] = { ...rec, mendedAt: now, dueAt: null };
       ladderChanged = true;
     }
   });
   for (const key of Object.keys(ladder)) {
-    if (!liveKeys.has(key) && !ladder[key].mendedAt) {
+    if (!liveKeys.has(key) && prevKeys.has(key) && ladder[key] && !ladder[key].mendedAt) {
       ladder[key] = { ...ladder[key], mendedAt: now, dueAt: null };
       ladderChanged = true;
     }

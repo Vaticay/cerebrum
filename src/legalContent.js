@@ -15,9 +15,20 @@
  */
 
 /* Version stamp for the legal documents. Kept here, beside the text it
- * describes, so the version and the content change together. */
+ * describes, so the version and the content change together.
+ * LEGAL_VERSION is the acceptance key. It is stored in cookies and
+ * compared exactly, so its form never changes for display reasons.
+ * What a reader sees is LEGAL_VERSION_LABEL, the same date in words,
+ * derived from the constant so the two cannot drift apart. */
 export const LEGAL_VERSION = "2026-10-18";
 export const LEGAL_UPDATED = "18 October 2026";
+const LEGAL_MONTHS = ["January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December"];
+export const LEGAL_VERSION_LABEL = (() => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(LEGAL_VERSION);
+  if (!m || !LEGAL_MONTHS[Number(m[2]) - 1]) return LEGAL_UPDATED;
+  return Number(m[3]) + " " + LEGAL_MONTHS[Number(m[2]) - 1] + " " + m[1];
+})();
 
 /* The scholarly corpus count stated on these pages comes from the
  * one canonical source list, never typed by hand: functions/lib/
@@ -68,7 +79,7 @@ export const PAGES = {
         { q: "Can I use Cerebrum for a literature review?", a: "Yes. Mapping the literature on a question is what it is built for. Ask your review question in plain language and Cerebrum assembles an evidence led summary across the databases, every claim numbered to its source so you can verify each one against the primary paper. Treat it as a starting map, not a substitute for reading the papers yourself." },
         { q: "How is Cerebrum different from an AI chatbot?", a: "A general chatbot answers from its training data and can invent citations that look real. Cerebrum only summarizes papers it actually retrieved in that search, every claim links to a paper you can open, and when nothing relevant is found it says so instead of guessing." },
       ] },
-    privacy: { eyebrow: "Privacy", title: "Privacy Policy", lede: "No advertising. No tracking pixels. No third party analytics. No sale of personal information. This page explains exactly what is collected, why, who touches it, and how to get rid of it.", updated: `Version ${LEGAL_VERSION} · Last updated ${LEGAL_UPDATED}`, blocks: [
+    privacy: { eyebrow: "Privacy", title: "Privacy Policy", lede: "No advertising. No tracking pixels. No third party analytics. No sale of personal information. This page explains exactly what is collected, why, who touches it, and how to get rid of it.", updated: `Version ${LEGAL_VERSION_LABEL} · Last updated ${LEGAL_UPDATED}`, blocks: [
       { h: "1. The short version", list: [
         "Guest mode needs no account and stores your work only in your own browser.",
         "Your search question is sent to our server to run the search. It has to be, that is the search.",
@@ -137,7 +148,7 @@ export const PAGES = {
         "We honour Global Privacy Control and Do Not Track signals by default, because we run no tracking to disable in the first place."
       ] },
       { h: "14. Security", list: [
-        "Passwords are hashed with PBKDF2-SHA256 at 100,000 iterations with a salt unique to each user. We never store or transmit them in plaintext and cannot recover them.",
+        "Passwords are hashed with PBKDF2 with SHA256 at 100,000 iterations with a salt unique to each user. We never store or transmit them in plaintext and cannot recover them.",
         "Session tokens are opaque, random, expiring, and stored as HttpOnly, Secure, SameSite cookies, so page scripts cannot read them.",
         "All traffic is served over HTTPS, and a strict Content Security Policy limits what the page may load or connect to.",
         "Every database query for account data is filtered by your user id as well as by the row id, so one account cannot read another's rows by guessing.",
@@ -148,7 +159,7 @@ export const PAGES = {
       { h: "17. Changes to this policy", p: "We may update this policy. Material changes update the version identifier at the top of this page, and we will ask you to review and accept the new version before you continue using the Service. Prior versions are available on request." },
       { h: "18. Contact", email: "dusty@askcerebrum.org", p: "Privacy questions, data requests, and complaints." }
     ] },
-    terms: { eyebrow: "Terms", title: "Terms of Service", lede: "These terms are a binding agreement between you and Cerebrum. Please read them: the sections on accuracy, professional advice, and liability affect your legal rights.", updated: `Version ${LEGAL_VERSION} · Last updated ${LEGAL_UPDATED}`, blocks: [
+    terms: { eyebrow: "Terms", title: "Terms of Service", lede: "These terms are a binding agreement between you and Cerebrum. Please read them: the sections on accuracy, professional advice, and liability affect your legal rights.", updated: `Version ${LEGAL_VERSION_LABEL} · Last updated ${LEGAL_UPDATED}`, blocks: [
       { h: "1. Agreement to these terms", p: "By accessing or using Cerebrum (the \"Service\") at askcerebrum.org, you agree to be bound by these Terms of Service and by our Privacy Policy and Disclosures, which are incorporated here by reference. If you do not agree, do not use the Service. If you use the Service on behalf of an organization, you represent that you have authority to bind that organization, and \"you\" means that organization." },
       { h: "2. What Cerebrum is, and is not", p: "Cerebrum is a free research instrument. It queries public scholarly databases, retrieves records and abstracts, and uses a large language model to summarize what it retrieved, with citations back to the source. It is a starting point for a literature search and a tool for finding papers you should read yourself." },
       { h: "Cerebrum is NOT", list: [
@@ -202,7 +213,7 @@ export const PAGES = {
       { h: "20. General", p: "These terms, together with the Privacy Policy and the Disclosures page, are the entire agreement between you and us about the Service. If any provision is held unenforceable, the rest remains in effect and the unenforceable part is limited to the minimum extent necessary. Our failure to enforce a provision is not a waiver of it. You may not assign this agreement; we may assign it in connection with a merger, acquisition, or transfer of the Service." },
       { h: "21. Contact", email: "dusty@askcerebrum.org", p: "Questions about these terms, or about anything on this page." }
     ] },
-    disclosures: { eyebrow: "Disclosures", title: "Disclosures", lede: "The things you should know about how Cerebrum works before you rely on it: stated plainly, in one place, rather than buried in the terms.", updated: `Version ${LEGAL_VERSION} · Last updated ${LEGAL_UPDATED}`, blocks: [
+    disclosures: { eyebrow: "Disclosures", title: "Disclosures", lede: "The things you should know about how Cerebrum works before you rely on it: stated plainly, in one place, rather than buried in the terms.", updated: `Version ${LEGAL_VERSION_LABEL} · Last updated ${LEGAL_UPDATED}`, blocks: [
       { h: "AI generated content", p: "Every answer on this site is written by a large language model, not by a person and not by the authors of the cited papers. The model summarizes records retrieved at the moment you asked. It can misread an abstract, merge two findings into one, attribute a result to the wrong study, or state something incorrect in completely fluent prose. Citations are inserted by the model and can point at the wrong source even when the sentence is right. Treat every answer as a lead to check, never as a finding to quote." },
       { h: "Not medical advice", p: "Cerebrum is not a doctor, a clinical decision support system, or a medical device, and nothing it produces is medical advice, diagnosis, or treatment. Do not use it to diagnose yourself or anyone else, to choose or change a treatment, to set a dose, or to decide whether to seek care. Always consult a qualified clinician. If you may be having a medical emergency, call your local emergency number now." },
       { h: "Not legal, financial, or safety advice", p: "Cerebrum does not give legal, financial, tax, engineering, chemical safety, or biosafety advice, and no professional relationship is created by using it. Do not use its output to assess a legal position, make an investment, design a structure, or plan an experiment or procedure with safety implications, without a qualified professional." },

@@ -98,17 +98,31 @@ export function dependentsCount(doc, stepId) {
 }
 
 function dateLabel(ms) {
-  try {
-    return new Date(ms).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
-  } catch {
-    return "recently";
-  }
+  /* toLocaleDateString never throws on a bad date, it prints
+     the words Invalid Date, so the value is checked first.
+     A missing stamp arrives as 0 and an impossible one as a
+     number no Date can hold. Both read as recently, which is
+     all the line can honestly say. */
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0) return "recently";
+  const d = new Date(n);
+  if (Number.isNaN(d.getTime())) return "recently";
+  return d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+}
+
+/* Held counts are whole numbers that cannot go below zero.
+   Anything else in the record is corrupt, and the line must
+   not print it as fact. Floor, never round up, so a corrupt
+   fraction never invents a sentence that is not held. */
+function cleanCount(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
 }
 
 function countsText(counts) {
   const c = counts && typeof counts === "object" ? counts : {};
-  const supporting = Number(c.supporting) || 0;
-  const contradicting = Number(c.contradicting) || 0;
+  const supporting = cleanCount(c.supporting);
+  const contradicting = cleanCount(c.contradicting);
   const parts = [];
   parts.push(contradicting === 1 ? "1 contradicting" : contradicting + " contradicting");
   parts.push(supporting === 1 ? "1 supporting" : supporting + " supporting");
@@ -123,6 +137,14 @@ function restingText(doc, claimStep) {
   return "";
 }
 
+/* A stored title reaches React as a child and the material as
+   words, so only a real string with words in it may carry. An
+   object title from a corrupt record used to ride the line whole
+   and print as object text in the material (2026-12-15). */
+function cleanTitle(value) {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
 /* One line per event, or null when the event touches no held
  * work. target is { workTitle, claimStep, paperTitle }: the
  * working and its claim when the DOI is a claim's paper in the
@@ -131,7 +153,9 @@ export function awayLineFor(event, target) {
   if (!event || !target) return null;
   const when = " Changed " + dateLabel(event.changedAt) + ".";
   const detail = event.detail && typeof event.detail === "object" ? event.detail : {};
-  const claimQuote = target.claimStep ? "“" + String(target.claimStep.statement || "").trim() + "”" : null;
+  const title = cleanTitle(target.workTitle) || cleanTitle(target.paperTitle) || "Held work";
+  const statement = target.claimStep ? cleanTitle(target.claimStep.statement) : null;
+  const claimQuote = statement ? "“" + statement + "”" : null;
 
   if (event.kind === "claim_state") {
     const after = detail.afterCounts || {};
@@ -139,7 +163,7 @@ export function awayLineFor(event, target) {
     if (event.afterState === "broken") {
       return {
         id: event.id,
-        title: target.workTitle || target.paperTitle || "Held work",
+        title,
         state: "broken",
         material: claimQuote
           ? "The claim " + claimQuote + " is now contradicted by its citing sentences: " + counts + " are held." + restingText(target.doc, target.claimStep) + when
@@ -149,7 +173,7 @@ export function awayLineFor(event, target) {
     if (event.afterState === "supported") {
       return {
         id: event.id,
-        title: target.workTitle || target.paperTitle || "Held work",
+        title,
         state: "supported",
         material: claimQuote
           ? "The claim " + claimQuote + (event.beforeState === "broken" ? " holds again: " : " can now be checked, and it holds: ") + counts + " are held." + restingText(target.doc, target.claimStep) + when
@@ -159,8 +183,8 @@ export function awayLineFor(event, target) {
     /* cannot check: name which way it weakened. Split counts point
      * both ways; an emptied set lost the footing it was checked
      * against. Anything else is stated plainly as unsettled. */
-    const total = (Number(after.supporting) || 0) + (Number(after.contradicting) || 0) + (Number(after.mentioning) || 0);
-    const split = (Number(after.supporting) || 0) > 0 && (Number(after.contradicting) || 0) > 0;
+    const total = cleanCount(after.supporting) + cleanCount(after.contradicting) + cleanCount(after.mentioning);
+    const split = cleanCount(after.supporting) > 0 && cleanCount(after.contradicting) > 0;
     const why = split
       ? "the citing sentences now point both ways, " + counts
       : total === 0
@@ -168,7 +192,7 @@ export function awayLineFor(event, target) {
         : "the held citing sentences mention the work without settling the claim";
     return {
       id: event.id,
-      title: target.workTitle || target.paperTitle || "Held work",
+      title,
       state: "cannot check",
       material: claimQuote
         ? "The claim " + claimQuote + " cannot be checked as written: " + why + "." + restingText(target.doc, target.claimStep) + when
@@ -177,7 +201,7 @@ export function awayLineFor(event, target) {
   }
 
   if (event.kind === "retraction") {
-    const paper = target.paperTitle || "the paper under this work";
+    const paper = cleanTitle(target.paperTitle) || "the paper under this work";
     const namedBy = Array.isArray(detail.namedBy) && detail.namedBy.length ? detail.namedBy.join(" and ") : "the record";
     const notices = Array.isArray(detail.notices) ? detail.notices : [];
     const notice = notices.find((n) => n && (n.kind === "retraction" || n.kind === "withdrawal"));
@@ -185,7 +209,7 @@ export function awayLineFor(event, target) {
     if (event.afterState === "retracted") {
       return {
         id: event.id,
-        title: target.workTitle || target.paperTitle || "Held work",
+        title,
         state: "broken",
         material: "The paper under this work, " + paper + ", was retracted, reported by " + namedBy + "." + noticeDate +
           " A claim resting on a retracted paper breaks with it." + restingText(target.doc, target.claimStep) + when,
@@ -194,7 +218,7 @@ export function awayLineFor(event, target) {
     if (event.afterState === "reported") {
       return {
         id: event.id,
-        title: target.workTitle || target.paperTitle || "Held work",
+        title,
         state: "cannot check",
         material: "One source, " + namedBy + ", reports a retraction of " + paper + ". One report is not settled fact, so the work resting on this paper now reads cannot check, not broken." + when,
       };
@@ -202,7 +226,7 @@ export function awayLineFor(event, target) {
     if (event.afterState === "concern") {
       return {
         id: event.id,
-        title: target.workTitle || target.paperTitle || "Held work",
+        title,
         state: "cannot check",
         material: "An expression of concern now stands on " + paper + ", named by " + namedBy + ". The work resting on this paper now reads cannot check while the concern stands." + when,
       };
@@ -210,7 +234,7 @@ export function awayLineFor(event, target) {
     if (event.afterState === "corrected") {
       return {
         id: event.id,
-        title: target.workTitle || target.paperTitle || "Held work",
+        title,
         state: "cannot check",
         material: "The notice on " + paper + " now reads as a correction rather than a retraction. What it corrects is not stated, so the work resting on this paper reads cannot check until it is reread." + when,
       };
@@ -218,7 +242,7 @@ export function awayLineFor(event, target) {
     /* A notice that stood no longer stands. */
     return {
       id: event.id,
-      title: target.workTitle || target.paperTitle || "Held work",
+      title,
       state: "supported",
       material: "The retraction notice that stood on " + paper + " no longer stands in the latest check." + when,
     };
@@ -247,13 +271,22 @@ export function buildAwayLines(events, { doc = null, saved = [] } = {}, seenIds 
     const target = {
       doc,
       claimStep,
-      workTitle: claimStep ? (doc.title || "Your working") : null,
+      workTitle: claimStep ? (cleanTitle(doc.title) || "Your working") : null,
       paperTitle: claimStep
-        ? (claimStep.source.title || (savedPaper && savedPaper.title) || null)
-        : (savedPaper.title || null),
+        ? (cleanTitle(claimStep.source.title) || (savedPaper && cleanTitle(savedPaper.title)) || null)
+        : cleanTitle(savedPaper.title),
     };
     const line = awayLineFor(event, target);
-    if (line) lines.push(line);
+    if (line) {
+      lines.push(line);
+      /* One line per event, inside this batch too. The seen
+         set only held past visits, so the same event twice
+         in one fetch printed twice. Mark it as the line is
+         built, so a duplicate later in the batch is skipped.
+         Events with no id cannot be told apart and are never
+         marked, so distinct ones still print. */
+      if (event.id != null) seen.add(event.id);
+    }
   }
   return lines;
 }

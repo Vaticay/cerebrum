@@ -186,13 +186,19 @@ function renderPage(slug, data, shell) {
 
   let html = shell;
 
-  // Swap the homepage's head metadata for this page's.
+  // Swap the homepage's head metadata for this page's. Every
+  // meta the head above writes must be stripped from the shell
+  // first, or the page ships both: og:type read website and
+  // article at once, and robots carried two different orders.
   html = html.replace(/<title>[\s\S]*?<\/title>/, "");
-  html = html.replace(/<meta name="description"[^>]*>/, "");
-  html = html.replace(/<link rel="canonical"[^>]*>/, "");
-  html = html.replace(/<meta property="og:title"[^>]*>/, "");
-  html = html.replace(/<meta property="og:description"[^>]*>/, "");
-  html = html.replace(/<meta property="og:url"[^>]*>/, "");
+  html = html.replace(/<meta name="description"[^>]*>/g, "");
+  html = html.replace(/<link rel="canonical"[^>]*>/g, "");
+  html = html.replace(/<meta property="og:type"[^>]*>/g, "");
+  html = html.replace(/<meta property="og:site_name"[^>]*>/g, "");
+  html = html.replace(/<meta name="robots"[^>]*>/g, "");
+  html = html.replace(/<meta property="og:title"[^>]*>/g, "");
+  html = html.replace(/<meta property="og:description"[^>]*>/g, "");
+  html = html.replace(/<meta property="og:url"[^>]*>/g, "");
   html = html.replace(/<meta property="og:image[^>]*>/g, "");
   html = html.replace(/<meta name="twitter:[^>]*>/g, "");
   html = html.replace("</head>", `${head}\n  </head>`);

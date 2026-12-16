@@ -82,7 +82,13 @@ export const POP_EXIT_MS = 600;
    indefinitely. */
 export function popGapMs(q) {
   const s = q && typeof q === "object" ? q : {};
-  return (s.popDismissals || 0) + (s.popIgnores || 0) >= POP_DISMISSAL_STRETCH ? POP_LONG_GAP_MS : POP_GAP_MS;
+  /* Stored counters are coerced where they are read (evening
+     wave Dec 15, hunter item 27): a corrupt count used to make
+     her line undefined and then grow by string glue, so it
+     never healed. A count that is not a nonnegative whole
+     number reads as zero. */
+  const count = (v) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0);
+  return count(s.popDismissals) + count(s.popIgnores) >= POP_DISMISSAL_STRETCH ? POP_LONG_GAP_MS : POP_GAP_MS;
 }
 
 /* The contexts she never enters, as one decision so the checks
@@ -100,32 +106,44 @@ export function popBlocked(ctx) {
 export function popEligible(q, ctx, session, now) {
   if (popBlocked(ctx)) return false;
   const s = q && typeof q === "object" ? q : {};
-  if (s.hasVisitedNova) return false;
+  if (s.hasVisitedNova === true) return false;
+  const count = (v) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0);
   /* Four full visits ignored retires her for good
      (2026-10-29), the ignore side of the budget above. */
-  if ((s.popIgnores || 0) >= POP_IGNORE_STOP) return false;
+  if (count(s.popIgnores) >= POP_IGNORE_STOP) return false;
   const sess = session && typeof session === "object" ? session : {};
   if (sess.popped) return false;
   if (typeof sess.startedAt === "number" && now - sess.startedAt < POP_MIN_SESSION_MS) return false;
-  if (s.lastPopAt && now - s.lastPopAt < popGapMs(s)) return false;
+  /* A stamp in the future is no stamp at all: one corrupt
+     future date used to silence her until that date plus the
+     gap. Only a real past stamp starts the gap clock. */
+  const lastPopAt = typeof s.lastPopAt === "number" && Number.isFinite(s.lastPopAt)
+    && s.lastPopAt > 0 && s.lastPopAt <= now ? s.lastPopAt : 0;
+  if (lastPopAt && now - lastPopAt < popGapMs(s)) return false;
   return true;
 }
 
 /* Her line: the introduction the first time she ever pops, then
    the short reminders in rotation. */
 export function popLineFor(popCount) {
-  if (!popCount) return POP_FIRST_LINE;
-  return POP_LINES[(popCount - 1) % POP_LINES.length];
+  const count = typeof popCount === "number" && Number.isFinite(popCount)
+    ? Math.max(0, Math.floor(popCount)) : 0;
+  if (!count) return POP_FIRST_LINE;
+  return POP_LINES[(count - 1) % POP_LINES.length];
 }
 
 export function recordPop(q, now) {
   const s = q && typeof q === "object" ? q : {};
-  return { ...s, lastPopAt: now, popCount: (s.popCount || 0) + 1 };
+  const count = typeof s.popCount === "number" && Number.isFinite(s.popCount)
+    ? Math.max(0, Math.floor(s.popCount)) : 0;
+  return { ...s, lastPopAt: now, popCount: count + 1 };
 }
 
 export function recordPopDismissal(q) {
   const s = q && typeof q === "object" ? q : {};
-  return { ...s, popDismissals: (s.popDismissals || 0) + 1 };
+  const count = typeof s.popDismissals === "number" && Number.isFinite(s.popDismissals)
+    ? Math.max(0, Math.floor(s.popDismissals)) : 0;
+  return { ...s, popDismissals: count + 1 };
 }
 
 /* A pop that played its whole visit and was never clicked,
@@ -133,7 +151,9 @@ export function recordPopDismissal(q) {
    so it counts (2026-10-29). */
 export function recordPopIgnore(q) {
   const s = q && typeof q === "object" ? q : {};
-  return { ...s, popIgnores: (s.popIgnores || 0) + 1 };
+  const count = typeof s.popIgnores === "number" && Number.isFinite(s.popIgnores)
+    ? Math.max(0, Math.floor(s.popIgnores)) : 0;
+  return { ...s, popIgnores: count + 1 };
 }
 
 /* What the page is doing right now, read off the DOM the shell

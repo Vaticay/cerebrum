@@ -35,10 +35,12 @@
  *      error    — last resort only; throws with the backend's message/code.
  *  - canAddHighlight: overlap guard for text highlights.
  *  - docTitleOf: a human title for a document (recent-documents list).
- *  - loadDocStore / saveDocStore: localStorage persistence for
- *    per-document reading state. Loads degrade to an empty store
- *    instead of throwing; saves report success or failure so the
- *    caller can tell the reader when a document did not persist.
+ *  - loadDocStore / saveDocStore / clearDocStore: localStorage
+ *    persistence for per-document reading state. Loads degrade to an
+ *    empty store instead of throwing; saves and clears report
+ *    success or failure so the caller can tell the reader when a
+ *    document did not persist. Clear is explicit because saving an
+ *    empty store merges the stored documents back in.
  *  - evictOldestDocs / docEvictionNote: the shelf's size cap, and the
  *    plain words that name an eviction instead of letting a document
  *    vanish silently.
@@ -69,32 +71,34 @@ export function docFingerprint(text) {
 export function extractHtmlText(html) {
   if (!html || typeof html !== "string") return "";
   let s = html;
-  s = s.replace(/<script[\s\S]*?<\/script\s*>/gi, " ");
-  s = s.replace(/<style[\s\S]*?<\/style\s*>/gi, " ");
-  s = s.replace(/<noscript[\s\S]*?<\/noscript\s*>/gi, " ");
-  s = s.replace(/<nav[\s\S]*?<\/nav\s*>/gi, " ");
-  s = s.replace(/<header[\s\S]*?<\/header\s*>/gi, " ");
-  s = s.replace(/<footer[\s\S]*?<\/footer\s*>/gi, " ");
-  s = s.replace(/<aside[\s\S]*?<\/aside\s*>/gi, " ");
-  s = s.replace(/<\/(p|div|section|article|h[1-6]|li|tr|blockquote|dd|dt)>/gi, "\n\n");
-  s = s.replace(/<br\s*\/?>/gi, "\n");
-  s = s.replace(/<[^>]+>/g, " ");
-  // Entities: &amp; decodes last so "&amp;lt;" stays a literal "&lt;".
-  s = s.replace(/&nbsp;/gi, " ");
-  s = s.replace(/&lt;/gi, "<");
-  s = s.replace(/&gt;/gi, ">");
-  s = s.replace(/&quot;/gi, '"');
-  s = s.replace(/&#39;|&apos;/gi, "'");
-  s = s.replace(/&amp;/gi, "&");
-  s = s.replace(/&#(\d+);/g, (_, n) => {
-    const c = Number(n);
-    return c > 0 && c < 0x110000 ? String.fromCodePoint(c) : "";
-  });
-  // Hex entities (&#x2019; and kin) are what saved web pages actually
-  // carry; without this pass they survived as literal text.
-  s = s.replace(/&#x([0-9a-fA-F]+);/gi, (_, h) => {
-    const c = parseInt(h, 16);
-    return c > 0 && c < 0x110000 ? String.fromCodePoint(c) : "";
+  // A tag pattern that respects quoted attribute values, so a greater
+  // than sign inside title="2 > 1" does not end the tag early and
+  // leak the rest of the attribute into the reading text.
+  const ATTRS = String.raw`(?:[^>"']|"[^"]*"|'[^']*')*`;
+  // Comments first, whole, including an unterminated one at the end
+  // of a truncated file. A comment holding a greater than sign used
+  // to leak everything after it as reading text.
+  s = s.replace(/<!--[\s\S]*?(?:-->|$)/g, " ");
+  for (const tag of ["script", "style", "noscript", "nav", "header", "footer", "aside"]) {
+    s = s.replace(new RegExp(`<${tag}\\b${ATTRS}>[\\s\\S]*?</${tag}\\s*>`, "gi"), " ");
+  }
+  s = s.replace(/<\/(p|div|section|article|h[1-6]|li|tr|blockquote|dd|dt)\s*>/gi, "\n\n");
+  s = s.replace(new RegExp(`<br\\b${ATTRS}>`, "gi"), "\n");
+  s = s.replace(new RegExp(`</?[a-zA-Z][a-zA-Z0-9:-]*${ATTRS}>`, "g"), " ");
+  s = s.replace(/<![^>]*>/g, " ");
+  s = s.replace(/<\?[\s\S]*?\?>/g, " ");
+  // Entities decode in one pass. The old chain decoded &amp; before
+  // the numeric passes, so a double encoded "&amp;#60;" became a
+  // literal "<" in the extracted text. One replace never rescans
+  // its own output, so double encoded text stays encoded once.
+  // Hex entities (&#x2019; and kin) are what saved web pages carry.
+  const NAMED = { nbsp: " ", lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" };
+  s = s.replace(/&(nbsp|lt|gt|quot|apos|amp|#\d+|#[xX][0-9a-fA-F]+);/gi, (whole, body) => {
+    const key = body.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(NAMED, key)) return NAMED[key];
+    const c = key.startsWith("#x") ? parseInt(key.slice(2), 16) : Number(key.slice(1));
+    if (!(c > 0 && c < 0x110000) || (c >= 0xd800 && c <= 0xdfff)) return "";
+    return String.fromCodePoint(c);
   });
   s = s.replace(/[ \t\f\v\u00a0]+/g, " ");
   s = s.replace(/ ?\n ?/g, "\n");
@@ -176,6 +180,21 @@ export async function streamDocumentApi(body, opts = {}) {
     e.code = reason && reason.name === "TimeoutError" ? "timeout" : "aborted";
     return e;
   };
+  // A connection that never lands, or drops mid stream, is not a
+  // cancel. The old fetch catch converted every failure to aborted,
+  // so a reader who lost their connection was told they canceled.
+  const networkError = () => {
+    const e = new Error("Could not reach the document service. Check your connection and try again.");
+    e.code = "network_error";
+    return e;
+  };
+  const incompleteError = () => {
+    const e = new Error(
+      "The response stopped before it finished. Nothing is shown as final. Please try again."
+    );
+    e.code = "incomplete_stream";
+    return e;
+  };
   let res;
   try {
     res = await fetch("/api/document", {
@@ -186,7 +205,8 @@ export async function streamDocumentApi(body, opts = {}) {
     });
   } catch (e) {
     settled();
-    throw abortError();
+    if (ctrl.signal.aborted) throw abortError();
+    throw networkError();
   }
   if (!res.ok) {
     settled();
@@ -197,68 +217,85 @@ export async function streamDocumentApi(body, opts = {}) {
     err.code = (data && data.code) || null;
     throw err;
   }
+  if (!res.body || typeof res.body.getReader !== "function") {
+    settled();
+    throw incompleteError();
+  }
   armTimer();
-  const reader = res.body.getReader();
+  let reader;
+  try {
+    reader = res.body.getReader();
+  } catch (e) {
+    settled();
+    if (ctrl.signal.aborted) throw abortError();
+    throw incompleteError();
+  }
   const decoder = new TextDecoder();
   let buffer = "";
   let donePayload = null;
+  const handleLine = (line) => {
+    const ev = parseDocSseLine(line);
+    if (!ev) return;
+    if (ev.type === "token") {
+      if (ev.text && onToken) onToken(ev.text);
+    } else if (ev.type === "quota") {
+      // The quota event carries usage info sent first by the backend;
+      // forward it so callers can update their quota display.
+      if (onQuota) onQuota(ev.quota ?? ev);
+    } else if (ev.type === "start") {
+      // The backend announces the work plan before any chunk lands:
+      // seed the progress bar with the real total immediately, so the
+      // "Reading section X of Y" UI never starts from an unknown.
+      // phase is forwarded as a third onProgress arg (additive, the
+      // existing (done, total) callers are unaffected).
+      if (onProgress && Number.isFinite(ev.chunks) && ev.chunks > 0) onProgress(0, ev.chunks, ev.phase || "map");
+    } else if (ev.type === "progress") {
+      // Long document map and reduce: the backend digests the document
+      // section by section before writing the summary. Forward the
+      // counts so the UI can show real progress instead of a spinner.
+      if (onProgress && Number.isFinite(ev.done) && Number.isFinite(ev.total)) onProgress(ev.done, ev.total, ev.phase);
+    } else if (ev.type === "done") {
+      donePayload = ev;
+    } else if (ev.type === "error") {
+      const e = new Error(
+        ev.error || "The document service reported an error. Please try again."
+      );
+      e.code = ev.code || null;
+      throw e;
+    }
+  };
   try {
     for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
+      let chunk;
+      try {
+        chunk = await reader.read();
+      } catch (e) {
+        // An abort mid stream (user cancel or the idle timeout)
+        // surfaces here as the read rejects. Anything else is the
+        // connection dropping, and it is named as one.
+        if (ctrl.signal.aborted) throw abortError();
+        throw networkError();
+      }
+      if (chunk.done) break;
       armTimer();
-      buffer += decoder.decode(value, { stream: true });
+      buffer += decoder.decode(chunk.value, { stream: true });
       const lines = buffer.split("\n");
       buffer = lines.pop() || "";
-      for (const line of lines) {
-        const ev = parseDocSseLine(line);
-        if (!ev) continue;
-        if (ev.type === "token") {
-          if (ev.text && onToken) onToken(ev.text);
-        } else if (ev.type === "quota") {
-          // The quota event carries usage info sent first by the backend;
-          // forward it so callers can update their quota display.
-          if (onQuota) onQuota(ev.quota ?? ev);
-        } else if (ev.type === "start") {
-          // The backend announces the work plan before any chunk lands:
-          // seed the progress bar with the real total immediately, so the
-          // "Reading section X of Y" UI never starts from an unknown.
-          // phase is forwarded as a third onProgress arg (additive — the
-          // existing (done, total) callers are unaffected).
-          if (onProgress && Number.isFinite(ev.chunks) && ev.chunks > 0) onProgress(0, ev.chunks, ev.phase || "map");
-        } else if (ev.type === "progress") {
-          // Long-document map/reduce: the backend digests the document
-          // section by section before writing the summary. Forward the
-          // counts so the UI can show real progress instead of a spinner.
-          if (onProgress && Number.isFinite(ev.done) && Number.isFinite(ev.total)) onProgress(ev.done, ev.total, ev.phase);
-        } else if (ev.type === "done") {
-          donePayload = ev;
-        } else if (ev.type === "error") {
-          const e = new Error(
-            ev.error || "The document service reported an error. Please try again."
-          );
-          e.code = ev.code || null;
-          throw e;
-        }
-      }
+      for (const line of lines) handleLine(line);
     }
-  } catch (e) {
-    try { reader.releaseLock(); } catch (cbErr) { console.error("[Cerebrum] docReader.js catch: reader.releaseLock(); }:", cbErr); }
+    // Flush the decoder and parse whatever is left. A final event
+    // line with no trailing newline used to sit in the buffer and
+    // be discarded, turning a complete answer into an incomplete
+    // stream error.
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      for (const line of buffer.split("\n")) handleLine(line);
+    }
+  } finally {
+    try { reader.releaseLock(); } catch (cbErr) { console.error("[Cerebrum] docReader.js stream finally: reader.releaseLock(); }:", cbErr); }
     settled();
-    // An abort mid-stream (user cancel or the 60s timeout) surfaces here
-    // as the read rejects; backend "error" events rethrow untouched.
-    if (ctrl.signal.aborted) throw abortError();
-    throw e;
   }
-  try { reader.releaseLock(); } catch (cbErr) { console.error("[Cerebrum] docReader.js catch: reader.releaseLock(); }:", cbErr); }
-  settled();
-  if (!donePayload) {
-    const e = new Error(
-      "The response stopped before it finished. Nothing is shown as final. Please try again."
-    );
-    e.code = "incomplete_stream";
-    throw e;
-  }
+  if (!donePayload) throw incompleteError();
   return donePayload;
 }
 
@@ -511,7 +548,10 @@ export function pdfPagesToText(pagesItems) {
    ranges would make the marked-text renderer ambiguous. */
 export function canAddHighlight(highlights, start, end) {
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return false;
-  return !(highlights || []).some((h) => start < h.end && end > h.start);
+  if (!Array.isArray(highlights)) return true;
+  return !highlights.some(
+    (h) => h && Number.isFinite(h.start) && Number.isFinite(h.end) && start < h.end && end > h.start
+  );
 }
 
 /* Rebase a saved Q&A history onto the trimmed text basis.
@@ -536,7 +576,13 @@ export function rebaseQaHistoryOffsets(qaHistory, leadTrim, textLength) {
       ...h,
       evidence: h.evidence.map((e) => {
         if (!e || !e.verified || !Number.isFinite(e.start) || !Number.isFinite(e.end) || e.start < 0 || e.end < 0) return e;
-        return { ...e, start: Math.max(0, e.start - lead), end: Math.max(0, Math.min(e.end - lead, len)) };
+        // Both ends clamp into the stored text and the end never
+        // lands before the start. The old arithmetic clamped only
+        // the end, so an entry measured past the text came out as
+        // start 90, end 50.
+        const start = Math.min(Math.max(0, e.start - lead), len);
+        const end = Math.min(Math.max(start, e.end - lead), len);
+        return { ...e, start, end };
       }),
     };
   });
@@ -766,18 +812,50 @@ export function saveDocStore(store) {
   }
 }
 
+/* Clear the whole shelf on purpose. Saving an empty store cannot do
+   this: the merge reads an empty snapshot as a stale tab and fills
+   it back in from storage, so the documents resurrect. Clear is its
+   own path instead. It tombstones every stored document and writes
+   the empty store directly, so a stale tab saving its pre clear
+   snapshot afterwards meets the tombstones in the merge and cannot
+   bring anything back. A document written after the clear carries a
+   newer stamp and still lands. Returns true only when the write
+   landed. */
+export function clearDocStore() {
+  try {
+    const store = loadDocStore();
+    const deleted = docTombstones(store);
+    const now = Date.now();
+    for (const [fp, entry] of Object.entries(store.docs || {})) {
+      const stamp = entry && Number.isFinite(entry.updatedAt) ? entry.updatedAt : 0;
+      const goneAt = Math.max(now, stamp);
+      if (goneAt > (deleted[fp] || 0)) deleted[fp] = goneAt;
+    }
+    const cleared = { docs: {}, lastOpened: null };
+    if (Object.keys(deleted).length) cleared.deleted = deleted;
+    localStorage.setItem(DOCMODE_STORE_KEY, JSON.stringify(cleared));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /* Enforce the shelf cap on a store, oldest first by updatedAt, and
    report what was removed as [{ fp, title }] so the caller can name
    the eviction to the reader. A document must never disappear from
    the shelf without a word. Mutates the store it is given. */
 export function evictOldestDocs(store, maxDocs = DOCMODE_MAX_DOCS) {
   if (!store || typeof store !== "object" || !store.docs || typeof store.docs !== "object") return [];
-  const fps = Object.keys(store.docs).sort((a, b) => (store.docs[a].updatedAt || 0) - (store.docs[b].updatedAt || 0));
+  const stampOf = (fp) => {
+    const entry = store.docs[fp];
+    return entry && Number.isFinite(entry.updatedAt) ? entry.updatedAt : 0;
+  };
+  const fps = Object.keys(store.docs).sort((a, b) => stampOf(a) - stampOf(b));
   const evicted = [];
   while (fps.length > maxDocs) {
     const fp = fps.shift();
     const entry = store.docs[fp];
-    evicted.push({ fp, title: entry && entry.title ? entry.title : "Untitled document" });
+    evicted.push({ fp, title: entry && typeof entry.title === "string" && entry.title ? entry.title : "Untitled document" });
     delete store.docs[fp];
     // Tombstone the eviction at the entry's own stamp, so the save
     // merge cannot pull the evicted copy back in from storage while
@@ -798,23 +876,28 @@ export function docEvictionNote(evicted) {
   return `The ${evicted.length} oldest documents were removed to make room: ${evicted.map((e) => e.title).join(", ")}.`;
 }
 
-/* Delete one document from the shelf. Returns true when something was
-   removed. There was previously no way to delete a document at all — a
-   pasted confidential draft sat in plaintext localStorage until LRU
-   eviction displaced it. */
+/* Delete one document from the shelf. Returns true only when the
+   removal actually landed in storage. The old code ignored the save
+   result and reported success while a failed write left the document
+   sitting in localStorage. There was previously no way to delete a
+   document at all, so a pasted confidential draft sat in plaintext
+   localStorage until LRU eviction displaced it. */
 export function deleteDocFromStore(fp) {
   try {
     const store = loadDocStore();
     if (!store.docs || !store.docs[fp]) return false;
+    const entry = store.docs[fp];
     delete store.docs[fp];
     if (store.lastOpened === fp) store.lastOpened = null;
-    // Tombstone the deletion at the moment it happens, so a stale
-    // tab saving an older snapshot cannot bring the document back.
+    // Tombstone the deletion so a stale tab saving an older snapshot
+    // cannot bring the document back. The stamp covers the entry's
+    // own updatedAt too, or a future stamped copy wins the merge
+    // inside the save below and resurrects on the spot.
     if (!store.deleted || typeof store.deleted !== "object") store.deleted = {};
-    const now = Date.now();
-    if (now > (store.deleted[fp] || 0)) store.deleted[fp] = now;
-    saveDocStore(store);
-    return true;
+    const stamp = entry && Number.isFinite(entry.updatedAt) ? entry.updatedAt : 0;
+    const goneAt = Math.max(Date.now(), stamp);
+    if (goneAt > (store.deleted[fp] || 0)) store.deleted[fp] = goneAt;
+    return saveDocStore(store);
   } catch {
     return false;
   }

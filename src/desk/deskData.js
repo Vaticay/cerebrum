@@ -42,18 +42,57 @@ function startOfToday(now) {
 }
 
 function firstSentence(text) {
-  const s = String(text || "").replace(/\s+/g, " ").trim();
+  const s = (typeof text === "string" ? text : "").replace(/\s+/g, " ").trim();
   if (!s) return "";
   const cut = s.search(/[.!?]\s/);
   return cut > 40 ? s.slice(0, cut + 1) : s.slice(0, 180);
 }
 
+/* This module is the boundary between stored rows and React
+   (evening wave Dec 15, hunter item 21): a saved title, a
+   collection name, or an away line that storage or sync left as
+   an object used to ride straight into a row, where React throws
+   on an object child and prints object text for the rest. Only
+   real strings reach a row now. A row with no readable title or
+   name drops, and unreadable detail fields read as absent. */
+function cleanText(v) {
+  return typeof v === "string" ? v.trim() : "";
+}
+function isRow(v) {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+function cleanId(v, fallback) {
+  if (typeof v === "string" && v.trim()) return v;
+  if (typeof v === "number" && Number.isFinite(v)) return String(v);
+  return fallback;
+}
+function cleanYear(v) {
+  if (typeof v === "number" && Number.isFinite(v) && v !== 0) return String(Math.trunc(v));
+  return cleanText(v);
+}
+
 export function buildDeskData({ saved = [], history = [], collections = [], away = [] } = {}) {
   const now = Date.now();
   const todayStart = startOfToday(now);
+  /* The Bench facts read titles off these same stored rows, and
+     their title cleaner stringifies what it is handed, so an
+     object title came back as object text on the exam row. Hand
+     the facts copies whose titles are strings or absent. */
+  const factSaved = (Array.isArray(saved) ? saved : [])
+    .filter(isRow)
+    .map((s) => ({ ...s, title: cleanText(s.title) }));
+  const factHistory = (Array.isArray(history) ? history : [])
+    .filter(isRow)
+    .map((h) => ({
+      ...h,
+      title: cleanText(h.title),
+      turns: Array.isArray(h.turns)
+        ? h.turns.map((t) => (isRow(t) ? { ...t, q: cleanText(t.q) } : t))
+        : h.turns,
+    }));
   const facts = benchFacts({
-    saved,
-    history,
+    saved: factSaved,
+    history: factHistory,
     readIds: loadJSON(FN_READ_KEY, []),
     reviewState: loadJSON(FN_REVIEW_KEY, {}),
     entries: fieldNoteEntries(),
@@ -68,7 +107,7 @@ export function buildDeskData({ saved = [], history = [], collections = [], away
     queue.push({
       id: "review-bench",
       kind: "review",
-      title: dueEntry ? dueEntry.title : "Reviews",
+      title: (dueEntry && cleanText(dueEntry.title)) || "Reviews",
       material: facts.dueCount === 1
         ? "One review came back around."
         : facts.dueCount + " reviews came back around.",
@@ -80,7 +119,8 @@ export function buildDeskData({ saved = [], history = [], collections = [], away
   const store = loadDeriveStore();
   if (store.doc) {
     const doc = store.doc;
-    const written = [...doc.steps].reverse().find((s) => s && String(s.statement || "").trim());
+    const steps = Array.isArray(doc.steps) ? doc.steps : [];
+    const written = [...steps].reverse().find((s) => isRow(s) && cleanText(s.statement));
     const isCurrent = openBrokenSteps(store).length > 0 || dueBrokenSteps(store, now).length > 0;
     /* The row's line is the most useful true thing about the
        working, in this order: the break, spoken first whenever
@@ -92,20 +132,19 @@ export function buildDeskData({ saved = [], history = [], collections = [], away
        learner's own last line. The break speaks with its step
        number and the fault sentence the checker named, or the
        inherited reason for a line broken through its support. */
-    const steps = Array.isArray(doc.steps) ? doc.steps : [];
-    const brokenIdx = steps.findIndex((s) => s && s.lastState === "broken");
+    const brokenIdx = steps.findIndex((s) => isRow(s) && s.lastState === "broken");
     const brokenStep = brokenIdx >= 0 ? steps[brokenIdx] : null;
     let material;
     if (brokenStep) {
-      const fault = brokenStep.lastFault || brokenStep.lastReason || "";
+      const fault = cleanText(brokenStep.lastFault) || cleanText(brokenStep.lastReason);
       material = "Broken at step " + (brokenIdx + 1) + "." + (fault ? " " + fault : "");
     } else if (doc.starter) material = "The example steps. Edit any step and they become yours.";
-    else material = written ? written.statement : "No steps written yet.";
+    else material = written ? cleanText(written.statement) : "No steps written yet.";
     /* The row's state in one word, as the work actually stands:
        broken while any line stands broken, done when the learner
        closed the working, checked when every written line has
        been checked and holds, and open otherwise. */
-    const writtenSteps = steps.filter((s) => s && String(s.statement || "").trim());
+    const writtenSteps = steps.filter((s) => isRow(s) && cleanText(s.statement));
     const allChecked = writtenSteps.length > 0 &&
       writtenSteps.every((s) => s.lastState === "supported");
     const rowState = brokenStep
@@ -118,7 +157,7 @@ export function buildDeskData({ saved = [], history = [], collections = [], away
     queue.push({
       id: "derivation",
       kind: "derivation",
-      title: doc.title,
+      title: cleanText(doc.title) || "Untitled steps",
       material,
       done: rowState === "done",
       state: rowState,
@@ -133,17 +172,17 @@ export function buildDeskData({ saved = [], history = [], collections = [], away
   }
 
   const savedRows = (Array.isArray(saved) ? saved : [])
-    .filter((s) => s && String(s.title || "").trim())
+    .filter((s) => isRow(s) && cleanText(s.title))
     .sort((a, b) => (Number(b.savedAt || b.createdAt) || 0) - (Number(a.savedAt || a.createdAt) || 0));
   if (savedRows.length) {
     const top = savedRows[0];
-    const meta = [top.journal, top.year].filter(Boolean).join(", ");
+    const meta = [cleanText(top.journal), cleanYear(top.year)].filter(Boolean).join(", ");
     const savedMs = Number(top.savedAt || top.createdAt) || 0;
     queue.push({
       id: "reading-top",
       kind: "reading",
-      title: top.title,
-      material: firstSentence(top.abstract || top.summary) || meta || "Saved to your library.",
+      title: cleanText(top.title),
+      material: firstSentence(top.abstract) || firstSentence(top.summary) || meta || "Saved to your library.",
       done: false,
       state: "open",
       carried: savedMs > 0 && savedMs < todayStart,
@@ -151,11 +190,11 @@ export function buildDeskData({ saved = [], history = [], collections = [], away
     });
   }
 
-  if (facts.repeatTitle) {
+  if (cleanText(facts.repeatTitle)) {
     queue.push({
       id: "exam-repeat",
       kind: "exam",
-      title: facts.repeatTitle,
+      title: cleanText(facts.repeatTitle),
       material: "Asked " + facts.repeatCount + " times now. Try it cold.",
       done: false,
       state: "open",
@@ -163,14 +202,16 @@ export function buildDeskData({ saved = [], history = [], collections = [], away
   }
 
   const projects = (Array.isArray(collections) ? collections : [])
-    .filter((c) => c && String(c.name || c.title || "").trim())
+    .filter((c) => isRow(c) && (cleanText(c.name) || cleanText(c.title)))
     // 2026-12-07 (Wave 2, L1): the row has a styled count slot
     // (.blProjectOpen) that no data ever fed, so Desk project rows
     // showed bare names. The count is the papers in the collection.
     .map((c) => {
-      const id = String(c.id || c.name || c.title);
-      const count = (Array.isArray(saved) ? saved : []).filter((s) => s && String(s.collectionId) === id).length;
-      return { id, name: c.name || c.title, unfinished: count === 1 ? "1 paper" : `${count} papers` };
+      const name = cleanText(c.name) || cleanText(c.title);
+      const id = cleanId(c.id, name);
+      const count = (Array.isArray(saved) ? saved : [])
+        .filter((s) => isRow(s) && cleanId(s.collectionId, "") === id).length;
+      return { id, name, unfinished: count === 1 ? "1 paper" : `${count} papers` };
     });
 
   /* Away news (propagation slice one, 2026-11-29): lines built by
@@ -179,7 +220,20 @@ export function buildDeskData({ saved = [], history = [], collections = [], away
      * ride both desk shapes, filled and empty, because a user whose
      * queue is empty can still hold a working or a saved paper the
      * evidence moved under. Absent or empty, the desk is unchanged. */
-  const awayLines = Array.isArray(away) ? away.filter((l) => l && l.title && l.material) : [];
+  const awayLines = (Array.isArray(away) ? away : [])
+    .filter((l) => isRow(l) && cleanText(l.title) && cleanText(l.material))
+    .map((l, i) => ({
+      ...l,
+      id: typeof l.id === "number" && Number.isFinite(l.id) ? l.id : cleanId(l.id, "away-" + i),
+      kind: cleanText(l.kind),
+      title: cleanText(l.title),
+      material: cleanText(l.material),
+      state: cleanText(l.state),
+      done: !!l.done,
+      current: !!l.current,
+      carried: !!l.carried,
+      example: !!l.example,
+    }));
 
   if (!queue.length && !projects.length) {
     return { queue: [], projects: [], intake: deskEmpty.intake, away: awayLines };

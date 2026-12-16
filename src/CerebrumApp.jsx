@@ -53,7 +53,7 @@ function saveInvestigation(history, turns, allSources, now = Date.now()) {
  */
 
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, forwardRef, useImperativeHandle, useId } from "react";
-import { PAGES as LEGAL_PAGES, LEGAL_VERSION, LEGAL_UPDATED } from "./legalContent.js";
+import { PAGES as LEGAL_PAGES, LEGAL_VERSION, LEGAL_VERSION_LABEL, LEGAL_UPDATED } from "./legalContent.js";
 /* #21: crawlable marketing pages (/features /pricing /document-mode
    /diagram-studio /investigations) render from the same MARKETING_PAGES
    object the prerender pipeline uses, so JS-enabled visitors see content
@@ -4915,42 +4915,80 @@ function renderAnswer(text, sources, P, accent, hoverCite, setHoverCite, activeC
       }
     }
 
-    // Bullet lists: lines starting with "- " or "• "
-    const bulletMatch = para.match(/^(?:[•\-]\s+.+\n?)+$/m);
-    if (bulletMatch) {
-      // Strip stray "##"/"###" that survived normalizeSectionHeaders as
-      // plain text (see its own comment: a "##" NOT followed by a capital
-      // letter is deliberately left alone there, so it doesn't get promoted
-      // to a real header, but that also means it's never removed either —
-      // it was reaching the page as literal hash characters). Safe here
-      // because by definition this line already matched as a bullet, not a
-      // header, so any "#" left in it is stray, not a marker.
-      const items = para.split("\n").filter(l => /^[•\-]\s+/.test(l)).map(l => stripStrayHashes(l.replace(/^[•\-]\s+/, "")));
-      return (
-        <ul key={pi} style={{ margin: "0 0 22px", paddingLeft: 8, listStyle: "none" }}>
-          {items.map((item, ii) => (
-            <li key={ii} style={{ fontSize: FONT_SIZES.body, lineHeight: 1.55, color: P.ink, marginBottom: 14, position: "relative", paddingLeft: 20, fontFamily: "var(--cb-serif)", fontWeight: 400, borderLeft: `2px solid ${P.line}`, paddingTop: 2, paddingBottom: 2 }}>
-              {renderInlineSegments(item, sources, P, accent, hoverCite, setHoverCite, activeCite, setActiveCite, onCiteActivate, queryTerms)}
-            </li>
-          ))}
-        </ul>
-      );
+    /* Lists with prose around them (evening wave Dec 15, hunter
+       item 2): the old bullet and numbered tests carried the
+       multiline flag, so a list anywhere inside a block claimed
+       the whole block and the branch kept only the list lines.
+       The lead sentence, the closing qualifier, and any citations
+       in them vanished, and numbered steps were renumbered from
+       one whatever numbers the answer wrote. Now the block is
+       read line by line into runs in their written order: bullet
+       lines, numbered lines keeping their written numbers, and
+       the prose between them, which renders as prose with its
+       citations live and counted in the claim sink like any
+       cited paragraph. Nothing the answer wrote is dropped. */
+    const listRuns = [];
+    for (const rawLine of para.split("\n")) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const bullet = line.match(/^[•\-]\s+(.+)$/);
+      const numbered = bullet ? null : line.match(/^(\d{1,3})\.\s+(.+)$/);
+      const kind = bullet ? "bullet" : numbered ? "numbered" : "prose";
+      const entry = bullet
+        ? { text: stripStrayHashes(bullet[1]) }
+        : numbered
+          ? { text: stripStrayHashes(numbered[2]), n: parseInt(numbered[1], 10) }
+          : { text: stripStrayHashes(line) };
+      const lastRun = listRuns[listRuns.length - 1];
+      if (lastRun && lastRun.kind === kind) lastRun.entries.push(entry);
+      else listRuns.push({ kind, entries: [entry] });
     }
-
-    // Numbered lists: lines starting with "1. ", "2. ", etc.
-    const numberedMatch = para.match(/^(?:\d+\.\s+.+\n?)+$/m);
-    if (numberedMatch) {
-      // Same stray-hash cleanup as the bullet-list branch above.
-      const items = para.split("\n").filter(l => /^\d+\.\s+/.test(l)).map(l => stripStrayHashes(l.replace(/^\d+\.\s+/, "")));
+    if (listRuns.some((run) => run.kind !== "prose")) {
+      const mixedLede = !ledeUsed;
+      ledeUsed = true;
       return (
-        <ol key={pi} style={{ margin: "0 0 22px", paddingLeft: 24, listStyle: "none", counterReset: "cb-list" }}>
-          {items.map((item, ii) => (
-            <li key={ii} style={{ fontSize: FONT_SIZES.body, lineHeight: 1.55, color: P.ink, marginBottom: 9, position: "relative", paddingLeft: 16, fontFamily: "var(--cb-serif)", fontWeight: 400, counterIncrement: "cb-list" }}>
-              <span style={{ position: "absolute", left: -8, top: 0, fontSize: FONT_SIZES.label, fontWeight: 500, color: accentInk(P, accent), fontFamily: "var(--cb-font)" }}>{ii + 1}.</span>
-              {renderInlineSegments(item, sources, P, accent, hoverCite, setHoverCite, activeCite, setActiveCite, onCiteActivate, queryTerms)}
-            </li>
-          ))}
-        </ol>
+        <div key={pi} className="cb-assemble-para" style={{ margin: "0 0 22px" }}>
+          {listRuns.map((run, ri) => {
+            if (run.kind === "bullet") {
+              return (
+                <ul key={ri} style={{ margin: "0 0 22px", paddingLeft: 8, listStyle: "none" }}>
+                  {run.entries.map((item, ii) => (
+                    <li key={ii} style={{ fontSize: FONT_SIZES.body, lineHeight: 1.55, color: P.ink, marginBottom: 14, position: "relative", paddingLeft: 20, fontFamily: "var(--cb-serif)", fontWeight: 400, borderLeft: `2px solid ${P.line}`, paddingTop: 2, paddingBottom: 2 }}>
+                      {renderInlineSegments(item.text, sources, P, accent, hoverCite, setHoverCite, activeCite, setActiveCite, onCiteActivate, queryTerms)}
+                    </li>
+                  ))}
+                </ul>
+              );
+            }
+            if (run.kind === "numbered") {
+              return (
+                <ol key={ri} style={{ margin: "0 0 22px", paddingLeft: 24, listStyle: "none" }}>
+                  {run.entries.map((item, ii) => (
+                    <li key={ii} value={item.n} style={{ fontSize: FONT_SIZES.body, lineHeight: 1.55, color: P.ink, marginBottom: 9, position: "relative", paddingLeft: 16, fontFamily: "var(--cb-serif)", fontWeight: 400 }}>
+                      <span style={{ position: "absolute", left: -8, top: 0, fontSize: FONT_SIZES.label, fontWeight: 500, color: accentInk(P, accent), fontFamily: "var(--cb-font)" }}>{item.n}.</span>
+                      {renderInlineSegments(item.text, sources, P, accent, hoverCite, setHoverCite, activeCite, setActiveCite, onCiteActivate, queryTerms)}
+                    </li>
+                  ))}
+                </ol>
+              );
+            }
+            const proseText = run.entries.map((e) => e.text).join("\n");
+            const proseCites = extractCitedIndices(proseText, (sources || []).length).slice().sort((a, b) => a - b);
+            if (proseCites.length && claimSink) {
+              claimSink.push({ claim: claimSink.length + 1, cites: proseCites });
+            }
+            return (
+              <p key={ri} style={{ fontSize: mixedLede && ri === 0 ? 18 : 17, lineHeight: 1.65, margin: "0 0 22px", color: P.ink, letterSpacing: "0", fontFamily: "var(--cb-serif)", fontWeight: 400, fontOpticalSizing: "auto", overflowWrap: "anywhere" }}>
+                {run.entries.map((entry, li) => (
+                  <React.Fragment key={li}>
+                    {renderInlineSegments(entry.text, sources, P, accent, hoverCite, setHoverCite, activeCite, setActiveCite, onCiteActivate, queryTerms)}
+                    {li < run.entries.length - 1 && <br />}
+                  </React.Fragment>
+                ))}
+              </p>
+            );
+          })}
+        </div>
       );
     }
 
@@ -11541,7 +11579,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
           <div style={{ fontSize: 13, lineHeight: 1.55, color: P.ink2, fontFamily: "var(--cb-font)", borderLeft: `2px solid ${COLOR.caution}`, paddingLeft: 12, margin: "0 0 16px" }}>{t.confidence.line}</div>
         )}
         <div className="cb-answer-enter">
-        <article style={{ ...S.answerCard, border: "none", borderRadius: 2 }} className="cb-article" data-settled={last && done ? "true" : undefined}>
+        <article style={{ ...S.answerCard, border: "none", borderRadius: 2 }} className="cb-article" data-settled={last && done ? "true" : undefined} data-turn-id={t.id != null ? String(t.id) : undefined}>
         {/* v34: the metadata badge and the action toolbar used to be two
             independent siblings — the badge in normal flow, the toolbar
             docked via `position: absolute; top; right`. On a narrow mobile
@@ -18967,6 +19005,11 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
       try {
         if (documentText.trim() && docFingerprint(documentText.trim()) === fp) openDocument("");
       } catch (e) { console.error("[Cerebrum] CerebrumApp.jsx deleteRecent: if (documentText.trim() && docFingerprint(documentText.trim()) === fp):", e); }
+    } else {
+      /* The store said no, so the document is still saved. Say so
+         plainly instead of letting the shelf row sit there with
+         no word about why nothing happened. */
+      toast("That document could not be deleted. It is still saved on this device.", { tone: "error" });
     }
   };
 
@@ -22410,7 +22453,7 @@ function ConsentGate({ P, accent, at, user, hasAcceptedBefore, onAccepted }) {
             </div>
 
             <div style={{ fontSize: FONT_SIZES.caption, color: P.ink2, fontFamily: "var(--cb-mono)", marginTop: 14, textAlign: "center" }}>
-              Version {LEGAL_VERSION} · You must be 13 or older (16 in the EEA and UK)
+              Version {LEGAL_VERSION_LABEL} · You must be 13 or older (16 in the EEA and UK)
             </div>
           </>
         )}
@@ -25215,6 +25258,10 @@ function App({ profileHandle = null, initialView = null } = {}) {
             setErrorDetail(`timeout · ${elapsedS()}s · ${stamp()}${searchRequestIdRef.current ? " · req " + String(searchRequestIdRef.current).slice(0, 8) : ""}`);
             failSearch("timeout", { requestId: searchRequestIdRef.current, keepDetail: true });
           } else if (reason === "cancelled") {
+            /* Cancelling during a retry attempt also stands the
+               retry timers down, or the slow interval would ask
+               the cancelled question again on its next tick. */
+            clearAutoRetry();
             setInput(question);
             setStreamActive(false); setStreamStage(null);
           }
@@ -25325,18 +25372,35 @@ function App({ profileHandle = null, initialView = null } = {}) {
       }
       if (cited.size === 0) return;
 
-      // Build reference strings from the current turn's sources
+      /* Citation numbers are per turn, while allSources is
+         cumulative across the thread, so resolving [1] through
+         allSources appended the first turn paper to a sentence
+         copied from a later turn (evening wave Dec 15, hunter
+         item 4). The answer card carries its turn id; references
+         resolve from that turn own sources, and when the turn
+         cannot be found the copy goes through plain rather than
+         wearing the wrong papers. */
+      const stamped = anchor.parentElement?.closest?.("[data-turn-id]")
+        || (card.querySelector ? card.querySelector("[data-turn-id]") : null);
+      const turnId = stamped && stamped.dataset ? stamped.dataset.turnId : null;
+      const turn = turnId != null
+        ? turns.find((t) => t && t.id != null && String(t.id) === String(turnId))
+        : null;
+      const turnSources = turn && Array.isArray(turn.sources) ? turn.sources : null;
+      if (!turnSources) return;
+
       const refs = [];
       for (const idx of [...cited].sort((a, b) => a - b)) {
         const si = idx - 1;
-        if (si < 0 || si >= allSources.length) continue;
-        const s = allSources[si];
+        if (si < 0 || si >= turnSources.length) continue;
+        const s = turnSources[si];
+        if (!s || typeof s !== "object") continue;
         const parts = [];
-        if (s.authors) parts.push(s.authors);
-        if (s.title) parts.push(`"${s.title.replace(/<\/?(sub|sup|i|b)>/gi, "")}"`);
-        if (s.journal) parts.push(s.journal);
+        if (s.authors) parts.push(String(s.authors));
+        if (s.title) parts.push(`"${String(s.title).replace(/<\/?(sub|sup|i|b)>/gi, "")}"`);
+        if (s.journal) parts.push(String(s.journal));
         if (s.year) parts.push(`(${s.year})`);
-        if (s.url) parts.push(s.url);
+        if (s.url) parts.push(String(s.url));
         refs.push(`[${idx}] ${parts.join(". ")}`);
       }
       if (refs.length === 0) return;
@@ -25347,7 +25411,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
     };
     document.addEventListener("copy", onCopy);
     return () => document.removeEventListener("copy", onCopy);
-  }, [allSources]);
+  }, [turns]);
 
   // v6.4: was threadRef.current.scrollTop = threadRef.current.scrollHeight —
   // unconditionally, on every new turn AND every busy toggle. That's a real
@@ -25860,6 +25924,15 @@ function App({ profileHandle = null, initialView = null } = {}) {
   function newSession() {
     if (!mutedRef.current) Sfx.click();
     investigationRequest.current += 1;
+    /* Leaving the thread leaves its question behind (evening wave
+       Dec 15, hunter item 5): a failed search arms retry timers
+       that only a fresh ask or a landed answer used to clear, so
+       the abandoned question retried itself into the new session.
+       Clear the timers and abort anything in flight. The request
+       version already moved, so the aborted ask lands nowhere and
+       cannot hand its question back into the fresh composer. */
+    clearAutoRetry();
+    try { askAbortRef.current?.abort("cancelled"); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx newSession abort:", cbErr); }
     /* 2026-10-19 (audit H20): abandoning the session abandons a pending
        template plan with it, so the plan can never land on a later,
        unrelated investigation. */
@@ -25898,6 +25971,12 @@ function App({ profileHandle = null, initialView = null } = {}) {
   }
   function openHistoryItem(entry) {
     investigationRequest.current += 1;
+    /* Same abandonment rule as newSession: opening a saved
+       investigation must not let the previous thread retry timer
+       or in flight ask append its question to this thread, with
+       this thread history as its context. */
+    clearAutoRetry();
+    try { askAbortRef.current?.abort("cancelled"); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx openHistoryItem abort:", cbErr); }
     setBusy(false); setAskedThisSession(false); setInput(""); setAttachedImage(null);
     setView("search");
     sfx();
@@ -27193,7 +27272,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   </div>
                   <Dive P={P} accent={accent} q={(lastAskRef.current && lastAskRef.current.q) || input || "Searching the literature"} contextual={contextBusy} videosLocated={videosLocated}
                     stream={streamActive ? streamStage : null}
-                    onCancel={() => { try { askAbortRef.current?.abort("cancelled"); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: askAbortRef.current?.abort('cancelled'); }:", cbErr); } }} />
+                    onCancel={() => { clearAutoRetry(); try { askAbortRef.current?.abort("cancelled"); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: askAbortRef.current?.abort('cancelled'); }:", cbErr); } }} />
                 </div>)}
                 {/* The settle: for one beat after the search ends, the room
                     stays from its last snapshot with its light settling,

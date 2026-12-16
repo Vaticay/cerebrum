@@ -30,7 +30,21 @@ export const MAX_QUESTION_CHARS = 2000;
 export function capQuestion(raw) {
   const question = String(raw == null ? "" : raw).trim();
   if (question.length <= MAX_QUESTION_CHARS) return { question, shortened: false };
-  return { question: question.slice(0, MAX_QUESTION_CHARS), shortened: true };
+  /* The cap counts the same units the endpoint counts, so the
+     question on screen stays the question searched. A character
+     outside the basic plane takes two of those units, and a
+     plain slice can land between them, leaving half a character
+     at the end. Drop a trailing half rather than send it. */
+  let capped = question.slice(0, MAX_QUESTION_CHARS);
+  while (capped.length > 0) {
+    const last = capped.charCodeAt(capped.length - 1);
+    const prev = capped.length > 1 ? capped.charCodeAt(capped.length - 2) : 0;
+    const loneHigh = last >= 0xd800 && last <= 0xdbff;
+    const loneLow = last >= 0xdc00 && last <= 0xdfff && !(prev >= 0xd800 && prev <= 0xdbff);
+    if (!loneHigh && !loneLow) break;
+    capped = capped.slice(0, -1);
+  }
+  return { question: capped, shortened: true };
 }
 
 export function getDeepLinkQuery(search) {

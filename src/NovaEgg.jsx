@@ -56,7 +56,14 @@ export const WORDMARK_CLICKS = 3;
    stretch it from eight hours to two days. */
 export function eggCooldownMs(store) {
   const s = store && typeof store === "object" ? store : {};
-  return (s.dismissals || 0) >= 2 ? EGG_LONG_COOLDOWN_MS : EGG_BASE_COOLDOWN_MS;
+  /* Stored counters coerce where they are read (evening wave
+     Dec 15, hunter item 27), the same rule the pop keeps: a
+     count that is not a nonnegative whole number reads as
+     zero, so a corrupt store heals instead of growing by
+     string glue. */
+  const dismissals = typeof s.dismissals === "number" && Number.isFinite(s.dismissals)
+    ? Math.max(0, Math.floor(s.dismissals)) : 0;
+  return dismissals >= 2 ? EGG_LONG_COOLDOWN_MS : EGG_BASE_COOLDOWN_MS;
 }
 
 /* The contexts she never enters, as one decision so the checks
@@ -77,7 +84,12 @@ export function eggEligible(store, ctx, session, now) {
   const s = store && typeof store === "object" ? store : {};
   if (session && session.hadEgg) return false;
   if (session && session.prevSessionHadEgg) return false;
-  if (s.lastAt && now - s.lastAt < eggCooldownMs(s)) return false;
+  /* A stamp in the future is no stamp at all: one corrupt
+     future date used to silence her until that date plus the
+     cooldown. Only a real past stamp starts the clock. */
+  const lastAt = typeof s.lastAt === "number" && Number.isFinite(s.lastAt)
+    && s.lastAt > 0 && s.lastAt <= now ? s.lastAt : 0;
+  if (lastAt && now - lastAt < eggCooldownMs(s)) return false;
   return true;
 }
 
@@ -87,7 +99,9 @@ export function eggEligible(store, ctx, session, now) {
 export function eggCelebrateEligible(store, ctx, now) {
   if (eggBlocked(ctx)) return false;
   const s = store && typeof store === "object" ? store : {};
-  if (s.lastAt && now - s.lastAt < EGG_CELEBRATE_COOLDOWN_MS) return false;
+  const lastAt = typeof s.lastAt === "number" && Number.isFinite(s.lastAt)
+    && s.lastAt > 0 && s.lastAt <= now ? s.lastAt : 0;
+  if (lastAt && now - lastAt < EGG_CELEBRATE_COOLDOWN_MS) return false;
   return true;
 }
 
@@ -95,7 +109,11 @@ export function eggCelebrateEligible(store, ctx, now) {
    a slower click starts the count over. Three summons her. */
 export function countWordmarkClick(state, now) {
   const st = state && typeof state === "object" ? state : { count: 0, lastAt: 0 };
-  const count = st.lastAt && now - st.lastAt <= WORDMARK_GAP_MS ? (st.count || 0) + 1 : 1;
+  const held = typeof st.count === "number" && Number.isFinite(st.count)
+    ? Math.max(0, Math.floor(st.count)) : 0;
+  const lastAt = typeof st.lastAt === "number" && Number.isFinite(st.lastAt)
+    && st.lastAt > 0 && st.lastAt <= now ? st.lastAt : 0;
+  const count = lastAt && now - lastAt <= WORDMARK_GAP_MS ? held + 1 : 1;
   if (count >= WORDMARK_CLICKS) return { count: 0, lastAt: now, summoned: true };
   return { count, lastAt: now, summoned: false };
 }
@@ -106,7 +124,9 @@ export function recordEggAppearance(store, now) {
 
 export function recordEggDismissal(store, now) {
   const s = { ...(store && typeof store === "object" ? store : {}) };
-  s.dismissals = (s.dismissals || 0) + 1;
+  const dismissals = typeof s.dismissals === "number" && Number.isFinite(s.dismissals)
+    ? Math.max(0, Math.floor(s.dismissals)) : 0;
+  s.dismissals = dismissals + 1;
   s.lastAt = now;
   return s;
 }
@@ -115,7 +135,19 @@ function loadEggStore() {
   try {
     const raw = localStorage.getItem(EGG_STORE_KEY);
     const parsed = raw ? JSON.parse(raw) : null;
-    return parsed && typeof parsed === "object" ? parsed : {};
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    /* The loader heals the store it hands back: counters read
+       as nonnegative whole numbers, and a future stamp reads
+       as no stamp, so the next save writes clean values. */
+    const now = Date.now();
+    const lastAt = typeof parsed.lastAt === "number" && Number.isFinite(parsed.lastAt)
+      && parsed.lastAt > 0 && parsed.lastAt <= now ? parsed.lastAt : 0;
+    return {
+      ...parsed,
+      dismissals: typeof parsed.dismissals === "number" && Number.isFinite(parsed.dismissals)
+        ? Math.max(0, Math.floor(parsed.dismissals)) : 0,
+      lastAt,
+    };
   } catch { return {}; }
 }
 

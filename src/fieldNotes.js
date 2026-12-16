@@ -366,17 +366,59 @@ export function notebookForFleet({ fleetUp = true, entries = fieldNoteEntries(),
   return { entries, reviews: due, paused: true, notice: FLEET_DOWN_LINE };
 }
 
+/* A mark matches a whole word, or that word with a plain
+   inflection on the end: bees, learning, sleeping, memories.
+   It never matches inside another word. Substring matching
+   put the bees note on a paper titled What has been shown,
+   because been contains bee. Compound words do not match
+   either. A note offered for the wrong paper is worse than
+   no note, so the match stays narrow on purpose. */
+const markFormsCache = new Map();
+function markForms(mark) {
+  const m = String(mark || "").toLowerCase().trim();
+  if (!m) return new Set();
+  if (markFormsCache.has(m)) return markFormsCache.get(m);
+  const forms = new Set([m]);
+  for (const suffix of ["s", "es", "d", "ed", "ing", "er", "ers", "est", "ly", "y", "al", "ally", "less"]) {
+    forms.add(m + suffix);
+  }
+  if (m.endsWith("e")) forms.add(m.slice(0, -1) + "ing");
+  if (/[^aeiou]y$/.test(m)) {
+    const stem = m.slice(0, -1);
+    for (const suffix of ["ies", "ied", "ier", "iest", "ily"]) forms.add(stem + suffix);
+  }
+  /* Doubled final consonant forms: napping, napped. Only
+     where the mark ends in a consonant after a vowel. */
+  const last = m[m.length - 1];
+  if (/[aeiou][bcdfghjklmnpqrstvwxz]$/.test(m)) {
+    /* ing and ed only. The er form would turn gut into
+       gutter, a different word entirely. */
+    for (const suffix of ["ing", "ed"]) forms.add(m + last + suffix);
+  }
+  markFormsCache.set(m, forms);
+  return forms;
+}
+
+function textMatchesEntry(text, entry) {
+  const words = new Set(String(text || "").toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
+  if (!words.size) return false;
+  return (entry.marks || []).some((mark) => {
+    for (const form of markForms(mark)) if (words.has(form)) return true;
+    return false;
+  });
+}
+
 export function notebookLineFor(text, entries = fieldNoteEntries()) {
-  const hay = String(text || "").toLowerCase();
-  if (!hay) return null;
-  for (const e of entries) if ((e.marks || []).some((m) => hay.includes(m))) return { entryId: e.id, line: e.noteLine };
+  if (!String(text || "").trim()) return null;
+  for (const e of entries) if (textMatchesEntry(text, e)) return { entryId: e.id, line: e.noteLine };
   return null;
 }
 
 export function paperHasNote(paper, entries = fieldNoteEntries()) {
-  const hay = [paper && paper.title, paper && paper.abstract, paper && paper.journal].filter(Boolean).join(" ").toLowerCase();
+  const hay = [paper && paper.title, paper && paper.abstract, paper && paper.journal]
+    .filter((v) => typeof v === "string" && v).join(" ");
   if (!hay) return null;
-  for (const e of entries) if ((e.marks || []).some((m) => hay.includes(m))) return e;
+  for (const e of entries) if (textMatchesEntry(hay, e)) return e;
   return null;
 }
 

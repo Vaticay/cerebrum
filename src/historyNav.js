@@ -62,7 +62,12 @@
 
 export function cbNavDepthOf(state) {
   const d = state && state.cbNav && state.cbNav.depth;
-  return typeof d === "number" && Number.isFinite(d) ? d : null;
+  /* A depth is a count of layers. Negative and fractional
+     values are hostile or corrupt state, not positions, and
+     splicing the layer stack by them closed the wrong layer
+     and left the depth itself impossible. They read as no
+     depth at all, like an entry written by anyone else. */
+  return typeof d === "number" && Number.isInteger(d) && d >= 0 ? d : null;
 }
 
 export function createHistoryNav(win) {
@@ -254,7 +259,12 @@ export function createHistoryNav(win) {
           try { layer.onRestore(); } catch { /* a restore handler must not break forward */ }
         }
       }
-      currentDepth = d;
+      /* Clamp to the layers that actually stand. A depth past
+         the stack, with nothing left to restore, used to set
+         the current depth to that impossible number, and in
+         app back then refused every layer for not matching
+         it. The stack is the truth about where the user is. */
+      currentDepth = Math.min(d, layers.length);
     } else {
       currentDepth = d;
     }

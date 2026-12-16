@@ -42,18 +42,72 @@ export function citationDoiOf(source) {
   return "";
 }
 
+/* Already stored shredded authors (2026-12-15): RIS imports used
+   to store "Doe, Jane, Smith, John", one Last, First pair per
+   author joined on commas, and splitting that on commas invented
+   four authors. That shape is only repaired when it cannot be the
+   canonical comma list this app stores now. Every pair must read
+   as a surname with no initial in it, then a given name that is
+   initials, one name word, or two name words after a one word
+   surname. A canonical list fails that reading, because its
+   people carry a space inside each comma segment: "Jane Doe, John
+   Smith" and the display list "Dong J, Zhan X" both stay as they
+   are. A list of one word stage names would still be paired up,
+   which is the one reading this cannot tell apart, and it is far
+   rarer in a library than a stored RIS import. */
+const SURNAME_PARTICLES = new Set([
+  "van", "von", "der", "den", "de", "del", "della", "di", "le", "la",
+  "bin", "ibn", "al", "ter", "ten", "vanden", "vander",
+]);
+function isInitialToken(token) {
+  return /^\p{L}\.?$/u.test(token);
+}
+function isNameToken(token, allowParticle) {
+  if (!/^[\p{L}][\p{L}'’.-]*$/u.test(token)) return false;
+  if (allowParticle && SURNAME_PARTICLES.has(token.toLowerCase())) return true;
+  // A capital letter in a script that has case. Names in scripts
+  // with no case and no spaces, a Chinese author list for one,
+  // cannot be told apart from the shredded shape, so they are
+  // left exactly as stored.
+  return token[0] === token[0].toUpperCase() && token[0] !== token[0].toLowerCase();
+}
+function shreddedAuthorPairs(raw) {
+  const segments = raw.split(",").map((a) => a.trim());
+  if (segments.length < 2 || segments.length % 2 !== 0) return null;
+  if (segments.some((a) => !a || /\bet\s+al\.?$/i.test(a))) return null;
+  const names = [];
+  for (let i = 0; i < segments.length; i += 2) {
+    const surname = segments[i].split(/\s+/);
+    const given = segments[i + 1].split(/\s+/);
+    if (surname.length > 3) return null;
+    if (!surname.every((t) => !isInitialToken(t) && isNameToken(t, true))) return null;
+    const initialsOnly = given.every(isInitialToken);
+    const givenWords = given.every((t) => !isInitialToken(t) && isNameToken(t, false));
+    if (!initialsOnly && !givenWords) return null;
+    if (!initialsOnly && given.length > 1 && surname.length > 1) return null;
+    if (!initialsOnly && given.length > 2) return null;
+    names.push(`${segments[i + 1]} ${segments[i]}`);
+  }
+  return names;
+}
+
 /* Split a stored author value into individual names. Stored shapes
- * in the wild: an array (tolerated, as in exportExcel), a comma
- * separated full name list ("John Doe, Jane Smith" — the shape the
- * citation importer stores and authorsFull carries), a BibTeX " and "
- * separated list, and the legacy display string ("Dong J et al."),
- * whose "et al." is a truncation marker, never a person. */
+   in the wild: an array (tolerated, as in exportExcel), a comma
+   separated full name list ("John Doe, Jane Smith" — the shape the
+   citation importer stores and authorsFull carries), a BibTeX " and "
+   separated list, the shredded RIS shape repaired above, and the
+   legacy display string ("Dong J et al."), whose "et al." is a
+   truncation marker, never a person. */
 function splitAuthorList(value) {
   if (Array.isArray(value)) {
     return value.map((a) => String(a == null ? "" : a).trim()).filter(Boolean);
   }
   const raw = String(value == null ? "" : value).trim();
   if (!raw) return [];
+  if (!/\s+and\s+/i.test(raw)) {
+    const repaired = shreddedAuthorPairs(raw);
+    if (repaired) return repaired;
+  }
   const parts = /\s+and\s+/i.test(raw) ? raw.split(/\s+and\s+/i) : raw.split(",");
   return parts
     .map((a) => a.replace(/\s+et\s+al\.?$/i, "").trim())

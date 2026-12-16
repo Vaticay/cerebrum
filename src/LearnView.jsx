@@ -708,7 +708,12 @@ function dayKeyOffset(days) {
 }
 
 /* Touch today, bridge a single missed day with a freeze when one is
-   available, and return the current streak length. */
+   available, and return the current streak length. This runs only
+   when a lesson or a review is finished (evening wave Dec 15,
+   hunter item 15): opening Nova used to call it on mount, so a
+   visit counted as a learning day and could spend a freeze for a
+   day that taught nothing. Reading the streak is streakOnRead
+   below, which writes nothing. */
 function touchStreak(profile) {
   const today = todayKey();
   profile.days = Array.isArray(profile.days) ? profile.days.filter((d) => typeof d === "string") : [];
@@ -721,7 +726,7 @@ function touchStreak(profile) {
     const dayBefore = dayKeyOffset(-2);
     if (!set.has(yesterday) && set.has(dayBefore) && profile.freezes > 0) {
       profile.freezes -= 1;
-      profile.bridged = [...(profile.bridged || []), yesterday];
+      profile.bridged = [...new Set([...(profile.bridged || []), yesterday])];
       set.add(yesterday);
     }
     set.add(today);
@@ -741,6 +746,36 @@ function touchStreak(profile) {
   profile.streak = streak;
   saveProfile(profile);
   return profile;
+}
+
+/* The streak as it stands, read only: the run of learned days
+   ending today, or ending yesterday while today is still open,
+   or ending the day before when yesterday was missed and a
+   freeze is held to bridge it once learning resumes. That last
+   run is at risk, not yet bridged, so it reads as its real
+   length with no freeze spent and no day added. Anything older
+   reads as zero. Mount, import, and leaving the Player use
+   this; only finishing a lesson or a review touches the
+   streak. The stored profile is not mutated and nothing is
+   saved, so opening Nova can never earn or spend anything. */
+function streakOnRead(profile) {
+  const base = profile && typeof profile === "object" ? profile : {};
+  const set = new Set(Array.isArray(base.days)
+    ? base.days.filter((d) => typeof d === "string") : []);
+  const freezes = typeof base.freezes === "number" && Number.isFinite(base.freezes)
+    ? Math.min(2, Math.max(0, Math.floor(base.freezes))) : 2;
+  let cursor = null;
+  if (set.has(dayKeyOffset(0))) cursor = 0;
+  else if (set.has(dayKeyOffset(-1))) cursor = -1;
+  else if (freezes > 0 && set.has(dayKeyOffset(-2))) cursor = -2;
+  let streak = 0;
+  if (cursor !== null) {
+    for (let i = cursor; ; i--) {
+      if (set.has(dayKeyOffset(i))) streak++;
+      else break;
+    }
+  }
+  return { ...base, freezes, streak };
 }
 
 /* ── claim scheduling (FSRS lite) ────────────────────────────────── */
@@ -4326,7 +4361,48 @@ const NOVA_OPINION_PERFECT_LINE = "Every card right. I counted twice, because th
 
 export function loadNovaQuirks() {
   const q = loadJSON(QUIRKS_KEY, {});
-  return !!q && typeof q === "object" && !Array.isArray(q) ? q : {};
+  if (!q || typeof q !== "object" || Array.isArray(q)) return {};
+  /* The loader heals what storage hands back (evening wave
+     Dec 15, hunter item 27): counters read as nonnegative
+     whole numbers, so a corrupt pop count can no longer make
+     her speak an undefined line or grow by string glue, and a
+     stamp in the future reads as no stamp, so one corrupt
+     date cannot silence the pop, the gag, the shelf, or an
+     opinion until that date. The poke lock is the one stamp
+     that is meant to sit in the future, by at most its hour,
+     so it is held to that reach instead of dropped. Fields
+     that are absent stay absent, and unknown fields ride
+     along untouched. */
+  const out = { ...q };
+  const count = (v) => (typeof v === "number" && Number.isFinite(v)
+    ? Math.max(0, Math.floor(v)) : 0);
+  const now = Date.now();
+  const stamp = (v) => (typeof v === "number" && Number.isFinite(v) && v > 0 && v <= now ? v : 0);
+  for (const key of ["popCount", "popDismissals", "popIgnores"]) {
+    if (key in out) out[key] = count(out[key]);
+  }
+  for (const key of ["lastPopAt", "gagAt", "shelfAt", "opinionPerfectAt", "opinionHardAt", "opinionFastAt", "opinionBrowAt"]) {
+    if (key in out) out[key] = stamp(out[key]);
+  }
+  if ("hasVisitedNova" in out) out.hasVisitedNova = out.hasVisitedNova === true;
+  if (out.pokes && typeof out.pokes === "object" && !Array.isArray(out.pokes)) {
+    const pokes = { ...out.pokes };
+    if ("count" in pokes) pokes.count = count(pokes.count);
+    if ("lastAt" in pokes) pokes.lastAt = stamp(pokes.lastAt);
+    if ("lockUntil" in pokes) {
+      pokes.lockUntil = typeof pokes.lockUntil === "number" && Number.isFinite(pokes.lockUntil)
+        && pokes.lockUntil > 0
+        ? Math.min(pokes.lockUntil, now + 3600 * 1000)
+        : 0;
+    }
+    if (pokes.turns && typeof pokes.turns === "object" && !Array.isArray(pokes.turns)) {
+      const turns = {};
+      for (const key of Object.keys(pokes.turns)) turns[key] = count(pokes.turns[key]);
+      pokes.turns = turns;
+    } else if ("turns" in pokes) pokes.turns = {};
+    out.pokes = pokes;
+  } else if ("pokes" in out) out.pokes = { count: 0, lastAt: 0, lockUntil: 0 };
+  return out;
 }
 export function saveNovaQuirks(q) { saveJSON(QUIRKS_KEY, q && typeof q === "object" ? q : {}); }
 
@@ -4337,7 +4413,7 @@ export function saveNovaQuirks(q) { saveJSON(QUIRKS_KEY, q && typeof q === "obje
    the same object, so the caller can skip the save. */
 export function recordNovaVisit(q) {
   const s = q && typeof q === "object" ? q : {};
-  if (s.hasVisitedNova) return s;
+  if (s.hasVisitedNova === true) return s;
   return { ...s, hasVisitedNova: true };
 }
 
@@ -4629,7 +4705,8 @@ export function loadNovaMemoryFacts() {
 export function opinionForEvent(evt, quirks, now) {
   const q = { ...(quirks && typeof quirks === "object" ? quirks : {}) };
   const e = evt || {};
-  const due = (key, cd) => !(typeof q[key] === "number" && now - q[key] < cd);
+  const due = (key, cd) => !(typeof q[key] === "number" && Number.isFinite(q[key])
+    && q[key] > 0 && q[key] <= now && now - q[key] < cd);
   if (e.perfectLesson && due("opinionPerfectAt", QUIRK_PERFECT_COOLDOWN_MS)) {
     q.opinionPerfectAt = now;
     return { line: NOVA_OPINION_PERFECT_LINE, face: "pleased", quirks: q };
@@ -4662,12 +4739,21 @@ export function opinionForEvent(evt, quirks, now) {
    store. */
 export function pokeStep(quirks, now) {
   const q = { ...(quirks && typeof quirks === "object" ? quirks : {}) };
-  const pokes = q.pokes && typeof q.pokes === "object" ? { ...q.pokes } : { count: 0, lastAt: 0, lockUntil: 0 };
-  if (pokes.lockUntil && now < pokes.lockUntil) {
+  const pokes = q.pokes && typeof q.pokes === "object" && !Array.isArray(q.pokes)
+    ? { ...q.pokes } : { count: 0, lastAt: 0, lockUntil: 0 };
+  /* A lock further out than its own hour is corrupt, not a
+     longer silence, and a future last poke is no poke. */
+  const lockUntil = typeof pokes.lockUntil === "number" && Number.isFinite(pokes.lockUntil)
+    && pokes.lockUntil <= now + QUIRK_POKE_LOCK_MS ? pokes.lockUntil : 0;
+  if (lockUntil && now < lockUntil) {
     return { face: "asleep", line: null, ignore: true, quirks: q };
   }
-  const gap = now - (pokes.lastAt || 0);
-  let count = gap > QUIRK_POKE_GAP_MS ? 0 : (pokes.count || 0);
+  const lastAt = typeof pokes.lastAt === "number" && Number.isFinite(pokes.lastAt)
+    && pokes.lastAt > 0 && pokes.lastAt <= now ? pokes.lastAt : 0;
+  const gap = now - lastAt;
+  const held = typeof pokes.count === "number" && Number.isFinite(pokes.count)
+    ? Math.max(0, Math.floor(pokes.count)) : 0;
+  let count = gap > QUIRK_POKE_GAP_MS ? 0 : held;
   count += 1;
   /* Her remembered patience shortens the ladder's fuse
      (2026-10-29, the dead state finding): the brain half of
@@ -4688,7 +4774,8 @@ export function pokeStep(quirks, now) {
   pokes.lastAt = now;
   const turns = pokes.turns && typeof pokes.turns === "object" ? { ...pokes.turns } : {};
   const serve = (step, variants) => {
-    const n = typeof turns[step] === "number" ? turns[step] : 0;
+    const n = typeof turns[step] === "number" && Number.isFinite(turns[step])
+      ? Math.max(0, Math.floor(turns[step])) : 0;
     turns[step] = n + 1;
     return variants[n % variants.length];
   };
@@ -4717,7 +4804,8 @@ export function pokeStep(quirks, now) {
 
 /* The gag and the shelf, her two slowest voices. */
 export function gagDue(quirks, now) {
-  const at = quirks && typeof quirks.gagAt === "number" ? quirks.gagAt : 0;
+  const raw = quirks && typeof quirks.gagAt === "number" ? quirks.gagAt : 0;
+  const at = Number.isFinite(raw) && raw > 0 && raw <= now ? raw : 0;
   return now - at >= QUIRK_GAG_COOLDOWN_MS;
 }
 
@@ -4737,7 +4825,8 @@ export function shelfCommentFor(obj, quirks, now) {
   if (seen.includes(obj.pathId)) return null;
   seen.push(obj.pathId);
   q.shelfSeen = seen;
-  const at = typeof q.shelfAt === "number" ? q.shelfAt : 0;
+  const rawAt = typeof q.shelfAt === "number" ? q.shelfAt : 0;
+  const at = Number.isFinite(rawAt) && rawAt > 0 && rawAt <= now ? rawAt : 0;
   if (now - at < QUIRK_SHELF_COOLDOWN_MS) return { line: null, quirks: q };
   q.shelfAt = now;
   const favorite = obj.glyph === "planet" || obj.category === "Space and Physics";
@@ -12876,8 +12965,9 @@ export function reminderFor({ profile, quests, loop, now } = {}) {
   const nowDate = now == null ? new Date() : (now instanceof Date ? now : new Date(now));
   const hour = nowDate.getHours();
   if (hour < base.reminderHour) return null;
-  const streak = base.streak || 0;
-  if (hour >= 22) {
+  const streak = typeof base.streak === "number" && Number.isFinite(base.streak)
+    ? Math.max(0, Math.floor(base.streak)) : 0;
+  if (hour >= 22 && streak > 0) {
     return {
       kind: "atrisk",
       title: "Your streak goes dark tonight",
@@ -15287,7 +15377,9 @@ export default function LearnView({ P, accent, at, onNavigate }) {
       const s = parsed.state;
       setCourses(loadLearnCourses());
       setClaims(loadClaims());
-      setProfile(touchStreak(loadProfile()));
+      /* Importing a file is not learning today, so the streak
+         reads as the file left it and nothing is touched. */
+      setProfile(streakOnRead(loadProfile()));
       setBuiltinProgress(loadBuiltinProgress());
       setSoundOn(s.sound);
       let progressMessage = "Imported. Your progress from the file is showing now.";
@@ -15304,7 +15396,10 @@ export default function LearnView({ P, accent, at, onNavigate }) {
   };
   useEffect(() => {
     refresh();
-    setProfile(touchStreak(loadProfile()));
+    /* Opening Nova reads the streak and shows it. It earns no
+       day and spends no freeze; finishing a lesson or a
+       review is what touches it. */
+    setProfile(streakOnRead(loadProfile()));
   }, []);
 
   /* Mounting this view is a Nova tab visit (2026-10-15):
@@ -15391,6 +15486,11 @@ export default function LearnView({ P, accent, at, onNavigate }) {
       const toXp = fromXp + xpGain;
       let p = awardSparksForRankUps({ ...base, xp: toXp }, fromXp, toXp);
       for (const id of newLessonIds) p = recordLoopEvent(p, todayKey(), { type: "lesson", lessonId: id });
+      /* Card XP alone earns no day. The Player passes the
+         finished lessons list only when a lesson or a review
+         sitting is complete, and that completion is the one
+         moment the streak touches today. */
+      if (Array.isArray(doneLessons) && doneLessons.length) p = touchStreak(p);
       saveProfile(p);
       return p;
     });
@@ -15503,6 +15603,10 @@ export default function LearnView({ P, accent, at, onNavigate }) {
       p = recordLoopEvent(p, todayKey(), { type: "lesson", lessonId: lesson.id });
       if (pct === 100) p = recordLoopEvent(p, todayKey(), { type: "perfect", lessonId: lesson.id });
       if (lesson.checkpoint === true) p = recordLoopEvent(p, todayKey(), { type: "checkpoint", lessonId: lesson.id });
+      /* A finished lesson is a learning day. Touching again
+         after handleProgress is safe: today is already in the
+         run, so no freeze can be spent twice. */
+      p = touchStreak(p);
       saveProfile(p);
       return p;
     });
@@ -15519,6 +15623,8 @@ export default function LearnView({ P, accent, at, onNavigate }) {
     const next = applyLessonResult(cur, path, lessonId, rec.best || 0, { review: true });
     saveBuiltinProgress(next);
     setBuiltinProgress(next);
+    /* A finished review is a learning day too. */
+    setProfile((prev) => touchStreak({ ...(prev || loadProfile()) }));
   };
 
   /* A finished review bench sitting (site debug fix lane,
@@ -15531,7 +15637,8 @@ export default function LearnView({ P, accent, at, onNavigate }) {
      record of its own to write to. */
   const handleBenchDone = (servedLessonIds) => {
     setProfile((prev) => {
-      const p = recordBenchSitting(prev || loadProfile(), todayKey());
+      /* A finished review sitting is a learning day. */
+      const p = touchStreak(recordBenchSitting(prev || loadProfile(), todayKey()));
       saveProfile(p);
       return p;
     });
@@ -15682,7 +15789,10 @@ export default function LearnView({ P, accent, at, onNavigate }) {
 
   const handlePlayerExit = () => {
     refresh();
-    setProfile(touchStreak(loadProfile()));
+    /* Leaving the Player earns nothing by itself, finished or
+       not. A lesson or review finished inside already touched
+       the streak at the moment it finished. */
+    setProfile(streakOnRead(loadProfile()));
     setBuiltinProgress(loadBuiltinProgress());
     if (screen.bundleStage === "warmup") {
       if (bundleStageDone.warmup) { startBundleLesson(); return; }

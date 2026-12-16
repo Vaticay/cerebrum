@@ -156,7 +156,7 @@ await test("clear dialog names what goes, what stays, and confirms with a toast"
   const a = settingsSrc.indexOf('<Dialog label="Clear all data"');
   const body = settingsSrc.slice(a, settingsSrc.indexOf(">Clear everything<", a));
   assert.ok(body.includes("inbox drafts, unsent question draft, and old Nova learning record"));
-  assert.ok(body.includes("collections, diagrams, your profile, documents"));
+  assert.ok(body.includes("collections, diagrams, your profile, and this device"));
   assert.ok(body.includes("clearWorkspaceLocalRecords(localStorage)"));
   assert.ok(body.includes('toast("Cleared. Your library, history and Bench are empty.")'));
 });

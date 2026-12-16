@@ -7,7 +7,12 @@ export function trendingDoiOf(item) {
   if (!item) return null;
   if (item.doi) return String(item.doi);
   const m = String(item.url || "").match(/doi\.org\/(.+)$/i);
-  return m ? decodeURIComponent(m[1]) : null;
+  if (!m) return null;
+  /* A malformed percent escape in one feed item must not throw
+     through dedupe and clustering and take the edition down with
+     it. The raw captured text still identifies the item for
+     dedupe, which is all this key is for. */
+  try { return decodeURIComponent(m[1]); } catch { return m[1]; }
 }
 /* ════════════════════════════════════════════════════════════════════
    VERIFIED MEDIA CONTRACT (2026-09-17)

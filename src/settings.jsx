@@ -15,6 +15,7 @@ import { buildCortexExport, parseCortexImport, applyCortexImport } from "./Learn
 import { clearE2EEMemory, confirmRecoveryPhrase, ensureE2EEDevice, getBackupInfo, getRecoveryPhrase, listBackups, listDevices, restoreFromPhrase, revokeDevice, uploadBackupNow } from "./e2ee/messaging.js";
 import { ZkSession, isValidRecoveryPhrase, makeItemId } from "./zkData.js";
 import { normalizePhrase } from "./e2ee/recovery.js";
+import { DOCMODE_STORE_KEY, clearDocStore } from "./docReader.js";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
 // Web Push VAPID public key — public by design (it goes into
@@ -2705,6 +2706,26 @@ export function clearWorkspaceLocalRecords(storage) {
   return failed;
 }
 
+/* Clear the documents opened in this browser, beside the records
+   above (2026-12-15). The shelf lives in one localStorage store
+   written by docReader.js, and Clear everything used to leave it
+   standing while the dialog promised documents were kept. It must
+   go through clearDocStore, never removeItem on the shelf key:
+   clearDocStore tombstones every document, so a stale tab saving
+   its old snapshot afterwards cannot bring the shelf back, where
+   removing the key would let that save resurrect it whole. A
+   refused clear returns the shelf key so the failure copy below
+   can name it. The
+   clear function is a parameter only so tests can refuse it. */
+export function clearWorkspaceDocuments(clearDocuments) {
+  const clear = typeof clearDocuments === "function" ? clearDocuments : clearDocStore;
+  try {
+    return clear() ? [] : [DOCMODE_STORE_KEY];
+  } catch {
+    return [DOCMODE_STORE_KEY];
+  }
+}
+
 /* Plain words for a clear this browser partly refused (2026-12-15).
    The helpers above used to swallow every removeItem failure and
    the dialog toasted Cleared either way, so records the person
@@ -2720,6 +2741,7 @@ export function clearEverythingFailureCopy(failedKeys) {
   if (has((k) => k === WORKSPACE_AWAY_KEY)) parts.push("your away news record");
   if (has((k) => [WORKSPACE_INBOX_DRAFTS_KEY, WORKSPACE_INBOX_OUTBOX_KEY, "cb_composer_draft_v1"].includes(k))) parts.push("your inbox drafts and unsent writing");
   if (has((k) => Object.values(WORKSPACE_LEARN_KEYS).includes(k) || k === "cerebrum-learn-xp")) parts.push("your old Nova learning record");
+  if (has((k) => k === "cb_docmode_docs_v1")) parts.push("your documents");
   if (!parts.length) parts.push("some records in this browser");
   const list = parts.length === 1 ? parts[0] : parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1];
   return "Cleared what this browser allowed. It would not remove " + list + ". That part is still here, so try clearing again.";
@@ -3882,7 +3904,7 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
             {/* Wave 3 — the old "Storage" section's Clear-all-data row used
                 the same inline Delete/Cancel expander pattern as the other
                 destructive confirmations. It is a Dialog sheet now. */}
-            <Section title="Erase" footer="Clears conversations, saved articles, and search history, in this browser and in your account's synced copy. Preferences, watched topics, collections, documents, and device encryption keys are kept.">
+            <Section title="Erase" footer="Clears conversations, saved articles, and search history, in this browser and in your account's synced copy, and the documents you opened in this browser. Preferences, watched topics, collections, and device encryption keys are kept.">
               <Row label="Clear all data" destructive onClick={() => setClearOpen(true)} last />
             </Section>
 
@@ -4079,14 +4101,14 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
       {clearOpen && (
         <Dialog label="Clear all data" onClose={() => setClearOpen(false)} zIndex={240}>
           <p style={{ fontSize: FONT_SIZES.body, fontWeight: 400, color: P.ink, lineHeight: 1.6, margin: "0 0 8px", fontFamily: "var(--cb-font)" }}>
-            Clear your conversations, saved articles, and search history, in this browser and in your account's synced copy, and your Bench sessions, Nova progress, and step checker workings in this browser, along with the record of which away news the Desk has already shown you. Your inbox drafts, unsent question draft, and old Nova learning record in this browser go too.
+            Clear your conversations, saved articles, and search history, in this browser and in your account's synced copy, and your Bench sessions, Nova progress, and step checker workings in this browser, along with the record of which away news the Desk has already shown you. Your inbox drafts, unsent question draft, and old Nova learning record in this browser go too, and so do the documents you opened in this browser.
           </p>
           <p style={{ fontSize: FONT_SIZES.label, fontWeight: 400, color: P.ink2, lineHeight: 1.6, margin: 0, fontFamily: "var(--cb-font)" }}>
-            Preferences, watched topics, collections, diagrams, your profile, documents, and this device's encryption keys are kept. This can't be undone.
+            Preferences, watched topics, collections, diagrams, your profile, and this device's encryption keys are kept. This can't be undone.
           </p>
           <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 20, flexWrap: "wrap" }}>
             <UIButton P={P} variant="ghost" onClick={() => setClearOpen(false)} style={{ padding: "12px 16px", minHeight: 48, fontSize: FONT_SIZES.label, fontWeight: 500, background: "transparent", color: P.ink2, border: `1px solid ${P.line2}`, borderRadius: RADIUS.md, cursor: "pointer", fontFamily: "var(--cb-font)" }}>Keep my data</UIButton>
-            <UIButton P={P} variant="ghost" onClick={() => { setSessions([]); setSaved([]); setHistory([]); const failed = [...clearWorkspaceBenchState(localStorage), ...clearWorkspaceDeriveState(localStorage), ...clearWorkspaceAwayState(localStorage), ...clearWorkspaceLocalRecords(localStorage)]; setClearOpen(false); sfx(); const failureCopy = clearEverythingFailureCopy(failed); if (failureCopy) toast(failureCopy, { tone: "error" }); else toast("Cleared. Your library, history and Bench are empty."); }} style={{ padding: "12px 16px", minHeight: 48, fontSize: FONT_SIZES.label, fontWeight: 500, background: "#d13438", color: "#fff", border: "none", borderRadius: RADIUS.md, cursor: "pointer", fontFamily: "var(--cb-font)" }}>Clear everything</UIButton>
+            <UIButton P={P} variant="ghost" onClick={() => { setSessions([]); setSaved([]); setHistory([]); const failed = [...clearWorkspaceBenchState(localStorage), ...clearWorkspaceDeriveState(localStorage), ...clearWorkspaceAwayState(localStorage), ...clearWorkspaceLocalRecords(localStorage), ...clearWorkspaceDocuments()]; setClearOpen(false); sfx(); const failureCopy = clearEverythingFailureCopy(failed); if (failureCopy) toast(failureCopy, { tone: "error" }); else toast("Cleared. Your library, history and Bench are empty."); }} style={{ padding: "12px 16px", minHeight: 48, fontSize: FONT_SIZES.label, fontWeight: 500, background: "#d13438", color: "#fff", border: "none", borderRadius: RADIUS.md, cursor: "pointer", fontFamily: "var(--cb-font)" }}>Clear everything</UIButton>
           </div>
         </Dialog>
       )}

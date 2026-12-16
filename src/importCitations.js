@@ -104,9 +104,14 @@ function safeUrl(v) {
   return /^https?:\/\//i.test(u) ? u : "";
 }
 
+/* Anchored four digit year, any century (2026-12-15): classics
+   before 1900 and dates past 2099 used to import with no year, and
+   a five digit number used to donate its last four digits. The
+   year must open the value, so 1859 and 1859-01-01 read, 12024
+   does not. */
 function yearOf(v) {
-  const m = clean(v).match(/(19|20)\d{2}/);
-  return m ? m[0] : "";
+  const m = clean(v).match(/^(\d{4})(?!\d)/);
+  return m ? m[1] : "";
 }
 
 /* LaTeX accent decoding for BibTeX values — best effort. Handles the
@@ -168,29 +173,46 @@ function decodeBibTeXValue(raw) {
   return clean(decodeBibTeXRaw(raw));
 }
 
-/* BibTeX authors come as "Last, First and Last2, First2". The library
-   stores a plain "First Last, First2 Last2" string. */
+/* One canonical author shape in the library: "First Last" per
+   person, people joined with ", " (2026-12-15). BibTeX writes
+   "Last, First and Last2, First2" and RIS writes one "Last, First"
+   per AU tag. RIS used to be stored as written, so two authors
+   became "Doe, Jane, Smith, John" and every re export split that
+   on commas into four invented authors. Both paths now flip each
+   name the same way. A suffix is kept with its person, whether it
+   arrives in BibTeX order "Doe, Jr., John" or RIS order
+   "Doe, John, Jr.". */
+const NAME_SUFFIXES = new Set([
+  "jr", "sr", "ii", "iii", "iv", "v", "phd", "md", "esq", "dds", "edd", "dphil",
+]);
+function isNameSuffix(part) {
+  return NAME_SUFFIXES.has(part.toLowerCase().replace(/\./g, ""));
+}
+function canonicalAuthorName(name) {
+  const n = clean(name);
+  if (!n.includes(",")) return n;
+  const parts = n.split(",").map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) return parts[0] || "";
+  const last = parts[0];
+  if (parts.length === 3 && isNameSuffix(parts[1]) && !isNameSuffix(parts[2])) {
+    return clean(`${parts[2]} ${last} ${parts[1]}`);
+  }
+  if (parts.length === 3 && isNameSuffix(parts[2]) && !isNameSuffix(parts[1])) {
+    return clean(`${parts[1]} ${last} ${parts[2]}`);
+  }
+  return clean(`${parts.slice(1).join(" ")} ${last}`);
+}
+
 function bibtexAuthors(raw) {
   return clean(raw)
     .split(/\s+and\s+/i)
-    .map((name) => {
-      const n = name.trim();
-      if (!n) return "";
-      if (n.includes(",")) {
-        const parts = n.split(",");
-        const last = parts.shift().trim();
-        const first = parts.join(",").trim();
-        return clean(first ? `${first} ${last}` : last);
-      }
-      return n;
-    })
+    .map(canonicalAuthorName)
     .filter(Boolean)
     .join(", ");
 }
 
-/* RIS authors are already "Last, First" per AU tag — keep as written. */
 function risAuthors(list) {
-  return list.map(clean).filter(Boolean).join(", ");
+  return list.map(canonicalAuthorName).filter(Boolean).join(", ");
 }
 
 /* ── Format detection ──────────────────────────────────────────────── */
@@ -198,7 +220,7 @@ function risAuthors(list) {
 export function detectCitationFormat(text) {
   if (!text || !String(text).trim()) return null;
   const src = String(text).replace(/^\uFEFF+/, "");
-  const bibIdx = src.search(/@\s*[A-Za-z]+\s*[{]/);
+  const bibIdx = src.search(/@\s*[A-Za-z]+\s*[{(]/);
   const risMatch = src.match(/^\s*TY\s+-/mi);
   if (bibIdx !== -1 && risMatch) {
     return bibIdx < risMatch.index ? "bibtex" : "ris";
@@ -214,13 +236,19 @@ export function detectCitationFormat(text) {
    and skipped without losing the entries that came before or after.
    Single pass (2026-12-15): the old splitter rescanned to the end of
    the file for every unbalanced entry, so a small damaged file froze
-   the tab. Here every entry start is a candidate recorded with the
-   delimiter depth it opened at. A candidate closes when that depth
-   comes back. A candidate that starts inside an entry that did close
-   is part of that entry, not a paper of its own. A candidate inside
-   an entry that never closed still counts, which is how the entry
-   after a broken one survives. Error strings are capped so a wrecked
-   file cannot stack thousands of them. */
+   the tab. Here every entry start is a candidate on a delimiter
+   stack. A candidate that starts inside an entry that did close is
+   part of that entry, not a paper of its own. A candidate inside an
+   entry that never closed still counts, which is how the entry
+   after a broken one survives. Error strings are capped so a
+   wrecked file cannot stack thousands of them.
+   Delimiters only count where BibTeX counts them (2026-12-15,
+   evening): a parenthesis inside a braced or quoted value is title
+   text, never the end of a parenthesis delimited entry, and a brace
+   inside a quoted value is text too. Counting every parenthesis
+   anywhere skipped real entries whose titles held an unbalanced
+   parenthesis, and cut others short at a closing parenthesis inside
+   the title. */
 const MAX_SPLIT_ERRORS = 20;
 function splitBibTeXEntries(src) {
   const entries = [];
@@ -228,39 +256,57 @@ function splitBibTeXEntries(src) {
   // Strip full-line comments (% at line start, per BibTeX convention).
   const text = src.replace(/^\uFEFF+/, "").split(/\r?\n/).filter((l) => !/^\s*%/.test(l)).join("\n");
   const candidates = [];
-  const stacks = { "{": [], "(": [] };
-  const depth = { "{": 0, "(": 0 };
+  // Stack of open delimiters. A frame is { ch, cand } where cand is
+  // the entry candidate that opened it, or null for a value brace or
+  // a bare parenthesis at field level.
+  const stack = [];
+  let inQuote = false;
   const startRe = /@([A-Za-z]+)\s*([{(])/y;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
+    if (inQuote) {
+      if (ch === '"' && text[i - 1] !== "\\") inQuote = false;
+      continue;
+    }
     if (ch === "@") {
       startRe.lastIndex = i;
       const m = startRe.exec(text);
       if (m) {
         const cand = {
           type: m[1].toLowerCase(),
-          openCh: m[2],
           start: i,
           bodyStart: i + m[0].length,
-          base: depth[m[2]],
           end: -1,
         };
         candidates.push(cand);
-        stacks[m[2]].push(cand);
-        depth[m[2]]++;
+        stack.push({ ch: m[2], cand });
         i = cand.bodyStart - 1;
         continue;
       }
     }
-    if (ch === "{" || ch === "(") {
-      depth[ch]++;
+    const top = stack[stack.length - 1];
+    if (ch === '"') {
+      // A quote opens a value only at entry level, where the frame
+      // on top is the entry itself. A quote inside a braced value
+      // is title text and opens nothing.
+      if (top && top.cand && top.cand.type !== "comment") inQuote = true;
+    } else if (ch === "{") {
+      if (text[i - 1] !== "\\") stack.push({ ch, cand: null });
+    } else if (ch === "(") {
+      // A parenthesis inside braces is text. At field level of a
+      // parenthesis entry it nests, so its closing mate is not
+      // mistaken for the end of the entry.
+      if (top && top.ch === "(" && text[i - 1] !== "\\") {
+        stack.push({ ch, cand: null });
+      }
     } else if (ch === "}" || ch === ")") {
       const openCh = ch === "}" ? "{" : "(";
-      depth[openCh]--;
-      const stack = stacks[openCh];
-      while (stack.length && stack[stack.length - 1].base === depth[openCh]) {
-        stack.pop().end = i;
+      if (top && top.ch === openCh && text[i - 1] !== "\\") {
+        const frame = stack.pop();
+        if (frame.cand) frame.cand.end = i;
       }
+      // A closing delimiter that does not match the frame on top is
+      // text inside a value, so it closes nothing.
     }
   }
   let closedUntil = -1;
@@ -284,8 +330,12 @@ function splitBibTeXEntries(src) {
 
 /* Parse the field list of one entry body (everything after the
    citation key). Values may be {braced}, "quoted", bare tokens, or
-   #-concatenations of those. */
-function parseBibTeXFields(body) {
+   #-concatenations of those. A bare token that names an @string
+   defined earlier in the file expands to that string, the way
+   Zotero and JabRef write journal names. A quote inside a braced
+   value is title text, so it never opens or closes a quoted value
+   here either. */
+function parseBibTeXFields(body, strings) {
   const fields = {};
   // Find the end of the citation key: first top-level comma.
   let depth = 0;
@@ -293,7 +343,7 @@ function parseBibTeXFields(body) {
   let keyEnd = -1;
   for (let i = 0; i < body.length; i++) {
     const ch = body[i];
-    if (ch === '"' && body[i - 1] !== "\\") inQuote = !inQuote;
+    if (ch === '"' && depth === 0 && body[i - 1] !== "\\") inQuote = !inQuote;
     else if (!inQuote && ch === "{") depth++;
     else if (!inQuote && ch === "}") depth--;
     else if (!inQuote && depth === 0 && ch === ",") { keyEnd = i; break; }
@@ -306,7 +356,7 @@ function parseBibTeXFields(body) {
   let cur = "";
   for (let i = 0; i < rest.length; i++) {
     const ch = rest[i];
-    if (ch === '"' && rest[i - 1] !== "\\") { inQuote = !inQuote; cur += ch; }
+    if (ch === '"' && depth === 0 && rest[i - 1] !== "\\") { inQuote = !inQuote; cur += ch; }
     else if (!inQuote && ch === "{") { depth++; cur += ch; }
     else if (!inQuote && ch === "}") { depth--; cur += ch; }
     else if (!inQuote && depth === 0 && ch === ",") { chunks.push(cur); cur = ""; }
@@ -319,12 +369,15 @@ function parseBibTeXFields(body) {
     if (eq === -1) continue;
     const name = clean(chunk.slice(0, eq)).toLowerCase();
     if (!name) continue;
-    fields[name] = parseBibTeXValue(chunk.slice(eq + 1).trim());
+    fields[name] = parseBibTeXValue(chunk.slice(eq + 1).trim(), strings);
   }
   return fields;
 }
 
-function parseBibTeXValue(raw) {
+/* The joined value before whitespace is collapsed, so a string
+   defined with a trailing space keeps it when a field builds on
+   it by concatenation. */
+function parseBibTeXValueRaw(raw, strings) {
   // Handle #-concatenation: month = jan # { 2020 }
   const parts = [];
   let depth = 0;
@@ -332,23 +385,46 @@ function parseBibTeXValue(raw) {
   let cur = "";
   for (let i = 0; i < raw.length; i++) {
     const ch = raw[i];
-    if (ch === '"' && raw[i - 1] !== "\\") { inQuote = !inQuote; cur += ch; }
+    if (ch === '"' && depth === 0 && raw[i - 1] !== "\\") { inQuote = !inQuote; cur += ch; }
     else if (!inQuote && ch === "{") { depth++; cur += ch; }
     else if (!inQuote && ch === "}") { depth--; cur += ch; }
     else if (!inQuote && depth === 0 && ch === "#") { parts.push(cur); cur = ""; }
     else cur += ch;
   }
   parts.push(cur);
+  return parts.map((part) => {
+    const t = part.trim();
+    if (t.startsWith("{") && t.endsWith("}") && t.length >= 2) {
+      return decodeBibTeXRaw(t.slice(1, -1));
+    }
+    if (t.startsWith('"') && t.endsWith('"') && t.length >= 2) {
+      /* Quoted values decode through the same path as braced ones
+         (2026-12-15): accents and grouping braces in a quoted
+         author or title used to survive raw into the library. */
+      return decodeBibTeXRaw(t.slice(1, -1));
+    }
+    const macro = strings && strings.get(t.toLowerCase());
+    if (macro != null) return macro;
+    return decodeBibTeXRaw(t);
+  }).join("");
+}
+
+function parseBibTeXValue(raw, strings) {
   // Join first, clean once: concatenation is literal in BibTeX, so
   // `{J. } # { Testing }` must keep the space between the parts.
-  return clean(parts.map((p) => {
-    const t = p.trim();
-    if (t.startsWith("{") && t.endsWith("}") && t.length >= 2) return decodeBibTeXRaw(t.slice(1, -1));
-    if (t.startsWith('"') && t.endsWith('"') && t.length >= 2) {
-      return t.slice(1, -1).replace(/\\"/g, '"');
-    }
-    return decodeBibTeXRaw(t);
-  }).join(""));
+  return clean(parseBibTeXValueRaw(raw, strings));
+}
+
+/* One @string definition: a name, an equals sign, and a value that
+   may itself build on strings defined earlier. Returns false when
+   the body holds no definition to read. */
+function readBibTeXString(body, strings) {
+  const eq = body.indexOf("=");
+  if (eq === -1) return false;
+  const name = clean(body.slice(0, eq)).toLowerCase();
+  if (!name || /\s/.test(name)) return false;
+  strings.set(name, parseBibTeXValueRaw(body.slice(eq + 1).trim(), strings));
+  return true;
 }
 
 export function parseBibTeX(text) {
@@ -360,12 +436,23 @@ export function parseBibTeX(text) {
   }
   const { entries, errors: splitErrors } = splitBibTeXEntries(src);
   errors.push(...splitErrors);
-  if (!entries.length && !errors.length) {
-    return { papers, errors: ["No BibTeX entries were found. Make sure the file has entries like @article{...}."] };
-  }
+  /* @string definitions are read in file order and @comment and
+     @preamble carry no paper (2026-12-15): all three used to be
+     reported as entries with no title, and a journal written as a
+     string name imported as that literal name. */
+  const strings = new Map();
+  let paperEntries = 0;
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
-    const n = i + 1;
+    if (entry.type === "comment" || entry.type === "preamble") continue;
+    if (entry.type === "string") {
+      if (!readBibTeXString(entry.body, strings)) {
+        errors.push("A @string definition could not be read and was skipped.");
+      }
+      continue;
+    }
+    paperEntries++;
+    const n = paperEntries;
     /* The cap actually stops the read (2026-12-14): the old check
        sat at the foot of a forEach callback, where return stopped
        nothing, so a 600 entry file imported all 600 and stacked a
@@ -376,7 +463,7 @@ export function parseBibTeX(text) {
       break;
     }
     try {
-      const f = parseBibTeXFields(entry.body);
+      const f = parseBibTeXFields(entry.body, strings);
       const title = clean(f.title);
       if (!title) {
         errors.push(`Entry ${n} (@${entry.type}) has no title, so it was skipped.`);
@@ -396,6 +483,9 @@ export function parseBibTeX(text) {
     } catch (e) {
       errors.push(`Entry ${n} (@${entry.type}) could not be read and was skipped.`);
     }
+  }
+  if (!paperEntries && !errors.length) {
+    return { papers, errors: ["No BibTeX entries were found. Make sure the file has entries like @article{...}."] };
   }
   return { papers, errors };
 }
@@ -492,7 +582,11 @@ export function parseRIS(text) {
     const url = safeUrl(first("UR")) || (doi ? `https://doi.org/${doi}` : "");
     const ty = first("TY").toUpperCase();
     papers.push({
-      authors: risAuthors([...all("AU"), ...all("A1"), ...all("A2"), ...all("A3"), ...all("A4")]),
+      /* A2 and ED name editors, not authors (2026-12-15): merging
+         them in credited the editor of a chapter as one of its
+         authors on every round trip. A3 and A4 stay, they name
+         tertiary and subsidiary authors. */
+      authors: risAuthors([...all("AU"), ...all("A1"), ...all("A3"), ...all("A4")]),
       title,
       journal: first("JO") || first("JF"),
       year: yearOf(first("PY") || first("Y1")),

@@ -626,7 +626,7 @@ await test("search loader: The Dive, honest stages, no fake progress", async () 
   assert.match(appSrc, /setDiveAscendId\(turnId\)/, "ascent trigger missing");
   assert.match(appSrc, /@keyframes cbAscend/, "ascent keyframes missing");
   // First-run honesty caption, plain words, shown once.
-  assert.match(appSrc, /Real stages\. No fake progress\. If a database is slow, you will see it waiting\./, "honesty caption missing");
+  assert.match(appSrc, /Real stages\. No fake progress\. If a source is slow, you will see it waiting\./, "honesty caption missing");
   assert.match(appSrc, /cb_dive_honesty/, "honesty caption is not first-run gated");
   // Reduced motion: static stage list, no snow, no descent animation,
   // and the light held still as a soft static edge. The stage names
