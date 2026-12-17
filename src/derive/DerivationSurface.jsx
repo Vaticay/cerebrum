@@ -326,15 +326,92 @@ function cutHandlers(current, cap, setNote) {
   };
 }
 
+/* The canonical DOI rule, the same in every copy: trim outer
+ * spaces, strip a doi: prefix or a doi.org link prefix, cut any
+ * query or fragment from a link, decode percent encoded
+ * characters once, refuse any space left inside, require the
+ * 10.<digits>/<suffix> shape with a suffix still standing after
+ * trailing citation punctuation is trimmed, and lowercase. A
+ * closing parenthesis that balances an opening one stays. An
+ * unbalanced one at the end is citation punctuation and goes. */
 function normalizeDoiForLookup(raw) {
-  const d = String(raw || "")
-    .trim()
-    .replace(/^doi:\s*/i, "")
-    .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")
-    .replace(/\/+$/, "")
-    .trim()
-    .replace(/[.,;:!?)\]]+$/, "");
-  return /^10\.\d{4,9}\//.test(d) ? d.toLowerCase() : null;
+  let d = String(raw || "").trim();
+  const link = d.match(/^https?:\/\/(www\.)?(dx\.)?doi\.org\//i);
+  if (link) {
+    d = d.slice(link[0].length);
+    const cut = d.search(/[?#]/);
+    if (cut >= 0) d = d.slice(0, cut);
+  } else {
+    d = d.replace(/^doi:\s*/i, "");
+  }
+  try { d = decodeURIComponent(d); } catch { /* keep the raw text */ }
+  if (/\s/.test(d)) return null;
+  d = d.replace(/\/+$/, "");
+  for (;;) {
+    const last = d.charAt(d.length - 1);
+    if (last && ".,;:!?]".includes(last)) { d = d.slice(0, -1); continue; }
+    if (last === ")") {
+      const opens = d.split("(").length - 1;
+      const closes = d.split(")").length - 1;
+      if (closes > opens) { d = d.slice(0, -1); continue; }
+    }
+    break;
+  }
+  const match = d.match(/^10\.\d{4,9}\/(.+)$/);
+  return match ? d.toLowerCase() : null;
+}
+
+/* The denominator the endpoint already returns: how many citing
+ * sentences are held, from how many citing papers, out of how
+ * many citations Semantic Scholar lists. Counts alone read as
+ * the whole reception of a paper. This line names the slice. */
+function evidenceDenominatorText(evidence) {
+  const ev = evidence || {};
+  const kept = Number(ev.kept) || 0;
+  const citingPapers = Number(ev.citingPapers) || 0;
+  const totalCitations = Number(ev.totalCitations) || 0;
+  if (kept <= 0 && citingPapers <= 0 && totalCitations <= 0) return "";
+  let text = kept > 0
+    ? kept + (kept === 1 ? " sentence" : " sentences") + " held"
+    : "Sentences held";
+  if (citingPapers > 0) {
+    text += " from " + citingPapers + (citingPapers === 1 ? " citing paper" : " citing papers");
+  }
+  if (totalCitations > 0) {
+    text += ", of " + totalCitations + (totalCitations === 1 ? " citation" : " citations") +
+      " Semantic Scholar lists for this paper";
+  }
+  return text + ".";
+}
+
+/* The evidence list is one page of the held set. When the page
+ * is shorter than the set, the line under the list says so, the
+ * same words the statements panel uses. */
+function showingFirstText(evidence) {
+  const ev = evidence || {};
+  const kept = Number(ev.kept) || 0;
+  const shown = Array.isArray(ev.items) ? ev.items.length : 0;
+  if (shown <= 0 || shown >= kept) return "";
+  return "Showing the first " + shown + " of " + kept + " sentences held.";
+}
+
+function EvidenceShowingFirst({ evidence }) {
+  const text = showingFirstText(evidence);
+  if (!text) return null;
+  return (
+    <p className="dv-note">
+      <span className="dv-tag">Evidence</span>
+      {text}
+    </p>
+  );
+}
+
+/* The example reason never becomes the reader reason, and a
+ * reason the reader wrote never vanishes under an edit. The
+ * reason clears on a claim or paper edit only while it still
+ * reads exactly as the loaded example read. */
+function shouldClearJustification(current, loadedExample) {
+  return Boolean(loadedExample) && String(current || "") === loadedExample;
 }
 
 /* Citing paper details for one evidence row. Only the parts that
@@ -367,21 +444,26 @@ function EvidenceCounts({ data, evidence, doi }) {
   }
   if (!data || data.failed) return null;
   const ev = evidence || { status: "collecting", counts: null, items: [] };
+  const denominator = evidenceDenominatorText(ev);
   let text;
   if (ev.counts) {
     const total = ev.counts.supporting + ev.counts.contradicting + ev.counts.mentioning;
     text =
-      total + (total === 1 ? " sentence" : " sentences") +
-      " from papers that cite this one. " + ev.counts.supporting + " support this paper. " +
+      (denominator || total + (total === 1 ? " sentence" : " sentences") +
+        " from papers that cite this one.") +
+      " " + ev.counts.supporting + " support this paper. " +
       ev.counts.contradicting + " go against it. " + ev.counts.mentioning + " only mention it.";
     if (ev.status === "collecting") text += " More are still being collected.";
     text += " The checker has not compared the words of your claim with the paper.";
   } else if (ev.status === "empty") {
     text = "No sentences from citing papers yet. This paper has been read, and none were found.";
+    if (denominator) text += " " + denominator;
   } else if (ev.status === "unavailable") {
     text = "No sentences from citing papers yet. This paper cannot be read yet.";
+    if (denominator) text += " " + denominator;
   } else {
     text = "No sentences from citing papers yet. They are still being collected.";
+    if (denominator) text += " " + denominator;
   }
   return (
     <p className="dv-note">
@@ -403,6 +485,17 @@ function EvidenceCounts({ data, evidence, doi }) {
  * the stored working like any other mend here. */
 function ChainWorking({ problem, theme = "light", onWork = null }) {
   const [steps, setSteps] = useState(() => problem.steps.map((s) => ({ ...s })));
+  /* The loaded example reason, when this working opened as the
+   * starter example. A stored working carries the reader reason,
+   * so nothing there counts as example text. A starter reopened
+   * after the reader wrote their own reason keeps that reason
+   * too, because it no longer matches a known example. */
+  const exampleJustificationRef = useRef((() => {
+    if (!problem.starter) return "";
+    const claim = problem.steps.find((s) => s.kind === "claim");
+    const loaded = claim ? claim.justification || "" : "";
+    return claimCases.some((c) => (c.step.justification || "") === loaded) ? loaded : "";
+  })());
   const [cutNotes, setCutNotes] = useState({});
   const [claimDataStored, setClaimData] = useState(null);
   const [scars, setScars] = useState(() => (Array.isArray(problem.scars) ? [...problem.scars] : []));
@@ -557,11 +650,14 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
     }
     setSteps((prev) => prev.map((s, j) => {
       if (j !== i) return s;
-      /* A new claim does not inherit the old claim reason. The
-         example reason is cleared the moment the words change,
-         and the field below is where the reader writes their
-         own. */
-      if (isClaim && statementChanged) return { ...s, statement: capped, justification: "" };
+      /* A new claim does not inherit the example reason. It is
+         cleared the moment the words change, and the field below
+         is where the reader writes their own. A reason the
+         reader wrote stays through the edit. */
+      if (isClaim && statementChanged &&
+          shouldClearJustification(s.justification, exampleJustificationRef.current)) {
+        return { ...s, statement: capped, justification: "" };
+      }
       return { ...s, [field]: capped };
     }));
   };
@@ -571,7 +667,13 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
     const doiChanged = claimStep && capped !== (claimStep.source ? claimStep.source.doi : "");
     if (doiChanged) setClaimData(null);
     setSteps((prev) => prev.map((s, j) => (j === claimIdx
-      ? { ...s, source: { doi: capped, title: "" }, ...(doiChanged ? { justification: "" } : {}) }
+      ? {
+          ...s,
+          source: { doi: capped, title: "" },
+          ...(doiChanged && shouldClearJustification(s.justification, exampleJustificationRef.current)
+            ? { justification: "" }
+            : {}),
+        }
       : s)));
   };
 
@@ -872,6 +974,7 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
         )}
 
         {claimEvidence.items.length > 0 && (
+          <>
           <div className="dv-evidence">
             {claimEvidence.items.map((item, i) => (
               <div className="dv-evrow dv-checked" key={i}>
@@ -890,6 +993,8 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
               </div>
             ))}
           </div>
+          <EvidenceShowingFirst evidence={claimEvidence} />
+          </>
         )}
       </div>
     </div>
@@ -935,6 +1040,10 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
     doi: claimCases[0].step.source.doi,
     title: claimCases[0].step.source.title || "",
   }));
+  /* The reason the loaded example brought with it. Editing the
+   * claim or the paper clears the reason only while it still
+   * reads as that example. A reason the reader wrote stays. */
+  const loadedExampleJustificationRef = useRef(claimCases[0].step.justification || "");
   const [pasteNote, setPasteNote] = useState("");
   const [claimCutNotes, setClaimCutNotes] = useState({});
   const [claimReveal, setClaimReveal] = useState(0);
@@ -1321,14 +1430,19 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
         [field]: capped,
         ...(field === "doi" ? { title: "" } : {}),
         /* The example reason never becomes the reader reason for
-           a claim or a paper they typed over it. */
-        ...((field === "statement" || field === "doi") && changed ? { justification: "" } : {}),
+           a claim or a paper they typed over it. A reason the
+           reader wrote stays through the edit. */
+        ...((field === "statement" || field === "doi") && changed &&
+            shouldClearJustification(prev.justification, loadedExampleJustificationRef.current)
+          ? { justification: "" }
+          : {}),
       };
     });
     setClaimReveal(0);
     setClaimDisputed(false);
   };
   const loadExample = (c) => {
+    loadedExampleJustificationRef.current = c.step.justification || "";
     setClaimData(null);
     setClaimForm({
       statement: c.step.statement,
@@ -1693,6 +1807,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                   </div>
                 ))}
               </div>
+              <EvidenceShowingFirst evidence={claimEvidence} />
             </div>
 
             <p className="dv-note" style={{ marginTop: 26 }}>

@@ -52,15 +52,41 @@ export const INGEST_PER_REQUEST_CAP = 5;
 const S2_BASE = "https://api.semanticscholar.org/graph/v1";
 const S2_FIELDS = "contexts,intents,isInfluential,citingPaper.paperId,citingPaper.title,citingPaper.year,citingPaper.externalIds";
 
+/* The canonical DOI rule, shared word for word across every copy
+ * that normalizes a DOI (evening wave Dec 16, item 8). Trim outer
+ * whitespace. Strip a leading doi: prefix or a doi.org link prefix.
+ * A link form loses its query string and fragment. Percent encoded
+ * characters decode once, with a bad escape falling back to the raw
+ * text. Any whitespace left anywhere rejects, so a pasted reference
+ * line can never become an anchor. The registrant shape must hold
+ * and the suffix must still be nonempty after trailing citation
+ * punctuation trims, so a bare registrant with a dot rejects. A
+ * balanced closing parenthesis at the end is part of the DOI and
+ * stays; an unbalanced one is citation wrapping and trims. */
 export function normalizeDoi(raw) {
-  const d = String(raw || "")
-    .trim()
-    .replace(/^doi:\s*/i, "")
-    .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")
-    .replace(/\/+$/, "")
-    .trim()
-    .replace(/[.,;:!?)\]]+$/, "");
-  return /^10\.\d{4,9}\//.test(d) ? d.toLowerCase() : null;
+  let d = String(raw || "").trim();
+  const link = /^https?:\/\/(www\.)?(dx\.)?doi\.org\//i;
+  if (link.test(d)) {
+    d = d.replace(link, "");
+    const cut = d.search(/[?#]/);
+    if (cut >= 0) d = d.slice(0, cut);
+  } else {
+    d = d.replace(/^doi:\s*/i, "");
+  }
+  try { d = decodeURIComponent(d); } catch { /* keep the raw text */ }
+  if (/\s/.test(d)) return null;
+  for (;;) {
+    const last = d.charAt(d.length - 1);
+    if (last && ".,;:!?/]".includes(last)) { d = d.slice(0, -1); continue; }
+    if (last === ")") {
+      const opens = (d.match(/\(/g) || []).length;
+      const closes = (d.match(/\)/g) || []).length;
+      if (closes > opens) { d = d.slice(0, -1); continue; }
+    }
+    break;
+  }
+  const m = /^10\.\d{4,9}\/(.+)$/.exec(d);
+  return m && m[1] ? d.toLowerCase() : null;
 }
 
 let tablesReady = false;
@@ -209,34 +235,98 @@ export function shapeStatementRows(doi, payload) {
     });
   }
   rows.sort((a, b) => (b.influential - a.influential) || ((b.citing_year || 0) - (a.citing_year || 0)));
-  return rows.slice(0, STATEMENTS_PER_ANCHOR_CAP);
+  if (rows.length <= STATEMENTS_PER_ANCHOR_CAP) return rows;
+  /* The cap keeps stance balance (evening wave Dec 16, item 5).
+   * Selection used to take the sorted head, so a heavily cited
+   * paper with 130 influential mentioning sentences dropped its
+   * one older contradicting sentence before counting ever saw it.
+   * Now the cap is dealt round robin across the three stances,
+   * contradicting first, then supporting, then mentioning, each
+   * stance queue keeping the influential then newest order. Room
+   * is reserved for contradicting and supporting rows before
+   * mentioning rows fill what is left, plentiful stances share
+   * the cap evenly, and scarce stances keep every row they have.
+   * The kept set then sorts back to influential first for the
+   * reader, so only selection changed, never presentation order. */
+  const queues = { contradicting: [], supporting: [], mentioning: [] };
+  for (const r of rows) (queues[r.stance] || queues.mentioning).push(r);
+  const kept = [];
+  while (kept.length < STATEMENTS_PER_ANCHOR_CAP) {
+    let dealt = false;
+    for (const stance of ["contradicting", "supporting", "mentioning"]) {
+      if (kept.length >= STATEMENTS_PER_ANCHOR_CAP) break;
+      const next = queues[stance].shift();
+      if (next) { kept.push(next); dealt = true; }
+    }
+    if (!dealt) break;
+  }
+  kept.sort((a, b) => (b.influential - a.influential) || ((b.citing_year || 0) - (a.citing_year || 0)));
+  return kept;
 }
 
 /* Ingest one anchor DOI end to end. Safe to call concurrently for
- * different DOIs; the ingest row's "collecting" claim keeps two runs
- * from working the same DOI at once. */
+ * different DOIs, and now safe for the same DOI too (evening wave
+ * Dec 16, item 11). The claim used to be an unconditional upsert,
+ * so two runs that both passed the needsIngest recheck before
+ * either claim landed both fetched, and the slower Semantic
+ * Scholar answer won no matter how old it was. The claim is now
+ * one conditional upsert that only lands while the row still
+ * needs ingest, judged by the same rule needsIngest applies: a
+ * ready or empty row past the fresh window, a throttled or error
+ * row whose retry time has come, or a collecting claim past its
+ * lease. The claim stamp is fetched_at, the existing timestamp
+ * column the claim already wrote; the schema carries no separate
+ * stamp column and none is added. Every settle write carries the
+ * stamp and only lands while the row still reads collecting with
+ * that exact stamp, so a run whose lease was reclaimed and
+ * settled by a newer run refuses to settle over it, on the ready
+ * path and the error path alike. opts.force is the explicit
+ * refresh path for internal callers: it may reclaim a settled or
+ * waiting row early, but it still cannot steal a live claim. */
 export async function ingestAnchor(env, doi, opts = {}) {
   if (!env || !env.DB) return { doi, status: "unavailable" };
   await ensureStatementTables(env);
-  const now = Date.now();
+  const claimStamp = Date.now();
+  const claimCondition = opts.force
+    ? "(statement_ingest.status <> 'collecting' OR ?2 - statement_ingest.fetched_at > ?4)"
+    : "((statement_ingest.status IN ('ready', 'empty') AND ?2 - statement_ingest.fetched_at > ?3) " +
+      "OR (statement_ingest.status IN ('throttled', 'error') AND ?2 >= statement_ingest.next_try) " +
+      "OR (statement_ingest.status = 'collecting' AND ?2 - statement_ingest.fetched_at > ?4))";
+  let claimed = false;
   try {
-    await env.DB.prepare(
+    const claim = await env.DB.prepare(
       "INSERT INTO statement_ingest (anchor_doi, status, fetched_at, next_try) VALUES (?1, 'collecting', ?2, 0) " +
-      "ON CONFLICT(anchor_doi) DO UPDATE SET status = 'collecting', fetched_at = excluded.fetched_at"
-    ).bind(doi, now).run();
+      "ON CONFLICT(anchor_doi) DO UPDATE SET status = 'collecting', fetched_at = excluded.fetched_at " +
+      "WHERE " + claimCondition
+    ).bind(doi, claimStamp, STATEMENTS_FRESH_MS, STATEMENTS_CLAIM_TTL_MS).run();
+    claimed = !claim || !claim.meta || claim.meta.changes !== 0;
   } catch (e) {
     console.error("statements claim failed:", safeErr(e));
+    return { doi, status: "error" };
+  }
+  if (!claimed) {
+    let status = "collecting";
+    try {
+      const row = await env.DB.prepare(
+        "SELECT status FROM statement_ingest WHERE anchor_doi = ?1"
+      ).bind(doi).first();
+      if (row && row.status) status = row.status;
+    } catch {}
+    return { doi, status, skipped: true };
   }
   const payload = await fetchS2Citations(doi, env, opts.fetchImpl);
   const doneAt = Date.now();
   if (!payload.ok) {
     const status = payload.throttled ? "throttled" : "error";
+    let settled = false;
     try {
-      await env.DB.prepare(
-        "UPDATE statement_ingest SET status = ?1, next_try = ?2, error = ?3 WHERE anchor_doi = ?4"
-      ).bind(status, doneAt + STATEMENTS_THROTTLE_RETRY_MS, payload.throttled ? "s2 429" : String(payload.error || "error"), doi).run();
+      const write = await env.DB.prepare(
+        "UPDATE statement_ingest SET status = ?1, next_try = ?2, error = ?3 " +
+        "WHERE anchor_doi = ?4 AND status = 'collecting' AND fetched_at = ?5"
+      ).bind(status, doneAt + STATEMENTS_THROTTLE_RETRY_MS, payload.throttled ? "s2 429" : String(payload.error || "error"), doi, claimStamp).run();
+      settled = !write || !write.meta || write.meta.changes !== 0;
     } catch {}
-    return { doi, status };
+    return { doi, status: settled ? status : "superseded" };
   }
   const rows = shapeStatementRows(doi, payload);
   /* The evidence event log's before picture (propagation slice
@@ -260,26 +350,52 @@ export async function ingestAnchor(env, doi, opts = {}) {
    * runner is cut after this point, the anchor is already served and
    * only the coverage total is approximate until the next refresh. */
   let citationsSeen = payload.total != null ? payload.total : payload.rows.length;
+  /* The swap is one D1 batch: delete, inserts, and the ready
+   * update land together or not at all (item 11). The delete used
+   * to run on its own first, so a failed insert left zero rows and
+   * an error status where held evidence had been serving verdicts.
+   * Every statement in the batch also carries the claim stamp
+   * guard, so a superseded run deletes and inserts nothing even
+   * though its batch still executes. The ready update runs last
+   * inside the batch because it is the write that moves the row
+   * off the claim stamp the earlier guards check. */
+  const stampGuard =
+    "EXISTS (SELECT 1 FROM statement_ingest WHERE anchor_doi = ?1 " +
+    "AND status = 'collecting' AND fetched_at = ?2)";
   try {
-    await env.DB.prepare("DELETE FROM citation_statements WHERE anchor_doi = ?1").bind(doi).run();
+    const batch = [
+      env.DB.prepare(
+        "DELETE FROM citation_statements WHERE anchor_doi = ?1 AND " + stampGuard
+      ).bind(doi, claimStamp),
+    ];
     const stmt = env.DB.prepare(
       "INSERT OR REPLACE INTO citation_statements (anchor_doi, citing_id, ctx_idx, citing_doi, citing_title, citing_year, context, intents, influential, stance, section) " +
-      "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
+      "SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11 " +
+      "WHERE EXISTS (SELECT 1 FROM statement_ingest WHERE anchor_doi = ?1 " +
+      "AND status = 'collecting' AND fetched_at = ?12)"
     );
-    const batch = rows.map((r) => stmt.bind(
-      r.anchor_doi, r.citing_id, r.ctx_idx, r.citing_doi, r.citing_title, r.citing_year,
-      r.context, JSON.stringify(r.intents), r.influential, r.stance, r.section
-    ));
-    if (batch.length) await env.DB.batch(batch);
-    await env.DB.prepare(
-      "UPDATE statement_ingest SET status = ?1, fetched_at = ?2, next_try = 0, citations_seen = ?3, statements_kept = ?4, error = NULL WHERE anchor_doi = ?5"
-    ).bind(rows.length ? "ready" : "empty", doneAt, citationsSeen, rows.length, doi).run();
+    for (const r of rows) {
+      batch.push(stmt.bind(
+        r.anchor_doi, r.citing_id, r.ctx_idx, r.citing_doi, r.citing_title, r.citing_year,
+        r.context, JSON.stringify(r.intents), r.influential, r.stance, r.section, claimStamp
+      ));
+    }
+    batch.push(env.DB.prepare(
+      "UPDATE statement_ingest SET status = ?1, fetched_at = ?2, next_try = 0, citations_seen = ?3, statements_kept = ?4, error = NULL " +
+      "WHERE anchor_doi = ?5 AND status = 'collecting' AND fetched_at = ?6"
+    ).bind(rows.length ? "ready" : "empty", doneAt, citationsSeen, rows.length, doi, claimStamp));
+    const results = await env.DB.batch(batch);
+    const readyWrite = Array.isArray(results) ? results[results.length - 1] : null;
+    if (readyWrite && readyWrite.meta && readyWrite.meta.changes === 0) {
+      return { doi, status: "superseded" };
+    }
   } catch (e) {
     console.error("statements store failed:", safeErr(e));
     try {
       await env.DB.prepare(
-        "UPDATE statement_ingest SET status = 'error', next_try = ?1, error = ?2 WHERE anchor_doi = ?3"
-      ).bind(doneAt + STATEMENTS_THROTTLE_RETRY_MS, safeErr(e), doi).run();
+        "UPDATE statement_ingest SET status = 'error', next_try = ?1, error = ?2 " +
+        "WHERE anchor_doi = ?3 AND status = 'collecting' AND fetched_at = ?4"
+      ).bind(doneAt + STATEMENTS_THROTTLE_RETRY_MS, safeErr(e), doi, claimStamp).run();
     } catch {}
     return { doi, status: "error" };
   }
@@ -299,8 +415,8 @@ export async function ingestAnchor(env, doi, opts = {}) {
     citationsSeen = listed;
     try {
       await env.DB.prepare(
-        "UPDATE statement_ingest SET citations_seen = ?1 WHERE anchor_doi = ?2"
-      ).bind(listed, doi).run();
+        "UPDATE statement_ingest SET citations_seen = ?1 WHERE anchor_doi = ?2 AND fetched_at = ?3"
+      ).bind(listed, doi, doneAt).run();
     } catch {}
   }
   return { doi, status: rows.length ? "ready" : "empty", kept: rows.length, total: citationsSeen };

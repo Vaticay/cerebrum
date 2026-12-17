@@ -40,12 +40,23 @@
 //   is not clean.
 
 export function normalizeRetractionDoi(raw) {
-  const d = String(raw || "")
-    .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")
-    .replace(/\/+$/, "")
-    .trim()
-    .replace(/[.,;:!?)\]]+$/, "");
-  return /^10\.\d{4,9}\//.test(d) ? d.toLowerCase() : null;
+  let d = String(raw || "").trim();
+  d = d.replace(/^doi:\s*/i, "");
+  const linkPrefix = /^https?:\/\/(?:www\.)?(?:dx\.)?doi\.org\//i;
+  if (linkPrefix.test(d)) {
+    d = d.replace(linkPrefix, "").split(/[?#]/)[0];
+  }
+  try { d = decodeURIComponent(d); } catch { /* keep the raw text */ }
+  if (/\s/.test(d)) return null;
+  while (/[.,;:!?)\]\/]$/.test(d)) {
+    if (d.endsWith(")")) {
+      const opens = (d.match(/\(/g) || []).length;
+      const closes = (d.match(/\)/g) || []).length;
+      if (closes <= opens) break;
+    }
+    d = d.slice(0, -1);
+  }
+  return /^10\.\d{4,9}\/.+$/.test(d) ? d.toLowerCase() : null;
 }
 
 function datePartsToIso(parts) {

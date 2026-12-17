@@ -16652,8 +16652,14 @@ export function remapBriefClaimsToPool(claims, fromPapers, toPapers) {
 }
 
 export function buildExtractiveSynthesis(papers, briefClaims, ctx = {}) {
-  // ctx (optional): { query, sourcesQueried, relevanceGatedOut, ambiguity, aiGateReason,
+  // ctx (optional): { query, mode, stanceByIdx, sourcesQueried, relevanceGatedOut, ambiguity, aiGateReason,
   //   isNameSearch, isFollowupMode } .
+  // `mode` is the ask mode (evening Dec 16, item 6). In verify mode
+  // this builder cannot write a verdict, and it must say so first
+  // instead of silently serving the explain shape. Excerpts group
+  // under supports and argues against headings only where a stance
+  // is actually known (a paper stance field, or ctx.stanceByIdx
+  // keyed by citation index); otherwise they group neutrally.
   // feeds the computed "How solid is this?" section and the ambiguity note.
   // `query` powers the substrate-drift demotion (see below).
   // `aiGateReason` ("signin-required" | "free-cap" | "lite-cap" | null) names
@@ -16664,6 +16670,12 @@ export function buildExtractiveSynthesis(papers, briefClaims, ctx = {}) {
   // ("The short answer" / "What the research shows" / "Where researchers
   // disagree" / "How solid is this?" / "What would change this") so a
   // degraded answer reads as the same product, not a different one.
+  const verifyMode = !!(ctx && ctx.mode === "verify");
+  const VERIFY_OPENING =
+    "## The verdict\n\n" +
+    "No verdict could be written for this claim. What follows is assembled " +
+    "directly from the papers below, so the evidence is still in front of you.\n";
+  const withVerifyOpening = (md) => (verifyMode && md ? VERIFY_OPENING + "\n" + md : md);
   try {
     // GATE PRECEDENCE FOR JUDGING (2026-10-13): every instrument in
     // this builder judges papers and sentences through the group
@@ -17002,7 +17014,7 @@ export function buildExtractiveSynthesis(papers, briefClaims, ctx = {}) {
         const qType = classifyQuestionType(ctx && ctx.query);
         if (qType.type === "definition" && qType.term) {
           const defAnswer = buildDefinitionAnswer(qType.term, pool, ctx);
-          if (defAnswer) { lastExtractiveTier = "definition"; return defAnswer; }
+          if (defAnswer) { lastExtractiveTier = "definition"; return withVerifyOpening(defAnswer); }
         }
       } catch (cbErr) { console.error("[Cerebrum] search.js definition fast path:", cbErr); }
       // BACKGROUND ANSWER (2026-10-08): before surrendering, try the
@@ -17011,7 +17023,7 @@ export function buildExtractiveSynthesis(papers, briefClaims, ctx = {}) {
       // they are. Dusty's rule: the search works every time.
       try {
         const bg = buildBackgroundAnswer(items, pool, ctx, extractionQuality);
-        if (bg && bg.md) { lastExtractiveTier = bg.tier; return bg.md; }
+        if (bg && bg.md) { lastExtractiveTier = bg.tier; return withVerifyOpening(bg.md); }
       } catch (cbErr) { console.error("[Cerebrum] search.js background answer:", cbErr); }
       lastExtractiveTier = "weak";
       // Related topics for the true dead end (2026-10-08): the weak answer
@@ -17021,7 +17033,7 @@ export function buildExtractiveSynthesis(papers, briefClaims, ctx = {}) {
         const topics = deriveRelatedTopics(ctx && ctx.query, qTerms);
         if (topics.length > 0) ctx = { ...ctx, relatedTopics: topics };
       } catch { /* best-effort */ }
-      return buildWeakEvidenceAnswer(shelfPool.slice(0, poolCap), shelfPool, ctx, extractionQuality);
+      return withVerifyOpening(buildWeakEvidenceAnswer(shelfPool.slice(0, poolCap), shelfPool, ctx, extractionQuality));
     }
     lastExtractiveTier = "research";
 
@@ -17057,9 +17069,11 @@ export function buildExtractiveSynthesis(papers, briefClaims, ctx = {}) {
     // body, before the lede (2026-10-23, audit L4-6): a degraded
     // run no longer wears the synthesis's clothes with the one
     // honest line saved for the end. The closing line stays too.
-    let md = "## Summary\n\n" +
-      "*Assembled directly from the papers below, without AI synthesis.*\n\n";
-    if (isExistenceQuestion(ctx && ctx.query)) {
+    let md = verifyMode
+      ? VERIFY_OPENING
+      : "## Summary\n\n" +
+        "*Assembled directly from the papers below, without AI synthesis.*\n\n";
+    if (!verifyMode && isExistenceQuestion(ctx && ctx.query)) {
       const support = findExistenceSupport(items, ctx.query, ctx.queryAnalysis);
       // The existence line's claim enters the takeClaim
       // fingerprint registry before the lede selects (2026-10-23,
@@ -17120,7 +17134,12 @@ export function buildExtractiveSynthesis(papers, briefClaims, ctx = {}) {
       ((claimWords(a.text) > 45 ? 1 : 0) - (claimWords(b.text) > 45 ? 1 : 0)) ||
       (a.idx - b.idx) || (b.score - a.score)
     );
+    // Verify mode prints no lede (evening Dec 16, item 6): loose
+    // excerpts under the verdict heading would read as a ruling
+    // this builder never made. Skipping selection entirely keeps
+    // every claim fingerprint free for the grouped sections below.
     for (const c of ledeOrder) {
+      if (verifyMode) break;
       if (c.score < 0 || usedIdx.has(c.idx)) continue;
       // Lede engagement (2026-10-23, audit L4-6): a lede sentence
       // must pass the same question engagement test the honesty
@@ -17179,7 +17198,7 @@ export function buildExtractiveSynthesis(papers, briefClaims, ctx = {}) {
     // standing specimen. The honesty gate's early returns above
     // never reach this block: a tier that could not support a
     // research answer makes no method claim at all.
-    if (methodPlan) {
+    if (methodPlan && !verifyMode) {
       // A method step excerpt must come from a paper the method
       // tier classifies as a method paper for this method
       // (2026-10-23, audit L4-6), not from a regex step match
@@ -17236,6 +17255,47 @@ export function buildExtractiveSynthesis(papers, briefClaims, ctx = {}) {
       }
     }
 
+    if (verifyMode) {
+      // Grouped excerpts (evening Dec 16, item 6). A supports or
+      // argues against heading prints only where a stance is
+      // actually known for that paper. Everything else sits in
+      // the neutral grouping, named as such, because sorting an
+      // excerpt into a side by vibes would be a verdict in
+      // disguise.
+      const stanceOf = (it) => {
+        const byIdx = ctx && ctx.stanceByIdx;
+        const raw = (byIdx && typeof byIdx.get === "function" ? byIdx.get(it.idx) : byIdx && byIdx[it.idx]) ||
+          (it.p && (it.p.stance || it.p.claimStance)) || "";
+        const word = String(raw).trim().toLowerCase();
+        if (["supporting", "supports", "support", "for"].includes(word)) return "supports";
+        if (["contradicting", "contradicts", "against", "opposing", "opposes"].includes(word)) return "against";
+        return "unknown";
+      };
+      const groups = { supports: [], against: [], unknown: [] };
+      for (const it of items) {
+        const srcLines = it.findings.length ? it.findings : [it.titleClaim];
+        for (const line of srcLines) {
+          if (!line) continue;
+          const kept = takeClaim(line);
+          if (kept) groups[stanceOf(it)].push("- " + kept + " [" + it.idx + "]");
+        }
+      }
+      const neutralNote =
+        "For the excerpts below, which side each paper takes on the claim is not known here. " +
+        "Read them as the evidence in hand, not as a ruling.\n\n";
+      if (groups.supports.length || groups.against.length) {
+        md += "\n## What supports it\n\n" +
+          (groups.supports.length ? groups.supports.join("\n") + "\n" : "No excerpt in hand is known to support it.\n");
+        md += "\n## What argues against it\n\n" +
+          (groups.against.length ? groups.against.join("\n") + "\n" : "No excerpt in hand is known to argue against it.\n");
+        if (groups.unknown.length) {
+          md += "\n## What the papers say\n\n" + neutralNote + groups.unknown.join("\n") + "\n";
+        }
+      } else {
+        md += "\n## What the papers say\n\n" + neutralNote +
+          (groups.unknown.length ? groups.unknown.join("\n") + "\n" : "No excerpts could be pulled from the papers below.\n");
+      }
+    } else {
     md += "\n## What the research shows\n";
     if (anyAbstractFindings) {
       // Shared-vocabulary clustering: each paper joins the cluster it shares
@@ -17320,6 +17380,7 @@ export function buildExtractiveSynthesis(papers, briefClaims, ctx = {}) {
         md += "- **" + kept + "**" + (venue ? " . " + venue : "") + " [" + it.idx + "]\n";
       }
     }
+    }
 
     // ── The three computed sections: disagreements, confidence/gaps,
     // falsification. Same five-section contract as the AI path; every line
@@ -17382,7 +17443,7 @@ export function buildExtractiveSynthesis(papers, briefClaims, ctx = {}) {
     // check runs, so the line asserts nothing about it (defect 1;
     // the pipeline appends the real result after the check).
     const conf = buildConfidenceLine(citedPapers, dVerdict, { extractive: true, tier: "research", factCheckChecked: null });
-    md += "\n## How solid is this?\n\n" + conf.line + "\n";
+    md += (verifyMode ? "\n## How confident to be\n\n" : "\n## How solid is this?\n\n") + conf.line + "\n";
     // The cite cap means relevant papers can go uncited: say so plainly,
     // with the exact counts, so "withheld" (relevance bar) is never confused
     // with "retrieved but not cited" (the cap). The frontend labels uncited
@@ -28722,8 +28783,11 @@ export function buildBulletproofSystemPrompt({ id = "", structure = "", useEvide
 }
 
 /* buildQualityRetrySystemPrompt: the quality retry's system
- * prompt, with the shared contract appended. */
-export function buildQualityRetrySystemPrompt() {
+ * prompt, with the shared contract appended. The caller hands in
+ * the active mode structure (evening Dec 16, item 6): a Check a
+ * claim retry that dropped the verdict sections silently served
+ * an explain answer on the weakest leg. */
+export function buildQualityRetrySystemPrompt({ structure = "" } = {}) {
   return "You are a scientific expert writing a research synthesis. CRITICAL RULES:\n\n" +
     "1. SYNTHESIZE . do NOT list papers one by one. Make claims and cite multiple sources inline.\n" +
     "   BAD: '[1] found X. [2] showed Y. [3] demonstrated Z.'\n" +
@@ -28737,18 +28801,26 @@ export function buildQualityRetrySystemPrompt() {
     "6. Italicize species: _E. coli_. Quantify: give numbers, not 'significant'.\n" +
     "7. TEACH, DO NOT REPORT: phrase claims as facts about the world, explained plainly, with citations as support. BAD: 'A 2021 study found that gut microbes shift as larvae grow.' GOOD: 'Gut microbes shift as larvae grow, with early instars dominated by _Proteobacteria_ [1][3].' Paper framing only where papers disagree or a single weak source carries a claim.\n\n" +
     "8. EXISTENCE SCOPE: if the question asks whether any papers report something and none of the sources does, write 'I could not find one in the papers retrieved here. That is not proof that none exists.' Never state a field wide negative ('no paper does X', 'the literature does not contain X') from a retrieved set.\n\n" +
-    SYNTHESIS_CONTRACT_TEXT;
+    SYNTHESIS_CONTRACT_TEXT +
+    (structure
+      ? "\n\nThe output structure below governs the shape of the answer, and its first section is where the direct claim goes.\n\n" + structure
+      : "");
 }
 
 /* buildCitationRetrySystemPrompt: the citation retry's system
- * prompt, with the shared contract appended. */
-export function buildCitationRetrySystemPrompt() {
+ * prompt, with the shared contract appended. The caller hands in
+ * the active mode structure (evening Dec 16, item 6), for the
+ * same reason the quality retry carries it. */
+export function buildCitationRetrySystemPrompt({ structure = "" } = {}) {
   return "You are a scientific expert. Write a thorough, accurate answer. " +
     "Cite papers ONLY if they directly address the question's specific topic and organism. " +
     "If none of the papers are relevant, say so briefly and do not invent findings . summarize only what the papers actually report, and mark any general background as such. " +
     "If the question asks whether any papers report something and none of the papers above does, say 'I could not find one in the papers retrieved here. That is not proof that none exists.' Never state a field wide negative from a retrieved set. " +
     "An honest short answer is better than wrong citations. SYNTHESIZE . do not list sources. Teach plainly: state findings as facts about the world with citations attached as support, not as reports about the papers; paper framing only where provenance matters. " +
-    SYNTHESIS_CONTRACT_TEXT;
+    SYNTHESIS_CONTRACT_TEXT +
+    (structure
+      ? "\n\nThe output structure below governs the shape of the answer, and its first section is where the direct claim goes.\n\n" + structure
+      : "");
 }
 
 /* scoreAnswerQuality (2026-10-23, audit L4-5): the score is a
@@ -40731,7 +40803,7 @@ async function runSearchPipeline(pctx) {
     // Skipped when the definition fast path already served.
     if (!aiOK && wavesAllowed && !budgetDenied && !skipWavesForDefinition && Date.now() < synthesisDeadline && msLeft() > 4000 && waveWindowViable(synthesisWindowMs(synthesisDeadline, Date.now()))) {
       const bulletproofSystem = buildBulletproofSystemPrompt({
-        id: ID, structure: STRUCTURE, useEvidence,
+        id: ID, structure: ACTIVE_STRUCTURE, useEvidence,
         // EXISTENCE SCOPE, wave 3 parity (2026-10-22, logic audit
         // L4-1, landed at 268707c in this wording): passed in here
         // so the bulletproof call site states it and the shared
@@ -41294,7 +41366,7 @@ async function runSearchPipeline(pctx) {
       // the deadline.
       if (qualityScore < 35 && token && msLeft() > 9000 && !draftPassesBinding && (synthesisDeadline - Date.now()) > RETRY_RACE_CLOSE_MS) {
         // Build a retry prompt that's EXTREMELY explicit about what went wrong
-        const retrySystemPrompt = buildQualityRetrySystemPrompt();
+        const retrySystemPrompt = buildQualityRetrySystemPrompt({ structure: ACTIVE_STRUCTURE });
 
         const retryMsgs = [
           { role: "system", content: retrySystemPrompt },
@@ -41418,7 +41490,7 @@ async function runSearchPipeline(pctx) {
         citationRetryAttempted = true;
         try {
           const retryMsgs2 = [
-            { role: "system", content: buildCitationRetrySystemPrompt() },
+            { role: "system", content: buildCitationRetrySystemPrompt({ structure: ACTIVE_STRUCTURE }) },
             { role: "user", content: "Papers:\n\n" + evidence + "\n\n---\nQuestion: " + query +
               "\n\nA previous draft of this answer carried no citations at all. Write the answer again and cite the papers inline as [1], [2], etc. after the claims they support, using only the numbered papers above. Every key claim needs a citation." },
           ];
@@ -41951,6 +42023,7 @@ async function runSearchPipeline(pctx) {
         }
         const ext = buildExtractiveSynthesis(extPool, extBriefClaims, {
           query: searchQuery,
+          mode,
           queryAnalysis,
           // The depth setting reaches the extractive assembly too
           // (v31): a Detailed request that lands on this path gets
@@ -42219,6 +42292,7 @@ async function runSearchPipeline(pctx) {
         sourceList = evidencePapers.map(toSourceEntry);
         const extZ = buildExtractiveSynthesis(prunedZ.papers, extZClaims, {
           query: searchQuery,
+          mode,
           queryAnalysis: analyzeQuery(searchQuery),
           answerLength,
           dynLookup: gateDynZ,
@@ -43096,7 +43170,7 @@ async function runSearchPipeline(pctx) {
                   evidencePapers = rebuildPool;
                   sourceList = evidencePapers.map(toSourceEntry);
                   const extServe = buildExtractiveSynthesis(rebuildPool, extServeClaims, {
-                    query: searchQuery, queryAnalysis: analyzeQuery(searchQuery), answerLength,
+                    query: searchQuery, mode, queryAnalysis: analyzeQuery(searchQuery), answerLength,
                     dynLookup: gateDynServe, isNameSearch, isFollowupMode,
                     sourcesQueried: publicSourcesQueried(), relevanceGatedOut, ambiguity,
                     aiGateReason: null,
@@ -43204,7 +43278,7 @@ async function runSearchPipeline(pctx) {
                     evidencePapers = thinPool;
                     sourceList = evidencePapers.map(toSourceEntry);
                     const extThin = buildExtractiveSynthesis(thinPool, extThinClaims, {
-                      query: searchQuery, queryAnalysis: analyzeQuery(searchQuery), answerLength,
+                      query: searchQuery, mode, queryAnalysis: analyzeQuery(searchQuery), answerLength,
                       dynLookup: gateDynThin, isNameSearch, isFollowupMode,
                       sourcesQueried: publicSourcesQueried(), relevanceGatedOut, ambiguity,
                       aiGateReason: null,

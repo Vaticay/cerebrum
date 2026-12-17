@@ -345,7 +345,7 @@ await test("the share dialog prefers the record URL and labels the fallback hone
   const dlgAt = appSrc.indexOf("const recordUrl = shareRecordUrl(t);");
   assert.ok(dlgAt > 0, "the share dialog does not consult the record helper");
   const dlg = appSrc.slice(dlgAt, dlgAt + 700);
-  assert.ok(dlg.includes('window.location.origin + "/?q=" + encodeURIComponent(t.q)'),
+  assert.ok(dlg.includes('shareAskUrl(window.location.origin, t)'),
     "the rerun link is gone instead of kept as the fallback");
   assert.ok(dlg.includes('"\\nThis link runs the question again, so the answer may differ from this one."'),
     "the shared text does not warn that a rerun can answer differently");

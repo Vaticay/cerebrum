@@ -28,13 +28,42 @@ import { normalizeRetractionDoi, crossrefNotices, pubmedSignal, openAlexSignal, 
 // A DOI anywhere inside a pasted reference line. The pattern is
 // deliberately the loose half: normalizeRetractionDoi applies the
 // strict shape check and trims the trailing punctuation a citation
-// leaves behind (periods, closing brackets, commas).
-const DOI_IN_LINE = /10\.\d{4,9}\/[^\s"'<>]+/;
+// leaves behind (periods, closing brackets, commas). Angle
+// brackets stay in the run because legacy SICI DOIs carry them
+// between DOI characters; only an unbalanced trailing angle
+// bracket, the wrapper a citation puts round a link, is trimmed
+// here. A balanced trailing closing parenthesis is part of the
+// DOI and the normalizer keeps it; an unbalanced one is trimmed.
+const DOI_IN_LINE = /10\.\d{4,9}\/[^\s"'`]+/;
 
 export function extractDoiFromLine(line) {
-  const m = String(line || "").match(DOI_IN_LINE);
+  const text = String(line || "");
+  const m = text.match(DOI_IN_LINE);
   if (!m) return null;
-  return normalizeRetractionDoi(m[0]);
+  let raw = m[0];
+  // Link form: a query string or fragment after a doi.org link is
+  // tracking dressing, never part of the DOI it names.
+  const before = text.slice(0, m.index);
+  if (/(?:https?:\/\/)?(?:www\.)?(?:dx\.)?doi\.org\/$/i.test(before)) {
+    raw = raw.split(/[?#]/)[0];
+  }
+  while (raw.length) {
+    const last = raw.charAt(raw.length - 1);
+    if (".,;:!?]}".includes(last)) { raw = raw.slice(0, -1); continue; }
+    if (last === "<") { raw = raw.slice(0, -1); continue; }
+    if (last === ">") {
+      const opens = (raw.match(/</g) || []).length;
+      const closes = (raw.match(/>/g) || []).length;
+      if (closes > opens) { raw = raw.slice(0, -1); continue; }
+    }
+    if (last === ")") {
+      const opens = (raw.match(/\(/g) || []).length;
+      const closes = (raw.match(/\)/g) || []).length;
+      if (closes > opens) { raw = raw.slice(0, -1); continue; }
+    }
+    break;
+  }
+  return normalizeRetractionDoi(raw);
 }
 
 // Split pasted text into one entry per non empty line. Duplicate
@@ -58,7 +87,10 @@ export function parseReferenceLines(text) {
 }
 
 function crossrefYear(message) {
-  const parts = (message && (message.issued || message.published || message["published-print"] || message["published-online"] || message.created)) || null;
+  // No issued date means no year. The record created date is when
+  // the deposit landed, and showing it as the publication year
+  // states a fact the record never gave.
+  const parts = (message && (message.issued || message.published || message["published-print"] || message["published-online"])) || null;
   const dp = parts && Array.isArray(parts["date-parts"]) ? parts["date-parts"][0] : null;
   const y = Array.isArray(dp) ? Number(dp[0]) : NaN;
   return Number.isFinite(y) && y > 0 ? y : null;
@@ -86,24 +118,154 @@ export function crossrefMeta(message) {
   if (!message || typeof message !== "object") return null;
   const title = Array.isArray(message.title) ? String(message.title[0] || "").trim() : "";
   const journal = Array.isArray(message["container-title"]) ? String(message["container-title"][0] || "").trim() : "";
+  const first = message && Array.isArray(message.author) ? message.author.find((a) => a && (a.family || a.name)) : null;
   return {
     title: title || null,
     authors: crossrefAuthors(message) || null,
+    firstAuthor: first ? String(first.family || first.name).trim() || null : null,
     year: crossrefYear(message),
     journal: journal || null,
   };
 }
 
+// Pasted line against the paper the DOI names. Conservative by
+// design: a field is named only where the line plainly carries it
+// and plainly disagrees. A bare DOI, a short line, a year one off
+// (online against print), an abbreviated title that still shares
+// its key words, and a line carrying several years all stay as
+// they were. The result lists which of title, author, year
+// disagreed, in that order.
+const TITLE_STOP = new Set(("the a an and or of in on for with to from by at as is are was were be been " +
+  "study studies effect effects analysis review research results using based among between during " +
+  "patients patient human humans journal volume issue pages page doi et al").split(" "));
+
+function plainWords(text) {
+  return String(text || "")
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
+}
+
+function stemWord(w) {
+  if (w.length > 5 && w.endsWith("ies")) return w.slice(0, -3) + "y";
+  if (w.length > 5 && (w.endsWith("ing") || w.endsWith("ed"))) return w.replace(/(ing|ed)$/, "");
+  if (w.length > 4 && w.endsWith("es")) return w.slice(0, -2);
+  if (w.length > 3 && w.endsWith("s")) return w.slice(0, -1);
+  return w;
+}
+
+function significantWords(text) {
+  const out = new Set();
+  for (const w of plainWords(text)) {
+    if (w.length < 3 || /^\d+$/.test(w) || TITLE_STOP.has(w)) continue;
+    out.add(stemWord(w));
+  }
+  return out;
+}
+
+function lineWithoutDoi(line) {
+  return String(line || "")
+    .replace(/10\.\d{4,9}\/\S+/g, " ")
+    .replace(/(?:https?:\/\/)?(?:www\.)?(?:dx\.)?doi\.org\/?/gi, " ")
+    .replace(/\bdoi\b/gi, " ");
+}
+
+// The family name a line opens with, only where the opening has a
+// plain author shape: family then initials, family comma initials,
+// family et al, or initials then family with a comma or et al.
+// Anything else carries no first author to compare.
+function lineFirstAuthor(line) {
+  const text = lineWithoutDoi(line).trim()
+    .replace(/^[\[(]?\d+[\])]\s*/, "")
+    .replace(/^\d+\.\s+/, "")
+    .replace(/^["“”']+/, "");
+  const name = "[\\p{Lu}][\\p{L}'’\\-]*";
+  const particle = "(?:van|von|de|der|den|ten|la|le|di|del|della)";
+  const family = `(?:${particle}(?:\\s+${particle})?\\s+${name}|${name}(?:\\s+${particle}\\s+${name})?)`;
+  let m = text.match(new RegExp(`^(${family})\\s*(?:,\\s*(?:[\\p{Lu}]\\.?|et\\s+al\\b|\\(\\d{4}\\))|\\s+(?:[\\p{Lu}]\\.?\\s*){1,3}(?:,|;|\\.|et\\s+al\\b)|\\s+et\\s+al\\b)`, "u"));
+  if (m) return m[1];
+  m = text.match(new RegExp(`^(?:[\\p{Lu}]\\.?\\s+){1,3}(${name})\\s*(?:,|et\\s+al\\b)`, "u"));
+  return m ? m[1] : null;
+}
+
+export function refCheckMismatch(line, meta) {
+  if (!meta || !String(line || "").trim()) return [];
+  const cleaned = lineWithoutDoi(line);
+  const candidate = lineFirstAuthor(line);
+  const mismatch = [];
+
+  // Title: the line must carry at least four significant words of
+  // its own, beyond the author and journal it names, before a
+  // missing overlap counts as disagreement.
+  const metaTitle = significantWords(meta.title);
+  if (metaTitle.size >= 2) {
+    const accounted = new Set([
+      ...significantWords(meta.journal),
+      ...significantWords(meta.authors),
+      ...significantWords(meta.firstAuthor),
+      ...significantWords(candidate),
+    ]);
+    const lineWords = [...significantWords(cleaned)].filter((w) => !accounted.has(w));
+    const matched = lineWords.filter((w) => metaTitle.has(w)).length;
+    if (lineWords.length >= 4 && (matched === 0 || (matched === 1 && metaTitle.size >= 7))) {
+      mismatch.push("title");
+    }
+  }
+
+  // Author: only a plain author opening, and never where the name
+  // is one of the paper authors or a word of its title or journal.
+  if (candidate && meta.firstAuthor) {
+    const squash = (s) => plainWords(s).join("");
+    const candidateKey = squash(candidate);
+    const authorKeys = new Set(String(meta.authors || "").split(",").map((part) => squash(part.trim().split(/\s+/)[0] || "")));
+    authorKeys.add(squash(meta.firstAuthor));
+    for (const w of plainWords(meta.firstAuthor)) authorKeys.add(w);
+    const titleJournal = new Set([...plainWords(meta.title), ...plainWords(meta.journal)]);
+    if (candidateKey && !authorKeys.has(candidateKey) && !titleJournal.has(candidateKey)) {
+      mismatch.push("author");
+    }
+  }
+
+  // Year: one distinct year in the line, more than a year away
+  // from the issued year. Several years means one of them may be
+  // a cohort, access, or citation year, so nothing is claimed.
+  if (meta.year) {
+    const years = [...new Set((cleaned.match(/\b(?:18|19|20)\d{2}\b/g) || []).map(Number))];
+    if (years.length === 1 && Math.abs(years[0] - meta.year) > 1) mismatch.push("year");
+  }
+
+  return mismatch;
+}
+
+// Attach the line judgement to a DOI level result. The cache in
+// the endpoint stores the DOI level result only, so one line
+// mismatch can never leak onto another line naming the same DOI.
+// A mismatch outranks every verdict status, clean included, and
+// orders with unresolved; the verdict itself stays in the result
+// for the row to show beside it.
+export function withLineMismatch(result, line) {
+  const mismatch = result && result.resolves ? refCheckMismatch(line, result.meta) : [];
+  return {
+    ...result,
+    line: line || "",
+    mismatch,
+    status: mismatch.length ? "mismatch" : result.status,
+  };
+}
+
 // The editorial concern ordering, Scite's verified shape: notices
 // first, most concerning first. Settled retraction (two or more
-// channels) leads. A reference that does not resolve follows: it
-// is a bibliography failure a reader must fix before anything
-// subtler matters. Then a single channel retraction report, an
-// expression of concern, a correction, a clean resolution, and
-// finally the ones no channel could answer for.
+// channels) leads. A reference that does not resolve, and one
+// whose DOI names a different paper than the line describes,
+// follow together: both are bibliography failures a reader must
+// fix before anything subtler matters. Then a single channel
+// retraction report, an expression of concern, a correction, a
+// clean resolution, and finally the ones no channel could answer
+// for.
 export const CONCERN_TIERS = {
   retracted: 0,
   unresolved: 1,
+  mismatch: 1,
   reported: 2,
   concern: 3,
   corrected: 4,
@@ -116,9 +278,10 @@ export const CONCERN_TIERS = {
 // find is "unresolved" whatever the other channels said (they had
 // nothing to answer about), and a line with no DOI is "unresolved"
 // with doi null.
-export function refCheckStatus({ doi = null, resolves = false, verdict = null } = {}) {
+export function refCheckStatus({ doi = null, resolves = false, verdict = null, mismatch = [] } = {}) {
   if (!doi) return "unresolved";
   if (!resolves) return "unresolved";
+  if (Array.isArray(mismatch) && mismatch.length) return "mismatch";
   const s = verdict && verdict.status ? verdict.status : "unknown";
   if (s === "retracted" || s === "reported" || s === "concern" || s === "corrected" || s === "none") return s;
   return "unknown";
@@ -201,7 +364,7 @@ export async function resolveReferenceChecks(entries, fetchWithStatus) {
     const doi = entry && entry.doi ? entry.doi : null;
     const line = entry && entry.line ? entry.line : "";
     if (!doi) {
-      return { line, doi: null, resolves: false, meta: null, verdict: null, status: "unresolved" };
+      return { line, doi: null, resolves: false, meta: null, verdict: null, status: "unresolved", mismatch: [] };
     }
     const cx = crossrefBy[doi] || { resolves: null, meta: null, notices: null };
     const verdict = combineRetractionSignals({
@@ -214,6 +377,6 @@ export async function resolveReferenceChecks(entries, fetchWithStatus) {
     else if (cx.resolves === true) status = refCheckStatus({ doi, resolves: true, verdict });
     else if (verdict.status === "retracted" || verdict.status === "reported" || verdict.status === "concern" || verdict.status === "corrected") status = verdict.status;
     else status = "unknown";
-    return { line, doi, resolves: cx.resolves, meta: cx.meta, verdict, status };
+    return withLineMismatch({ doi, resolves: cx.resolves, meta: cx.meta, verdict, status }, line);
   });
 }

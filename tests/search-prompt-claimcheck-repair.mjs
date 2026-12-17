@@ -180,8 +180,8 @@ await test("both retry legs' messages carry every block", () => {
 await test("the handler wires every leg through the shared builders and no dead prompt constructor remains", () => {
   assert.ok(src.includes("buildCompactSystemPrompt({"), "the compact messages are not built by the shared constructor");
   assert.ok(src.includes("buildBulletproofSystemPrompt({"), "the bulletproof messages are not built by the shared constructor");
-  assert.ok(src.includes("const retrySystemPrompt = buildQualityRetrySystemPrompt();"), "the quality retry does not consume its builder");
-  assert.ok(src.includes("content: buildCitationRetrySystemPrompt()"), "the citation retry does not consume its builder");
+  assert.ok(src.includes("const retrySystemPrompt = buildQualityRetrySystemPrompt({ structure: ACTIVE_STRUCTURE });"), "the quality retry does not consume its builder");
+  assert.ok(src.includes("content: buildCitationRetrySystemPrompt({ structure: ACTIVE_STRUCTURE })"), "the citation retry does not consume its builder");
   assert.ok(src.includes('systemPrompt = systemPrompt + "\\n\\n" + SYNTHESIS_CONTRACT_TEXT'),
     "the full prompt does not append the shared contract");
   assert.ok(!src.includes("const buildBriefMessages ="), "buildBriefMessages still exists as a dead prompt constructor");

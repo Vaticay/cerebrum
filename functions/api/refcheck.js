@@ -1,7 +1,7 @@
 import { corsHeaders, readOriginAllowed, readJsonBody, clientIp, privacyKey } from "../lib/http.js";
 import { checkRateLimit } from "../lib/rateLimit.js";
 import { fetchWithTimeout, safeErr, jsonOk, jsonError } from "../lib/resilience.js";
-import { parseReferenceLines, resolveReferenceChecks, orderRefCheckResults } from "../lib/refcheck.js";
+import { parseReferenceLines, resolveReferenceChecks, orderRefCheckResults, withLineMismatch } from "../lib/refcheck.js";
 
 // Reference Check, DOI list first (2026-11-06, Scite audit wave,
 // ballot decision 6).
@@ -22,14 +22,19 @@ import { parseReferenceLines, resolveReferenceChecks, orderRefCheckResults } fro
 //
 // Cost per cold check of N distinct DOIs: N Crossref calls plus
 // one Europe PMC, one PubMed and one OpenAlex call, upstream of
-// the per DOI memory cache below (24 hour TTL, matching tallies:
-// notice status changes rarely, and a check is a reading surface,
-// never part of the search handler's subrequest budget).
+// the per DOI memory cache below. Cache life follows the status:
+// a clean result keeps the day, unresolved and mismatch get five
+// minutes, and unknown is never cached, so the retry the page
+// asks for after an upstream outage reaches the sources again
+// instead of reading the outage back for a day. The cache holds
+// the DOI level result only; whether a pasted line matches the
+// paper is judged per line on every serving, cached or cold.
 
 const RATE_LIMIT = 10;
 const RATE_WINDOW_MS = 60000;
 const MAX_REFS = 60;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const SHORT_CACHE_TTL_MS = 5 * 60 * 1000;
 
 const memCache = new Map(); // doi -> { data, expiresAt }
 
@@ -75,7 +80,14 @@ export async function onRequest(context) {
       ? body.text
       : Array.isArray(body.lines) ? body.lines.map((s) => String(s || "")).join("\n") : "";
 
-    const entries = parseReferenceLines(text).slice(0, MAX_REFS);
+    // submitted counts the parsed entries, after blank lines drop
+    // and duplicate DOIs collapse to one verdict, before the cap.
+    // truncated is what the cap left unchecked, so checked plus
+    // truncated always equals submitted.
+    const submittedEntries = parseReferenceLines(text);
+    const submitted = submittedEntries.length;
+    const entries = submittedEntries.slice(0, MAX_REFS);
+    const truncated = submitted - entries.length;
     const now = Date.now();
 
     const byKey = new Map(); // index in entries -> result
@@ -83,7 +95,7 @@ export async function onRequest(context) {
     entries.forEach((entry, i) => {
       if (entry.doi) {
         const hit = memCache.get(entry.doi);
-        if (hit && hit.expiresAt > now) { byKey.set(i, { ...hit.data, line: entry.line }); return; }
+        if (hit && hit.expiresAt > now) { byKey.set(i, withLineMismatch(hit.data, entry.line)); return; }
       }
       coldEntries.push({ entry, i });
     });
@@ -98,13 +110,21 @@ export async function onRequest(context) {
       for (const r of coldResults) if (r && r.doi) coldByDoi[r.doi] = r;
       for (const { entry, i } of coldEntries) {
         if (!entry.doi) {
-          byKey.set(i, { line: entry.line, doi: null, resolves: false, meta: null, verdict: null, status: "unresolved" });
+          byKey.set(i, { line: entry.line, doi: null, resolves: false, meta: null, verdict: null, status: "unresolved", mismatch: [] });
           continue;
         }
         const r = coldByDoi[entry.doi] || { doi: entry.doi, resolves: null, meta: null, verdict: null, status: "unknown" };
         const data = { doi: r.doi, resolves: r.resolves, meta: r.meta, verdict: r.verdict, status: r.status };
-        memCache.set(entry.doi, { data, expiresAt: now + CACHE_TTL_MS });
-        byKey.set(i, { ...data, line: entry.line });
+        const judged = withLineMismatch(data, entry.line);
+        if (judged.status === "unknown") {
+          memCache.delete(entry.doi);
+        } else {
+          const ttl = judged.status === "unresolved" || judged.status === "mismatch"
+            ? SHORT_CACHE_TTL_MS
+            : CACHE_TTL_MS;
+          memCache.set(entry.doi, { data, expiresAt: now + ttl });
+        }
+        byKey.set(i, judged);
       }
     }
 
@@ -112,7 +132,7 @@ export async function onRequest(context) {
     const results = orderRefCheckResults(inOrder);
     const counts = {};
     for (const r of results) counts[r.status] = (counts[r.status] || 0) + 1;
-    return jsonOk({ results, counts, checked: results.length }, cors);
+    return jsonOk({ results, counts, checked: results.length, submitted, truncated }, cors);
   } catch (e) {
     console.error("Cerebrum refcheck endpoint error:", safeErr(e));
     return jsonError(500, "check_failed", "The check could not run. Please try again.", cors);

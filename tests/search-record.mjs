@@ -1406,7 +1406,7 @@ await test("the panel's rerun stashes its record as baseline and asks the questi
   const panel = appSrc.slice(panelAt, endAt);
   assert.ok(panel.includes("Rerun this search"), "Rerun this search action missing from the panel");
   assert.match(panel, /stashRecordBaseline\(record, t && t\.confidence\)/, "the rerun does not stash the baseline with the turn's confidence");
-  assert.match(panel, /new CustomEvent\("cb:rerun-record", \{ detail: \{ question: record\.question \} \}\)/,
+  assert.match(panel, /new CustomEvent\("cb:rerun-record", \{ detail: \{ question: record\.question, askMode:/,
     "the rerun does not dispatch the rerun event with the question");
   assert.match(appSrc, /window\.addEventListener\("cb:rerun-record", rerunRecord\)/, "the app shell does not listen for the rerun event");
   assert.match(appSrc, /askRef\.current\?\.\(q\)/, "the rerun listener does not ask the question");

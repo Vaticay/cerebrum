@@ -2265,8 +2265,29 @@ function predictAskMode(text) {
    question arrives, a deep link, a chip, the follow up box, never ran
    that prediction, so it starts from explain and lets the question
    itself decide instead of inheriting the last question's mode. */
+/* A mode carried in from outside the composer, by a share link or a
+   rerun of a stored turn, counts only when it names a real mode.
+   Anything else is ignored and the ask resolves the way it always
+   has, so old links and old turns behave exactly as today. */
+function validAskMode(mode) {
+  /* The ASK_MODES keys, spelled out so this check stands on its
+     own wherever a carried mode arrives. Keep the two in step. */
+  return ["explain", "verify", "compare", "map", "readinglist"].includes(mode) ? mode : null;
+}
+/* The rerun link for a shared answer. It carries the mode the turn
+   actually ran in beside the question, because a claim with no
+   signal words in it would otherwise rerun as explain for whoever
+   opens the link. A turn saved before modes were stored carries no
+   mode, and its link is the plain question link it always was. */
+function shareAskUrl(origin, turn) {
+  const q = turn && typeof turn.q === "string" ? turn.q : "";
+  const mode = validAskMode(turn && turn.askMode);
+  return origin + "/?q=" + encodeURIComponent(q) + (mode ? "&mode=" + mode : "");
+}
 function resolveAskMode(question, currentMode, opts, explicitQuestion) {
   const o = opts || {};
+  const carried = validAskMode(o.askMode);
+  if (carried) return carried;
   if (o.fromAutoRetry || o.fromComposer || o.stressExclude || o.stressFilter || o.stressBaseClaims) return currentMode;
   if (!explicitQuestion && !o.predictMode) return currentMode;
   const signal = predictAskMode(question);
@@ -7478,21 +7499,53 @@ function normalizeSourceDoi(source) {
   return /^10\.\d{4,9}\//.test(doi) ? doi.toLowerCase() : null;
 }
 
+/* The DOI list endpoints cap one request at 20 DOIs. Sending a whole
+   bibliography in one request silently dropped every paper past the
+   twentieth, and a comma joined query string split any DOI that
+   carries a comma into a shorter wrong DOI. So the list goes in
+   chunks of 20, in the POST body shape the endpoints already
+   accept, and the chunk maps merge back into one. A chunk that
+   fails leaves its papers with no entry, which renders as no data
+   held, the same as before. Null means every chunk failed. */
+function chunkDois(dois, size) {
+  const list = Array.isArray(dois) ? dois : [];
+  const step = size > 0 ? size : 20;
+  const chunks = [];
+  for (let i = 0; i < list.length; i += step) chunks.push(list.slice(i, i + step));
+  return chunks;
+}
+function fetchDoiChunks(path, dois, field) {
+  const chunks = chunkDois(dois, 20);
+  if (!chunks.length) return Promise.resolve(null);
+  return Promise.all(chunks.map((c) => fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ dois: c }),
+  }).then((r) => (r.ok ? r.json() : null)).catch(() => null)))
+    .then((parts) => {
+      let merged = null;
+      for (const j of parts) {
+        if (j && j[field]) { merged = merged || {}; Object.assign(merged, j[field]); }
+      }
+      return merged;
+    });
+}
+
 /* Real citation-stance counts, from scite.ai's free tallies API via our
    /api/tallies endpoint (in-memory cached server-side, 24h TTL).
    Returns a map of lowercase DOI -> { supporting, contradicting, mentioning,
    total, citingPublications }. Missing entries mean "no data" — the rows
-   render dashes, never guesses. Fetched once per bibliography render. */
+   render dashes, never guesses. Fetched once per bibliography render,
+   in chunks of 20 so a long bibliography is asked about in full. */
 function useTallies(dois) {
   const [tallies, setTallies] = useState({});
-  const key = useMemo(() => [...new Set((dois || []).filter(Boolean))].sort().join(","), [dois]);
+  const key = useMemo(() => JSON.stringify([...new Set((dois || []).filter(Boolean))].sort()), [dois]);
   useEffect(() => {
-    if (!key) { setTallies({}); return; }
+    const all = JSON.parse(key);
+    if (!all.length) { setTallies({}); return; }
     let cancelled = false;
-    fetch("/api/tallies?dois=" + encodeURIComponent(key))
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j) => { if (!cancelled && j && j.tallies) setTallies(j.tallies); })
-      .catch(() => {});
+    fetchDoiChunks("/api/tallies", all, "tallies")
+      .then((merged) => { if (!cancelled && merged) setTallies(merged); });
     return () => { cancelled = true; };
   }, [key]);
   return tallies;
@@ -7625,26 +7678,26 @@ function RetractionFlag({ verdict, P }) {
    fills in without a reload. Returns a map of lowercase DOI to
    { status, counts, citingPapers, totalCitations, kept, items }.
    Missing entries mean no sentences held yet: the panel renders
-   nothing, never a guess. One request per bibliography render, exactly
-   like useTallies. */
+   nothing, never a guess. Chunked at the endpoint cap of 20 in a
+   POST body, exactly like useTallies, and the merged map drives
+   the same collecting poll as before. */
 function useStatements(dois) {
   const [byDoi, setByDoi] = useState({});
-  const key = useMemo(() => [...new Set((dois || []).filter(Boolean))].sort().join(","), [dois]);
+  const key = useMemo(() => JSON.stringify([...new Set((dois || []).filter(Boolean))].sort()), [dois]);
   useEffect(() => {
-    if (!key) { setByDoi({}); return; }
+    const all = JSON.parse(key);
+    if (!all.length) { setByDoi({}); return; }
     let cancelled = false;
     let timer = null;
     let tries = 0;
     const load = () => {
-      fetch("/api/statements?dois=" + encodeURIComponent(key))
-        .then((r) => (r.ok ? r.json() : null))
-        .then((j) => {
-          if (cancelled || !j || !j.statements) return;
-          setByDoi(j.statements);
-          const anyCollecting = Object.values(j.statements).some((s) => s && s.status === "collecting");
+      fetchDoiChunks("/api/statements", all, "statements")
+        .then((merged) => {
+          if (cancelled || !merged) return;
+          setByDoi(merged);
+          const anyCollecting = Object.values(merged).some((s) => s && s.status === "collecting");
           if (anyCollecting && tries < 2) { tries += 1; timer = setTimeout(load, 25000); }
-        })
-        .catch(() => {});
+        });
     };
     load();
     return () => { cancelled = true; if (timer) clearTimeout(timer); };
@@ -10572,7 +10625,7 @@ function SearchRecordPanel({ t, P }) {
                 <button type="button" className="cb-textbtn" style={{ padding: "6px 0" }}
                   onClick={() => {
                     stashRecordBaseline(record, t && t.confidence);
-                    window.dispatchEvent(new CustomEvent("cb:rerun-record", { detail: { question: record.question } }));
+                    window.dispatchEvent(new CustomEvent("cb:rerun-record", { detail: { question: record.question, askMode: (t && t.askMode) || record.mode || null } }));
                   }}>
                   Rerun this search
                 </button>
@@ -11758,7 +11811,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
                      dialog and in the shared text, because a rerun
                      is a fresh search that can answer differently. */
                   const recordUrl = shareRecordUrl(t);
-                  const url = recordUrl || window.location.origin + "/?q=" + encodeURIComponent(t.q);
+                  const url = recordUrl || shareAskUrl(window.location.origin, t);
                   const shareText = buildShareText(t, url)
                     + (recordUrl ? "" : "\nThis link runs the question again, so the answer may differ from this one.");
                   const tops = shareTopSources(t);
@@ -14359,21 +14412,13 @@ function quotaRefillSentence(now = Date.now()) {
    runs when the button is pressed and the list stays on the page. */
 function useTalliesBatched(dois) {
   const [tallies, setTallies] = useState({});
-  const key = useMemo(() => [...new Set((dois || []).filter(Boolean))].sort().join(","), [dois]);
+  const key = useMemo(() => JSON.stringify([...new Set((dois || []).filter(Boolean))].sort()), [dois]);
   useEffect(() => {
-    if (!key) { setTallies({}); return; }
+    const all = JSON.parse(key);
+    if (!all.length) { setTallies({}); return; }
     let cancelled = false;
-    const all = key.split(",");
-    const chunks = [];
-    for (let i = 0; i < all.length; i += 20) chunks.push(all.slice(i, i + 20));
-    Promise.all(chunks.map((c) => fetch("/api/tallies?dois=" + encodeURIComponent(c.join(",")))
-      .then((r) => (r.ok ? r.json() : null)).catch(() => null)))
-      .then((parts) => {
-        if (cancelled) return;
-        const merged = {};
-        for (const j of parts) if (j && j.tallies) Object.assign(merged, j.tallies);
-        setTallies(merged);
-      });
+    fetchDoiChunks("/api/tallies", all, "tallies")
+      .then((merged) => { if (!cancelled && merged) setTallies(merged); });
     return () => { cancelled = true; };
   }, [key]);
   return tallies;
@@ -14406,6 +14451,25 @@ function refCheckNoticeLink(notices, status) {
   );
 }
 
+/* Which parts of the pasted line disagree with the paper the DOI
+   names, in the order a reader scans a reference. The server names
+   the fields. Anything it does not name is not claimed here. */
+function refCheckMismatchFields(row) {
+  const named = row && Array.isArray(row.mismatch) ? row.mismatch : [];
+  return ["title", "author", "year"].filter((f) => named.includes(f));
+}
+function refCheckMismatchText(row) {
+  const labels = { title: "the title", author: "the first author", year: "the year" };
+  const fields = refCheckMismatchFields(row).map((f) => labels[f]);
+  if (!fields.length) {
+    return "Your line does not match the paper this DOI names. The paper shown here is the one the DOI points to. Check that the DOI belongs to the reference above it.";
+  }
+  const subject = refCheckJoinNames(fields);
+  const verb = fields.length === 1 ? "does" : "do";
+  return "The DOI resolves, but it names a different paper. In your line, " + subject
+    + " " + verb + " not match the paper this DOI names. The paper shown here is the one the DOI points to. Check that the DOI belongs to the reference above it.";
+}
+
 /* The one status word set every part of this surface uses, rows and
    the exported report alike, so the page and the file never drift. */
 function refCheckStatusWord(row) {
@@ -14414,6 +14478,7 @@ function refCheckStatusWord(row) {
   if (row.status === "reported") return "Reported as retracted";
   if (row.status === "concern") return "Expression of concern";
   if (row.status === "corrected") return "Corrected";
+  if (row.status === "mismatch") return "Does not match the reference";
   if (row.status === "unresolved") return row.doi ? "Does not resolve" : "No DOI found";
   if (row.status === "none") return "No editorial notices found";
   return "Could not be checked";
@@ -14442,6 +14507,9 @@ function RefCheckStatusLine({ row, P }) {
   } else if (status === "corrected") {
     head = "Corrected"; color = P.faint;
     sub = names ? "A correction notice is on record with " + names + "." : "A correction notice is on record.";
+  } else if (status === "mismatch") {
+    head = "Does not match the reference"; color = stanceInk(P, STANCE_TOKENS.contest);
+    sub = refCheckMismatchText(row);
   } else if (status === "unresolved" && row.doi) {
     head = "Does not resolve"; color = stanceInk(P, STANCE_TOKENS.contest);
     sub = "Crossref has no paper with this DOI. Check the DOI for a typing mistake, or replace the reference.";
@@ -14469,7 +14537,7 @@ function RefCheckStatusLine({ row, P }) {
 
 function refCheckReportCSV(results) {
   const esc = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
-  const header = ["n", "status", "doi", "title", "authors", "journal", "year", "named_by"];
+  const header = ["n", "status", "doi", "title", "authors", "journal", "year", "named_by", "mismatch"];
   const rows = (results || []).map((r, i) => [
     i + 1,
     refCheckStatusWord(r),
@@ -14479,20 +14547,29 @@ function refCheckReportCSV(results) {
     r.meta ? r.meta.journal || "" : "",
     r.meta ? r.meta.year || "" : "",
     r.verdict ? refCheckJoinNames(r.verdict.namedBy || []) : "",
+    refCheckMismatchFields(r).join("; "),
   ].map(esc).join(","));
   return [header.join(","), ...rows].join("\n");
 }
 
-function refCheckSummary(counts, checked) {
+function refCheckSummary(counts, checked, submitted, truncated) {
   const parts = [`Checked ${checked} ${checked === 1 ? "reference" : "references"}.`];
   const n = (k) => counts && counts[k] ? counts[k] : 0;
   if (n("retracted")) parts.push(`${n("retracted")} retracted.`);
+  if (n("mismatch")) parts.push(`${n("mismatch")} ${n("mismatch") === 1 ? "does" : "do"} not match the reference ${n("mismatch") === 1 ? "it sits" : "they sit"} under.`);
   if (n("unresolved")) parts.push(`${n("unresolved")} ${n("unresolved") === 1 ? "does" : "do"} not resolve.`);
   if (n("reported")) parts.push(`${n("reported")} reported as retracted by one source.`);
   if (n("concern")) parts.push(`${n("concern")} with an expression of concern.`);
   if (n("corrected")) parts.push(`${n("corrected")} corrected.`);
   if (n("none")) parts.push(`${n("none")} with no editorial notices found.`);
   if (n("unknown")) parts.push(`${n("unknown")} could not be checked.`);
+  /* A paste longer than one check holds used to lose the rest in
+     silence. Name both numbers so the reader knows some of their
+     list was never looked at, and how much. */
+  if (truncated > 0) {
+    if (submitted > 0) parts.push(`You pasted ${submitted} ${submitted === 1 ? "reference" : "references"}.`);
+    parts.push(`${truncated} ${truncated === 1 ? "was" : "were"} not checked, because a check covers up to 60 references at a time. Paste the rest on their own to check them.`);
+  }
   return parts.join(" ");
 }
 
@@ -14501,6 +14578,8 @@ function ReferenceCheckView({ P, accent, at, isMobile = false }) {
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState(null);
   const [counts, setCounts] = useState(null);
+  const [submitted, setSubmitted] = useState(0);
+  const [truncated, setTruncated] = useState(0);
   const [error, setError] = useState("");
   const resolvedDois = useMemo(
     () => (results || []).filter((r) => r.doi && r.resolves).map((r) => r.doi),
@@ -14524,20 +14603,30 @@ function ReferenceCheckView({ P, accent, at, isMobile = false }) {
         setError("The check could not run on that paper. Nothing was changed.");
         setResults(null);
         setCounts(null);
+        setSubmitted(0);
+        setTruncated(0);
       } else {
         setResults(j.results);
         setCounts(j.counts || {});
+        setSubmitted(Number(j.submitted) || 0);
+        setTruncated(Number(j.truncated) || 0);
       }
     } catch {
       setError("The check could not run on that paper. Nothing was changed.");
       setResults(null);
       setCounts(null);
+      setSubmitted(0);
+      setTruncated(0);
     }
     setBusy(false);
   };
 
+  /* Citation exports leave mismatch rows out. Their meta is the
+     paper the DOI names, which is not the paper the reader cited,
+     so exporting it would write the wrong reference into their
+     library under a clean name. */
   const resolvedSources = useMemo(
-    () => (results || []).filter((r) => r.doi && r.resolves && r.meta).map((r) => ({
+    () => (results || []).filter((r) => r.doi && r.resolves && r.meta && r.status !== "mismatch").map((r) => ({
       authors: r.meta.authors || "",
       title: r.meta.title || "",
       journal: r.meta.journal || "",
@@ -14597,7 +14686,7 @@ function ReferenceCheckView({ P, accent, at, isMobile = false }) {
         )}
         {results && (
           <p style={{ margin: "6px 0 0", fontSize: FONT_SIZES.label, color: P.ink2, fontFamily: "var(--cb-font)", lineHeight: 1.6 }}>
-            {refCheckSummary(counts, results.length)}
+            {refCheckSummary(counts, results.length, submitted, truncated)}
           </p>
         )}
         {results && results.length > 0 && (
@@ -23551,7 +23640,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
       const q = e && e.detail && typeof e.detail.question === "string" ? e.detail.question.trim() : "";
       if (!q) return;
       setInput(q);
-      try { askRef.current?.(q); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: rerun record ask:", cbErr); }
+      try { askRef.current?.(q, { askMode: e.detail.askMode || null }); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: rerun record ask:", cbErr); }
     };
     window.addEventListener("cb:open-pro", openProEvt);
     window.addEventListener("cb:open-auth", openAuth);
@@ -24808,10 +24897,18 @@ function App({ profileHandle = null, initialView = null } = {}) {
     if (!deepLinkQRef.current) {
       const deepQ = getDeepLinkQuery(window.location.search);
       if (!deepQ) return;
-      deepLinkQRef.current = deepQ;
+      /* A share link carries the mode the answer ran in beside the
+         question. It is read and stripped with q, and handed to
+         the ask so the rerun runs the same way. A link with no
+         mode, or a mode that names nothing real, resolves exactly
+         as it did before. */
+      let deepMode = null;
+      try { deepMode = validAskMode(new URLSearchParams(window.location.search).get("mode")); } catch { deepMode = null; }
+      deepLinkQRef.current = { q: deepQ, askMode: deepMode };
       try {
         const url = new URL(window.location.href);
         url.searchParams.delete("q");
+        url.searchParams.delete("mode");
         const rest = url.searchParams.toString();
         window.history.replaceState(window.history.state, "", url.pathname + (rest ? "?" + rest : "") + url.hash);
       } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: const url = new URL(window.location.href);:", cbErr); }
@@ -24826,10 +24923,12 @@ function App({ profileHandle = null, initialView = null } = {}) {
     // Until 2026-11-02 the effect ran only on mount, so a first visit
     // that met the gate never ran the search at all.
     if (!legalOk) return;
-    const q = deepLinkQRef.current;
+    const held = deepLinkQRef.current;
+    const q = held && held.q;
+    const heldMode = held && held.askMode;
     deepLinkQRef.current = null;
     setView("search");
-    const t = setTimeout(() => { try { askRef.current?.(q); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: askRef.current?.(deepQ); }:", cbErr); } }, 60);
+    const t = setTimeout(() => { try { askRef.current?.(q, { askMode: heldMode }); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: askRef.current?.(deepQ); }:", cbErr); } }, 60);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [legalOk, entered]);
@@ -25286,7 +25385,11 @@ function App({ profileHandle = null, initialView = null } = {}) {
          the further reading entries ride behind them with their
          uncited flags, so the bibliography fold works as before. */
       const responseSources = [...(data.sources || []), ...(Array.isArray(data.furtherReading) ? data.furtherReading : [])];
-      const nt = { id: turnId, fresh: true, ts: Date.now(), answerId: data.answerId || "", synthesisMode: data.synthesisMode || "extractive", impact: data.impact || null, answerSeconds: parseFloat(elapsedS()), responseKind: data.responseKind || "research", /* ANSWER TIER (2026-10-08): the backend names which fallback tier produced this answer so VerdictReadout can render "Background only" / "Limited sources" instead of the vague "Unverified". */ answerTier: data.answerTier || "research", aiQuota: data.aiQuota || null, sourcesQueried: Array.isArray(data.sourcesQueried) ? data.sourcesQueried : null, q: question || "What does this image show?", hasImage: !!imageToSend, answer: data.answer || "", sources: responseSources, furtherReading: Array.isArray(data.furtherReading) ? data.furtherReading : [], relevanceGatedOut: data.relevanceGatedOut || 0, /* Bug 4 fix (2026-10-08): the evidence tier filter is real now — carry the backend's filter accounting onto the turn so the zero-results copy can state the exact count withheld. */ evidenceFilterApplied: data.evidenceFilterApplied || null, evidenceFilteredOut: data.evidenceFilteredOut || 0, videos: data.videos || [], /* The /api/videos fetch races synthesis: until it settles the Videos tab shows an honest "reading" state rather than a false empty verdict. Absent (older cached turns) means settled. */ videosSettled: false, source: data.source || "", factCheck: data.factCheck || null, literatureConflicts: data.literature_conflicts || null, evidenceStructure: data.evidenceStructure || null, stress: data.stress || null, related: data.related || [], suggestions: [...(data.suggestions || []), ...smartFollowUpChips(data)],
+      /* askMode rides on the turn so a share link or a rerun from
+         the record runs the question the way it first ran. Turns
+         saved before this carry none and resolve as they always
+         have. */
+      const nt = { id: turnId, fresh: true, ts: Date.now(), askMode: effectiveAskMode, answerId: data.answerId || "", synthesisMode: data.synthesisMode || "extractive", impact: data.impact || null, answerSeconds: parseFloat(elapsedS()), responseKind: data.responseKind || "research", /* ANSWER TIER (2026-10-08): the backend names which fallback tier produced this answer so VerdictReadout can render "Background only" / "Limited sources" instead of the vague "Unverified". */ answerTier: data.answerTier || "research", aiQuota: data.aiQuota || null, sourcesQueried: Array.isArray(data.sourcesQueried) ? data.sourcesQueried : null, q: question || "What does this image show?", hasImage: !!imageToSend, answer: data.answer || "", sources: responseSources, furtherReading: Array.isArray(data.furtherReading) ? data.furtherReading : [], relevanceGatedOut: data.relevanceGatedOut || 0, /* Bug 4 fix (2026-10-08): the evidence tier filter is real now — carry the backend's filter accounting onto the turn so the zero-results copy can state the exact count withheld. */ evidenceFilterApplied: data.evidenceFilterApplied || null, evidenceFilteredOut: data.evidenceFilteredOut || 0, videos: data.videos || [], /* The /api/videos fetch races synthesis: until it settles the Videos tab shows an honest "reading" state rather than a false empty verdict. Absent (older cached turns) means settled. */ videosSettled: false, source: data.source || "", factCheck: data.factCheck || null, literatureConflicts: data.literature_conflicts || null, evidenceStructure: data.evidenceStructure || null, stress: data.stress || null, related: data.related || [], suggestions: [...(data.suggestions || []), ...smartFollowUpChips(data)],
         /* Answer instruments (QueryAutopsy, AnswerArc, OpenQuestions) read
            these. All three degrade honestly when absent — older cached
            answers simply omit the instruments rather than inventing data. */

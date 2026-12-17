@@ -117,7 +117,7 @@ log = await events.readEvents(env, [DOI], 0);
 check("a replayed settle records no second event", log.length === 1);
 
 /* 3. A flip to contradicting only records supported to broken. */
-await ingestAnchor(env, DOI, { fetchImpl: s2Fetch(CONTRADICTING) });
+await ingestAnchor(env, DOI, { fetchImpl: s2Fetch(CONTRADICTING), force: true });
 log = await events.readEvents(env, [DOI], 0);
 check("a flip to contradicting only records a second event", log.length === 2);
 check("the flip reads supported to broken with contradicting counts",
@@ -125,7 +125,7 @@ check("the flip reads supported to broken with contradicting counts",
   log[0].detail.afterCounts.contradicting === 2 && log[0].detail.afterCounts.supporting === 0);
 
 /* 4. A settle turning split records broken to cannot check. */
-await ingestAnchor(env, DOI, { fetchImpl: s2Fetch(SPLIT) });
+await ingestAnchor(env, DOI, { fetchImpl: s2Fetch(SPLIT), force: true });
 log = await events.readEvents(env, [DOI], 0);
 check("a split settle records a third event reading broken to cannot check",
   log.length === 3 && log[0].beforeState === "broken" && log[0].afterState === "cannot check");
