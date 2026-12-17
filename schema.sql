@@ -453,6 +453,18 @@ CREATE TABLE IF NOT EXISTS user_flowcharts (
 );
 CREATE INDEX IF NOT EXISTS idx_flowcharts_user ON user_flowcharts(user_id);
 
+-- Library sync revisions. One row per user and readable library store
+-- (saved, history, flowcharts). Replace all sync sends the revision it
+-- started from and is refused when the account has moved past it, so a
+-- stale tab cannot delete newer work. Self healed in data.js too.
+CREATE TABLE IF NOT EXISTS user_sync_revisions (
+  user_id     TEXT NOT NULL,
+  resource    TEXT NOT NULL,
+  revision    INTEGER NOT NULL DEFAULT 0,
+  updated_at  INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, resource)
+);
+
 -- Embedding cache for semantic rerank. Paper embeddings are stable per
 -- (title+abstract), so we cache vectors keyed by sha256 of the exact text
 -- sent to the model. 30-day TTL; repeat searches and overlapping result

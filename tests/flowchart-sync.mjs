@@ -64,6 +64,6 @@ assert.ok(schema.includes('CREATE TABLE IF NOT EXISTS user_flowcharts'), 'schema
 
 // Client must pull on sign-in and push debounced.
 assert.ok(appSource.includes('apiDataGet("flowcharts")'), 'handleAuthed must pull flowcharts');
-assert.ok(appSource.includes('apiDataPost("flowcharts", { action: "replace-all"'), 'client must push flowcharts via replace-all');
+assert.ok(appSource.includes('libraryPush("flowcharts", flowcharts)'), 'client must push flowcharts via replace-all');
 
 console.log('Flowchart sync: merge logic, endpoint wiring, schema, and client sync passed.');

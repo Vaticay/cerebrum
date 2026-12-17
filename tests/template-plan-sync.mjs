@@ -51,7 +51,11 @@ await test("client load map reads templatePlan from the history response", () =>
 });
 
 await test("client push sends the full history array (templatePlan included) via replace-all", () => {
-  assert.ok(appSrc.includes('apiDataPost("history", { action: "replace-all", items: history })'), "client history push missing or field filtered");
+  // Dec 17 2026 Lane A: the push routes through libraryPush, which
+  // sends the full array with its base revision. The array itself is
+  // still unfiltered, so templatePlan rides along.
+  assert.ok(appSrc.includes('libraryPush("history", history)'), "client history push missing or field filtered");
+  assert.ok(appSrc.includes("payload.baseRevision = base.revision"), "client history push carries no base revision");
 });
 
 await test("server write and return both route templatePlan through cleanTemplatePlan", () => {

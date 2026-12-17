@@ -206,10 +206,25 @@ function normalizedSourceTitle(s) {
   return title.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/\s+/g, " ");
 }
-function normalizedSourceDoi(s) {
-  const raw = s && (typeof s.doi === "string" || typeof s.doi === "number" ? s.doi : s.DOI);
-  const doi = String(raw || "").replace(/^https?:\/\/(dx\.)?doi\.org\//i, "").toLowerCase().replace(/\/+$/, "").trim().replace(/[.,;:!?)\]]+$/, "");
+function cleanDoiCandidate(raw) {
+  let doi = String(raw || "").trim();
+  try { doi = decodeURIComponent(doi); } catch { /* keep the raw form */ }
+  doi = doi.replace(/^doi:\s*/i, "").replace(/^https?:\/\/(dx\.|www\.)?doi\.org\//i, "")
+    .toLowerCase().trim().replace(/\/+$/, "").replace(/[.,;:!?)\]]+$/, "");
   return /^10\.\d{4,9}\//.test(doi) ? doi : "";
+}
+function normalizedSourceDoi(s) {
+  if (!s || typeof s !== "object") return "";
+  const raw = typeof s.doi === "string" || typeof s.doi === "number" ? s.doi : s.DOI;
+  const fromField = cleanDoiCandidate(raw);
+  if (fromField) return fromField;
+  /* A DOI held only inside a doi.org url is still the paper DOI
+     (2026-12-17, Library item 4): without mining it, the same paper
+     saved once that way and once with a doi field keyed apart and
+     saved twice. */
+  const url = typeof s.url === "string" ? s.url.trim() : "";
+  const m = url.match(/^(?:https?:\/\/)?(?:dx\.|www\.)?doi\.org\/(.+)$/i);
+  return m ? cleanDoiCandidate(m[1]) : "";
 }
 export function sourceKey(s) {
   // DOI first when present: the backend dedupes on DOI-vs-title key
@@ -223,7 +238,81 @@ export function sourceKey(s) {
   if (doi) return "doi:" + doi;
   const t = normalizedSourceTitle(s);
   if (t) return "title:" + t;
-  return "url:" + String(typeof s.url === "string" ? s.url : "").toLowerCase().trim();
+  const u = String(typeof s.url === "string" ? s.url : "").toLowerCase().trim();
+  /* No title and no url is no identity at all (2026-12-17, Library
+     item 4). The bare url key made every blank record the same
+     record. Empty lets the index fallbacks at the call sites work. */
+  return u ? "url:" + u : "";
+}
+
+/* Library record identity (2026-12-17, Library item 4). sourceKey
+   alone collapses different papers that share a generic title, so
+   removing one Editorial removed both. A saved record keys on its
+   mined DOI first, else its normalized title with its year and its
+   first author family name, else its url, else nothing. The url
+   does not join a titled key, so the same paper reached through two
+   urls still keys as one record. */
+const FAMILY_PARTICLES = new Set([
+  "van", "von", "der", "den", "de", "del", "della", "di", "le", "la",
+  "bin", "ibn", "al", "ter", "ten", "vanden", "vander",
+]);
+function foldIdentityText(value) {
+  return String(value || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/\s+/g, " ");
+}
+function isInitialsToken(token) {
+  const t = String(token || "").replace(/\./g, "");
+  return /^\p{L}$/u.test(t) || /^[A-Z]{2,3}$/.test(t);
+}
+function familyFromNameTokens(tokens) {
+  if (!tokens.length) return "";
+  /* Display form puts the family name first and initials after it:
+     Dong J, Storey KB, van Neerbos F. */
+  let end = tokens.length;
+  while (end > 1 && isInitialsToken(tokens[end - 1])) end--;
+  if (end < tokens.length) return foldIdentityText(tokens.slice(0, end).join(" "));
+  if (tokens.length === 1) return foldIdentityText(tokens[0]);
+  const last = tokens[tokens.length - 1];
+  const before = tokens[tokens.length - 2].toLowerCase().replace(/\./g, "");
+  if (FAMILY_PARTICLES.has(before)) return foldIdentityText(before + " " + last);
+  return foldIdentityText(last);
+}
+function firstAuthorFamily(s) {
+  let value = "";
+  for (const candidate of [s.authorsFull, s.allAuthors, s.authors, s.author]) {
+    if (typeof candidate === "string" && candidate.trim()) { value = candidate; break; }
+    if (Array.isArray(candidate) && candidate.length) { value = candidate[0]; break; }
+    if (candidate && typeof candidate === "object" && (candidate.family || candidate.lastName || candidate.name)) { value = candidate; break; }
+  }
+  if (value && typeof value === "object") value = value.family || value.lastName || value.name || "";
+  let raw = String(value || "").trim().replace(/\s+et\s+al\.?$/i, "").trim();
+  if (!raw) return "";
+  raw = raw.split(";")[0].split(/\s+and\s+/i)[0].trim();
+  if (raw.includes(",")) {
+    const parts = raw.split(",").map((p) => p.trim()).filter(Boolean);
+    if (parts.length >= 2) {
+      const firstTokens = parts[0].split(/\s+/).filter(Boolean);
+      /* Doe, Jane names the family name before the comma. Jane Doe,
+         John Smith and Dong J, Zhan X carry the whole first author
+         before it. */
+      if (firstTokens.length === 1) return foldIdentityText(parts[0]);
+      return familyFromNameTokens(firstTokens);
+    }
+    raw = parts[0] || "";
+  }
+  return familyFromNameTokens(raw.split(/\s+/).filter(Boolean));
+}
+export function savedKey(s) {
+  if (!s || typeof s !== "object") return "";
+  const doi = normalizedSourceDoi(s);
+  if (doi) return "doi:" + doi;
+  const t = normalizedSourceTitle(s);
+  if (t) {
+    const yearMatch = String(s.year == null ? "" : s.year).match(/\d{4}/);
+    return "saved:" + t + "|" + (yearMatch ? yearMatch[0] : "") + "|" + firstAuthorFamily(s);
+  }
+  const u = String(typeof s.url === "string" ? s.url : "").toLowerCase().trim();
+  return u ? "url:" + u : "";
 }
 
 /* Every key a source record carries, strongest first — the frontend mirror

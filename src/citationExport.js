@@ -129,6 +129,15 @@ export function citationAuthorsText(source) {
   return citationAuthorNames(source).join(", ");
 }
 
+/* The record's summary as one clean line, or "" (2026-12-17): every
+   writer here used to drop the abstract, so a Cerebrum export round
+   trip lost summaries Cerebrum itself saved. Only a real string
+   counts, so a crafted record cannot export an object as text. */
+function citationAbstractText(source) {
+  const v = source && source.abstract;
+  return typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "";
+}
+
 /* Stored type to export type (2026-12-15): a book used to leave as
    a journal article in both formats. Unknown and journal types keep
    the old JOUR and article shape, so ordinary papers export byte
@@ -190,6 +199,8 @@ export function toRIS(sources) {
     if (s.title) lines.push(`TI  - ${risClean(s.title)}`);
     if (s.journal) lines.push(`JO  - ${risClean(s.journal)}`);
     if (s.year) lines.push(`PY  - ${risClean(s.year)}`);
+    const abstract = citationAbstractText(s);
+    if (abstract) lines.push(`AB  - ${risClean(abstract)}`);
     const doi = citationDoiOf(s);
     if (doi) lines.push(`DO  - ${risClean(doi)}`);
     if (s.url) lines.push(`UR  - ${risClean(s.url)}`);
@@ -226,6 +237,8 @@ export function toBibTeX(sources) {
       fields.push(`  ${venueField} = {${bibEsc(s.journal)}}`);
     }
     if (s.year) fields.push(`  year = {${bibEsc(s.year)}}`);
+    const abstract = citationAbstractText(s);
+    if (abstract) fields.push(`  abstract = {${bibEsc(abstract)}}`);
     const doi = citationDoiOf(s);
     if (doi) fields.push(`  doi = {${bibRefEsc(doi)}}`);
     if (s.url) fields.push(`  url = {${bibRefEsc(s.url)}}`);
@@ -245,9 +258,9 @@ export function toCSV(sources) {
     if (/^\s*[=+\-@|%]/.test(text)) text = "'" + text;
     return `"${text.replace(/"/g, '""')}"`;
   };
-  const header = ["n", "authors", "title", "journal", "year", "type", "doi", "url"];
+  const header = ["n", "authors", "title", "journal", "year", "type", "doi", "url", "abstract"];
   const rows = realSources(sources).map((s, i) => (
-    [i + 1, citationAuthorsText(s), s.title, s.journal, s.year, s.type, citationDoiOf(s), s.url].map(esc).join(",")
+    [i + 1, citationAuthorsText(s), s.title, s.journal, s.year, s.type, citationDoiOf(s), s.url, citationAbstractText(s)].map(esc).join(",")
   ));
   return [header.join(","), ...rows].join("\n");
 }
@@ -275,5 +288,7 @@ export function zoteroItemOf(s) {
   };
   const doi = citationDoiOf(src);
   if (doi) item.DOI = doi;
+  const abstract = citationAbstractText(src);
+  if (abstract) item.abstractNote = abstract;
   return item;
 }

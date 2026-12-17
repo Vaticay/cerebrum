@@ -118,7 +118,7 @@ await test("guest collections merge into the account on sign in", () => {
 });
 
 await test("saved sync reads the response counts and reports skips by count", () => {
-  const sync = slice(appSrc, 'apiDataPost("saved", { action: "replace-all", items: saved })', "}, 900);");
+  const sync = slice(appSrc, 'libraryPush("saved", saved)', "}, 900);");
   assert.ok(sync.includes("res.skipped"), "the sync never reads the skipped count");
   assert.ok(sync.includes("not saved to your account"), "the user is not told plainly what did not save");
   assert.ok(sync.includes("savedSkipSigRef"), "the same skip set would be reported on every sync");
@@ -190,7 +190,11 @@ await test("the peek holds the source link, the star rating, and the collection 
   assert.ok(peek.includes("rateSavedPaper(peekSaved, r)"), "the peek rating does not write a rating");
   assert.ok(peek.includes("Read at source"), "the peek has no source link");
   assert.ok(peek.includes("Put this paper in a collection"), "the peek has no collection picker");
-  assert.ok(appSrc.includes('apiDataAction("set-rating", { resource: "saved", id: paperId, rating })'), "ratings do not ride the stored rating path");
+  // 2026-12-17 (Library item 5): rating writes local state and the
+  // debounced replace all carries it. The set rating post used a
+  // savedId that went stale after the first replace all.
+  assert.ok(!appSrc.includes('apiDataAction("set-rating"'), "rating still posts set rating with a stale savedId");
+  assert.ok(appSrc.includes("const key = savedKey(sv)"), "rating does not key on the saved record");
 });
 
 await test("deletes offer an undo window instead of only a confirm", () => {

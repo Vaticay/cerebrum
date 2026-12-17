@@ -123,7 +123,7 @@ await test("a prune effect intersects the selection with the visible keys whenev
   const prune = slice(app, "tail item 6: prune the bulk selection", "const [sessions, setSessions]");
   assert.ok(prune.includes("}, [visibleSaved]);"), "the prune effect does not depend on visibleSaved");
   assert.ok(prune.includes("visibleKeys.has(k)"), "the prune effect does not intersect with the visible keys");
-  assert.ok(prune.includes("sourceKey(s) || `idx-${i}`"), "the prune keys do not match the row keys");
+  assert.ok(prune.includes("savedKey(s) || `idx-${i}`"), "the prune keys do not match the row keys");
 });
 
 await test("select all compares against the visible keys it actually selects, not the raw set size", () => {
@@ -133,8 +133,8 @@ await test("select all compares against the visible keys it actually selects, no
   // label prop to its close instead of the native input's style tail.
   // The protected behavior is unchanged: an every check over the
   // visible keys drives the label, the checked state, and the change.
-  const header = slice(app, 'label={visibleSaved.length > 0 && visibleSaved.every', 'new Set(visibleSaved.map((s, i) => sourceKey(s) || `idx-${i}`))); }} />');
-  assert.ok(header.includes("visibleSaved.every((s, i) => selectedSavedKeys.has(sourceKey(s) || `idx-${i}`))"), "select all is not an every check over visible keys");
+  const header = slice(app, 'label={visibleSaved.length > 0 && visibleSaved.every', 'new Set(visibleSaved.map((s, i) => savedKey(s) || `idx-${i}`))); }} />');
+  assert.ok(header.includes("visibleSaved.every((s, i) => selectedSavedKeys.has(savedKey(s) || `idx-${i}`))"), "select all is not an every check over visible keys");
 });
 
 // ══════════════════════════════════════════════════════════════════

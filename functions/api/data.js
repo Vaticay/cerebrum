@@ -132,6 +132,75 @@ async function ensureFlowchartTable(env) {
   await env.DB.exec("CREATE INDEX IF NOT EXISTS idx_flowcharts_user ON user_flowcharts(user_id)");
 }
 
+/* Library sync revisions (Dec 17 2026, Lane A item 3). Whole array
+ * replace all had no version check, so a stale tab could delete newer
+ * account work by pushing its old list. Each readable library store
+ * (saved, history, flowcharts) now carries a revision keyed by user
+ * and resource. The pull returns it, replace all sends it back as
+ * baseRevision, and a push built on a revision the account has moved
+ * past is refused with 409 and deletes nothing. The client merges
+ * three ways and pushes once more. A push with no baseRevision comes
+ * from an old client: it still writes, and still increments, so a new
+ * client elsewhere sees the account move. Self healing table, same
+ * pattern as user_flowcharts above. The vault path never touches
+ * this: encrypted rows carry their own revisions. */
+const SYNC_CONFLICT_MESSAGE = "Your library changed on another device. Nothing was overwritten.";
+async function ensureSyncRevisionTable(env) {
+  await env.DB.exec(
+    "CREATE TABLE IF NOT EXISTS user_sync_revisions (" +
+    "user_id TEXT NOT NULL, " +
+    "resource TEXT NOT NULL, " +
+    "revision INTEGER NOT NULL DEFAULT 0, " +
+    "updated_at INTEGER NOT NULL DEFAULT 0, " +
+    "PRIMARY KEY (user_id, resource))"
+  );
+}
+async function getSyncRevision(env, userId, resource) {
+  await ensureSyncRevisionTable(env);
+  const row = await env.DB.prepare(
+    "SELECT revision FROM user_sync_revisions WHERE user_id = ? AND resource = ?"
+  ).bind(userId, resource).first();
+  return row ? Number(row.revision) || 0 : 0;
+}
+/* Claim the next revision before any row is deleted. The conditional
+ * update is the check and the increment in one statement, so two
+ * pushes racing on the same base cannot both pass: one claims the
+ * revision, the other reads a moved account and is refused. Claiming
+ * before the writes means a write that fails partway still moves the
+ * revision, and the retry meets a conflict it can merge against
+ * instead of silently overwriting. */
+async function claimSyncRevision(env, userId, resource, baseRevision) {
+  await ensureSyncRevisionTable(env);
+  const now = Date.now();
+  if (baseRevision === undefined) {
+    const row = await env.DB.prepare(
+      "INSERT INTO user_sync_revisions (user_id, resource, revision, updated_at) VALUES (?, ?, 1, ?) " +
+      "ON CONFLICT(user_id, resource) DO UPDATE SET revision = revision + 1, updated_at = excluded.updated_at " +
+      "RETURNING revision"
+    ).bind(userId, resource, now).first();
+    return { ok: true, revision: row ? Number(row.revision) || 0 : 0 };
+  }
+  if (!Number.isInteger(baseRevision) || baseRevision < 0) {
+    return { ok: false, revision: await getSyncRevision(env, userId, resource) };
+  }
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO user_sync_revisions (user_id, resource, revision, updated_at) VALUES (?, ?, 0, ?)"
+  ).bind(userId, resource, now).run();
+  const claimed = await env.DB.prepare(
+    "UPDATE user_sync_revisions SET revision = revision + 1, updated_at = ? WHERE user_id = ? AND resource = ? AND revision = ?"
+  ).bind(now, userId, resource, baseRevision).run();
+  if (claimed.meta && claimed.meta.changes === 1) {
+    return { ok: true, revision: baseRevision + 1 };
+  }
+  return { ok: false, revision: await getSyncRevision(env, userId, resource) };
+}
+function syncConflictRes(revision, cors) {
+  return new Response(
+    JSON.stringify({ ok: false, error: SYNC_CONFLICT_MESSAGE, code: "sync_conflict", revision }),
+    { status: 409, headers: cors }
+  );
+}
+
 /* Durable sends: the messages.client_msg_id column.
  *
  * A send used to be fire-and-forget from the client's side: this
@@ -824,9 +893,14 @@ export async function onRequest(context) {
         const items = (rows.results || []).map((r) => {
           let source = {};
           try { source = JSON.parse(r.source_json); } catch (cbErr) { console.error("[Cerebrum] data.js: source = JSON.parse(r.source_json); }:", cbErr); }
-          return { id: r.id, savedId: r.id, collectionId: r.collection_id, createdAt: r.created_at, rating: r.rating, ...source, id: source.id || r.id };
+          /* Row fields win over the stored blob (2026-12-17, Library
+             item 5): a stale savedId, collectionId, rating, or
+             createdAt inside source_json must never override the
+             real row values. The source id the record itself
+             carries is kept, as before. */
+          return { ...source, id: source.id || r.id, savedId: r.id, collectionId: r.collection_id, createdAt: r.created_at, rating: r.rating };
         });
-        return okRes({ items }, 200, cors);
+        return okRes({ items, revision: await getSyncRevision(env, user.id, "saved") }, 200, cors);
       }
       if (resource === "collections") {
         const rows = await env.DB.prepare(
@@ -1798,7 +1872,7 @@ export async function onRequest(context) {
           try { blob = JSON.parse(r.turns_json); } catch (cbErr) { console.error("[Cerebrum] data.js if: blob = JSON.parse(r.turns_json); }:", cbErr); }
           return { id: r.id, title: r.title, turns: blob.turns || [], allSources: blob.allSources || [], templatePlan: cleanTemplatePlan(blob.templatePlan), createdAt: r.created_at, updatedAt: r.updated_at };
         });
-        return okRes({ items }, 200, cors);
+        return okRes({ items, revision: await getSyncRevision(env, user.id, "history") }, 200, cors);
       }
       // Investigation search. Searches the user's own investigation history
       // by title and turn content. The turns_json blob holds { turns,
@@ -1853,7 +1927,7 @@ export async function onRequest(context) {
             updatedAt: r.updated_at,
           };
         });
-        return okRes({ items }, 200, cors);
+        return okRes({ items, revision: await getSyncRevision(env, user.id, "flowcharts") }, 200, cors);
       }
       // Commit 65 — the watchlist. This is the retention mechanic, and it
       // is deliberately the honest version of one.
@@ -2086,8 +2160,11 @@ export async function onRequest(context) {
       // cap are skipped exactly like oversized records below, and the
       // response must say so by count so the client can tell the user
       // plainly instead of the papers vanishing at the next sign in.
+      // The client list is append ordered, oldest first, so the cap
+      // keeps the newest end. Slicing from the front kept the oldest
+      // papers and dropped the ones just saved (item 6).
       const received = Array.isArray(body.items) ? body.items.length : 0;
-      const items = Array.isArray(body.items) ? body.items.slice(0, MAX_SAVED_PER_USER) : [];
+      const items = Array.isArray(body.items) ? body.items.slice(-MAX_SAVED_PER_USER) : [];
       const now = Date.now();
       const validCollections = new Set(
         (await env.DB.prepare("SELECT id FROM user_collections WHERE user_id = ?").bind(user.id).all()).results?.map((r) => r.id) || []
@@ -2095,9 +2172,30 @@ export async function onRequest(context) {
       const stmts = [env.DB.prepare("DELETE FROM user_saved_sources WHERE user_id = ?").bind(user.id)];
       let written = 0;
       for (const item of items) {
-        const { collectionId, rating, ...source } = item || {};
-        const sourceJson = JSON.stringify(source);
-        if (sourceJson.length > MAX_SOURCE_JSON_LEN) continue;
+        // savedId is server row identity, minted fresh on every write
+        // below. Letting a client copy ride into source_json made the
+        // GET report a stale id that no longer names any row (item 5).
+        const { collectionId, rating, savedId, ...source } = item || {};
+        let sourceJson = JSON.stringify(source);
+        if (sourceJson.length > MAX_SOURCE_JSON_LEN) {
+          /* An oversized record trims its summary fields down until it
+             fits instead of dropping the whole paper (item 6). The
+             longer of abstract and tldr gives up the excess first, so
+             both keep as much text as the limit allows. A record that
+             still cannot fit with both emptied is skipped and counted. */
+          const trimmed = { ...source };
+          while (sourceJson.length > MAX_SOURCE_JSON_LEN) {
+            const abstract = typeof trimmed.abstract === "string" ? trimmed.abstract : "";
+            const tldr = typeof trimmed.tldr === "string" ? trimmed.tldr : "";
+            if (!abstract && !tldr) break;
+            const field = abstract.length >= tldr.length ? "abstract" : "tldr";
+            const excess = sourceJson.length - MAX_SOURCE_JSON_LEN;
+            const keep = Math.max(0, trimmed[field].length - excess - 16);
+            trimmed[field] = trimmed[field].slice(0, keep);
+            sourceJson = JSON.stringify(trimmed);
+          }
+          if (sourceJson.length > MAX_SOURCE_JSON_LEN) continue;
+        }
         written++;
         // Rating is validated: null (unrated) or integer 1-5. Anything else
         // is dropped to null rather than rejected — a malformed rating
@@ -2106,6 +2204,8 @@ export async function onRequest(context) {
         stmts.push(env.DB.prepare("INSERT INTO user_saved_sources (id, user_id, collection_id, source_json, rating, created_at) VALUES (?, ?, ?, ?, ?, ?)")
           .bind(newId("src"), user.id, validCollections.has(collectionId) ? collectionId : null, sourceJson, cleanRating, now));
       }
+      const claim = await claimSyncRevision(env, user.id, "saved", body.baseRevision);
+      if (!claim.ok) return syncConflictRes(claim.revision, cors);
       // Chunked (see batchedWrites): a full-library sync is thousands
       // of statements, and one giant batch risks D1 statement/parameter
       // limits. Chunking trades the single-batch atomicity for bounded
@@ -2117,7 +2217,7 @@ export async function onRequest(context) {
       // and items past the cap never entered the loop, so the skipped
       // count is everything received that was not written. Reporting
       // items.length would claim a full sync that never happened.
-      return new Response(JSON.stringify({ ok: true, count: written, skipped: received - written }), { status: 200, headers: cors });
+      return new Response(JSON.stringify({ ok: true, count: written, skipped: received - written, revision: claim.revision }), { status: 200, headers: cors });
     }
 
     /* Paper ratings (Goodreads/Letterboxd-style, 1-5 stars, personal).
@@ -2150,6 +2250,9 @@ export async function onRequest(context) {
     }
 
     if (resource === "history" && action === "replace-all") {
+      // The client list reads most recent first, so the cap keeps the
+      // front of the list, which is the newest end (item 6).
+      const received = Array.isArray(body.items) ? body.items.length : 0;
       const items = Array.isArray(body.items) ? body.items.slice(0, MAX_HISTORY_PER_USER) : [];
       const now = Date.now();
       const stmts = [env.DB.prepare("DELETE FROM user_history WHERE user_id = ?").bind(user.id)];
@@ -2167,6 +2270,11 @@ export async function onRequest(context) {
         stmts.push(env.DB.prepare("INSERT INTO user_history (id, user_id, title, turns_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
           .bind(newId("hist"), user.id, title, turnsJson, ts, ts));
       }
+      // The revision claim runs after the 413 check above, so an
+      // oversized item still preserves existing history and does not
+      // move the revision either.
+      const claim = await claimSyncRevision(env, user.id, "history", body.baseRevision);
+      if (!claim.ok) return syncConflictRes(claim.revision, cors);
       // Chunked (see batchedWrites): a full-history sync is hundreds of
       // statements, and one giant batch risks D1 statement/parameter
       // limits. Chunking trades the single-batch atomicity for bounded
@@ -2175,7 +2283,7 @@ export async function onRequest(context) {
       // next change and heals it. (The 413 check above runs before any
       // write, so an oversized item still preserves existing history.)
       await batchedWrites(env.DB, stmts);
-      return new Response(JSON.stringify({ ok: true, count: items.length }), { status: 200, headers: cors });
+      return new Response(JSON.stringify({ ok: true, count: items.length, skipped: received - items.length, revision: claim.revision }), { status: 200, headers: cors });
     }
 
     /* Evidence maps (Flowchart Studio) — whole-array replace-all, the same
@@ -2187,6 +2295,9 @@ export async function onRequest(context) {
        break the whole sync; the count reports what actually landed. */
     if (resource === "flowcharts" && action === "replace-all") {
       await ensureFlowchartTable(env);
+      // The client list reads most recent first, so the cap keeps the
+      // front of the list, which is the newest end (item 6).
+      const received = Array.isArray(body.items) ? body.items.length : 0;
       const items = Array.isArray(body.items) ? body.items.slice(0, MAX_FLOWCHARTS_PER_USER) : [];
       const now = Date.now();
       const stmts = [env.DB.prepare("DELETE FROM user_flowcharts WHERE user_id = ?").bind(user.id)];
@@ -2206,9 +2317,11 @@ export async function onRequest(context) {
           "INSERT INTO user_flowcharts (id, user_id, title, chart_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)"
         ).bind(id, user.id, title, chartJson, now, updatedAt));
       }
+      const claim = await claimSyncRevision(env, user.id, "flowcharts", body.baseRevision);
+      if (!claim.ok) return syncConflictRes(claim.revision, cors);
       // Chunked like saved/history: a full sync is hundreds of statements.
       await batchedWrites(env.DB, stmts);
-      return new Response(JSON.stringify({ ok: true, count: written, skipped: items.length - written }), { status: 200, headers: cors });
+      return new Response(JSON.stringify({ ok: true, count: written, skipped: received - written, revision: claim.revision }), { status: 200, headers: cors });
     }
 
     if (resource === "collections" && action === "create") {

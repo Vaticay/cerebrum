@@ -101,7 +101,7 @@ import { trendingDoiOf, cleanMediaUrl, cleanMediaText, verifiedMediaOf, trending
 import {FONT_SIZES, STATUS, PRO, COLOR, LAYOUT, accentText, relLuminance, withAlpha, Icon, S_toolbarBtnBase, TYPE, SP, SHADOW, UIButton, UICard, UIRow, UIField, UISelect, RADIUS, TICKS, TickFrame, BADGE_DISPLAY, BADGE_ORDER, VerifiedCheck, FounderFrame, Z, TRACKING, ProBadge, TierBadge } from "./designSystem.jsx";
 
 /* Text utilities (extracted 2026-10-07, monolith split). */
-import { zoteroErrorMessage, escapeHtml, HTML_NAMED_ENTITIES, decodeHtmlEntities, TITLE_SAFE_TAG_RE, renderCleanTitle, cleanTitleText, tidyQuestionTitle, visibleTitleText, historyEntryLabel, sourceKey, sourceKeys, safeHref, stripMarkdown, YT_ID_RE, getYouTubeId, JOURNAL_STYLE, JOURNAL_SMALL_WORDS, JOURNAL_DENYLIST, formatJournalName, formatCitationCount, formatCitation, formatBibliography, extractQueryTerms, highlightKeywords } from "./textUtils.js";
+import { zoteroErrorMessage, escapeHtml, HTML_NAMED_ENTITIES, decodeHtmlEntities, TITLE_SAFE_TAG_RE, renderCleanTitle, cleanTitleText, tidyQuestionTitle, visibleTitleText, historyEntryLabel, sourceKey, savedKey, sourceKeys, safeHref, stripMarkdown, YT_ID_RE, getYouTubeId, JOURNAL_STYLE, JOURNAL_SMALL_WORDS, JOURNAL_DENYLIST, formatJournalName, formatCitationCount, formatCitation, formatBibliography, extractQueryTerms, highlightKeywords } from "./textUtils.js";
 
 /* Citation export writers (extracted 2026-11-06, monolith split):
    toRIS, toBibTeX, and toCSV live in src/citationExport.js with the
@@ -129,6 +129,7 @@ import { useNovaSpeech } from "./NovaSpeech.jsx";
 import { Sfx } from "./sfx.js";
 import { PALETTES, isProPalette, ACCENTS } from "./palettes.js";
 import { setCookie, getCookie, relativeTime, APP_VERSION, APP_VERSION_LABEL, apiAuth, apiWhoAmI, apiProGet, apiProPost, apiDataGet, apiDataPost, apiDataAction, IS_MAC, MOD, kbdLabel, download, mixHex, contrastRatio, accentInk, statusBad, statusWarn, statusGood, tabListKeyDown, __cbMotionCache, cbMotionCacheBust, cbBlip, NOTIFY_KINDS, notifyPref, setNotifyPref, cbNotify, useIsMobile, useWindowWidth, TONES, toneIndex, avatarSkin, REPORT_REASONS, cbToastId, toast, cbToastHostMount, cbToastHostUnmount, ensureDyslexicFont } from "./appUtils.js";
+import { mergeLibraryLists, isSyncConflictError } from "./librarySync.js";
 import { useKeyboardInset } from "./keyboardInset.js";
 import { historyNav } from "./historyNav.js";
 
@@ -12585,13 +12586,13 @@ function ImportLocalDataPrompt({ P, accent, at, savedCount, historyCount, onImpo
         <div style={{ fontSize: FONT_SIZES.subhead, fontWeight: 500, color: P.ink, marginBottom: 8 }}>Bring your existing data along?</div>
         <div style={{ fontSize: FONT_SIZES.label, color: P.ink2, lineHeight: 1.6, marginBottom: 18 }}>
           This browser already has {savedCount > 0 ? <><strong>{savedCount} saved source{savedCount === 1 ? "" : "s"}</strong>{historyCount > 0 ? " and " : ""}</> : null}
-          {historyCount > 0 ? <><strong>{historyCount} past investigation{historyCount === 1 ? "" : "s"}</strong></> : null} from before you signed in. Attach it to your new account so it follows you to other devices?
+          {historyCount > 0 ? <><strong>{historyCount} past investigation{historyCount === 1 ? "" : "s"}</strong></> : null} from before you signed in. Your account does not hold {savedCount > 0 && historyCount > 0 ? "these yet" : "this yet"}. Add {savedCount > 0 && historyCount > 0 ? "them" : "it"} to your account so {savedCount > 0 && historyCount > 0 ? "they follow" : "it follows"} you to other devices?
         </div>
         <div style={{ display: "flex", gap: 10 }}>
-          <UIButton P={P} variant="ghost" onClick={onSkip} style={{ minHeight: 44, flex: 1, padding: "11px", fontSize: FONT_SIZES.label, fontWeight: 500, background: "transparent", color: P.ink2, border: `1px solid ${P.line}`, borderRadius: RADIUS.md, cursor: "pointer" }}>Start account fresh</UIButton>
+          <UIButton P={P} variant="ghost" onClick={onSkip} style={{ minHeight: 44, flex: 1, padding: "11px", fontSize: FONT_SIZES.label, fontWeight: 500, background: "transparent", color: P.ink2, border: `1px solid ${P.line}`, borderRadius: RADIUS.md, cursor: "pointer" }}>Start fresh</UIButton>
           <UIButton P={P} variant="ghost" onClick={onImport} style={{ minHeight: 44, flex: 1, padding: "11px", fontSize: FONT_SIZES.label, fontWeight: 500, background: accent, color: at, border: "none", borderRadius: RADIUS.md, cursor: "pointer" }}>Add to my account</UIButton>
         </div>
-        <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, marginTop: 12, lineHeight: 1.5 }}>"Start fresh" clears this browser's local list rather than leaving it stranded outside your account.</div>
+        <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, marginTop: 12, lineHeight: 1.5 }}>"Start fresh" clears only the local list named above. The rest of your account stays as it is.</div>
     </Dialog>
   );
 }
@@ -12630,8 +12631,14 @@ function CollectionsModal({ P, accent, at, S, saved, collections, onCreateCollec
   // half-typed collection name.
   /* Escape in modal mode is owned by the Dialog primitive; no hand-rolled listener. */
 
-  const countFor = (id) => id === "all" ? saved.length : id === "uncategorized" ? saved.filter((s) => !s.collectionId).length : saved.filter((s) => s.collectionId === id).length;
-  const visible = activeId === "all" ? saved : activeId === "uncategorized" ? saved.filter((s) => !s.collectionId) : saved.filter((s) => s.collectionId === activeId);
+  /* A filing that names no held collection counts as uncategorized
+     everywhere here, the way the server already treats it on write.
+     A stale id used to strand the paper outside every group. */
+  const heldCollectionIds = new Set(collections.map((c) => c.id));
+  const isUncategorized = (s) => !s.collectionId || !heldCollectionIds.has(s.collectionId);
+  const countFor = (id) => id === "all" ? saved.length : id === "uncategorized" ? saved.filter(isUncategorized).length : saved.filter((s) => s.collectionId === id).length;
+  const shownId = activeId === "all" || activeId === "uncategorized" || heldCollectionIds.has(activeId) ? activeId : "uncategorized";
+  const visible = shownId === "all" ? saved : shownId === "uncategorized" ? saved.filter(isUncategorized) : saved.filter((s) => s.collectionId === shownId);
 
   /* Composition wave, 2026-10-26: a collection reads as its contents,
      not as a folder name with a count. The summary is computed from
@@ -12641,7 +12648,7 @@ function CollectionsModal({ P, accent, at, S, saved, collections, onCreateCollec
      is opened; the header of an open collection carries the full
      form. All of it is arithmetic on the saved list, nothing else. */
   const collMeta = (id) => {
-    const items = id === "all" ? saved : id === "uncategorized" ? saved.filter((s) => !s.collectionId) : saved.filter((s) => s.collectionId === id);
+    const items = id === "all" ? saved : id === "uncategorized" ? saved.filter(isUncategorized) : saved.filter((s) => s.collectionId === id);
     const years = items.map((s) => Number(s.year)).filter((y) => Number.isFinite(y) && y > 0);
     const minYear = years.length ? Math.min(...years) : null;
     const maxYear = years.length ? Math.max(...years) : null;
@@ -12656,7 +12663,7 @@ function CollectionsModal({ P, accent, at, S, saved, collections, onCreateCollec
     const topJournals = [...journalCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([j]) => formatJournalName(j));
     return { count: items.length, span, topJournals };
   };
-  const activeMeta = collMeta(activeId);
+  const activeMeta = collMeta(shownId);
 
   /* Commit 88 — the same component renders either as the dialog it used
      to be (still reachable from the command palette and from a source's
@@ -12679,7 +12686,7 @@ function CollectionsModal({ P, accent, at, S, saved, collections, onCreateCollec
                   <UIButton P={P} accent={accent} at={at} size="sm" variant="ghost" onClick={() => setRenamingId(null)}>Cancel</UIButton>
                 </span>
               ) : (
-                <UIButton P={P} variant="ghost" onClick={() => setActiveId(c.id)} onDoubleClick={() => { if (c.id !== "all" && c.id !== "uncategorized") { setRenamingId(c.id); setRenameValue(c.name); } }} style={{ minHeight: 48, flex: 1, textAlign: "left", padding: "7px 8px", fontSize: FONT_SIZES.label, borderRadius: RADIUS.md, border: "none", cursor: "pointer", background: activeId === c.id ? withAlpha(accent, 0.12) : "transparent", color: activeId === c.id ? accentInk(P, accent) : P.ink2, fontFamily: "var(--cb-font)", transition: "background-color 200ms var(--cb-ease), color 200ms var(--cb-ease)",
+                <UIButton P={P} variant="ghost" onClick={() => setActiveId(c.id)} onDoubleClick={() => { if (c.id !== "all" && c.id !== "uncategorized") { setRenamingId(c.id); setRenameValue(c.name); } }} style={{ minHeight: 48, flex: 1, textAlign: "left", padding: "7px 8px", fontSize: FONT_SIZES.label, borderRadius: RADIUS.md, border: "none", cursor: "pointer", background: shownId === c.id ? withAlpha(accent, 0.12) : "transparent", color: shownId === c.id ? accentInk(P, accent) : P.ink2, fontFamily: "var(--cb-font)", transition: "background-color 200ms var(--cb-ease), color 200ms var(--cb-ease)",
                   /* 2026-12-07 (Wave 2, M6): the rail span gets its own
                      line. The button is an inline flex row, so the two
                      "block" spans inside it sat side by side and the
@@ -12717,11 +12724,11 @@ function CollectionsModal({ P, accent, at, S, saved, collections, onCreateCollec
             <UIButton P={P} variant="ghost" onClick={() => { if (newName.trim()) { onCreateCollection(newName.trim()); setNewName(""); } }} aria-label="Create collection" style={{ background: withAlpha(accent, 0.12), color: accent, border: "none", borderRadius: RADIUS.md, padding: "0 12px", cursor: "pointer", minHeight: 48, minWidth: 48 }}><Icon name="plus" size={13} /></UIButton>
           </div>
         </div>
-        <div key={activeId} className="cb-lib-panel" style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+        <div key={shownId} className="cb-lib-panel" style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
           <div style={{ padding: "16px 24px", borderBottom: `1px solid ${P.line}`, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             <div>
-              <div style={{ fontSize: FONT_SIZES.body, fontWeight: 500, color: P.ink }}>{activeId === "all" ? "All saved" : activeId === "uncategorized" ? "Not in a collection" : collections.find((c) => c.id === activeId)?.name || "Collection"}</div>
-              {activeId !== "all" && activeId !== "uncategorized" && activeMeta.count > 0 && (
+              <div style={{ fontSize: FONT_SIZES.body, fontWeight: 500, color: P.ink }}>{shownId === "all" ? "All saved" : shownId === "uncategorized" ? "Not in a collection" : collections.find((c) => c.id === shownId)?.name || "Collection"}</div>
+              {shownId !== "all" && shownId !== "uncategorized" && activeMeta.count > 0 && (
                 <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)", marginTop: 3 }}>
                   {[
                     `${activeMeta.count} paper${activeMeta.count === 1 ? "" : "s"}`,
@@ -12736,7 +12743,7 @@ function CollectionsModal({ P, accent, at, S, saved, collections, onCreateCollec
           <div style={{ flex: 1, overflowY: "auto", padding: 16 }}>
             {visible.length === 0 ? (
               <div className="cb-lib-empty" style={{ fontSize: FONT_SIZES.label, color: P.faint, textAlign: "center", padding: "40px 20px", border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, background: P.surface }}>
-                {activeId === "all" ? "Nothing saved yet. Save a paper from an answer first, and it will show up here." : "Nothing is in this group yet. Go to All saved, then use the collection list next to a paper to put it here."}
+                {shownId === "all" ? "Nothing saved yet. Save a paper from an answer first, and it will show up here." : "Nothing is in this group yet. Go to All saved, then use the collection list next to a paper to put it here."}
               </div>
             ) : visible.map((s, i) => (
               /* Depth wave, 2026-10-26: a paper inside a collection
@@ -12751,7 +12758,7 @@ function CollectionsModal({ P, accent, at, S, saved, collections, onCreateCollec
                  judged instead of by title alone. Fields the
                  record lacks still leave their place empty; the
                  move control and its handler are untouched. */
-              <div key={sourceKey(s)} className="cb-lib-item" style={{ padding: "14px 4px", borderTop: i ? `1px solid ${P.line}` : "none", display: "flex", alignItems: "flex-start", gap: 12, "--cb-lib-i": Math.min(i, 8) }}>
+              <div key={savedKey(s) || `idx-${i}`} className="cb-lib-item" style={{ padding: "14px 4px", borderTop: i ? `1px solid ${P.line}` : "none", display: "flex", alignItems: "flex-start", gap: 12, "--cb-lib-i": Math.min(i, 8) }}>
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ display: "block", fontSize: FONT_SIZES.body, fontWeight: 500, color: P.ink, lineHeight: 1.4, letterSpacing: TYPE.heading.letterSpacing, fontFamily: "var(--cb-font)" }}>{s.title}</span>
                   <span style={{ display: "block", fontSize: FONT_SIZES.label, color: P.ink2, fontFamily: "var(--cb-font)", marginTop: 4, lineHeight: 1.5 }}>
@@ -12763,7 +12770,7 @@ function CollectionsModal({ P, accent, at, S, saved, collections, onCreateCollec
                     <span style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", fontSize: FONT_SIZES.label, color: P.ink2, marginTop: 7, lineHeight: 1.6, fontFamily: "var(--cb-serif, Georgia, serif)" }}>{a}</span>
                   ) : null; })()}
                 </span>
-                <UISelect P={P} accent={accent} value={s.collectionId || ""} onChange={(v) => onMoveSource(s, v || null)}
+                <UISelect P={P} accent={accent} value={heldCollectionIds.has(s.collectionId) ? s.collectionId : ""} onChange={(v) => onMoveSource(s, v || null)}
                   options={[{ value: "", label: "Not in a collection" }, ...collections.map((c) => ({ value: c.id, label: c.name }))]}
                   ariaLabel={`Move "${s.title}" to a collection`} style={{ fontSize: FONT_SIZES.caption, flexShrink: 0 }} />
               </div>
@@ -23074,6 +23081,102 @@ function App({ profileHandle = null, initialView = null } = {}) {
   useEffect(() => { refreshPro(); }, [user?.id, refreshPro]);
   const [syncReady, setSyncReady] = useState(false);
   const [importPrompt, setImportPrompt] = useState(null);
+  /* Per store sync gates (Dec 17 2026, Lane A items 1 and 3). One
+     shared gate let a failed saved pull ride in on a good history
+     pull, set the library empty, and push that empty list over the
+     account copy. Each library store now opens its own gate only
+     when its own pull succeeded and any guest import decision for
+     that store has been made. syncReady stays as the profile gate.
+     libraryBaseRef holds the account revision and list each store
+     started from, so a push can name its base and a conflict can
+     merge three ways instead of overwriting. The generation counter
+     stops a push that was in flight across sign out from writing
+     state or a base snapshot back into the next session. */
+  const [storeSyncReady, setStoreSyncReady] = useState({ saved: false, history: false, flowcharts: false });
+  const emptyLibraryBases = () => ({
+    saved: { revision: null, items: [] },
+    history: { revision: null, items: [] },
+    flowcharts: { revision: null, items: [] },
+  });
+  const libraryBaseRef = useRef(emptyLibraryBases());
+  const librarySyncGenRef = useRef(0);
+  /* The exact merged list a second conflict left behind. The push
+     effect skips that list so a busy second device cannot spin this
+     tab through conflict merges. The next real edit makes a new
+     list and retries. */
+  const libraryConflictRef = useRef({ saved: null, history: null, flowcharts: null });
+  const resetLibrarySync = () => {
+    librarySyncGenRef.current += 1;
+    setSyncReady(false);
+    setStoreSyncReady({ saved: false, history: false, flowcharts: false });
+    libraryBaseRef.current = emptyLibraryBases();
+    libraryConflictRef.current = { saved: null, history: null, flowcharts: null };
+  };
+  /* Server rows to client lists. Commit 66: the server row id and
+     createdAt are dropped, but when a paper was saved is real
+     information the interface needs, so it rides across as savedAt
+     and round trips through the stored record. */
+  const mapServerSaved = (items) => items.map(({ id, createdAt, ...rest }) => (
+    rest.savedAt ? rest : { ...rest, savedAt: createdAt }
+  ));
+  const mapServerHistory = (items) => items.map((h) => ({ id: h.id, title: h.title, ts: h.createdAt, turns: h.turns, allSources: h.allSources, templatePlan: h.templatePlan || null }));
+  const mapServerLibraryItems = (store, items) => (
+    store === "saved" ? mapServerSaved(items) : store === "history" ? mapServerHistory(items) : items
+  );
+  const setLibraryStoreItems = (store, items) => {
+    if (store === "saved") setSaved(items);
+    else if (store === "history") setHistory(items);
+    else setFlowcharts(items);
+  };
+  /* One readable replace all push with its base revision. On a
+     conflict the account moved since the pull, so pull the fresh
+     list, merge base and local and fresh three ways, show the merged
+     list, and push once with the fresh revision. A second conflict
+     keeps the merged local list and says so plainly. The base
+     snapshot only moves on a push the account accepted. */
+  const libraryPush = async (store, items) => {
+    const gen = librarySyncGenRef.current;
+    const base = libraryBaseRef.current[store];
+    const payload = { action: "replace-all", items };
+    if (base && typeof base.revision === "number") payload.baseRevision = base.revision;
+    try {
+      const res = await apiDataPost(store, payload);
+      if (gen === librarySyncGenRef.current) {
+        libraryBaseRef.current[store] = {
+          revision: res && typeof res.revision === "number" ? res.revision : base.revision,
+          items,
+        };
+      }
+      return res;
+    } catch (err) {
+      if (!isSyncConflictError(err) || gen !== librarySyncGenRef.current) throw err;
+      const freshRes = await apiDataGet(store);
+      if (!freshRes || !Array.isArray(freshRes.items) || gen !== librarySyncGenRef.current) throw err;
+      const freshItems = mapServerLibraryItems(store, freshRes.items);
+      const merged = mergeLibraryLists(store, base ? base.items : [], items, freshItems);
+      setLibraryStoreItems(store, merged);
+      try {
+        const res = await apiDataPost(store, {
+          action: "replace-all",
+          items: merged,
+          baseRevision: typeof freshRes.revision === "number" ? freshRes.revision : 0,
+        });
+        if (gen === librarySyncGenRef.current) {
+          libraryBaseRef.current[store] = {
+            revision: res && typeof res.revision === "number" ? res.revision : freshRes.revision,
+            items: merged,
+          };
+        }
+        return res;
+      } catch (retryErr) {
+        if (!isSyncConflictError(retryErr)) throw retryErr;
+        libraryConflictRef.current[store] = merged;
+        const label = store === "saved" ? "saved papers" : store === "history" ? "investigations" : "diagrams";
+        toast(`Your ${label} changed on another device again. Your copy here is kept and will sync on the next change.`, { tone: "error" });
+        return { ok: false, conflict: true, skipped: 0 };
+      }
+    }
+  };
   /* Collections live in the browser for guests under cb_collections,
      the key the legal copy has always claimed, and on the account for
      signed in users. The initializer is the guest path: a signed out
@@ -23269,12 +23372,24 @@ function App({ profileHandle = null, initialView = null } = {}) {
      away from an unsaved diagram asks first, the same guard the
      dialog form's close and a tab close already had. */
   const studioNavGuardRef = useRef(null);
+  /* Browser storage write failures toast once per failure run, the
+     way the history effect already does, instead of failing silent
+     while the screen still shows the work as kept. A later write
+     that lands clears the flag, so the next failure run speaks. */
+  const storageFailRef = useRef({});
+  const noteStorageWrite = (store, ok, message) => {
+    if (ok) { storageFailRef.current[store] = false; return; }
+    if (!storageFailRef.current[store]) { storageFailRef.current[store] = true; toast(message, { tone: "error" }); }
+  };
   const [flowcharts, setFlowcharts] = useState(() => {
     try { const v = JSON.parse(localStorage.getItem("cb_flowcharts") || "[]"); return Array.isArray(v) ? v : []; }
     catch { return []; }
   });
   useEffect(() => {
-    try { localStorage.setItem("cb_flowcharts", JSON.stringify(flowcharts)); } catch { /* storage full/blocked: charts still work in-memory */ }
+    try {
+      if (flowcharts.length > 0) { localStorage.setItem("cb_flowcharts", JSON.stringify(flowcharts)); noteStorageWrite("flowcharts", true); }
+      else localStorage.removeItem("cb_flowcharts");
+    } catch { noteStorageWrite("flowcharts", false, "Browser storage is full or unavailable. Keep this tab open. Your diagrams may not stay in this browser after you reload."); }
   }, [flowcharts]);
   /* Diagram Studio reset signal: the command palette New diagram
      command bumps this, and the mounted page studio answers by
@@ -23285,12 +23400,31 @@ function App({ profileHandle = null, initialView = null } = {}) {
   async function handleAuthed(authedUser, { checkImport }) {
     setUser(authedUser);
     setAuthOpen(false);
+    resetLibrarySync();
     const [savedRes, histRes, colRes, profileRes, inboxRes, chartsRes] = await Promise.all([
       apiDataGet("saved"), apiDataGet("history"), apiDataGet("collections"),
       apiDataGet("profile"), apiDataGet("inbox"), apiDataGet("flowcharts"),
     ]);
-    const serverSaved = savedRes?.items || [];
-    const serverHist = histRes?.items || [];
+    /* A failed pull and an empty account are different facts (item 1).
+       apiDataGet answers null on any failure, so a store only counts
+       as loaded when its response carries a list. A failed store is
+       left exactly as it stands in this browser, its push gate stays
+       shut, and the reader hears about it once, below. Reading a
+       failure as empty used to set the local library empty and push
+       that empty list over the account copy. */
+    const savedOk = !!(savedRes && Array.isArray(savedRes.items));
+    const histOk = !!(histRes && Array.isArray(histRes.items));
+    const colOk = !!(colRes && Array.isArray(colRes.items));
+    const chartsOk = !!(chartsRes && Array.isArray(chartsRes.items));
+    const inboxOk = !!(inboxRes && Array.isArray(inboxRes.items));
+    const serverSaved = savedOk ? savedRes.items : [];
+    const serverHist = histOk ? histRes.items : [];
+    const failedStores = [];
+    if (!savedOk) failedStores.push("saved papers");
+    if (!histOk) failedStores.push("investigations");
+    if (!colOk) failedStores.push("collections");
+    if (!chartsOk) failedStores.push("diagrams");
+    if (!inboxOk) failedStores.push("inbox");
     // Evidence maps: the account's copy wins on id conflicts, but charts
     // that exist only in this browser (saved before this sync existed, or
     // on a device that hasn't synced yet) are kept rather than dropped —
@@ -23298,22 +23432,31 @@ function App({ profileHandle = null, initialView = null } = {}) {
     // this sync exists to fix. Read localStorage directly (not the state
     // closure) so the merge can't see stale state. The debounced push
     // effect below then persists the merged list, so the server converges.
-    const serverCharts = chartsRes?.items || [];
-    {
+    // A failed charts pull merges nothing and opens no gate.
+    const serverCharts = chartsOk ? chartsRes.items : [];
+    if (chartsOk) {
       let localCharts = [];
       try { const v = JSON.parse(localStorage.getItem("cb_flowcharts") || "[]"); if (Array.isArray(v)) localCharts = v; } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: const v = JSON.parse(localStorage.getItem('cb_flowcharts') || '[]'); i:", cbErr); }
       setFlowcharts(mergeFlowcharts(serverCharts, localCharts));
+      libraryBaseRef.current.flowcharts = {
+        revision: typeof chartsRes.revision === "number" ? chartsRes.revision : 0,
+        items: serverCharts,
+      };
     }
-    {
-      const serverCols = colRes?.items || [];
-      setCollections(serverCols);
+    if (colOk) {
+      const serverCols = colRes.items;
       /* Guest collections merge into the account the way saved papers
          do: when the account has none yet, the browser collections
          are created on the account and the saved papers filed under
          them are remapped to the new account ids, so the filing
          survives the move. When the account already has collections,
-         the account copy wins, the same rule saved papers follow. */
-      if (serverCols.length === 0 && collections.length > 0 && vaultModeRef.current === "off") {
+         the account copy wins, the same rule saved papers follow.
+         The merge only runs when the saved pull succeeded and the
+         account holds no papers, so the guest papers the filing
+         belongs to will actually be kept. Creating account
+         collections for papers that are about to be replaced by the
+         account list would strand them empty. */
+      if (serverCols.length === 0 && collections.length > 0 && savedOk && serverSaved.length === 0 && vaultModeRef.current === "off") {
         const idMap = new Map();
         const mergedCols = [];
         for (const c of collections) {
@@ -23329,6 +23472,13 @@ function App({ profileHandle = null, initialView = null } = {}) {
             setSaved((prev) => prev.map((s) => (s.collectionId && idMap.has(s.collectionId) ? { ...s, collectionId: idMap.get(s.collectionId) } : s)));
           }
         }
+      } else if (!savedOk && serverCols.length === 0 && collections.length > 0) {
+        /* The saved pull failed, so the guest papers and the filing
+           that belongs to them stay as they are in this browser
+           until a pull succeeds. Loading the empty account list
+           here would strip the filing off papers still on screen. */
+      } else {
+        setCollections(serverCols);
       }
     }
     // The account row always exists by the time a session exists (verify-code
@@ -23393,36 +23543,84 @@ function App({ profileHandle = null, initialView = null } = {}) {
         }
       }
     }
-    setThreads(inboxRes?.items || []);
-    if (serverSaved.length > 0 || serverHist.length > 0) {
-      // This account already has data (a returning session, or a second
-      // device) — the server copy wins over whatever's in this browser.
-      // Commit 66 — the server row's `id` and `createdAt` are dropped here
-      // (they're server-side identity, and the client's replace-all sync
-      // pushes this array straight back), but WHEN a paper was saved is real
-      // information the interface needs: the Home Deck's "Saved, not
-      // revisited" card is built on it, and stripping it meant nothing could
-      // ever qualify. Carried across as `savedAt`, a plain field on the
-      // source object, so it round-trips through source_json without
-      // colliding with the server's own column.
-      setSaved(serverSaved.map(({ id, createdAt, ...rest }) => (
-        rest.savedAt ? rest : { ...rest, savedAt: createdAt }
-      )));
-      setHistory(serverHist.map((h) => ({ id: h.id, title: h.title, ts: h.createdAt, turns: h.turns, allSources: h.allSources, templatePlan: h.templatePlan || null })));
-      setSyncReady(true);
-    } else if (checkImport && (saved.length > 0 || history.length > 0)) {
-      // Brand-new account, and this browser already had guest-mode data —
-      // ask before silently attaching it. syncReady stays false until the
-      // person answers, so the push effect can't fire on stale state first.
-      setImportPrompt({ savedCount: saved.length, historyCount: history.length });
+    if (inboxOk) setThreads(inboxRes.items);
+    /* Server wins per store, not across both stores with one gate.
+       A store the account already holds loads from the account at
+       once. A store the account holds empty while this browser holds
+       guest work waits for the import decision on a fresh sign in,
+       and keeps the guest work and uploads it on a session restore,
+       which is the healing behaviour returning readers rely on. A
+       failed store does neither and its gate stays shut. */
+    const promptStores = [];
+    if (checkImport && savedOk && serverSaved.length === 0 && saved.length > 0) promptStores.push("saved");
+    if (checkImport && histOk && serverHist.length === 0 && history.length > 0) promptStores.push("history");
+    const gates = { saved: false, history: false, flowcharts: chartsOk };
+    if (savedOk) {
+      libraryBaseRef.current.saved = {
+        revision: typeof savedRes.revision === "number" ? savedRes.revision : 0,
+        items: [],
+      };
+      if (serverSaved.length > 0) {
+        const mapped = mapServerSaved(serverSaved);
+        setSaved(mapped);
+        libraryBaseRef.current.saved.items = mapped;
+        gates.saved = true;
+      } else if (!promptStores.includes("saved")) {
+        gates.saved = true;
+      }
+    }
+    if (histOk) {
+      libraryBaseRef.current.history = {
+        revision: typeof histRes.revision === "number" ? histRes.revision : 0,
+        items: [],
+      };
+      if (serverHist.length > 0) {
+        const mapped = mapServerHistory(serverHist);
+        setHistory(mapped);
+        libraryBaseRef.current.history.items = mapped;
+        gates.history = true;
+      } else if (!promptStores.includes("history")) {
+        gates.history = true;
+      }
+    }
+    setStoreSyncReady(gates);
+    if (promptStores.length > 0) {
+      // This browser already had guest work for a store the account
+      // holds empty. Ask before silently attaching it. The covered
+      // store gates stay shut until the person answers, so no push
+      // can fire on undecided state first. Stores the account
+      // already holds loaded above and sync as normal.
+      setImportPrompt({
+        savedCount: promptStores.includes("saved") ? saved.length : 0,
+        historyCount: promptStores.includes("history") ? history.length : 0,
+        stores: promptStores,
+      });
     } else {
       setSyncReady(true);
+    }
+    if (failedStores.length > 0) {
+      const failedLabel = failedStores.length > 2
+        ? `${failedStores.slice(0, -1).join(", ")} and ${failedStores[failedStores.length - 1]}`
+        : failedStores.join(" and ");
+      toast(`Your ${failedLabel} could not load from your account. Syncing is paused for ${failedStores.length === 1 ? "that part" : "those parts"} of your library so nothing here overwrites your account copy. Sign in again to retry.`, { tone: "error" });
     }
     // Private Vault: when the account has a vault row it becomes the
     // source of truth (decrypted locally), replacing the plaintext
     // tables above. Locked (no phrase on this device) means sync pauses
     // — never a silent fall back to plaintext.
     await initVaultForUser(authedUser, { saved: serverSaved.length, history: serverHist.length });
+    if (vaultModeRef.current !== "off") {
+      /* The vault owns saved and history sync from here, and the
+         push effects ask it first, so their gates open even when a
+         plaintext pull failed or a guest prompt was cleared by the
+         vault taking over. The readable push still refuses to run
+         with no base revision, so a failed pull can never turn into
+         a plaintext overwrite after the vault is turned off.
+         Diagrams are not vault owned and keep their own gate. */
+      setImportPrompt(null);
+      setSyncReady(true);
+      setStoreSyncReady((prev) => ({ ...prev, saved: true, history: true }));
+    }
     // returnTo intent: the Pro modal's sign-in button opens auth, and the
     // highest-intent click in the app shouldn't dead-end at the sign-in
     // wall. Reopen Pro now that the session exists.
@@ -23659,7 +23857,21 @@ function App({ profileHandle = null, initialView = null } = {}) {
     // next sign-in re-checks the vault from scratch in handleAuthed.
     zkLockNow();
     try { await apiAuth("logout", {}); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx signOut: await apiAuth('logout', {}); }:", cbErr); }
-    setUser(null); setSyncReady(false); setCollections([]);
+    /* The account library leaves this browser with the account
+       (item 2), the same rule account deletion and vault lock
+       already follow. Leaving it behind showed the next person on a
+       shared device the whole library as guest data and offered to
+       attach it to their account. Guest work from before sign in is
+       not restored. That is the safer rule: once work joins an
+       account, sign out clears this browser copy of it. The
+       persistence effects remove their key on an empty list, so
+       clearing state here cannot write the library back. */
+    resetLibrarySync();
+    setUser(null); setCollections([]); setSaved([]); setHistory([]); setFlowcharts([]);
+    setImportPrompt(null);
+    try {
+      for (const key of ["cb_saved", "cb_history", "cb_flowcharts", "cb_collections"]) localStorage.removeItem(key);
+    } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx signOut: clear library keys:", cbErr); }
     setProfile({}); setProfileMeta({ followers: 0, followingCount: 0, badges: [] }); setThreads([]);
     /* Site debug A1, 2026-11-06: land on the search view, the one
        view a signed out visitor can stand on. Without this the user
@@ -23684,7 +23896,12 @@ function App({ profileHandle = null, initialView = null } = {}) {
     // identity and publishes its keys under the new account.
     try { wipeLocalKeys().catch(() => {}); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx onAccountDeleted: wipeLocalKeys().catch(() => {}); }:", cbErr); }
     try { clearE2EEMemory(); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx onAccountDeleted: clearE2EEMemory(); }:", cbErr); }
-    setUser(null); setSyncReady(false); setCollections([]); setSaved([]); setHistory([]); setFlowcharts([]);
+    resetLibrarySync();
+    setUser(null); setCollections([]); setSaved([]); setHistory([]); setFlowcharts([]);
+    setImportPrompt(null);
+    try {
+      for (const key of ["cb_saved", "cb_history", "cb_flowcharts", "cb_collections"]) localStorage.removeItem(key);
+    } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx onAccountDeleted: clear library keys:", cbErr); }
     setProfile({}); setProfileMeta({ followers: 0, followingCount: 0, badges: [] }); setThreads([]);
     /* Site debug A1, 2026-11-06: same landing as sign out. A deleted
        account must not be left standing on a signed in only view. */
@@ -24469,7 +24686,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
      both Library records. Answers are the investigations store read
      as records, not a second save model. */
   const [libraryKind, setLibraryKind] = useState("all");
-  /* The in app peek: the sourceKey of the paper whose peek is open,
+  /* The in app peek: the savedKey of the paper whose peek is open,
      or null. The peek holds the source link, the star rating control
      and the collection picker in one place. */
   const [peekSavedKey, setPeekSavedKey] = useState(null);
@@ -24484,11 +24701,22 @@ function App({ profileHandle = null, initialView = null } = {}) {
     setLibUndo(entry);
     libUndoTimer.current = setTimeout(() => setLibUndo(null), 8000);
   };
+  /* The same refusal collection edits already use, for every saved
+     paper change: while the vault is locked or readable syncing is
+     paused, the change would live only in memory and vanish on
+     unlock or never reach the account, so it is refused in plain
+     words and nothing changes. Returns true when refused. */
+  const refuseSavedChange = () => {
+    if (vaultLocalOnlyRef.current) { toast("Readable syncing is paused. Resume it in Settings to change your library.", { tone: "error" }); return true; }
+    if (vaultModeRef.current === "locked" || vaultTransitionRef.current) { toast("Private Vault is locked on this device. Confirm your recovery phrase in Settings to resume syncing.", { tone: "error" }); return true; }
+    return false;
+  };
   const undoLibDelete = () => {
+    if (libUndo && Array.isArray(libUndo.papers) && libUndo.papers.length && refuseSavedChange()) return;
     clearTimeout(libUndoTimer.current);
     setLibUndo((cur) => {
       if (cur) {
-        if (Array.isArray(cur.papers) && cur.papers.length) setSaved((prev) => [...prev, ...cur.papers.filter((p) => !prev.some((x) => sourceKey(x) === sourceKey(p)))]);
+        if (Array.isArray(cur.papers) && cur.papers.length) setSaved((prev) => [...prev, ...cur.papers.filter((p) => !savedKey(p) || !prev.some((x) => savedKey(x) === savedKey(p)))]);
         if (Array.isArray(cur.maps) && cur.maps.length) setFlowcharts((prev) => [...cur.maps.filter((m) => !prev.some((x) => x.id === m.id)), ...prev]);
         // The list reads newest first: a restored answer goes back
         // in ts order, not at the top whatever its age.
@@ -24497,32 +24725,23 @@ function App({ profileHandle = null, initialView = null } = {}) {
       return null;
     });
   };
-  /* Star rating from the Library, using the rating storage the
-     server already keeps. Optimistic, with rollback on failure, the
-     same shape the Profile copy used. Guests keep the rating on the
-     record in the browser; the vault unlocked path rides the
-     encrypted library push; locked blocks the edit outright. */
-  const [libRatingSaving, setLibRatingSaving] = useState(null);
-  async function rateSavedPaper(sv, rating) {
-    const key = sourceKey(sv);
-    if (!key || libRatingSaving) return;
-    if (vaultModeRef.current === "locked") { toast("Private Vault is locked on this device. Confirm your recovery phrase in Settings to resume syncing.", { tone: "error" }); return; }
-    const prevSaved = saved;
-    setLibRatingSaving(key);
-    setSaved((prev) => prev.map((x) => (sourceKey(x) === key ? { ...x, rating } : x)));
-    if (!user || vaultModeRef.current === "unlocked") { setLibRatingSaving(null); return; }
-    const paperId = sv.savedId || sv.id;
-    if (!paperId) { setLibRatingSaving(null); return; }
-    try {
-      await apiDataAction("set-rating", { resource: "saved", id: paperId, rating });
-    } catch (err) {
-      setSaved(prevSaved);
-      toast(err.message || "Could not save your rating.", { tone: "error" });
-    } finally {
-      setLibRatingSaving(null);
-    }
+  /* Star rating from the Library. Guests keep the rating on the
+     record in the browser; the account and vault unlocked paths
+     ride the debounced library push; locked or paused syncing blocks
+     the edit outright. */
+  function rateSavedPaper(sv, rating) {
+    if (refuseSavedChange()) return;
+    const key = savedKey(sv);
+    /* Local state only (2026-12-17, Library item 5). The debounced
+       replace all already validates and stores the rating for guest,
+       account, and vault paths alike. Posting set rating with a
+       savedId went stale after the first replace all and 404ed, so
+       the star the reader just set rolled back. A record with no
+       savedKey is matched by identity, so a blank record rates
+       itself and not every blank record. */
+    setSaved((prev) => prev.map((x) => ((key ? savedKey(x) === key : x === sv) ? { ...x, rating } : x)));
   }
-  /* Library bulk selection: a Set of sourceKeys. Powers the bulk bar
+  /* Library bulk selection: a Set of savedKeys. Powers the bulk bar
      (export selected, move to collection, remove selected).
      2026-10-20, tail item 6: the old note here claimed the set was
      cleared whenever the list changed shape, but nothing did that.
@@ -24563,22 +24782,48 @@ function App({ profileHandle = null, initialView = null } = {}) {
     if (el) el.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
   };
   const savedRetractions = useRetractions(useMemo(() => (saved || []).map((sv) => normalizeSourceDoi(sv)), [saved]));
+  /* Library search text, folded the way title identity folds it
+     (normalizedSourceTitle in textUtils.js): lowercased, accents
+     stripped through NFKD, so cafe finds Café and Muller finds
+     Müller whichever side carries the accent. Only plain text and
+     lists of plain text count, so a malformed record field can
+     never match as an object. Query terms also drop a doi link or
+     doi colon prefix, so a pasted doi.org link finds the paper
+     whose record holds the bare doi. */
+  const foldLibrarySearchText = (value) => {
+    const text = Array.isArray(value)
+      ? value.filter((v) => typeof v === "string" || typeof v === "number").join(" ")
+      : typeof value === "string" || typeof value === "number" ? String(value) : "";
+    return text.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+  };
+  const librarySearchTerms = (query) => {
+    const ql = foldLibrarySearchText(query)
+      .replace(/(?:https?:\/\/)?(?:dx\.)?doi\.org\//g, " ")
+      .replace(/\bdoi\s*:\s*/g, " ");
+    const terms = ql.split(/\s+/).filter(Boolean);
+    return terms;
+  };
   const visibleSaved = useMemo(() => {
     const q = libraryQuery.trim();
     let list;
     if (!q) {
       list = saved.slice();
     } else {
-      const ql = q.toLowerCase();
-      const terms = ql.split(/\s+/).filter(Boolean);
+      const terms = librarySearchTerms(q);
       const legacyMatch = (sv) => {
         const collectionName = sv.collectionId ? (collections.find((c) => c.id === sv.collectionId)?.name || "") : "";
-        const haystack = [sv.title, sv.authors, sv.journal, sv.abstract, sv.doi, sv.year, collectionName]
-          .filter(Boolean).join(" ").toLowerCase();
+        /* authorsFull and source ride along with the display fields:
+           a coauthor past the et al. cut lives only in authorsFull,
+           and some records hold the venue only in source. The search
+           box promises title, author, journal, or collection, so
+           both fields are part of keeping that promise. */
+        const haystack = [sv.title, sv.authors, sv.authorsFull, sv.journal, sv.source, sv.abstract, sv.doi, sv.year, collectionName]
+          .map(foldLibrarySearchText).join(" ");
         // Every typed term must appear somewhere in the fields, not
         // the whole query as one unbroken substring: "Okafor 2023"
         // is an author and a year in two different fields, and the
         // whole string appears in neither.
+        if (!terms.length) return false;
         return terms.every((t) => haystack.includes(t));
       };
       const ids = zkQueryIds(q);
@@ -24604,9 +24849,17 @@ function App({ profileHandle = null, initialView = null } = {}) {
   const visibleLibraryAnswers = useMemo(() => {
     const q = libraryQuery.trim();
     if (!q) return history;
-    const ql = q.toLowerCase();
-    const legacyMatch = (h) => String(h.title || "").toLowerCase().includes(ql)
-      || (h.turns || []).some((t) => String((t && t.q) || "").toLowerCase().includes(ql));
+    /* The same termwise test papers get: every typed term must
+       appear somewhere in the title or a turn question, so coffee
+       heart finds the answer even though no one field holds that
+       exact phrase. */
+    const terms = librarySearchTerms(q);
+    const legacyMatch = (h) => {
+      const haystack = [h && h.title, ...((h && h.turns) || []).map((t) => t && t.q)]
+        .map(foldLibrarySearchText).join(" ");
+      if (!terms.length) return false;
+      return terms.every((t) => haystack.includes(t));
+    };
     const ids = zkQueryIds(q);
     if (!ids) return history.filter(legacyMatch);
     return history.filter((h) => (h.zkId ? ids.has(h.zkId) || legacyMatch(h) : legacyMatch(h)));
@@ -24616,13 +24869,13 @@ function App({ profileHandle = null, initialView = null } = {}) {
   /* 2026-10-20, tail item 6: prune the bulk selection to the visible
      list whenever that list changes shape, whether from the saved
      list itself, the filter query, or the sort. Keys use the same
-     sourceKey with index fallback the rows render with. Returning
+     savedKey with index fallback the rows render with. Returning
      the previous set untouched when nothing is stale keeps this
      from looping. */
   useEffect(() => {
     setSelectedSavedKeys((prev) => {
       if (prev.size === 0) return prev;
-      const visibleKeys = new Set(visibleSaved.map((s, i) => sourceKey(s) || `idx-${i}`));
+      const visibleKeys = new Set(visibleSaved.map((s, i) => savedKey(s) || `idx-${i}`));
       let stale = false;
       for (const k of prev) { if (!visibleKeys.has(k)) { stale = true; break; } }
       if (!stale) return prev;
@@ -24646,7 +24899,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
   /* The paper whose peek is open, read from the live saved list so a
      rating or filing change made inside the peek is already true
      when the peek re renders. */
-  const peekSaved = peekSavedKey ? (saved.find((s) => sourceKey(s) === peekSavedKey) || null) : null;
+  const peekSaved = peekSavedKey ? (saved.find((s) => savedKey(s) === peekSavedKey) || (/^idx-\d+$/.test(peekSavedKey) ? visibleSaved[Number(peekSavedKey.slice(4))] || null : null)) : null;
 
   const [sessions, setSessions] = useState([]);
   /* Settings Clear everything removes the composer draft key from
@@ -25814,28 +26067,36 @@ function App({ profileHandle = null, initialView = null } = {}) {
   // Actively remove the key so a stale plaintext copy can't linger.
   useEffect(() => {
     try {
-      if (vaultMode === "off") localStorage.setItem("cb_saved", JSON.stringify(saved));
+      /* An empty list removes the key instead of writing an empty
+         array back, so sign out clearing the library cannot be
+         undone by this effect running after it (item 2). */
+      if (vaultMode === "off" && saved.length > 0) { localStorage.setItem("cb_saved", JSON.stringify(saved)); noteStorageWrite("saved", true); }
       else localStorage.removeItem("cb_saved");
-    } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: if (vaultMode === 'off') localStorage.setItem('cb_saved', JSON.stringi:", cbErr); }
+    } catch (cbErr) {
+      console.error("[Cerebrum] CerebrumApp.jsx: if (vaultMode === 'off') localStorage.setItem('cb_saved', JSON.stringi:", cbErr);
+      if (vaultMode === "off") noteStorageWrite("saved", false, "Browser storage is full or unavailable. Keep this tab open. Your saved papers may not stay in this browser after you reload.");
+    }
   }, [saved, vaultMode]);
   /* Guest collections persist in the browser under cb_collections.
      Signed in, the account (or the vault) is the store, so the
      browser copy is only written while signed out with the vault off. */
   useEffect(() => {
     try {
-      if (!user && vaultMode === "off") localStorage.setItem("cb_collections", JSON.stringify(collections));
-    } catch { /* storage full or unavailable: collections still work in memory */ }
+      if (!user && vaultMode === "off" && collections.length > 0) { localStorage.setItem("cb_collections", JSON.stringify(collections)); noteStorageWrite("collections", true); }
+      else if (!user && vaultMode === "off") localStorage.removeItem("cb_collections");
+    } catch { noteStorageWrite("collections", false, "Browser storage is full or unavailable. Keep this tab open. Your collections may not stay in this browser after you reload."); }
   }, [collections, user, vaultMode]);
   // Pushes the current saved-articles list to the account, debounced so a
   // rapid string of Save clicks doesn't fire one request each. Whole-array
   // replace rather than per-item add/remove calls — see functions/api/data.js
   // for why that's the simpler, equally-correct choice at this scale.
-  // Gated on syncReady so this can't fire with pre-pull/pre-import-decision
-  // state and overwrite the account's real data before it's even loaded.
+  // Gated on this store own gate so this can't fire with pre-pull or
+  // pre-import-decision state and overwrite the account real data
+  // before it is even loaded. A failed pull never opens the gate.
   const savedSyncTimer = useRef(null);
   const savedSkipSigRef = useRef("");
   useEffect(() => {
-    if (!user || !syncReady) return;
+    if (!user || !storeSyncReady.saved) return;
     clearTimeout(savedSyncTimer.current);
     savedSyncTimer.current = setTimeout(async () => {
       // Private Vault owns the decision: unlocked -> encrypted rows,
@@ -25845,7 +26106,13 @@ function App({ profileHandle = null, initialView = null } = {}) {
       // (local-only: the library stays in this browser).
       if (await zkPushSaved(saved)) return;
       if (vaultLocalOnlyRef.current) return;
-      apiDataPost("saved", { action: "replace-all", items: saved }).then((res) => {
+      /* No base revision means no successful pull stands behind this
+         list, so the readable push stays paused rather than guess.
+         The exact list the account is known to hold needs no push. */
+      if (libraryBaseRef.current.saved.revision === null) return;
+      if (saved === libraryBaseRef.current.saved.items) return;
+      if (saved === libraryConflictRef.current.saved) return;
+      libraryPush("saved", saved).then((res) => {
         /* The server skips what it cannot store (a record past its
            size limit, papers past the account cap) and reports the
            count. Say it plainly by count when it happens: a paper
@@ -25858,7 +26125,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
           const sig = `${saved.length}:${skipped}`;
           if (savedSkipSigRef.current !== sig) {
             savedSkipSigRef.current = sig;
-            toast(`${skipped} saved paper${skipped === 1 ? " was" : "s were"} not saved to your account. The account has a size limit per paper and a cap on how many it holds. The paper${skipped === 1 ? " is" : "s are"} still in this browser.`, { tone: "error" });
+            toast(`${skipped} saved paper${skipped === 1 ? " was" : "s were"} not saved to your account. The account has a size limit per paper and a cap on how many it holds. Export your library or remove some papers so the rest can save.`, { tone: "error" });
           }
         } else {
           savedSkipSigRef.current = "";
@@ -25867,7 +26134,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
     }, 900);
     return () => clearTimeout(savedSyncTimer.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [saved, user, syncReady, vaultMode]);
+  }, [saved, user, storeSyncReady.saved, vaultMode]);
   useEffect(() => {
     const onKey = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "k") { e.preventDefault(); setCmdOpen((v) => !v); setTimeout(() => cmdRef.current?.focus(), 40); }
@@ -25944,7 +26211,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
   const retrySave = useCallback(() => {
     setSaveState("saving");
     try {
-      if (vaultModeRef.current === "off") localStorage.setItem("cb_history", JSON.stringify(history.slice(0, Math.max(40, history.reduce((n, e) => n + (e && e.kept ? 1 : 0), 0)))));
+      if (vaultModeRef.current === "off" && history.length > 0) localStorage.setItem("cb_history", JSON.stringify(history.slice(0, Math.max(40, history.reduce((n, e) => n + (e && e.kept ? 1 : 0), 0)))));
       else { try { localStorage.removeItem("cb_history"); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: localStorage.removeItem('cb_history'); }:", cbErr); } }
       setSaveState("saved");
     } catch {
@@ -25957,7 +26224,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
       // The write limit is the pin path's own limit: kept entries
       // survive past 40. A flat slice(0, 40) here silently dropped
       // pinned answers past that position on the next reload.
-      if (vaultModeRef.current === "off") localStorage.setItem("cb_history", JSON.stringify(history.slice(0, Math.max(40, history.reduce((n, e) => n + (e && e.kept ? 1 : 0), 0)))));
+      if (vaultModeRef.current === "off" && history.length > 0) localStorage.setItem("cb_history", JSON.stringify(history.slice(0, Math.max(40, history.reduce((n, e) => n + (e && e.kept ? 1 : 0), 0)))));
       else { try { localStorage.removeItem("cb_history"); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: localStorage.removeItem('cb_history'); }:", cbErr); } }
       setSaveState("saved");
     } catch {
@@ -25967,7 +26234,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
   }, [history]);
   const historySyncTimer = useRef(null);
   useEffect(() => {
-    if (!user || !syncReady) return;
+    if (!user || !storeSyncReady.history) return;
     clearTimeout(historySyncTimer.current);
     historySyncTimer.current = setTimeout(async () => {
       // Same vault routing as the saved push above: unlocked -> encrypted
@@ -25975,17 +26242,21 @@ function App({ profileHandle = null, initialView = null } = {}) {
       // unless readable syncing was explicitly paused (local-only).
       if (await zkPushHistory(history)) return;
       if (vaultLocalOnlyRef.current) return;
-      apiDataPost("history", { action: "replace-all", items: history }).catch(() => toast("Investigations could not sync to your account. Your browser copy is still available; check your connection before closing.", { tone: "error" }));
+      if (libraryBaseRef.current.history.revision === null) return;
+      if (history === libraryBaseRef.current.history.items) return;
+      if (history === libraryConflictRef.current.history) return;
+      libraryPush("history", history).catch(() => toast("Investigations could not sync to your account. Your browser copy is still available; check your connection before closing.", { tone: "error" }));
     }, 900);
     return () => clearTimeout(historySyncTimer.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [history, user, syncReady, vaultMode]);
+  }, [history, user, storeSyncReady.history, vaultMode]);
 
   // Evidence maps sync to the account, debounced exactly like saved/history
   // above. localStorage (written by the effect near the flowcharts state)
   // stays the offline cache: if the push fails, the browser copy is intact
-  // and the next change retries. Gated on syncReady so the merge in
-  // handleAuthed can't fire on pre-pull state and clobber the server copy.
+  // and the next change retries. Gated on this store own gate so the
+  // merge in handleAuthed can't fire on pre-pull state and clobber
+  // the server copy. A failed pull never opens the gate.
   const flowchartsSyncTimer = useRef(null);
   /* Signature of the list the account is known to hold. saveDiagramRecord
      pushes a fresh save itself and records the signature, so this effect
@@ -25993,18 +26264,21 @@ function App({ profileHandle = null, initialView = null } = {}) {
   const flowchartsSyncedSigRef = useRef("");
   const flowchartsSig = (list) => JSON.stringify((Array.isArray(list) ? list : []).map((c) => (c && c.id) + ":" + ((c && c.updatedAt) || 0)));
   useEffect(() => {
-    if (!user || !syncReady) return;
+    if (!user || !storeSyncReady.flowcharts) return;
     const sig = flowchartsSig(flowcharts);
     if (sig === flowchartsSyncedSigRef.current) return;
     clearTimeout(flowchartsSyncTimer.current);
     flowchartsSyncTimer.current = setTimeout(() => {
-      apiDataPost("flowcharts", { action: "replace-all", items: flowcharts })
-        .then(() => { flowchartsSyncedSigRef.current = sig; })
+      if (libraryBaseRef.current.flowcharts.revision === null) return;
+      if (flowcharts === libraryBaseRef.current.flowcharts.items) return;
+      if (flowcharts === libraryConflictRef.current.flowcharts) return;
+      libraryPush("flowcharts", flowcharts)
+        .then((res) => { if (!res || !res.conflict) flowchartsSyncedSigRef.current = sig; })
         .catch(() => toast("Diagrams could not sync to your account. Your browser copy is still available; check your connection before closing.", { tone: "error" }));
     }, 900);
     return () => clearTimeout(flowchartsSyncTimer.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flowcharts, user, syncReady]);
+  }, [flowcharts, user, storeSyncReady.flowcharts]);
 
   // Pushes name/username/affiliation edits to the account, debounced exactly
   // like saved/history above. Unlike those two, a failure here is surfaced
@@ -26139,7 +26413,8 @@ function App({ profileHandle = null, initialView = null } = {}) {
     try { await apiDataPost("collections", { action: "delete", id }); } catch (e) { setCollections(prevCollections); setSaved(prevSaved); toast(e.message || "Couldn't delete that collection.", { tone: "error" }); }
   }
   function moveSourceToCollection(source, collectionId) {
-    setSaved((prev) => prev.map((s) => sourceKey(s) === sourceKey(source) ? { ...s, collectionId } : s));
+    if (refuseSavedChange()) return;
+    setSaved((prev) => prev.map((s) => (savedKey(source) ? savedKey(s) === savedKey(source) : s === source) ? { ...s, collectionId } : s));
   }
   function newSession() {
     if (!mutedRef.current) Sfx.click();
@@ -26431,9 +26706,10 @@ function App({ profileHandle = null, initialView = null } = {}) {
        so the studio never claims an account save that did not happen
        (huge audit Bug 14). */
     if (!user) return { ok: true, id: recId, synced: false, localOnly: true };
-    if (!syncReady) return { ok: true, id: recId, synced: false, pending: true };
+    if (!storeSyncReady.flowcharts) return { ok: true, id: recId, synced: false, pending: true };
     try {
-      await apiDataPost("flowcharts", { action: "replace-all", items: next });
+      const res = await libraryPush("flowcharts", next);
+      if (res && res.conflict) return { ok: true, id: recId, synced: false, syncError: true };
       flowchartsSyncedSigRef.current = flowchartsSig(next);
       return { ok: true, id: recId, synced: true };
     } catch {
@@ -26453,7 +26729,11 @@ function App({ profileHandle = null, initialView = null } = {}) {
   // Commit 66 — stamp savedAt on the way in, so a paper saved in this
   // session has a real timestamp immediately rather than waiting for the
   // next server round-trip to acquire one.
-  function toggleSave(s) { sfx(); setSaved((prev) => { const k = sourceKey(s); return prev.some((x) => sourceKey(x) === k) ? prev.filter((x) => sourceKey(x) !== k) : [...prev, { ...s, savedAt: s.savedAt || Date.now(), ...(vaultModeRef.current === "unlocked" ? { zkId: makeItemId("paper"), zkRev: 0 } : {}) }]; }); }
+  function toggleSave(s) {
+    if (refuseSavedChange()) return false;
+    sfx(); setSaved((prev) => { const k = sourceKey(s); if (!prev.some((x) => sourceKey(x) === k)) return [...prev, { ...s, savedAt: s.savedAt || Date.now(), ...(vaultModeRef.current === "unlocked" ? { zkId: makeItemId("paper"), zkRev: 0 } : {}) }]; const sk = savedKey(s); let idx = sk ? prev.findIndex((x) => savedKey(x) === sk) : -1; if (idx < 0) idx = prev.findIndex((x) => sourceKey(x) === k); return prev.filter((_, i) => i !== idx); });
+    return true;
+  }
   function isPinned(s) { const k = sourceKey(s); return pinnedSources.some((x) => sourceKey(x) === k); }
   function togglePin(s) { sfx(); setPinnedSources((prev) => { const k = sourceKey(s); return prev.some((x) => sourceKey(x) === k) ? prev.filter((x) => sourceKey(x) !== k) : [...prev, s]; }); }
   const isSaved = (s) => saved.some((x) => sourceKey(x) === sourceKey(s));
@@ -26804,7 +27084,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
       <div style={{ ...S.srcRow, gap: 2 }}>
         {/* Pass 5: pill toolbars become text actions — same handlers, no
             pill shells. cb-textbtn already carries the 44px touch target. */}
-        <button type="button" className="cb-textbtn" style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 4px", fontSize: 13, textDecoration: "none", color: isSaved(s) ? accentInk(P, accent) : undefined }} onClick={(e) => { e.stopPropagation(); const wasSaved = isSaved(s); toggleSave(s); if (!wasSaved) flyToLibrary(e.currentTarget, accent); }}><Icon name={isSaved(s) ? "bookmarkFilled" : "bookmark"} size={12} />{isSaved(s) ? "Saved" : "Save"}</button>
+        <button type="button" className="cb-textbtn" style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 4px", fontSize: 13, textDecoration: "none", color: isSaved(s) ? accentInk(P, accent) : undefined }} onClick={(e) => { e.stopPropagation(); const wasSaved = isSaved(s); if (!wasSaved && toggleSave(s)) flyToLibrary(e.currentTarget, accent); else if (wasSaved) toggleSave(s); }}><Icon name={isSaved(s) ? "bookmarkFilled" : "bookmark"} size={12} />{isSaved(s) ? "Saved" : "Save"}</button>
         <button type="button" className="cb-textbtn" style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 4px", fontSize: 13, textDecoration: "none", color: isPinned(s) ? accentInk(P, accent) : undefined }} onClick={(e) => { e.stopPropagation(); togglePin(s); }} title={isPinned(s) ? "Pinned to conversation" : "Pin for follow ups"}><Icon name={isPinned(s) ? "pinFilled" : "pin"} size={12} />{isPinned(s) ? "Pinned" : "Pin"}</button>
         <button type="button" className="cb-textbtn" style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 4px", fontSize: 13 }} onClick={(e) => { e.stopPropagation(); if (!user) { stableOnRequireAuth(); return; } setSharePaper(paperAttachmentFromSource(s)); }} title="Send this paper into a conversation"><Icon name="send" size={12} />Share</button>
         {s.authors && <button type="button" className="cb-textbtn" style={{ padding: "6px 4px", fontSize: 13 }} onClick={(e) => { e.stopPropagation(); setMobilePanel(false); ask(`papers by ${(s.authors || "").replace(" et al.", "")}`); }}>Author</button>}
@@ -27676,13 +27956,13 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   title="Import papers from Zotero, Mendeley, or any reference manager (BibTeX .bib or RIS .ris)">Import papers</UIButton>
                 <UIButton P={P} accent={accent} at={at} size="sm" icon="download" disabled={excelBusy}
                   title="Download your top 20 saved papers as an Excel file"
-                  onClick={async () => { sfx(); if (excelBusy) return; setExcelBusy(true); try { await exportTopPapersExcel(saved, { accent, title: "Cerebrum Top saved papers", filename: "cerebrum-saved-papers.xlsx" }); logExport("Excel", "cerebrum-saved-papers.xlsx"); bumpExports(); } catch (e) { toast(e?.message || "Couldn't build the Excel file. Try again.", { tone: "error" }); } setExcelBusy(false); }}>
+                  onClick={async () => { sfx(); if (excelBusy) return; setExcelBusy(true); try { const excelResult = await exportTopPapersExcel(saved, { accent, title: "Cerebrum Top saved papers", filename: "cerebrum-saved-papers.xlsx" }); logExport("Excel", "cerebrum-saved-papers.xlsx"); bumpExports(); if (excelResult && excelResult.capped) toast(`Exported the top 20 of ${excelResult.total} papers.`, { tone: "info" }); } catch (e) { toast(e?.message || "Couldn't build the Excel file. Try again.", { tone: "error" }); } setExcelBusy(false); }}>
                   {excelBusy ? "Making your Excel file…" : "Download Excel file"}
                 </UIButton>
                 {confirmClearSaved ? (
                   <>
                     <UIButton P={P} accent={accent} at={at} size="sm" onClick={() => setConfirmClearSaved(false)}>Keep my papers</UIButton>
-                    <UIButton P={P} accent={accent} at={at} size="sm" variant="destructive" onClick={() => { const removedAll = saved; setSaved([]); setConfirmClearSaved(false); parkLibUndo({ papers: removedAll, text: `Removed all ${removedAll.length} paper${removedAll.length === 1 ? "" : "s"} from your library.` }); sfx(); }}>Yes, remove all papers</UIButton>
+                    <UIButton P={P} accent={accent} at={at} size="sm" variant="destructive" onClick={() => { if (refuseSavedChange()) return; const removedAll = saved; setSaved([]); setConfirmClearSaved(false); parkLibUndo({ papers: removedAll, text: `Removed all ${removedAll.length} paper${removedAll.length === 1 ? "" : "s"} from your library.` }); sfx(); }}>Yes, remove all papers</UIButton>
                   </>
                 ) : (
                   <UIButton P={P} accent={accent} at={at} size="sm" variant="ghost" onClick={() => setConfirmClearSaved(true)}>Remove all papers</UIButton>
@@ -27784,17 +28064,17 @@ function App({ profileHandle = null, initialView = null } = {}) {
                     {selectedSavedKeys.size > 0 && (
                       <div className="cb-lib-panel" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: SP.sm, padding: "12px 16px", borderRadius: RADIUS.md, border: `1px solid ${accent}`, background: withAlpha(accent, 0.07) }}>
                         <span style={{ fontSize: FONT_SIZES.label, fontWeight: 500, color: P.ink, fontFamily: "var(--cb-font)" }}>{selectedSavedKeys.size} picked</span>
-                        <UIButton P={P} accent={accent} at={at} size="sm" onClick={() => { const sel = saved.filter((s) => selectedSavedKeys.has(sourceKey(s))); libDownload("RIS", "cerebrum-selected.ris", toRIS(sel)); }}>Download citations as RIS</UIButton>
-                        <UIButton P={P} accent={accent} at={at} size="sm" onClick={() => { const sel = saved.filter((s) => selectedSavedKeys.has(sourceKey(s))); libDownload("BibTeX", "cerebrum-selected.bib", toBibTeX(sel)); }}>Download citations as BibTeX</UIButton>
+                        <UIButton P={P} accent={accent} at={at} size="sm" onClick={() => { const sel = visibleSaved.filter((s, i) => selectedSavedKeys.has(savedKey(s) || `idx-${i}`)); libDownload("RIS", "cerebrum-selected.ris", toRIS(sel)); }}>Download citations as RIS</UIButton>
+                        <UIButton P={P} accent={accent} at={at} size="sm" onClick={() => { const sel = visibleSaved.filter((s, i) => selectedSavedKeys.has(savedKey(s) || `idx-${i}`)); libDownload("BibTeX", "cerebrum-selected.bib", toBibTeX(sel)); }}>Download citations as BibTeX</UIButton>
                         {collections.length > 0 && (
-                          <UISelect P={P} accent={accent} value="" onChange={(cid) => { setSaved((prev) => prev.map((s) => selectedSavedKeys.has(sourceKey(s)) ? { ...s, collectionId: cid } : s)); setSelectedSavedKeys(new Set()); sfx(); }}
+                          <UISelect P={P} accent={accent} value="" onChange={(cid) => { if (refuseSavedChange()) return; const sel = visibleSaved.filter((s, i) => selectedSavedKeys.has(savedKey(s) || `idx-${i}`)); setSaved((prev) => prev.map((s) => sel.includes(s) ? { ...s, collectionId: cid } : s)); setSelectedSavedKeys(new Set()); sfx(); }}
                             options={[{ value: "", label: "Put in a collection…" }, ...collections.map((c) => ({ value: c.id, label: c.name }))]}
                             ariaLabel="Put the papers you picked in a collection" style={{ fontSize: FONT_SIZES.caption }} />
                         )}
                         {/* Removal is one press now, with the undo
                             window above the list as the safety net,
                             instead of an arm and confirm pair. */}
-                        <UIButton P={P} accent={accent} at={at} size="sm" variant="destructive" onClick={() => { const removed = saved.filter((s) => selectedSavedKeys.has(sourceKey(s))); setSaved((prev) => prev.filter((s) => !selectedSavedKeys.has(sourceKey(s)))); setSelectedSavedKeys(new Set()); parkLibUndo({ papers: removed, text: `Removed ${removed.length} paper${removed.length === 1 ? "" : "s"} from your library.` }); sfx(); }}>Remove the papers you picked</UIButton>
+                        <UIButton P={P} accent={accent} at={at} size="sm" variant="destructive" onClick={() => { if (refuseSavedChange()) return; const removed = visibleSaved.filter((s, i) => selectedSavedKeys.has(savedKey(s) || `idx-${i}`)); setSaved((prev) => prev.filter((s) => !removed.includes(s))); setSelectedSavedKeys(new Set()); parkLibUndo({ papers: removed, text: `Removed ${removed.length} paper${removed.length === 1 ? "" : "s"} from your library.` }); sfx(); }}>Remove the papers you picked</UIButton>
                         <button onClick={() => setSelectedSavedKeys(new Set())} style={{ background: "none", border: "none", color: P.faint, cursor: "pointer", fontSize: FONT_SIZES.caption, fontFamily: "var(--cb-font)", minHeight: 44, padding: "0 8px" }}>Clear choices</button>
                       </div>
                     )}
@@ -27811,9 +28091,9 @@ function App({ profileHandle = null, initialView = null } = {}) {
                     {visibleSaved.length > 0 && (<div role="list" aria-label="Saved papers" style={{ background: P.surface, border: `1px solid ${P.line}`, borderRadius: 17, overflowX: "auto", overflowY: "hidden" }}>
                       {!isMobile && (
                         <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", borderBottom: `1px solid ${P.line}`, minWidth: 780 }}>
-                          <DrawnCheckbox P={P} label={visibleSaved.length > 0 && visibleSaved.every((s, i) => selectedSavedKeys.has(sourceKey(s) || `idx-${i}`)) ? "Deselect all papers" : "Select all papers"}
-                            checked={visibleSaved.length > 0 && visibleSaved.every((s, i) => selectedSavedKeys.has(sourceKey(s) || `idx-${i}`))}
-                            onChange={() => { setSelectedSavedKeys(visibleSaved.length > 0 && visibleSaved.every((s, i) => selectedSavedKeys.has(sourceKey(s) || `idx-${i}`)) ? new Set() : new Set(visibleSaved.map((s, i) => sourceKey(s) || `idx-${i}`))); }} />
+                          <DrawnCheckbox P={P} label={visibleSaved.length > 0 && visibleSaved.every((s, i) => selectedSavedKeys.has(savedKey(s) || `idx-${i}`)) ? "Deselect all papers" : "Select all papers"}
+                            checked={visibleSaved.length > 0 && visibleSaved.every((s, i) => selectedSavedKeys.has(savedKey(s) || `idx-${i}`))}
+                            onChange={() => { setSelectedSavedKeys(visibleSaved.length > 0 && visibleSaved.every((s, i) => selectedSavedKeys.has(savedKey(s) || `idx-${i}`)) ? new Set() : new Set(visibleSaved.map((s, i) => savedKey(s) || `idx-${i}`))); }} />
                           <span style={{ flex: 1, minWidth: 0, fontSize: FONT_SIZES.caption, fontWeight: 500, color: P.faint, fontFamily: "var(--cb-font)", letterSpacing: TRACKING.labelTight }}>TITLE</span>
                           <span style={{ width: 88, flexShrink: 0, fontSize: FONT_SIZES.caption, fontWeight: 500, color: P.faint, fontFamily: "var(--cb-font)", letterSpacing: TRACKING.labelTight }}>TYPE</span>
                           <span style={{ width: 150, flexShrink: 0, fontSize: FONT_SIZES.caption, fontWeight: 500, color: P.faint, fontFamily: "var(--cb-font)", letterSpacing: TRACKING.labelTight }}>JOURNAL OR SOURCE</span>
@@ -27823,10 +28103,10 @@ function App({ profileHandle = null, initialView = null } = {}) {
                         </div>
                       )}
                       {visibleSaved.map((sv, i) => {
-                        const key = sourceKey(sv) || `idx-${i}`;
+                        const key = savedKey(sv) || `idx-${i}`;
                         const checked = selectedSavedKeys.has(key);
                         const collName = sv.collectionId ? (collections.find((c) => c.id === sv.collectionId)?.name || null) : null;
-                        const usedIn = savedUsage.get(key) || [];
+                        const usedIn = savedUsage.get(sourceKey(sv)) || [];
                         const savedDate = sv.savedAt || sv.createdAt;
                         /* 2026-10-19 (audit tail 22): missing type, journal,
                            date, and use leave their cells empty in this
@@ -27919,7 +28199,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                                     <UIButton P={P} accent={accent} at={at} size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); setView("search"); ask(`papers by ${(sv.authors || "").replace(" et al.", "")}`); }}>More by these authors</UIButton>
                                   )}
                                   <UIButton P={P} accent={accent} at={at} size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); if (!user) { stableOnRequireAuth(); return; } setSharePaper(paperAttachmentFromSource(sv)); }}>Share</UIButton>
-                                  <UIButton P={P} accent={accent} at={at} size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); setSaved((prev) => prev.filter((x) => sourceKey(x) !== key)); parkLibUndo({ papers: [sv], text: `Removed "${sv.title || "a paper"}" from your library.` }); sfx(); }}>Remove</UIButton>
+                                  <UIButton P={P} accent={accent} at={at} size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); if (refuseSavedChange()) return; setSaved((prev) => prev.filter((x) => savedKey(sv) ? savedKey(x) !== key : x !== sv)); parkLibUndo({ papers: [sv], text: `Removed "${sv.title || "a paper"}" from your library.` }); sfx(); }}>Remove</UIButton>
                                 </span>
                               )}
                             </span>
@@ -27945,7 +28225,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                                     style={{ minWidth: 44, minHeight: 44, display: "inline-flex", alignItems: "center", justifyContent: "center", background: "none", border: "none", color: P.faint, cursor: "pointer", borderRadius: RADIUS.md }}>
                                     <Icon name="send" size={15} />
                                   </button>
-                                  <button onClick={(e) => { e.stopPropagation(); setSaved((prev) => prev.filter((x) => sourceKey(x) !== key)); parkLibUndo({ papers: [sv], text: `Removed "${sv.title || "a paper"}" from your library.` }); sfx(); }} title="Remove from library" aria-label={`Remove ${sv.title || "paper"} from library`}
+                                  <button onClick={(e) => { e.stopPropagation(); if (refuseSavedChange()) return; setSaved((prev) => prev.filter((x) => savedKey(sv) ? savedKey(x) !== key : x !== sv)); parkLibUndo({ papers: [sv], text: `Removed "${sv.title || "a paper"}" from your library.` }); sfx(); }} title="Remove from library" aria-label={`Remove ${sv.title || "paper"} from library`}
                                     style={{ minWidth: 44, minHeight: 44, display: "inline-flex", alignItems: "center", justifyContent: "center", background: "none", border: "none", color: P.faint, cursor: "pointer", borderRadius: RADIUS.md }}>
                                     <Icon name="close" size={15} />
                                   </button>
@@ -28088,7 +28368,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                     </span>
                     <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap", padding: "10px 12px 12px", marginTop: "auto" }}>
                       <UIButton P={P} accent={accent} at={at} size="sm" onClick={() => { sfx(); setFlowchartOpen({ title: fc.title, chartId: fc.id, sources: Array.isArray(fc.sources) ? fc.sources : [] }); }}>Open</UIButton>
-                      <UIButton P={P} accent={accent} at={at} size="sm" variant="ghost" onClick={() => { sfx(); download(fcSlug(fc.title) + ".svg", fcSvgString(fc.nodes || [], fc.edges || [], fc.title, fcPaletteColors(P, accent, at))); }}>SVG file</UIButton>
+                      <UIButton P={P} accent={accent} at={at} size="sm" variant="ghost" onClick={() => { sfx(); libDownload("SVG", fcSlug(fc.title) + ".svg", fcSvgString(fc.nodes || [], fc.edges || [], fc.title, fcPaletteColors(P, accent, at))); }}>SVG file</UIButton>
                       {/* Delete is one press with the undo window as
                           the safety net. The old armed pair was wider
                           than the row on a phone and clipped outside
@@ -28141,14 +28421,14 @@ function App({ profileHandle = null, initialView = null } = {}) {
             )}
             <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
               <span style={{ fontSize: FONT_SIZES.label, fontWeight: 500, color: P.ink, fontFamily: "var(--cb-font)" }}>Your rating</span>
-              <StarRating P={P} value={peekSaved.rating || 0} onRate={(r) => rateSavedPaper(peekSaved, r)} disabled={libRatingSaving === sourceKey(peekSaved)} size={18} />
+              <StarRating P={P} value={peekSaved.rating || 0} onRate={(r) => rateSavedPaper(peekSaved, r)} size={18} />
               {peekSaved.rating ? <span style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>{peekSaved.rating} of 5. Tap it again to clear.</span> : <span style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>Not rated yet.</span>}
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 20 }}>
               <span style={{ fontSize: FONT_SIZES.label, fontWeight: 500, color: P.ink, fontFamily: "var(--cb-font)" }}>Put it in a collection</span>
               {collections.length > 0 ? (
-                <UISelect P={P} accent={accent} value={peekSaved.collectionId || ""} ariaLabel="Put this paper in a collection"
-                  onChange={(cid) => { const k = sourceKey(peekSaved); setSaved((prev) => prev.map((s) => (sourceKey(s) === k ? { ...s, collectionId: cid || null } : s))); sfx(); }}
+                <UISelect P={P} accent={accent} value={collections.some((c) => c.id === peekSaved.collectionId) ? peekSaved.collectionId : ""} ariaLabel="Put this paper in a collection"
+                  onChange={(cid) => { if (refuseSavedChange()) return; const k = savedKey(peekSaved); setSaved((prev) => prev.map((s) => ((k ? savedKey(s) === k : s === peekSaved) ? { ...s, collectionId: cid || null } : s))); sfx(); }}
                   options={[{ value: "", label: "Not in a collection" }, ...collections.map((c) => ({ value: c.id, label: c.name }))]} />
               ) : (
                 <span style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>No collections yet. Create one in the Collections tab of the Library.</span>
@@ -28160,12 +28440,12 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   Read at source <Icon name="external" size={13} />
                 </a>
               )}
-              {peekSaved.doi && (
-                <a href={`https://doi.org/${peekSaved.doi}`} target="_blank" rel="noreferrer" style={{ display: "inline-flex", alignItems: "center", minHeight: 44, padding: "10px 16px", fontSize: FONT_SIZES.label, fontWeight: 500, color: P.ink2, background: "transparent", border: `1px solid ${P.line2}`, borderRadius: RADIUS.viewport, textDecoration: "none", fontFamily: "var(--cb-font)" }}>
-                  DOI: {peekSaved.doi}
+              {normalizeSourceDoi(peekSaved) && (
+                <a href={`https://doi.org/${normalizeSourceDoi(peekSaved)}`} target="_blank" rel="noreferrer" style={{ display: "inline-flex", alignItems: "center", minHeight: 44, padding: "10px 16px", fontSize: FONT_SIZES.label, fontWeight: 500, color: P.ink2, background: "transparent", border: `1px solid ${P.line2}`, borderRadius: RADIUS.viewport, textDecoration: "none", fontFamily: "var(--cb-font)" }}>
+                  DOI: {normalizeSourceDoi(peekSaved)}
                 </a>
               )}
-              <UIButton P={P} accent={accent} at={at} variant="ghost" onClick={() => { const sv = peekSaved; const k = sourceKey(sv); setPeekSavedKey(null); setSaved((prev) => prev.filter((x) => sourceKey(x) !== k)); parkLibUndo({ papers: [sv], text: `Removed "${sv.title || "a paper"}" from your library.` }); sfx(); }}>Remove from library</UIButton>
+              <UIButton P={P} accent={accent} at={at} variant="ghost" onClick={() => { if (refuseSavedChange()) return; const sv = peekSaved; const k = savedKey(sv); setPeekSavedKey(null); setSaved((prev) => prev.filter((x) => k ? savedKey(x) !== k : x !== sv)); parkLibUndo({ papers: [sv], text: `Removed "${sv.title || "a paper"}" from your library.` }); sfx(); }}>Remove from library</UIButton>
               <UIButton P={P} accent={accent} at={at} variant="ghost" onClick={() => setPeekSavedKey(null)}>Close</UIButton>
             </div>
           </div>
@@ -28178,7 +28458,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
             <h2 style={{ fontSize: 20, fontWeight: 500, color: P.ink, margin: "0 0 8px", fontFamily: "var(--cb-font)" }}>Import papers</h2>
             <p style={{ fontSize: FONT_SIZES.label, color: P.faint, margin: "0 0 16px", fontFamily: "var(--cb-font)" }}>
               If you keep papers in Zotero, Mendeley, or a similar app, save them there as a BibTeX file (.bib) or an RIS file (.ris), then choose that file here.
-              Those file types do not include summaries, so the papers you bring in will arrive without one.
+              Paper summaries come along when the file carries them.
             </p>
             {!importPreview ? (
               <label style={{
@@ -28234,7 +28514,19 @@ function App({ profileHandle = null, initialView = null } = {}) {
                 {importPreview.errors.length > 0 && (
                   <div style={{ background: withAlpha("#f59e0b", 0.1), border: `1px solid ${withAlpha("#f59e0b", 0.3)}`, borderRadius: RADIUS.md, padding: "12px 16px", marginBottom: 16 }}>
                     <div style={{ fontSize: FONT_SIZES.label, fontWeight: 500, color: P.ink, fontFamily: "var(--cb-font)", marginBottom: 4 }}>
-                      {importPreview.errors.length} paper{importPreview.errors.length === 1 ? "" : "s"} in this file could not be read
+                      {(() => {
+                        /* A cap error is one line standing for every
+                           paper past the cap, so counting error lines
+                           would call a hundred unread papers one. Name
+                           the cap instead, and keep the plain count
+                           for files with no cap error. */
+                        const capError = importPreview.errors.find((e) => e.includes("Only the first"));
+                        if (!capError) return `${importPreview.errors.length} paper${importPreview.errors.length === 1 ? "" : "s"} in this file could not be read`;
+                        const capCount = capError.match(/Only the first (\d+)/);
+                        return capCount
+                          ? `Papers past the first ${capCount[1]} in this file were not read`
+                          : "Papers past the limit in this file were not read";
+                      })()}
                     </div>
                     <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>
                       The rest are ready to import. {importPreview.errors.find((e) => e.includes("Only the first")) || importPreview.errors[0]}
@@ -28276,6 +28568,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   <UIButton P={P} accent={accent} at={at} variant="primary"
                     disabled={importSelected.size === 0 || importBusy}
                     onClick={async () => {
+                      if (refuseSavedChange()) return;
                       setImportBusy(true);
                       try {
                         const mod = await import("./importCitations.js");
@@ -28761,8 +29054,28 @@ function App({ profileHandle = null, initialView = null } = {}) {
         <ImportLocalDataPrompt
           P={P} accent={accent} at={at}
           savedCount={importPrompt.savedCount} historyCount={importPrompt.historyCount}
-          onImport={() => { setImportPrompt(null); setSyncReady(true); }}
-          onSkip={() => { setSaved([]); setHistory([]); setImportPrompt(null); setSyncReady(true); }}
+          onImport={() => {
+            const stores = importPrompt.stores || [];
+            setImportPrompt(null);
+            setSyncReady(true);
+            setStoreSyncReady((prev) => ({
+              ...prev,
+              saved: prev.saved || stores.includes("saved"),
+              history: prev.history || stores.includes("history"),
+            }));
+          }}
+          onSkip={() => {
+            const stores = importPrompt.stores || [];
+            if (importPrompt.stores.includes("saved")) setSaved([]);
+            if (importPrompt.stores.includes("history")) setHistory([]);
+            setImportPrompt(null);
+            setSyncReady(true);
+            setStoreSyncReady((prev) => ({
+              ...prev,
+              saved: prev.saved || stores.includes("saved"),
+              history: prev.history || stores.includes("history"),
+            }));
+          }}
         />
       )}
       {compareOpen && <CompareModal P={P} accent={accent} at={at} S={S} history={history} close={() => setCompareOpen(false)} onOpenPaper={handleOpenPaper} />}

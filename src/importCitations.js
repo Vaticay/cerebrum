@@ -10,18 +10,19 @@
  * managers export:
  *   - BibTeX (.bib): @article, @book, @inproceedings, @incollection,
  *     @proceedings, @misc, @phdthesis, @mastersthesis, @techreport, @manual
- *   - RIS (.ris): TY/AU/A1/TI/T1/JO/JF/T2/PY/Y1/DO/UR
+ *   - RIS (.ris): TY/AU/A1/TI/T1/JO/JF/T2/PY/Y1/DO/UR/AB
  *
  * Paper shape matches the library's saved papers:
- *   { authors (string), title, journal, year, url, doi, type }
+ *   { authors (string), title, journal, year, url, doi, type, abstract }
  *
  * Every parser returns { papers, errors }: malformed entries are reported
  * as error strings, never thrown, so a partial parse still imports the
  * entries that did read cleanly.
  *
  * Honest limitations, surfaced in the import UI:
- *   - RIS/BibTeX exports don't carry abstracts, so imported papers arrive
- *     without them.
+ *   - Summaries come along when the file carries them (the RIS AB tag,
+ *     the BibTeX abstract field, both read since 2026-12-17); a file
+ *     without them imports papers with an empty abstract.
  *   - LaTeX in BibTeX values (accents, braces) is decoded on a
  *     best-effort basis.
  */
@@ -89,6 +90,22 @@ const RIS_TYPE_LABELS = {
 
 function clean(v) {
   return String(v == null ? "" : v).replace(/\s+/g, " ").trim();
+}
+
+/* The summary a file carries, cleaned like every other field and
+   bounded (2026-12-17): the RIS AB tag and the BibTeX abstract field
+   used to be dropped whole, so a Zotero import lost the judging text
+   on every Library row. The cap sits well past any real abstract and
+   well inside the account record size limit, so one crafted summary
+   cannot crowd out the rest of the record. The cut lands on a word
+   boundary when one is near. */
+const MAX_ABSTRACT_CHARS = 10000;
+function abstractOf(v) {
+  const s = clean(v);
+  if (s.length <= MAX_ABSTRACT_CHARS) return s;
+  const head = s.slice(0, MAX_ABSTRACT_CHARS);
+  const sp = head.lastIndexOf(" ");
+  return (sp > MAX_ABSTRACT_CHARS - 200 ? head.slice(0, sp) : head).trimEnd();
 }
 
 function normalizeDoi(v) {
@@ -479,6 +496,7 @@ export function parseBibTeX(text) {
         url,
         doi,
         type: BIBTEX_TYPE_LABELS[entry.type] || "other",
+        abstract: abstractOf(f.abstract),
       });
     } catch (e) {
       errors.push(`Entry ${n} (@${entry.type}) could not be read and was skipped.`);
@@ -494,7 +512,7 @@ export function parseBibTeX(text) {
 
 const RIS_KNOWN_TAGS = new Set([
   "TY", "ER", "AU", "A1", "A2", "A3", "A4", "TI", "T1", "T2", "JO", "JF",
-  "JA", "PY", "Y1", "Y2", "DO", "UR", "AB", "KW", "PB", "SN", "VL", "IS",
+  "JA", "PY", "Y1", "Y2", "DO", "UR", "AB", "N2", "KW", "PB", "SN", "VL", "IS",
   "SP", "EP", "CY", "ED", "ET", "ID", "LA", "N1", "M1", "M2", "M3",
 ]);
 function parseRisLine(line) {
@@ -599,6 +617,11 @@ export function parseRIS(text) {
       url,
       doi,
       type: RIS_TYPE_LABELS[ty] || "other",
+      /* AB is the abstract tag; some managers write the summary
+         under N2 instead, so that reads as the fallback and AB
+         wins when both are present (2026-12-17). Repeated AB tags
+         join into one summary. */
+      abstract: abstractOf(all("AB").join(" ") || all("N2").join(" ")),
     });
   }
   /* Never a silent empty success: a file that looked like RIS and
