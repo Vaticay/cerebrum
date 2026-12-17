@@ -230,8 +230,8 @@ await test("P1: the three inbox people searches carry the same honest failure", 
 
 await test("N1: a failed past edition restores the screen and retries that edition", () => {
   assert.match(appSrc, /const failedEditionRef = useRef\(null\);/);
-  assert.match(appSrc, /const snapshot = \{ items, generatedAt, feedMeta, missingSources, citationHealth, viewingEdition, newEdition, expanded \};/);
-  assert.match(appSrc, /setEditionNote\("That edition did not load\. You are still looking at the edition you had open\."\)/);
+  assert.match(appSrc, /const snapshot = \{ items, generatedAt, feedMeta, healthIssues, citationHealth, viewingEdition, newEdition, expanded, editions \};/);
+  assert.match(appSrc, /restoreSnapshot\("That edition did not load\. You are still looking at the edition you had open\."\)/);
   assert.match(appSrc, /if \(fid\) openEdition\(fid\); else setReloadTick/);
 });
 

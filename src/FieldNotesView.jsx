@@ -20,8 +20,7 @@
  * What the Field Notes build left behind, kept on purpose: the
  * dated entries themselves, now bench notes, the record of
  * sittings rather than the product. The shelf, one object per
- * finished thread. The streak, her quiet count of days you
- * showed up. The review ladder, now her memory putting a
+ * finished thread. The review ladder, now her memory putting a
  * specimen back on the bench. Reading never calls the fleet,
  * so a bad fleet day degrades onto the written entries exactly
  * as before.
@@ -35,11 +34,11 @@
  * instead of the glyph. Nav glyphs elsewhere stay glyphs.
  */
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useIsMobile } from "./appUtils.js";
 import { REGISTER_GROUND, REGISTER_EDGE, REGISTER_LINE, REGISTER_INK, REGISTER_GOLD } from "./registerTokens.js";
 import { NovaLive, emitNovaActivity, loadNovaQuirks, saveNovaQuirks, recordNovaVisit } from "./LearnView.jsx";
-import { FIELD_NOTE_THREADS, fieldNoteEntries, entryIsToday, notebookForFleet, scheduleEntryReview, threadProgress } from "./fieldNotes.js";
+import { FIELD_NOTE_THREADS, fieldNoteEntries, entryIsToday, notebookForFleet, scheduleEntryReview, shouldScheduleEntryReview, sameCalendarDay, threadProgress } from "./fieldNotes.js";
 import { benchFacts, benchOpeningLines, makeSessionRecord, sessionDateLabel, BENCH_TAGLINE, BENCH_LAST_VISIT_KEY, BENCH_SESSIONS_KEY } from "./bench.js";
 import { loadDeriveStore, saveDeriveStore, dueBrokenSteps } from "./derive/deriveStore.js";
 import { benchRecheck } from "./derive/recheck.mjs";
@@ -54,6 +53,19 @@ const HISTORY_KEY = "cb_history";
 function loadJSON(key, fallback) {
   try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch { return fallback; }
 }
+/* Stored state is shape checked on load. A corrupt value, an
+ * older shape, or a partial clear must degrade to an empty bench,
+ * never crash the tab on an includes or a Set over the wrong
+ * type. */
+function loadArray(key, stringsOnly = false) {
+  const v = loadJSON(key, []);
+  if (!Array.isArray(v)) return [];
+  return stringsOnly ? v.filter((x) => typeof x === "string") : v;
+}
+function loadObject(key) {
+  const v = loadJSON(key, {});
+  return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+}
 function saveJSON(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode: the bench still reads */ }
 }
@@ -64,7 +76,10 @@ function todayKey(d = new Date()) {
   return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 }
 
-export default function FieldNotesView({ P, accent, at, onNavigate }) {
+/* initialEntryId: the entry to open on arrival, passed by the
+ * answer surface Read the entry action. It is consumed once, on
+ * the first render. An unknown id falls back to the bench home. */
+export default function FieldNotesView({ P, accent, at, onNavigate, initialEntryId }) {
   /* The Bench is a Register surface now (huge audit Dec 07, wave 3):
      the door's ground, surface steps, ink family, hairline, and one
      gold, with the register edge (no border, no radius, no shadow)
@@ -75,13 +90,18 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
      palette, the way the Register class rule requires. */
   const online = useOnlineStatus();
   const entries = useMemo(() => fieldNoteEntries(FIELD_NOTE_THREADS), []);
-  const [screen, setScreen] = useState({ name: "home" });
-  const [readIds, setReadIds] = useState(() => loadJSON(FN_READ_KEY, []));
-  const [reviewState, setReviewState] = useState(() => loadJSON(FN_REVIEW_KEY, {}));
-  const [days, setDays] = useState(() => loadJSON(FN_DAYS_KEY, []));
-  const [sessions, setSessions] = useState(() => loadJSON(BENCH_SESSIONS_KEY, {}));
+  const [screen, setScreen] = useState(() => (
+    initialEntryId && entries.some((e) => e.id === initialEntryId)
+      ? { name: "session", id: initialEntryId }
+      : { name: "home" }
+  ));
+  const [readIds, setReadIds] = useState(() => loadArray(FN_READ_KEY, true));
+  const [reviewState, setReviewState] = useState(() => loadObject(FN_REVIEW_KEY));
+  const [days, setDays] = useState(() => loadArray(FN_DAYS_KEY, true));
+  const [sessions, setSessions] = useState(() => loadObject(BENCH_SESSIONS_KEY));
   const [picked, setPicked] = useState(null);
   const [revealed, setRevealed] = useState(false);
+  const [answerCounted, setAnswerCounted] = useState(true);
 
   /* Her memory of the last bench visit, read once on arrival and
    * then restamped. The opening below is computed from the state
@@ -89,10 +109,11 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
    * the gap honestly and do not shift while she is speaking. */
   const [arrival] = useState(() => ({
     lastVisitMs: loadStamp(BENCH_LAST_VISIT_KEY),
-    saved: loadJSON(SAVED_KEY, []),
-    history: loadJSON(HISTORY_KEY, []),
-    readIds: loadJSON(FN_READ_KEY, []),
-    reviewState: loadJSON(FN_REVIEW_KEY, {}),
+    saved: loadArray(SAVED_KEY),
+    history: loadArray(HISTORY_KEY),
+    readIds: loadArray(FN_READ_KEY, true),
+    reviewState: loadObject(FN_REVIEW_KEY),
+    sessions: loadObject(BENCH_SESSIONS_KEY),
   }));
 
   useEffect(() => {
@@ -104,11 +125,11 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
 
   const facts = useMemo(() => benchFacts({
     saved: arrival.saved, history: arrival.history, readIds: arrival.readIds,
-    reviewState: arrival.reviewState, entries, lastVisitMs: arrival.lastVisitMs, nowMs: Date.now(),
+    reviewState: arrival.reviewState, sessions: arrival.sessions, entries, lastVisitMs: arrival.lastVisitMs, nowMs: Date.now(),
   }), [arrival, entries]);
   const opening = useMemo(() => benchOpeningLines(facts), [facts]);
 
-  const notebook = notebookForFleet({ fleetUp: online, entries, reviewState, now: Date.now() });
+  const notebook = notebookForFleet({ offline: !online, entries, reviewState, now: Date.now() });
   const due = notebook.reviews;
   /* Broken steps from the step checker, due back (panel wave,
    * 2026-11-29): the checker records its broken steps on a review
@@ -222,14 +243,6 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
     } catch { return []; }
   }, [deriveStore, recheckOutcomes]);
   const todayEntry = entries[0];
-  const streak = useMemo(() => {
-    const set = new Set(days);
-    let count = 0;
-    const d = new Date();
-    if (!set.has(todayKey(d))) d.setDate(d.getDate() - 1);
-    while (set.has(todayKey(d))) { count++; d.setDate(d.getDate() - 1); }
-    return count;
-  }, [days]);
 
   const markSession = (id, patch) => {
     setSessions((prev) => {
@@ -239,12 +252,26 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
     });
   };
   const openEntry = (id) => {
-    setPicked(null); setRevealed(false); setScreen({ name: "session", id });
+    setPicked(null); setRevealed(false); setAnswerCounted(true); setScreen({ name: "session", id });
     markSession(id, { openedAt: (sessions[id] && sessions[id].openedAt) || Date.now() });
     try { window.scrollTo(0, 0); } catch { /* reading fine without it */ }
   };
-  const openReview = (id) => { setPicked(null); setRevealed(false); setScreen({ name: "review", id }); try { window.scrollTo(0, 0); } catch { /* reading fine without it */ } };
-  const goHome = () => { setPicked(null); setRevealed(false); setScreen({ name: "home" }); };
+  const openReview = (id) => { setPicked(null); setRevealed(false); setAnswerCounted(true); setScreen({ name: "review", id }); try { window.scrollTo(0, 0); } catch { /* reading fine without it */ } };
+  const goHome = () => { setPicked(null); setRevealed(false); setAnswerCounted(true); setScreen({ name: "home" }); };
+
+  /* The entry named on arrival counts as opened, the same stamp
+   * openEntry writes. Consumed once, so later navigation home
+   * and back is the reader own move, not a reopening. */
+  const initialConsumed = useRef(false);
+  useEffect(() => {
+    if (initialConsumed.current) return;
+    initialConsumed.current = true;
+    if (initialEntryId && entries.some((e) => e.id === initialEntryId)) {
+      const held = sessions[initialEntryId];
+      markSession(initialEntryId, { openedAt: (held && typeof held === "object" && held.openedAt) || Date.now() });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const markRead = (id) => {
     if (!readIds.includes(id)) { const next = [...readIds, id]; setReadIds(next); saveJSON(FN_READ_KEY, next); }
@@ -257,12 +284,25 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
     setPicked(idx);
     setRevealed(true);
     const correct = idx === entry.question.correct;
+    const now = Date.now();
     markRead(entry.id);
-    markSession(entry.id, { answeredAt: Date.now(), correct });
-    const next = scheduleEntryReview(reviewState, entry.id, correct, Date.now());
-    setReviewState(next);
-    saveJSON(FN_REVIEW_KEY, next);
-    if (!isReview && correct) emitNovaActivity("review", "correct");
+    /* The first outcome of the day stands. Reopening and
+     * answering again cannot flip still loose to answered right
+     * with no spacing at all. */
+    const held = sessions[entry.id];
+    const answeredToday = held && typeof held === "object" && held.answeredAt && sameCalendarDay(held.answeredAt, now);
+    if (!answeredToday) markSession(entry.id, { answeredAt: now, correct });
+    /* One counted answer per due window: no record yet, or the
+     * record was due. Anything else is a same sitting retry and
+     * the ladder does not move. */
+    const counts = shouldScheduleEntryReview(reviewState, entry.id, now);
+    setAnswerCounted(counts);
+    if (counts) {
+      const next = scheduleEntryReview(reviewState, entry.id, correct, now);
+      setReviewState(next);
+      saveJSON(FN_REVIEW_KEY, next);
+      if (!isReview && correct) emitNovaActivity("review", "correct");
+    }
   };
 
   const serif = { fontFamily: "var(--cb-serif)" };
@@ -329,7 +369,7 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
         </div>
         {revealed && (
           <div style={{ marginTop: 18, background: "#171410", ...REGISTER_EDGE, borderRadius: 16, border: "1px solid #2e2820", padding: "16px 18px" }}>
-            <p style={{ fontSize: 15, fontWeight: 500, margin: "0 0 8px", color: REGISTER_GOLD }}>{picked === entry.question.correct ? "Correct. The ladder records it." : "Not yet. Look at it this way."}</p>
+            <p style={{ fontSize: 15, fontWeight: 500, margin: "0 0 8px", color: REGISTER_GOLD }}>{picked === entry.question.correct ? (answerCounted ? "Correct. The ladder records it." : "Correct. The ladder already has today covered.") : "Not yet. Look at it this way."}</p>
             <p style={{ ...serif, fontSize: 16, lineHeight: 1.6, margin: 0 }}>{entry.question.feedback}</p>
             {isReview && (
               <button onClick={() => openEntry(entry.id)} style={{ ...quietBtn, marginTop: 14 }}>Open the bench note</button>
@@ -531,6 +571,7 @@ export default function FieldNotesView({ P, accent, at, onNavigate }) {
                 <span style={{ display: "block", fontSize: 14, color: REGISTER_GOLD, marginTop: 8 }}>
                   {rec && rec.answeredAt ? "Session · " + (recLabel || entry.dateLabel) + (rec.correct ? " · answered right" : " · still loose, it will come back around")
                     : readIds.includes(entry.id) ? "Read · one question answered"
+                    : rec && rec.openedAt ? "Opened · " + (recLabel || entry.dateLabel) + " · one question waiting"
                     : "Not examined yet · one question waiting"}
                 </span>
               </button>

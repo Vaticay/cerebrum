@@ -194,6 +194,19 @@ async function claimSyncRevision(env, userId, resource, baseRevision) {
   }
   return { ok: false, revision: await getSyncRevision(env, userId, resource) };
 }
+/* Move a store revision for a write that is not a replace all
+ * (Dec 17 2026, afternoon Lane E). Collections create, rename, and
+ * delete and the set rating endpoint change what a saved list means
+ * without going through replace all, so they used to leave the
+ * saved revision standing and a stale tab could push its old list
+ * over them. Bumping before the write, the same claim first shape
+ * replace all uses, means a racing stale push meets the moved
+ * revision and conflicts into a merge instead of overwriting.
+ * Callers validate first, so a refused write never moves it. */
+async function bumpSyncRevision(env, userId, resource) {
+  const claim = await claimSyncRevision(env, userId, resource, undefined);
+  return claim.revision;
+}
 function syncConflictRes(revision, cors) {
   return new Response(
     JSON.stringify({ ok: false, error: SYNC_CONFLICT_MESSAGE, code: "sync_conflict", revision }),
@@ -2240,13 +2253,20 @@ export async function onRequest(context) {
       if (cleanRating === undefined) {
         return new Response(JSON.stringify({ ok: false, error: "rating must be null or an integer 1-5" }), { status: 400, headers: cors });
       }
+      const held = await env.DB.prepare(
+        "SELECT id FROM user_saved_sources WHERE id = ? AND user_id = ?"
+      ).bind(paperId, user.id).first();
+      if (!held) {
+        return new Response(JSON.stringify({ ok: false, error: "not found" }), { status: 404, headers: cors });
+      }
+      const revision = await bumpSyncRevision(env, user.id, "saved");
       const result = await env.DB.prepare(
         "UPDATE user_saved_sources SET rating = ? WHERE id = ? AND user_id = ?"
       ).bind(cleanRating, paperId, user.id).run();
       if (!result.meta || result.meta.changes === 0) {
         return new Response(JSON.stringify({ ok: false, error: "not found" }), { status: 404, headers: cors });
       }
-      return new Response(JSON.stringify({ ok: true, id: paperId, rating: cleanRating }), { status: 200, headers: cors });
+      return new Response(JSON.stringify({ ok: true, id: paperId, rating: cleanRating, revision }), { status: 200, headers: cors });
     }
 
     if (resource === "history" && action === "replace-all") {
@@ -2330,9 +2350,10 @@ export async function onRequest(context) {
       const name = (body.name || "").toString().trim().slice(0, 80);
       if (!name) return errRes("Name a collection first.", 400, "bad_request", cors);
       const id = newId("col");
+      const revision = await bumpSyncRevision(env, user.id, "saved");
       await env.DB.prepare("INSERT INTO user_collections (id, user_id, name, created_at) VALUES (?, ?, ?, ?)")
         .bind(id, user.id, name, Date.now()).run();
-      return okRes({ id, name }, 200, cors);
+      return okRes({ id, name, revision }, 200, cors);
     }
 
     if (resource === "collections" && (action === "rename" || action === "delete")) {
@@ -2347,17 +2368,31 @@ export async function onRequest(context) {
       if (action === "rename") {
         const name = (body.name || "").toString().trim().slice(0, 80);
         if (!name) return errRes("Name can't be empty.", 400, "bad_request", cors);
+        const held = await env.DB.prepare(
+          "SELECT id FROM user_collections WHERE id = ? AND user_id = ?"
+        ).bind(collectionId, user.id).first();
+        if (!held) {
+          return new Response(JSON.stringify({ ok: true, revision: await getSyncRevision(env, user.id, "saved") }), { status: 200, headers: cors });
+        }
+        const revision = await bumpSyncRevision(env, user.id, "saved");
         await env.DB.prepare("UPDATE user_collections SET name = ? WHERE id = ? AND user_id = ?").bind(name, collectionId, user.id).run();
-        return new Response(JSON.stringify({ ok: true }), { status: 200, headers: cors });
+        return new Response(JSON.stringify({ ok: true, revision }), { status: 200, headers: cors });
       }
 
       // action === "delete" — sources that were in this collection become
       // uncategorized rather than being deleted along with it.
+      const held = await env.DB.prepare(
+        "SELECT id FROM user_collections WHERE id = ? AND user_id = ?"
+      ).bind(collectionId, user.id).first();
+      if (!held) {
+        return new Response(JSON.stringify({ ok: true, revision: await getSyncRevision(env, user.id, "saved") }), { status: 200, headers: cors });
+      }
+      const revision = await bumpSyncRevision(env, user.id, "saved");
       await env.DB.batch([
         env.DB.prepare("UPDATE user_saved_sources SET collection_id = NULL WHERE collection_id = ? AND user_id = ?").bind(collectionId, user.id),
         env.DB.prepare("DELETE FROM user_collections WHERE id = ? AND user_id = ?").bind(collectionId, user.id),
       ]);
-      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: cors });
+      return new Response(JSON.stringify({ ok: true, revision }), { status: 200, headers: cors });
     }
 
     // ═══════════════════════════════════════════════════════════════════

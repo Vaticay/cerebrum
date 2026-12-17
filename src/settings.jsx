@@ -4101,6 +4101,12 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
                     const file = e.target.files?.[0];
                     e.target.value = "";
                     if (!file) return;
+                    /* Vault locked or readable syncing paused refuses
+                       the import the same way it refuses a library
+                       change (Dec 17 2026, afternoon Lane E): the
+                       imported library would live only in memory and
+                       vanish on unlock, or never reach the account. */
+                    if (vaultCtl.refuseChange()) return;
                     if (file.size > WORKSPACE_IMPORT_MAX_BYTES) { toast("That file is too large to import here. Nothing was imported.", { tone: "error" }); return; }
                     const reader = new FileReader();
                     reader.onerror = () => { toast("That file could not be read. Nothing was imported.", { tone: "error" }); };
@@ -4126,6 +4132,7 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
                           if (!parsedNova.ok) { toast(parsedNova.error, { tone: "error" }); return; }
                           novaState = parsedNova.state;
                         }
+                        if (vaultCtl.refuseChange()) return;
                         if (!window.confirm("Replace your current workspace (library, history, collections, diagrams, profile, Nova progress, Bench sessions and reviews, step checker workings, away news record, inbox drafts, preferences) with this file? This can't be undone.")) return;
                         /* Every section that can refuse runs first, as
                            one transaction with rollback. The state
@@ -4219,7 +4226,7 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
           </p>
           <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 20, flexWrap: "wrap" }}>
             <UIButton P={P} variant="ghost" onClick={() => setClearOpen(false)} style={{ padding: "12px 16px", minHeight: 48, fontSize: FONT_SIZES.label, fontWeight: 500, background: "transparent", color: P.ink2, border: `1px solid ${P.line2}`, borderRadius: RADIUS.md, cursor: "pointer", fontFamily: "var(--cb-font)" }}>Keep my data</UIButton>
-            <UIButton P={P} variant="ghost" onClick={() => { setSessions([]); setSaved([]); setHistory([]); const failed = [...clearWorkspaceBenchState(localStorage), ...clearWorkspaceDeriveState(localStorage), ...clearWorkspaceAwayState(localStorage), ...clearWorkspaceLocalRecords(localStorage), ...clearWorkspaceDocuments()]; setClearOpen(false); sfx(); const failureCopy = clearEverythingFailureCopy(failed); if (failureCopy) toast(failureCopy, { tone: "error" }); else toast("Cleared. Your library, history and Bench are empty."); }} style={{ padding: "12px 16px", minHeight: 48, fontSize: FONT_SIZES.label, fontWeight: 500, background: "#d13438", color: "#fff", border: "none", borderRadius: RADIUS.md, cursor: "pointer", fontFamily: "var(--cb-font)" }}>Clear everything</UIButton>
+            <UIButton P={P} variant="ghost" onClick={() => { if (vaultCtl.refuseChange()) return; setSessions([]); setSaved([]); setHistory([]); const failed = [...clearWorkspaceBenchState(localStorage), ...clearWorkspaceDeriveState(localStorage), ...clearWorkspaceAwayState(localStorage), ...clearWorkspaceLocalRecords(localStorage), ...clearWorkspaceDocuments()]; setClearOpen(false); sfx(); const failureCopy = clearEverythingFailureCopy(failed); if (failureCopy) toast(failureCopy, { tone: "error" }); else toast("Cleared. Your library, history and Bench are empty."); }} style={{ padding: "12px 16px", minHeight: 48, fontSize: FONT_SIZES.label, fontWeight: 500, background: "#d13438", color: "#fff", border: "none", borderRadius: RADIUS.md, cursor: "pointer", fontFamily: "var(--cb-font)" }}>Clear everything</UIButton>
           </div>
         </Dialog>
       )}

@@ -27,13 +27,30 @@ const SOURCE_URL = "https://api.spaceflightnewsapi.net/v4/articles/?limit=24&ord
  */
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
-async function readCappedText(res) {
+async function readCappedText(res, signal) {
   const reader = res.body.getReader();
   const chunks = [];
   let total = 0;
+  // The abort timer stays armed until the body is fully read, and
+  // the reader loop races it: a source that sends headers fast and
+  // then stalls the body must settle at the timeout, not hang the
+  // feed past it. The race matters because a fetch implementation
+  // that ignores the signal after headers would otherwise leave
+  // reader.read() pending forever.
+  let onAbort = null;
+  const aborted = signal ? new Promise((_, reject) => {
+    onAbort = () => {
+      reader.cancel().catch(() => {});
+      reject(signal.reason || new Error("aborted"));
+    };
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  }) : null;
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value } = aborted
+        ? await Promise.race([reader.read(), aborted])
+        : await reader.read();
       if (done) break;
       total += value.byteLength;
       if (total > MAX_BODY_BYTES) {
@@ -43,7 +60,8 @@ async function readCappedText(res) {
       chunks.push(value);
     }
   } finally {
-    reader.releaseLock();
+    if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+    try { reader.releaseLock(); } catch { /* a cancelled read may still hold the lock */ }
   }
   const buf = new Uint8Array(total);
   let off = 0;
@@ -59,30 +77,51 @@ async function getJSON(url, timeoutMs = 8000) {
       headers: { "User-Agent": POLITE_UA, Accept: "application/json" },
       signal: controller.signal,
     });
-    clearTimeout(timer);
     if (!res.ok) {
-      await res.text().catch(() => {});
+      // Drain through the same capped, timed reader: an error body
+      // that stalls must not hang past the timeout either.
+      await readCappedText(res, controller.signal).catch(() => {});
       throw new Error("HTTP " + res.status);
     }
-    return JSON.parse(await readCappedText(res));
-  } catch (e) {
+    return JSON.parse(await readCappedText(res, controller.signal));
+  } finally {
     clearTimeout(timer);
-    throw e;
   }
 }
 
-// Strips protocol, "www.", trailing slash, and query/hash so two links to
-// the same story (http vs https, a tracking query string, a trailing
-// slash) collapse to the same dedup key instead of sneaking past a literal
-// string match.
+// Dedup key for a story link. This is the client rule
+// (normalizeTrendingUrl in src/trendingUtils.js) carried server
+// side so the two can never disagree about identity: scheme, a
+// leading "www.", the hash, and tracking parameters are stripped,
+// identifying query parameters stay (story?id=1 and story?id=2 are
+// different articles, and stripping the whole query collapsed
+// them), and only the scheme and host are lowercased. The path
+// keeps its case because a case sensitive host serves different
+// articles at /Story/ABC and /story/abc. Query keys compare
+// lowercased and sorted; query values keep their case.
+const TRENDING_TRACKING_PARAMS = new Set([
+  "fbclid", "gclid", "dclid", "msclkid", "mc_cid", "mc_eid",
+  "ref", "ref_src", "referrer", "source", "campaign", "medium",
+  "share", "shared", "output", "amp", "_ga", "igshid", "spm",
+]);
 function normalizeUrl(url) {
-  return url
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\//, "")
-    .replace(/^www\./, "")
-    .replace(/[?#].*$/, "")
-    .replace(/\/+$/, "");
+  const raw = String(url || "").trim().replace(/#.*$/, "");
+  const qAt = raw.indexOf("?");
+  const baseRaw = (qAt === -1 ? raw : raw.slice(0, qAt)).replace(/^https?:\/\//i, "");
+  const slashAt = baseRaw.indexOf("/");
+  const host = (slashAt === -1 ? baseRaw : baseRaw.slice(0, slashAt))
+    .toLowerCase().replace(/^www\./, "");
+  const path = (slashAt === -1 ? "" : baseRaw.slice(slashAt)).replace(/\/+$/, "");
+  const base = host + path;
+  if (qAt === -1) return base;
+  const kept = raw.slice(qAt + 1).split("&").filter(Boolean).filter((pair) => {
+    const key = pair.split("=")[0].toLowerCase();
+    return !key.startsWith("utm_") && !TRENDING_TRACKING_PARAMS.has(key);
+  }).map((pair) => {
+    const eq = pair.indexOf("=");
+    return eq === -1 ? pair.toLowerCase() : pair.slice(0, eq).toLowerCase() + pair.slice(eq);
+  }).sort();
+  return kept.length ? base + "?" + kept.join("&") : base;
 }
 
 // Falls back to the article's own title (lowercased, whitespace collapsed)
@@ -90,7 +129,7 @@ function normalizeUrl(url) {
 // entirely — a real-world case with wire-service reporting that a URL-only
 // dedup would miss.
 function normalizeTitle(title) {
-  return title.trim().toLowerCase().replace(/\s+/g, " ");
+  return String(title || "").trim().toLowerCase().replace(/\s+/g, " ");
 }
 
 // Commit 60 — MULTI-DISCIPLINE. Until now the single source here was the
@@ -125,7 +164,8 @@ function normalizeTitle(title) {
 // description.
 const NAV_CHROME_RE = /\b(archive|submissions|sitemap|calendar|subscribe|newsletter|menu|navigation|breadcrumb)\b/gi;
 function cleanSpaceSummary(a) {
-  const s = (a && a.summary || "").trim();
+  const raw = a && a.summary;
+  const s = (typeof raw === "string" ? raw : "").trim();
   if (!s) return s;
   const chromeHits = (s.match(NAV_CHROME_RE) || []).length;
   const siteNameRepeat = /^([a-z]{2,}\s*){3,}/i.test(s) && new Set(s.toLowerCase().split(/\s+/).filter(Boolean)).size <= 3;
@@ -313,7 +353,10 @@ function stripLeadingPageFurniture(t) {
 }
 
 export function cleanTrendingText(s, opts) {
-  let t = String(s || "");
+  // Upstream fields are untrusted shapes: a number cleans as its
+  // digits, an object or array is no text at all rather than the
+  // words "[object Object]" on a card.
+  let t = typeof s === "string" ? s : (typeof s === "number" && Number.isFinite(s) ? String(s) : "");
   // Park italic spans first, in both spellings: the entity escaped form
   // Europe PMC actually ships, and the literal tag form.
   t = t.replace(/&lt;\s*(\/?)\s*(?:i|em)\s*&gt;/gi, (m, close) => (close ? ITALIC_CLOSE : ITALIC_OPEN));
@@ -321,7 +364,11 @@ export function cleanTrendingText(s, opts) {
   t = t.replace(/&(#\d+|#x[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]+);/g, (m, body) => {
     if (body[0] === "#") {
       const code = body[1] === "x" || body[1] === "X" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : m;
+      // One malformed entity must not throw through the whole
+      // build: an out of range or surrogate code point is dropped
+      // to a space and the rest of the title ships.
+      const valid = Number.isInteger(code) && code > 0 && code <= 0x10FFFF && !(code >= 0xD800 && code <= 0xDFFF);
+      return valid ? String.fromCodePoint(code) : " ";
     }
     return Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, body) ? NAMED_ENTITIES[body] : m;
   });
@@ -380,6 +427,49 @@ export function cleanTrendingText(s, opts) {
   return t.split(ITALIC_OPEN).join("").split(ITALIC_CLOSE).join("");
 }
 
+// ── Identity fields: a doi is a doi, an arXiv id is its own ──────
+// The arXiv parse used to store the bare identifier, version and
+// all, in the doi field, and every downstream surface then
+// labelled it a DOI while the DOI normalizers rejected it. The
+// contract now: item.arxivId carries the bare base identifier
+// with no version ("2610.13922"), and item.doi only ever carries
+// a real DOI starting "10." or null. Where a DOI is needed for an
+// arXiv work, it is derived as 10.48550/arXiv.<base> at that
+// point (see openAlexLookupDoi), never stored as if the source
+// had reported one. Cached items from before this contract carry
+// the bare identifier in doi; arxivIdOf reads that shape too, so
+// identity survives the changeover and a version move.
+function stringField(v) {
+  return typeof v === "string" ? v : (typeof v === "number" && Number.isFinite(v) ? String(v) : "");
+}
+function arxivBaseId(v) {
+  const raw = stringField(v).trim().replace(/^arxiv:/i, "").replace(/v\d+$/i, "");
+  if (/^\d{4}\.\d{4,5}$/.test(raw)) return raw;
+  if (/^[a-z][a-z-]*(\.[A-Z]{2})?\/\d{7}$/.test(raw)) return raw;
+  return null;
+}
+function realDoi(v) {
+  const raw = stringField(v).trim()
+    .replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "")
+    .replace(/^doi:/i, "");
+  return /^10\.\S+\/\S+$/.test(raw) ? raw : null;
+}
+function arxivIdOf(a) {
+  if (!a || typeof a !== "object") return null;
+  const direct = arxivBaseId(a.arxivId) || arxivBaseId(a.doi);
+  if (direct) return direct;
+  const doi = realDoi(a.doi);
+  const derived = doi && /^10\.48550\/arxiv\.(.+)$/i.exec(doi);
+  if (derived) return arxivBaseId(derived[1]);
+  const fromUrl = /arxiv\.org\/abs\/([^\s?#]+)/i.exec(stringField(a.url));
+  if (fromUrl) {
+    let captured = fromUrl[1];
+    try { captured = decodeURIComponent(captured); } catch { /* raw capture still identifies */ }
+    return arxivBaseId(captured);
+  }
+  return null;
+}
+
 const SOURCES = [
   {
     category: "Biology & Medicine",
@@ -393,22 +483,26 @@ const SOURCES = [
     // arrived summaryless and the page told readers no summary was
     // published when the fetch had simply never asked for it.
     url: "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=OPEN_ACCESS%3Ay%20AND%20HAS_ABSTRACT%3Ay&format=json&pageSize=12&sort=P_PDATE_D%20desc&resultType=core",
-    parse: (d) => ((d && d.resultList && d.resultList.result) || []).map((r) => ({
-      title: (r.title || "").replace(/\.$/, ""),
+    // A reply without the documented collection shape is a failed
+    // source, not an empty one: parse returns null and the health
+    // state reads failed. An empty collection is answered empty.
+    parse: (d) => !Array.isArray(d && d.resultList && d.resultList.result) ? null
+      : d.resultList.result.filter((r) => r && typeof r === "object").map((r) => ({
+      title: stringField(r.title).replace(/\.$/, ""),
       // No abstract means NO summary. The old fallback stored the
       // journal and author line in the summary field, and the UI then
       // presented bibliographic metadata as if it were an abstract.
-      summary: r.abstractText || "",
-      summaryMissing: !r.abstractText,
-      url: r.doi ? `https://doi.org/${r.doi}` : (r.fullTextUrlList && r.fullTextUrlList.fullTextUrl && r.fullTextUrlList.fullTextUrl[0] && r.fullTextUrlList.fullTextUrl[0].url) || "",
-      source: r.journalTitle || "Europe PMC",
+      summary: stringField(r.abstractText),
+      summaryMissing: !stringField(r.abstractText),
+      url: realDoi(r.doi) ? `https://doi.org/${realDoi(r.doi)}` : stringField(r.fullTextUrlList && r.fullTextUrlList.fullTextUrl && r.fullTextUrlList.fullTextUrl[0] && r.fullTextUrlList.fullTextUrl[0].url),
+      source: stringField(r.journalTitle) || "Europe PMC",
       // The sort key is the print publication date, so the date shown
       // must be that same date. The old code displayed the first
       // online date, which can sit months earlier, and a story could
       // read as far older than the edition position it was sorted into.
-      publishedAt: r.printPublicationDate || r.firstPublicationDate || null,
-      indexedAt: r.firstIndexDate || null,
-      doi: r.doi || null,
+      publishedAt: stringField(r.printPublicationDate) || stringField(r.firstPublicationDate) || null,
+      indexedAt: stringField(r.firstIndexDate) || null,
+      doi: stringField(r.doi) || null,
       type: /review/i.test(String(r.pubType || "")) ? "Review" : "Paper",
       // Europe PMC's own citation count for the record — a real, grounded
       // "why this matters" signal for journal articles. Shown only when
@@ -430,21 +524,22 @@ const SOURCES = [
       const d = (offsetDays) => new Date(Date.now() - offsetDays * 86400000).toISOString().slice(0, 10);
       return `https://api.biorxiv.org/details/biorxiv/${d(4)}/${d(0)}`;
     },
-    parse: (d) => [...((d && d.collection) || [])]
+    parse: (d) => !Array.isArray(d && d.collection) ? null : [...d.collection]
+      .filter((r) => r && typeof r === "object")
       // The API returns its window in no promised order; the old code
       // took the first 12 as they came, which in practice meant every
       // record dated from the first day of the window. Newest first.
-      .sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime())
+      .sort((a, b) => new Date(stringField(b.date) || 0).getTime() - new Date(stringField(a.date) || 0).getTime())
       .slice(0, 12).map((r) => ({
-      title: (r.title || "").trim(),
-      summary: (r.abstract || "").trim(),
-      summaryMissing: !r.abstract,
-      url: r.doi ? `https://doi.org/${r.doi}` : "",
-      source: `bioRxiv${r.category ? " · " + r.category : ""}`,
-      publishedAt: r.date || null,
-      doi: r.doi || null,
+      title: stringField(r.title).trim(),
+      summary: stringField(r.abstract).trim(),
+      summaryMissing: !stringField(r.abstract),
+      url: realDoi(r.doi) ? `https://doi.org/${realDoi(r.doi)}` : "",
+      source: `bioRxiv${stringField(r.category) ? " · " + stringField(r.category) : ""}`,
+      publishedAt: stringField(r.date) || null,
+      doi: stringField(r.doi) || null,
       type: "Preprint",
-      discipline: r.category || null,
+      discipline: stringField(r.category) || null,
     })),
   },
   {
@@ -459,7 +554,9 @@ const SOURCES = [
       // arXiv answers in Atom XML and there is no XML parser in the Workers
       // runtime, so this pulls the handful of fields needed with regexes.
       // Narrow and forgiving on purpose: a feed format change should cost a
-      // missing section, never a thrown request.
+      // missing section, never a thrown request. A reply that is
+      // not a feed at all is a failed source, not an empty one.
+      if (!String(text).includes("<feed")) return null;
       const entries = String(text).split("<entry>").slice(1);
       return entries.map((e) => {
         const pick = (tag) => {
@@ -476,7 +573,10 @@ const SOURCES = [
           url,
           source: "arXiv",
           publishedAt: pick("published") || null,
-          doi: url.includes("arxiv.org/abs/") ? url.split("arxiv.org/abs/")[1] : null,
+          // The bare base identifier in its own field, never in
+          // doi: see the identity contract above SOURCES.
+          arxivId: url.includes("arxiv.org/abs/") ? arxivBaseId(url.split("arxiv.org/abs/")[1]) : null,
+          doi: null,
           type: "Preprint",
           discipline: catTerm || null,
         };
@@ -486,13 +586,14 @@ const SOURCES = [
   {
     category: "Space",
     url: SOURCE_URL,
-    parse: (d) => (Array.isArray(d && d.results) ? d.results : []).map((a) => ({
-      title: (a.title || "").trim(),
+    parse: (d) => !Array.isArray(d && d.results) ? null
+      : d.results.filter((a) => a && typeof a === "object").map((a) => ({
+      title: stringField(a.title).trim(),
       summary: cleanSpaceSummary(a),
-      url: typeof a.url === "string" ? a.url.trim() : "",
-      image_url: typeof a.image_url === "string" ? a.image_url : "",
-      source: (a.news_site || "Spaceflight News").trim(),
-      publishedAt: a.published_at || null,
+      url: stringField(a.url).trim(),
+      image_url: stringField(a.image_url),
+      source: stringField(a.news_site).trim() || "Spaceflight News",
+      publishedAt: stringField(a.published_at) || null,
       type: "Press",
       discipline: "Space",
     })),
@@ -505,7 +606,10 @@ async function getText(url, timeoutMs = 8000) {
   try {
     const res = await fetch(url, { signal: ctrl.signal, headers: { "User-Agent": "Cerebrum/1.0 (https://askcerebrum.org)" } });
     if (!res.ok) return null;
-    return await readCappedText(res);
+    // The timer stays armed through the body read, and the reader
+    // races the abort, the same as getJSON: headers landing fast
+    // must not disarm the timeout for a stalled body.
+    return await readCappedText(res, ctrl.signal);
   } catch { return null; } finally { clearTimeout(timer); }
 }
 
@@ -661,7 +765,12 @@ export function ensureSpeciesItalics(summary) {
   return segments.join("*");
 }
 
-export function buildTrendingItem(a, category) {
+export function buildTrendingItem(input, category) {
+  // One malformed upstream record must never throw through the
+  // merge and take the edition with it: a non object record builds
+  // as an empty item the merge drops, and every field below is
+  // coerced to its shipped type instead of trusted.
+  const a = input && typeof input === "object" ? input : {};
   // Decode entities/strip tags BEFORE anything else: a title that is
   // nothing but markup is not a title. Titles keep their italic spans
   // as markdown *pairs* — the client renders titles through the same
@@ -689,29 +798,40 @@ export function buildTrendingItem(a, category) {
     summary = "";
     summaryMissing = true;
   }
+  // Identity, per the contract above SOURCES: arxivId is the bare
+  // base identifier or null, doi is a real DOI starting "10." or
+  // null. A bare arXiv identifier arriving in doi (the old parse,
+  // a cached record) moves to arxivId, and the derived arXiv DOI
+  // form folds back to arxivId with doi null, so one work always
+  // ships one shape. A journal DOI beside an arxivId keeps both.
+  const arxivId = arxivIdOf(a);
+  let doi = realDoi(a.doi);
+  if (doi && /^10\.48550\/arxiv\./i.test(doi)) doi = null;
   return {
     title,
     summary,
     summaryMissing,
-    url: (a.url || "").trim(),
-    image_url: a.image_url || "",
-    source: a.source || category,
-    publishedAt: a.publishedAt || null,
-    indexedAt: a.indexedAt || null,
-    doi: a.doi || null,
+    url: stringField(a.url).trim(),
+    image_url: stringField(a.image_url),
+    source: stringField(a.source) || category,
+    publishedAt: stringField(a.publishedAt) || null,
+    indexedAt: stringField(a.indexedAt) || null,
+    doi,
+    arxivId,
     // Publication type and discipline are separate facts. Type says
     // what the record IS (paper, preprint, press), discipline says
     // what it is ABOUT; the category bucket alone conflated them.
-    type: a.type || null,
-    discipline: a.discipline || null,
+    type: stringField(a.type) || null,
+    discipline: stringField(a.discipline) || null,
     category,
     // Carried through from the source parse only; never invented here.
     // A source that provides no count gets null (no data), NOT zero:
     // zero means the source reported zero citations, and ranking the
     // two against each other was meaningless.
-    citedByCount: a.citedByCount === null || a.citedByCount === undefined || a.citedByCount === ""
-      ? null
-      : (Number.isFinite(Number(a.citedByCount)) ? Math.max(0, Math.floor(Number(a.citedByCount))) : null),
+    citedByCount: (typeof a.citedByCount === "number" || typeof a.citedByCount === "string") &&
+        a.citedByCount !== "" && Number.isFinite(Number(a.citedByCount))
+      ? Math.max(0, Math.floor(Number(a.citedByCount)))
+      : null,
   };
 }
 
@@ -796,12 +916,19 @@ export function isNonStoryTrendingItem(item) {
 // be proven stale either. Dropping on suspicion would be its own
 // kind of invention.
 export const EDITION_WINDOW_DAYS = 90;
+// A small future skew is real: timezones, online first dates, and
+// issue dates a few days out. A journal issue dated next month is
+// not "just now" and does not belong in today's edition, so the
+// window caps the future side too instead of passing every future
+// date forever.
+export const EDITION_FUTURE_SKEW_DAYS = 7;
 export function isWithinEditionWindow(item, now) {
   const raw = item && item.publishedAt;
   if (!raw) return true;
   const ts = new Date(raw).getTime();
   if (!Number.isFinite(ts)) return true;
-  return now - ts <= EDITION_WINDOW_DAYS * 86400000;
+  return now - ts <= EDITION_WINDOW_DAYS * 86400000 &&
+    ts - now <= EDITION_FUTURE_SKEW_DAYS * 86400000;
 }
 
 // ── Citation completion ────────────────────────────────────────────
@@ -844,14 +971,16 @@ export function isWithinEditionWindow(item, now) {
 // are never shopped to the second provider, and works neither
 // provider knows stay null.
 function openAlexLookupDoi(item) {
-  const raw = item && item.doi ? String(item.doi).trim() : "";
-  if (!raw) return null;
-  if (raw.includes("/")) return raw;
-  // The arXiv parse stores the bare identifier ("2610.13922v1").
-  // OpenAlex knows the work under its arXiv DOI, without the version.
-  const base = raw.replace(/v\d+$/i, "");
-  if (/^\d{4}\.\d{4,5}$/.test(base)) return "10.48550/arXiv." + base;
-  return null;
+  // A real DOI is looked up as itself. An arXiv work carries its
+  // bare base identifier in arxivId, and the DOI the providers
+  // know it under is derived here, without the version. Cached
+  // items from before the identity contract carry the bare
+  // identifier in doi; arxivIdOf reads that shape too.
+  const doi = realDoi(item && item.doi);
+  if (doi && !/^10\.48550\/arxiv\./i.test(doi)) return doi;
+  const arxivId = arxivIdOf(item);
+  if (arxivId) return "10.48550/arXiv." + arxivId;
+  return doi;
 }
 
 // Failure classes in plain words. The health entry is an API surface
@@ -880,12 +1009,18 @@ async function openAlexCitationLeg(wanted) {
       leg.error = "malformed reply";
       return leg;
     }
+    // Each wanted work counts once per leg, however many rows the
+    // provider returns for it: duplicate rows used to report
+    // resolved and positive counts larger than attempted.
+    const counted = new Set();
     for (const w of data.results) {
+      if (!w || typeof w !== "object") continue;
       const key = String(w.doi || "").replace(/^https?:\/\/doi\.org\//i, "").toLowerCase();
       const target = wanted.get(key);
-      if (!target) continue;
+      if (!target || counted.has(key)) continue;
       const n = Number(w.cited_by_count);
       if (!Number.isFinite(n) || n < 0) continue;
+      counted.add(key);
       for (const item of target.items) {
         item.citedByCount = Math.floor(n);
         leg.resolved++;
@@ -1018,38 +1153,72 @@ async function enrichCitationCounts(items) {
 // around them. Each item leaves the build carrying
 //   trend: { daysPresent, firstSeenEdition }
 // where daysPresent counts the distinct edition days, this build
-// included, in which the same work appears, matched on DOI, then
-// normalized URL, then normalized title. On the archive's first day
-// every item honestly reads 1. compareByTrend is the edition's
-// trend ordering: most days present first, then most cited (a
-// missing count ranks below any reported one), then newest.
+// included, in which the same work appears. Matching is on the
+// union of the identities a record carries, because works change
+// identity form between editions: a preprint moves version, a
+// paper gains its DOI, a publisher link becomes a DOI link. The
+// old single key match reset the count on exactly those moves. A
+// DOI mismatch is a veto, and so is an arXiv base mismatch: two
+// different works under one generic title never merge on the
+// title. The title bridge itself needs at least four words, so a
+// one word generic title cannot carry identity. On the archive's
+// first day every item honestly reads 1. compareByTrend is the
+// edition's trend ordering: most days present first, then most
+// cited (a missing count ranks below any reported one), then
+// newest.
+function trendIdentity(item) {
+  if (!item || typeof item !== "object") return null;
+  const doi = realDoi(item.doi);
+  return {
+    // The derived arXiv DOI is the arxivId in DOI clothing, not a
+    // second identity: it must not veto a title bridge to the
+    // published version carrying a journal DOI.
+    doi: doi && !/^10\.48550\/arxiv\./i.test(doi) ? doi.toLowerCase() : null,
+    arxivId: arxivIdOf(item),
+    url: item.url ? normalizeUrl(String(item.url)) : "",
+    title: normalizeTitle(item.title),
+  };
+}
 export function trendingItemKey(item) {
-  if (!item) return null;
-  if (item.doi) return "doi:" + String(item.doi).trim().toLowerCase();
-  if (item.url) return "url:" + normalizeUrl(String(item.url));
-  if (item.title) return "title:" + normalizeTitle(String(item.title));
+  const id = trendIdentity(item);
+  if (!id) return null;
+  if (id.doi) return "doi:" + id.doi;
+  if (id.arxivId) return "arxiv:" + id.arxivId;
+  if (id.url) return "url:" + id.url;
+  if (id.title) return "title:" + id.title;
   return null;
+}
+function trendIdentityMatches(a, b) {
+  if (!a || !b) return false;
+  if (a.doi && b.doi && a.doi !== b.doi) return false;
+  if (a.arxivId && b.arxivId && a.arxivId !== b.arxivId) return false;
+  if (a.doi && b.doi) return true;
+  if (a.arxivId && b.arxivId) return true;
+  if (a.url && b.url && a.url === b.url) return true;
+  return !!a.title && a.title === b.title && a.title.split(" ").filter(Boolean).length >= 4;
 }
 
 export function attachTrendHistory(items, priorEditions, currentEditionId) {
-  const seenIn = new Map();
+  const priors = [];
   for (const ed of priorEditions || []) {
     if (!ed || !ed.id || ed.id === currentEditionId) continue;
     for (const it of ed.items || []) {
-      const k = trendingItemKey(it);
-      if (!k) continue;
-      if (!seenIn.has(k)) seenIn.set(k, new Set());
-      seenIn.get(k).add(ed.id);
+      const identity = trendIdentity(it);
+      if (identity) priors.push({ editionId: ed.id, identity });
     }
   }
   return (items || []).map((item) => {
-    const k = trendingItemKey(item);
-    const days = k && seenIn.has(k) ? [...seenIn.get(k)] : [];
+    const identity = trendIdentity(item);
+    const days = new Set();
+    for (const prior of priors) {
+      if (trendIdentityMatches(identity, prior.identity)) days.add(prior.editionId);
+    }
+    const sorted = [...days].sort();
     return {
       ...item,
       trend: {
-        daysPresent: days.length + 1,
-        firstSeenEdition: days.length ? days.sort()[0] : currentEditionId,
+        daysPresent: sorted.length + 1,
+        firstSeenEdition: sorted.length ? sorted[0] : currentEditionId,
       },
     };
   });
@@ -1085,65 +1254,78 @@ export async function fetchTrendingFeed() {
       const url = typeof src.url === "function" ? src.url() : src.url;
       if (src.xml) {
         const text = await getText(url);
-        return text ? { category: src.category, items: src.parse(text) } : null;
+        if (!text) return null;
+        const items = src.parse(text);
+        return Array.isArray(items) ? { category: src.category, items } : null;
       }
       const data = await getJSON(url);
-      return data ? { category: src.category, items: src.parse(data) } : null;
+      if (!data || typeof data !== "object") return null;
+      const items = src.parse(data);
+      return Array.isArray(items) ? { category: src.category, items } : null;
     } catch { return null; }
   }));
 
-  // Per source health rides along in the payload. A source failing
-  // silently used to look like an editorial decision to drop its whole
-  // section; now the reader can be told the section is missing because
-  // its source did not answer. The count is filled in after the edition
-  // is built, below: it must describe the edition the reader sees, not
-  // the raw upstream return, which includes records that validation
-  // and dedup will drop.
+  // Per source health rides along in the payload, in three states
+  // carried in `state`: "failed" when the source did not answer,
+  // "empty" when it answered but nothing it sent stands in the
+  // edition (an empty collection, or every record filtered), and
+  // "present" when the edition holds its stories. The old single
+  // ok flag, set from the raw return, said a source that answered
+  // empty had failed and a source whose records were all filtered
+  // was fine, and the view repeated both claims. `ok` stays for
+  // compatibility and now means the source answered; `count`
+  // describes the edition the reader sees, filled in below.
   const sourceHealth = SOURCES.map((src, i) => ({
     source: src.category,
-    ok: !!(perSource[i] && (perSource[i].items || []).length),
+    ok: !!perSource[i],
     count: 0,
+    state: perSource[i] ? "empty" : "failed",
   }));
 
   const seenUrls = new Set();
   const seenDois = new Set();
-  const titleOwner = new Map();
+  const seenArxivIds = new Set();
   const buckets = [];
   for (const group of perSource) {
     if (!group) continue;
     const clean = [];
     for (const a of group.items || []) {
-      const item = buildTrendingItem(a, group.category);
-      // Story quality gate: event invitations, galleries, roundups
-      // and other non stories are dropped here, at the merge, before
-      // they can claim a dedupe slot or an edition slot.
-      if (isNonStoryTrendingItem(item)) continue;
-      // A summary is genuinely optional for a paper (many records have no
-      // abstract); a title and a link are not — without those there's
-      // nothing to show and nowhere to send anyone.
-      if (!item.title || !item.url) continue;
-      // Edition window: an item provably older than the window never
-      // enters the edition, and never claims a dedup slot either, so a
-      // fresher copy of the same work can still take its place.
-      if (!isWithinEditionWindow(item, now)) continue;
-      const urlKey = normalizeUrl(item.url);
-      const doiKey = item.doi ? String(item.doi).toLowerCase() : null;
-      const titleKey = normalizeTitle(item.title);
-      if (seenUrls.has(urlKey)) continue;
-      if (doiKey && seenDois.has(doiKey)) continue;
-      // Same title alone no longer suppresses a record: two different
-      // papers can share a generic title. A title match only dedupes
-      // when neither record carries a DOI to tell them apart, or when
-      // the DOIs agree (already handled above).
-      if (titleOwner.has(titleKey)) {
-        const ownerDoi = titleOwner.get(titleKey);
-        if (!ownerDoi && !doiKey) continue;
-        if (ownerDoi && !doiKey) continue;
-      }
-      seenUrls.add(urlKey);
-      if (doiKey) seenDois.add(doiKey);
-      if (!titleOwner.has(titleKey)) titleOwner.set(titleKey, doiKey);
-      clean.push(item);
+      // Each record builds inside its own guard: one malformed
+      // upstream item drops alone instead of crashing the whole
+      // edition build past the per source isolation above.
+      try {
+        const item = buildTrendingItem(a, group.category);
+        // Story quality gate: event invitations, galleries, roundups
+        // and other non stories are dropped here, at the merge, before
+        // they can claim a dedupe slot or an edition slot.
+        if (isNonStoryTrendingItem(item)) continue;
+        // A summary is genuinely optional for a paper (many records have no
+        // abstract); a title and a link are not — without those there's
+        // nothing to show and nowhere to send anyone. The link must be
+        // a web link: a coerced number or a relative path is not a
+        // story a reader can open.
+        if (!item.title || !/^https?:\/\//i.test(item.url)) continue;
+        // Edition window: an item provably older than the window never
+        // enters the edition, and never claims a dedup slot either, so a
+        // fresher copy of the same work can still take its place.
+        if (!isWithinEditionWindow(item, now)) continue;
+        const urlKey = normalizeUrl(item.url);
+        const doiKey = item.doi ? String(item.doi).toLowerCase() : null;
+        if (seenUrls.has(urlKey)) continue;
+        if (doiKey && seenDois.has(doiKey)) continue;
+        if (item.arxivId && seenArxivIds.has(item.arxivId)) continue;
+        // No title dedupe at the merge. Exact title copies, with or
+        // without a DOI, are coverage: the client clusters them into
+        // one story and counts the reports, which it can only do
+        // with copies it actually receives. Dropping them here ate
+        // that coverage before clustering ever saw it, and two
+        // different works under one generic title with different
+        // DOIs are distinct stories the DOI veto keeps apart.
+        seenUrls.add(urlKey);
+        if (doiKey) seenDois.add(doiKey);
+        if (item.arxivId) seenArxivIds.add(item.arxivId);
+        clean.push(item);
+      } catch { continue; }
     }
     if (clean.length) buckets.push(clean);
   }
@@ -1166,6 +1348,8 @@ export async function fetchTrendingFeed() {
   const citationHealth = await enrichCitationCounts(items);
   for (const h of sourceHealth) {
     h.count = items.filter((it) => it.category === h.source).length;
+    if (h.count > 0) h.state = "present";
+    h.ok = h.state !== "failed";
   }
   sourceHealth.push(citationHealth);
   return { items, sourceHealth };

@@ -448,6 +448,9 @@ export async function onRequest(context) {
   // Past editions are served read only from the archive and never
   // trigger a refresh: asking for yesterday must not rebuild today.
   const editionParam = new URL(request.url).searchParams.get("edition");
+  if (editionParam && !env.DB) {
+    return errRes("That edition is not in the archive yet.", 404, "edition_not_found", cors);
+  }
   if (editionParam && env.DB) {
     try {
       await ensureEditionsTable(env);
@@ -502,12 +505,14 @@ export async function onRequest(context) {
         // background, once per isolate, instead of serving bare rows
         // for the row's whole fresh window.
         if (parsed.items.some((it) => it && !it.media)) scheduleMediaBackfill(env, waitUntil);
-        editionsList = await listEditions(env);
         // Make sure today's edition exists in the archive even when the
         // row was written by the manual refresh endpoint, which does
-        // not archive on its own. The archive call dedupes per build.
+        // not archive on its own. Archive before listing, or the list
+        // can start with yesterday and the picker hides it. The
+        // archive call dedupes per build.
         const archiveBody = JSON.stringify({ items: cached.items, generatedAt: cached.generatedAt, ...(cached.sourceHealth ? { sourceHealth: cached.sourceHealth } : {}) });
-        if (typeof waitUntil === "function") waitUntil(archiveEdition(env, archiveBody, cached.generatedAt));
+        await archiveEdition(env, archiveBody, cached.generatedAt);
+        editionsList = await listEditions(env);
         if (state === "fresh") {
           return serveCache(cached, "cache");
         }

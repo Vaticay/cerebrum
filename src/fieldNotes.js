@@ -14,6 +14,23 @@
 
 export const FIELD_NOTES_TAGLINE = "Science, one spark at a time.";
 export const FLEET_DOWN_LINE = "Nothing new today. The fleet is sulking. Your reviews are ready.";
+export const FLEET_DOWN_NO_REVIEWS_LINE = "Nothing new today. The fleet is sulking.";
+export const OFFLINE_LINE = "You are offline. The bench notes still read fine.";
+export const OFFLINE_REVIEWS_LINE = "You are offline. The bench notes still read fine. Your reviews are ready.";
+
+/* Marks that name the whole product instead of one entry topic.
+ * A paper or answer carrying one of these words says nothing
+ * about which note belongs beside it, so they never match, even
+ * if a future entry lists one. The validator also refuses an
+ * entry whose marks are all generic, because that entry could
+ * never be matched honestly. */
+export const GENERIC_MARKS = new Set([
+  "science", "scientific", "evidence", "question", "questions",
+  "study", "studies", "food", "foods", "learn", "learning",
+  "research", "paper", "papers", "article", "articles", "data",
+  "result", "results", "finding", "findings", "method", "methods",
+  "analysis",
+]);
 export const ENTRY_WORD_MIN = 150;
 export const ENTRY_WORD_MAX = 250;
 export const ENTRY_REVIEW_STEPS_DAYS = [1, 3, 7, 16, 35];
@@ -31,7 +48,7 @@ export const FIELD_NOTE_THREADS = [
         date: "2026-11-08",
         dateLabel: "Nov 8, 2026",
         title: "The night shift files the day",
-        marks: ["sleep", "memory", "learn"],
+        marks: ["sleep", "memory"],
         noteLine: "From my notebook, Nov 8: deep sleep does the heavy filing, and it works on what the day tagged as worth keeping.",
         body: "I used to think sleep was the brain clocking out. It is closer to a night shift clocking in. While you are out, a small seahorse shaped region called the hippocampus replays the day at high speed, and the cortex listens. Each replay is a chance to move a fragile new memory into longer storage, the way a clerk copies a note from a scrap of paper into the bound ledger before the scrap gets lost. Deep sleep does most of this filing. It favours the things you paid attention to, and the things with feeling attached, which is why the embarrassing moment survives and the grocery list does not. Take Maya, who practised a piano passage at nine in the evening and stumbled through it. She slept, and at breakfast her fingers knew stretches her mind had not caught up with. Nothing mystical happened overnight. Her brain simply had uninterrupted hours to file the work, with no new input elbowing in. The practical part is unglamorous. Learn the thing, then protect the night after it. A short night does not just leave you tired. It leaves the ledger half copied, and the scrap fades by noon.",
         question: {
@@ -169,7 +186,7 @@ export const FIELD_NOTE_THREADS = [
         date: "2026-11-04",
         dateLabel: "Nov 4, 2026",
         title: "A crowded border",
-        marks: ["gut", "immune", "food"],
+        marks: ["gut", "immune"],
         noteLine: "From my notebook, Nov 4: the gut is a border that must let dinner through and keep invaders out, often in the same hour.",
         body: "I keep coming back to the strangeness of the arrangement. The largest share of your immune tissue does not sit in some fortress deep inside you. It lines your gut, a border you deliberately open three times a day to let the outside world in, ground up, as lunch. Every other border in biology is simpler. Skin keeps things out, full stop. The gut has to run a customs hall: absorb the food, tolerate the trillions of resident microbes that help you digest it, and still catch the rare genuine invader hiding in the same stream. Tolerance and defence, at the same gate, on the same shift. The failures teach the design. When tolerance slips, the system attacks residents and food as if they were invaders, and the border itself becomes the battlefield. When defence slips, things that should have been stopped at the gate get a free pass inward. A useful picture is an airport that must wave through regulars by the thousand, feed them, seat them, and still spot the one forged passport in the crowd. Exhausting, error prone, and absolutely necessary. You cannot eat through a wall. So evolution built a border with judgment instead, and staffed it heavily.",
         question: {
@@ -189,7 +206,7 @@ export const FIELD_NOTE_THREADS = [
         date: "2026-11-01",
         dateLabel: "Nov 1, 2026",
         title: "Feeding the border guards",
-        marks: ["gut", "fiber", "fibre", "immune", "food"],
+        marks: ["gut", "fiber", "fibre", "immune"],
         noteLine: "From my notebook, Nov 1: the microbes turn fibre into messages, and the border guards listen.",
         body: "I wrote in the last entry that the gut is a staffed border. This entry is about the catering. The microbes in your colon eat what you cannot: the fibre in beans, oats, skins, and stalks. In return they produce small molecules with long names and a simple job. These molecules feed the cells lining the gut wall and talk to the immune guards stationed there, mostly in a calming dialect: the barrier is fine, the residents are known, stand down. A colon starved of fibre produces fewer of those molecules. The wall lining gets hungrier, the mucus layer thins, and the guards get jumpier, closer to treating residents as intruders. I find the chain satisfyingly unglamorous. No rare supplement, no imported powder. The message molecules that keep a border calm are brewed on site, from the roughage most dinners throw away. The catch is that the brewery needs its workforce. A gut whose microbial mix has narrowed, after illness or a long beige diet, ferments less from the same plate of food. Feeding the guards is really two jobs. Keep the brewers, and keep sending them raw material worth brewing. The point is plain enough: fibre in, calm out.",
         question: {
@@ -218,7 +235,7 @@ export const FIELD_NOTE_THREADS = [
         date: "2026-10-30",
         dateLabel: "Oct 30, 2026",
         title: "A question the world can answer",
-        marks: ["science", "evidence", "question"],
+        marks: ["testable", "falsifiable"],
         noteLine: "From my notebook, Oct 30: a scientific question is one the world can answer back, in a way that could embarrass you.",
         body: "I ask one thing of a question before I honour it with effort: can the world answer it back? Not agree with it. Answer it. A testable question has a shape where some possible result would count against you, in public, on the record. Does this seed sprout faster in light or in dark? Plant both, count both, and one of your hopes loses. Compare that with the questions that feel scientific but are built to survive anything. Is this herb restoring my natural balance? Every outcome fits. Feeling better proves it works, feeling worse proves it is drawing the badness out. A question that cannot lose cannot teach. I keep a private list of my own questions that failed this test over the years, and it is not short. Each one felt deep at the time. Each one was, on inspection, a mirror: I was asking the world to show me my own face and calling the reflection data. The habit I trust now is embarrassingly small. Before running anything, write down the result that would change your mind. If your hand will not move, the question is not ready, and neither are you. The world is generous with answers. It charges one price: the possibility of being wrong.",
         question: {
@@ -238,7 +255,7 @@ export const FIELD_NOTE_THREADS = [
         date: "2026-10-28",
         dateLabel: "Oct 28, 2026",
         title: "One result is a rumor",
-        marks: ["science", "evidence", "replication", "study"],
+        marks: ["replication", "replicate"],
         noteLine: "From my notebook, Oct 28: one result is a rumor until strangers can make it happen again.",
         body: "I have learned to hold a single study the way I hold gossip from a charming stranger: interested, entertained, and not yet willing to repeat it as fact. One result, however clean, arrives wrapped in everything about that one lab: their hands, their habits, their batch of materials, their weather. Any of it could be the real author of the finding. Replication is the rude and necessary second act, where people with no stake in your glory try to make the thing happen in their own rooms, with their own hands. When it happens again, and again, the finding slowly changes address: it stops belonging to a lab and starts belonging to the world. When it refuses to happen again, that is information too, though it arrives dressed as disappointment. I do not think this makes science slow. I think it makes science load bearing. The findings you can build a bridge on are precisely the ones that survived being doubted by strangers. So my margin rule is simple. A first study earns a bookmark, not a belief. Two independent reruns earn attention. A finding that survives enemies earns trust. Everything else is a rumor with a chart attached, and charts, I have noticed, are very easy to dress up.",
         question: {
@@ -283,6 +300,10 @@ const DASH_CHARS = /[-–—]/;
 export function entryProblem(entry) {
   const problems = [];
   if (!entry || typeof entry !== "object") return ["entry missing"];
+  if (!entry.id || typeof entry.id !== "string" || !entry.id.trim()) problems.push("entry has no id");
+  const marks = Array.isArray(entry.marks) ? entry.marks.filter((m) => typeof m === "string" && m.trim()) : [];
+  if (!marks.length) problems.push("entry has no marks");
+  else if (!marks.some((m) => !GENERIC_MARKS.has(m.toLowerCase().trim()))) problems.push("entry marks are all generic topic words");
   if (!/^\d{4}\-\d{2}\-\d{2}$/.test(entry.date || "")) problems.push("entry is not dated in ISO form");
   if (!entry.dateLabel) problems.push("entry has no readable date");
   const words = wordCount(entry.body);
@@ -293,9 +314,11 @@ export function entryProblem(entry) {
   if (!q) { problems.push("entry has no question"); return problems; }
   if (q.kind === "truefalse" || q.kind === "true_false") problems.push("true or false form is banned");
   if (!["predict", "explain"].includes(q.kind)) problems.push("question kind is not a preferred shape");
+  if (!q.prompt || typeof q.prompt !== "string" || !q.prompt.trim()) problems.push("question has no prompt");
+  if (DASH_CHARS.test(q.feedback || "")) problems.push("feedback carries a dash character in visible text");
   if (q.kind === "predict") {
     if (!Array.isArray(q.options) || q.options.length < 3) problems.push("prediction question needs at least three options");
-    if (typeof q.correct !== "number" || !q.options || q.correct < 0 || q.correct >= q.options.length) problems.push("prediction question has no valid correct option");
+    if (!Number.isInteger(q.correct) || !q.options || q.correct < 0 || q.correct >= q.options.length) problems.push("prediction question has no valid correct option");
     const firstWords = (q.options || []).map((o) => String(o).trim().split(/\s+/)[0].toLowerCase());
     if (new Set(firstWords).size === 1 && firstWords.length > 1) problems.push("options all open with the same word");
     if (DASH_CHARS.test([q.prompt, ...(q.options || [])].join(" "))) problems.push("question carries a dash character in visible text");
@@ -342,28 +365,97 @@ export async function blindCheckEntries(entries, solver) {
 /* Entry review scheduling. This is the old spaced review idea
  * repointed from claims to entries: a read entry comes back on a
  * widening ladder, and a missed review answer restarts the ladder. */
+function plainObject(v) {
+  return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+}
+
+/* Stored review state can carry older shapes, partial clears, or
+ * hand edited values. Step and attempts are read as sane whole
+ * numbers inside their bounds, never as NaN, a fraction, a
+ * negative rung, or a string that concatenates. */
+function clampReviewInt(v, max) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(max, Math.max(0, Math.trunc(n)));
+}
+
+function saneNow(now) {
+  const n = Number(now);
+  return Number.isFinite(n) && n > 0 ? n : Date.now();
+}
+
+/* A record with a broken due stamp is due, not lost. The reader
+ * was promised the specimen would come back around, and a
+ * corrupt stamp is our storage fault, not a reason to drop it.
+ * It sorts as the most overdue, at the epoch. */
+function reviewDueAt(rec) {
+  const n = Number(rec && rec.dueAt);
+  return Number.isFinite(n) ? n : 0;
+}
+
 export function scheduleEntryReview(state, entryId, correct, now = Date.now()) {
-  const prev = (state && state[entryId]) || { step: 0, dueAt: 0, attempts: 0 };
-  const step = correct ? Math.min(prev.step + 1, ENTRY_REVIEW_STEPS_DAYS.length - 1) : 0;
+  const base = plainObject(state) || {};
+  const prev = plainObject(base[entryId]) || { step: 0, dueAt: 0, attempts: 0 };
+  const prevStep = clampReviewInt(prev.step, ENTRY_REVIEW_STEPS_DAYS.length - 1);
+  const step = correct ? Math.min(prevStep + 1, ENTRY_REVIEW_STEPS_DAYS.length - 1) : 0;
   const days = ENTRY_REVIEW_STEPS_DAYS[correct ? step : 0];
-  return { ...(state || {}), [entryId]: { step, dueAt: now + days * 86400000, attempts: prev.attempts + 1, lastCorrect: !!correct } };
+  const attempts = clampReviewInt(prev.attempts, 1000000) + 1;
+  return { ...base, [entryId]: { step, dueAt: saneNow(now) + days * 86400000, attempts, lastCorrect: !!correct } };
+}
+
+/* The ladder counts one answer per due window. A first answer
+ * counts when there is no record yet or the record was due.
+ * Reopening the entry and answering again in the same sitting,
+ * while the next review sits days away, records nothing, so the
+ * spacing cannot be farmed and a wrong answer cannot be undone
+ * by an immediate retry. */
+export function shouldScheduleEntryReview(state, entryId, now = Date.now()) {
+  const base = plainObject(state);
+  const rec = base ? plainObject(base[entryId]) : null;
+  if (!rec) return true;
+  return reviewDueAt(rec) <= saneNow(now);
+}
+
+export function sameCalendarDay(a, b) {
+  const da = new Date(a);
+  const db = new Date(b);
+  if (Number.isNaN(da.getTime()) || Number.isNaN(db.getTime())) return false;
+  return da.getFullYear() === db.getFullYear() && da.getMonth() === db.getMonth() && da.getDate() === db.getDate();
 }
 
 export function dueEntryReviews(state, entries, now = Date.now()) {
-  const byId = new Map(entries.map((e) => [e.id, e]));
+  const byId = new Map((Array.isArray(entries) ? entries : []).filter((e) => e && e.id).map((e) => [e.id, e]));
+  const at = saneNow(now);
   const due = [];
-  for (const [id, rec] of Object.entries(state || {})) {
-    if (rec && rec.dueAt && rec.dueAt <= now && byId.has(id)) due.push({ entry: byId.get(id), record: rec });
+  for (const [id, raw] of Object.entries(plainObject(state) || {})) {
+    const rec = plainObject(raw);
+    if (!rec || !byId.has(id)) continue;
+    const dueAt = reviewDueAt(rec);
+    if (dueAt <= at) {
+      due.push({
+        entry: byId.get(id),
+        record: {
+          ...rec,
+          step: clampReviewInt(rec.step, ENTRY_REVIEW_STEPS_DAYS.length - 1),
+          attempts: clampReviewInt(rec.attempts, 1000000),
+          dueAt,
+        },
+      });
+    }
   }
   return due.sort((a, b) => a.record.dueAt - b.record.dueAt);
 }
 
 /* Bad fleet day behaviour. Cached entries and due reviews are the
  * product that day; new entries pause behind one honest line. */
-export function notebookForFleet({ fleetUp = true, entries = fieldNoteEntries(), reviewState = {}, now = Date.now() } = {}) {
+/* The notice is worded from the actual state. Offline is the
+ * reader connection, not the fleet sulking, and reviews are
+ * mentioned only when some are actually due. */
+export function notebookForFleet({ fleetUp = true, offline = false, entries = fieldNoteEntries(), reviewState = {}, now = Date.now() } = {}) {
   const due = dueEntryReviews(reviewState, entries, now);
+  if (offline) return { entries, reviews: due, paused: true, notice: due.length ? OFFLINE_REVIEWS_LINE : OFFLINE_LINE };
   if (fleetUp) return { entries, reviews: due, paused: false, notice: null };
-  return { entries, reviews: due, paused: true, notice: FLEET_DOWN_LINE };
+  return { entries, reviews: due, paused: true, notice: due.length ? FLEET_DOWN_LINE : FLEET_DOWN_NO_REVIEWS_LINE };
 }
 
 /* A mark matches a whole word, or that word with a plain
@@ -379,7 +471,9 @@ function markForms(mark) {
   if (!m) return new Set();
   if (markFormsCache.has(m)) return markFormsCache.get(m);
   const forms = new Set([m]);
-  for (const suffix of ["s", "es", "d", "ed", "ing", "er", "ers", "est", "ly", "y", "al", "ally", "less"]) {
+  /* No less form. Gutless and sleepless reverse the mark instead
+     of inflecting it, and a reversed word is a different claim. */
+  for (const suffix of ["s", "es", "d", "ed", "ing", "er", "ers", "est", "ly", "y", "al", "ally"]) {
     forms.add(m + suffix);
   }
   if (m.endsWith("e")) forms.add(m.slice(0, -1) + "ing");
@@ -403,6 +497,7 @@ export function textMatchesEntry(text, entry) {
   const words = new Set(String(text || "").toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
   if (!words.size) return false;
   return (entry.marks || []).some((mark) => {
+    if (GENERIC_MARKS.has(String(mark || "").toLowerCase().trim())) return false;
     for (const form of markForms(mark)) if (words.has(form)) return true;
     return false;
   });

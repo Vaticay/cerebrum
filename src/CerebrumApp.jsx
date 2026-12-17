@@ -440,10 +440,53 @@ function cerebrumLogoSvg(accent) {
    saved from an answer are one record, not two. Fields a story does
    not carry stay absent rather than invented: stories have no
    author list of their own, so authors is only set where present. */
+/* A real DOI starts with the registrant prefix. A bare arXiv
+   identifier held in a legacy doi field is not a DOI, so it never
+   labels or saves as one. A modern arXiv identifier does have a
+   real DOI form, without its version, and that form is used. */
+function realDoiValue(raw) {
+  const value = String(raw || "").trim().replace(/^doi:\s*/i, "").replace(/^https?:\/\/(dx\.|www\.)?doi\.org\//i, "");
+  if (/^10\.\d{4,9}\//.test(value)) return value;
+  const arxiv = value.match(/^(?:arxiv:)?(\d{4}\.\d{4,5})(?:v\d+)?$/i);
+  return arxiv ? `10.48550/arXiv.${arxiv[1]}` : "";
+}
+function realTrendingDoi(item) {
+  if (!item) return "";
+  return realDoiValue(trendingDoiOf(item)) || realDoiValue(item.doi) || realDoiValue(item.arxivId);
+}
+/* Two records are the same saved work when any identity key they
+   carry intersects, with one veto: two different real DOIs are two
+   works even when a generic title matches. A title only match also
+   fails when both years are known and differ. */
+function sourceRecordsMatch(a, b) {
+  if (!a || !b) return false;
+  const keysA = sourceKeys(a).filter(Boolean);
+  const keysB = new Set(sourceKeys(b).filter(Boolean));
+  const shared = keysA.filter((k) => keysB.has(k));
+  if (!shared.length) return false;
+  const doiA = keysA.filter((k) => k.startsWith("doi:"));
+  const doiB = [...keysB].filter((k) => k.startsWith("doi:"));
+  if (doiA.length && doiB.length) return shared.some((k) => k.startsWith("doi:"));
+  if (shared.some((k) => k.startsWith("doi:") || k.startsWith("url:"))) return true;
+  const yearA = String(a.year == null ? "" : a.year).match(/\d{4}/);
+  const yearB = String(b.year == null ? "" : b.year).match(/\d{4}/);
+  const titleKey = shared.find((k) => k.startsWith("title:")) || "";
+  const titleWords = titleKey.slice(6).split(" ").filter(Boolean).length;
+  if (yearA && yearB && yearA[0] !== yearB[0] && titleWords < 4) return false;
+  return true;
+}
 function trendingStoryToSource(item) {
   if (!item) return null;
-  const doi = trendingDoiOf(item) || item.doi || "";
-  const year = item.publishedAt ? new Date(item.publishedAt).getFullYear() : undefined;
+  const rawDoi = trendingDoiOf(item);
+  let doi = realDoiValue(rawDoi) || realDoiValue(item.doi) || realDoiValue(item.arxivId);
+  if (!doi && Array.isArray(item.coverage)) {
+    for (const report of item.coverage) {
+      doi = realTrendingDoi(report);
+      if (doi) break;
+    }
+  }
+  const publishedTime = item.publishedAt ? new Date(item.publishedAt).getTime() : NaN;
+  const year = Number.isFinite(publishedTime) ? new Date(publishedTime).getFullYear() : undefined;
   const src = {
     title: String(item.title || "").replace(/\*/g, ""),
     url: item.url || "",
@@ -12356,7 +12399,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
         <ZeroResultsRecovery t={t} P={P} accent={accent} evidenceFilter={evidenceFilter} onClearFilterAndRetry={onClearFilterAndRetry} onRelated={onRelated} />
       )}
       {interactive && done && (() => { const nl = notebookLineFor((t.q || "") + " " + (t.sources || []).map((x) => x.title || "").join(" ")); return nl ? (
-        <p style={{ fontFamily: "var(--cb-serif)", fontSize: FONT_SIZES.body, lineHeight: 1.6, color: P.ink2, margin: "22px 0 0" }}>{nl.line}{onShowLearn ? <>{" "}<button onClick={() => onShowLearn()} style={{ background: "none", border: "none", color: accentInk(P, accent), cursor: "pointer", fontSize: FONT_SIZES.body, fontFamily: "var(--cb-serif)", padding: 0, textDecoration: "underline" }}>Read the entry</button></> : null}</p>
+        <p style={{ fontFamily: "var(--cb-serif)", fontSize: FONT_SIZES.body, lineHeight: 1.6, color: P.ink2, margin: "22px 0 0" }}>{nl.line}{onShowLearn ? <>{" "}<button onClick={() => onShowLearn(nl.entryId)} style={{ background: "none", border: "none", color: accentInk(P, accent), cursor: "pointer", fontSize: FONT_SIZES.body, fontFamily: "var(--cb-serif)", padding: 0, textDecoration: "underline" }}>Read the entry</button></> : null}</p>
       ) : null; })()}
       {/* Next steps (2026-10-19, S2 / M20): one block, one visual
           language, one plain heading. The suggested chips, the related
@@ -13788,10 +13831,41 @@ function trendKind(item) {
   if (cat === "preprints") return "Preprint";
   return "Paper";
 }
-function trendImageCredit(item) {
+function trendImageCredit(item, markUnverified = false) {
   const m = trendingMediaOf(item);
   if (!m || !m.credit) return null;
-  return m.license ? `${m.credit} · ${m.license}` : m.credit;
+  const credit = m.license ? `${m.credit} · ${m.license}` : m.credit;
+  return markUnverified && m.verified === false ? `${credit} · Unverified image` : credit;
+}
+function trendTimeOf(item, field = "publishedAt") {
+  const t = item && item[field] ? new Date(item[field]).getTime() : NaN;
+  return Number.isFinite(t) ? t : 0;
+}
+/* Source health has three honest states. New payloads name the
+   state. Old payloads only carry ok and count, so an old ok with a
+   zero count reads as answered with nothing for the edition, and
+   an old not ok reads as unknown rather than a claim about why. */
+function trendSourceHealthState(entry) {
+  if (!entry || entry.source === "Citation counts") return "present";
+  const state = String(entry.state || "").toLowerCase();
+  if (state.includes("fail") || state.includes("error") || state.includes("missing")) return "failed";
+  if (state.includes("empty") || state.includes("filter") || state.includes("none") || state.includes("no stories") || state.includes("no_stories")) return "empty";
+  if (state.includes("present") || state.includes("healthy") || state === "ok") return "present";
+  if (entry.ok && Number(entry.count) === 0) return "empty";
+  if (entry.ok) return "present";
+  return "unknown";
+}
+function trendHealthIssues(health) {
+  if (!Array.isArray(health)) return [];
+  const issues = [];
+  for (const s of health) {
+    if (!s || !s.source) continue;
+    const state = trendSourceHealthState(s);
+    if (state === "present") continue;
+    if (s.source !== "Citation counts" && !s.ok) issues.push({ source: s.source, state });
+    else if (s.source !== "Citation counts" && state !== "present") issues.push({ source: s.source, state });
+  }
+  return issues;
 }
 function trendProvenance(item, generatedAt) {
   const kind = trendKind(item);
@@ -13800,8 +13874,10 @@ function trendProvenance(item, generatedAt) {
   // Publication time is the item's own. The old line presented the
   // whole edition's build time as this article's indexing time; an
   // indexed time is only shown when the source reports one per item.
-  if (item.publishedAt) parts.push(`Published ${relativeTime(new Date(item.publishedAt).getTime())}`);
-  if (item.indexedAt) parts.push(`Added ${relativeTime(new Date(item.indexedAt).getTime())}`);
+  const publishedTime = trendTimeOf(item);
+  if (publishedTime) parts.push(`Published ${relativeTime(publishedTime)}`);
+  const indexedTime = trendTimeOf(item, "indexedAt");
+  if (indexedTime) parts.push(`Added ${relativeTime(indexedTime)}`);
   if (kind === "News report") parts.push("Not checked by Cerebrum");
   if (item.citedByCount > 0) parts.push(`Cited by ${item.citedByCount}`);
   // A reported zero is a state of its own — the count was checked and
@@ -14063,13 +14139,14 @@ function TrendingArticleModal({ P, accent, at, item, close, onAsk, upNext = [], 
       .then((d) => { if (!cancelled) setVideos(d && Array.isArray(d.videos) ? d.videos.slice(0, 2) : []); })
       .catch(() => { if (!cancelled) setVideos([]); });
     return () => { cancelled = true; };
-  }, [item.title]);
+  }, [trendStoryKey(item)]);
   /* Lead media via the verified contract: media.image.url → legacy
      image_url. A resolved {null, null} or an absent media object renders
      nothing — the modal simply opens without a lead figure. */
   const leadMedia = trendingMediaOf(item);
-  const publishedLabel = item.publishedAt
-    ? new Date(item.publishedAt).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" })
+  const publishedTime = trendTimeOf(item);
+  const publishedLabel = publishedTime
+    ? new Date(publishedTime).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" })
     : "";
   const persistenceLabel = trendPersistenceLabel(item);
   return (
@@ -14122,7 +14199,7 @@ function TrendingArticleModal({ P, accent, at, item, close, onAsk, upNext = [], 
               thing on offer. */}
           <div style={{ alignItems: "center", display: "flex", flexWrap: "wrap", gap: 10, marginTop: 24 }}>
             <UIButton P={P} variant="ghost" className="cb-today-ctl"
-              onClick={() => { if (onAsk) { const doi = trendingDoiOf(item); onAsk(`What does the research actually show about this: ${item.title}${doi ? ` (DOI: ${doi})` : ""}${item.source ? `, reported by ${item.source}` : ""}`); close(); } }}
+              onClick={() => { if (onAsk) { const doi = realTrendingDoi(item); onAsk(`What does the research actually show about this: ${item.title}${doi ? ` (DOI: ${doi})` : ""}${item.source ? `, reported by ${item.source}` : ""}`); close(); } }}
               style={{ minHeight: 48,
                 display: "inline-flex", alignItems: "center", gap: 8, padding: "12px 16px",
                 fontSize: FONT_SIZES.label, fontWeight: 500, color: at, background: accent,
@@ -15179,6 +15256,9 @@ function TrendingView({ P, accent, at, isMobile, onAsk, onSaveStory, isStorySave
   const [editions, setEditions] = useState([]);
   const [viewingEdition, setViewingEdition] = useState(null);
   const viewingEditionRef = useRef(null);
+  const [currentEditionId, setCurrentEditionId] = useState(null);
+  const currentEditionRef = useRef(null);
+  const [editionBusy, setEditionBusy] = useState(false);
   const [newEdition, setNewEdition] = useState(false);
   /* Site debug N1, 2026-11-06: a past edition that fails to load is
      remembered here, so the error retry asks for that edition again
@@ -15186,10 +15266,10 @@ function TrendingView({ P, accent, at, isMobile, onAsk, onSaveStory, isStorySave
      already on screen stays standing behind a small note. */
   const [editionNote, setEditionNote] = useState("");
   const failedEditionRef = useRef(null);
-  const [missingSources, setMissingSources] = useState([]);
+  const [healthIssues, setHealthIssues] = useState([]);
   // The citation completion leg reports itself in sourceHealth under
   // its own name ("Citation counts"). It is not a section of the
-  // edition, so it never joins missingSources — a failed completion
+  // edition, so it never joins healthIssues — a failed completion
   // leg is citation health, rendered as such below, not a missing
   // section that "did not answer".
   const [citationHealth, setCitationHealth] = useState(null);
@@ -15206,6 +15286,14 @@ function TrendingView({ P, accent, at, isMobile, onAsk, onSaveStory, isStorySave
      useWindowWidth now owns for the whole app. */
   const winW = useWindowWidth();
   const narrow = winW <= 560;
+  const resetEditionFilters = () => { setTrendCat("All"); setTrendQuery(""); };
+  /* The new edition marker is a notice, not a permanent badge.
+     Once it has been shown on the new edition, it clears. */
+  useEffect(() => {
+    if (!newEdition || viewingEdition) return undefined;
+    const timer = setTimeout(() => setNewEdition(false), 30000);
+    return () => clearTimeout(timer);
+  }, [newEdition, viewingEdition]);
 
   useEffect(() => {
     let cancelled = false;
@@ -15246,6 +15334,8 @@ function TrendingView({ P, accent, at, isMobile, onAsk, onSaveStory, isStorySave
             else setFeedMeta((prev) => ({ ...prev, stale: true }));
             return;
           }
+          if (data.edition && currentEditionRef.current && currentEditionRef.current !== data.edition) resetEditionFilters();
+          if (data.edition) { currentEditionRef.current = data.edition; setCurrentEditionId(data.edition); }
           setItems(data.items);
           setGeneratedAt(data.generatedAt || Date.now());
           setFeedMeta({ stale: !!data.stale, degraded: !!data.degraded });
@@ -15253,12 +15343,12 @@ function TrendingView({ P, accent, at, isMobile, onAsk, onSaveStory, isStorySave
           if (data.edition) {
             try {
               const lastSeen = window.localStorage.getItem("cb_trending_last_edition_v1");
-              if (lastSeen && lastSeen !== data.edition) setNewEdition(true);
+              setNewEdition(!!lastSeen && lastSeen !== data.edition);
               window.localStorage.setItem("cb_trending_last_edition_v1", data.edition);
             } catch { /* private mode: the marker is a nicety */ }
           }
           if (Array.isArray(data.sourceHealth)) {
-            setMissingSources(data.sourceHealth.filter((s) => s && s.source !== "Citation counts" && !s.ok).map((s) => s.source));
+            setHealthIssues(trendHealthIssues(data.sourceHealth));
             setCitationHealth(data.sourceHealth.find((s) => s && s.source === "Citation counts") || null);
           }
           if (!isBackground) emitNovaActivity("search", "success");
@@ -15281,32 +15371,38 @@ function TrendingView({ P, accent, at, isMobile, onAsk, onSaveStory, isStorySave
   }, [reloadTick]);
 
   const openEdition = (id) => {
-    if (!id) return;
+    if (!id || editionBusy) return;
     /* Site debug N1, 2026-11-06: snapshot what is on screen before
        the fetch. A failed past edition used to replace a working
        current edition with the full page error; now the snapshot is
        restored, a note says the asked for edition did not load, and
        failedEditionRef remembers which edition to retry. The full
-       page error remains for when nothing is on screen to restore. */
-    const snapshot = { items, generatedAt, feedMeta, missingSources, citationHealth, viewingEdition, newEdition, expanded };
-    const failEdition = () => {
-      failedEditionRef.current = id;
-      if (snapshot.items.length > 0) {
-        setItems(snapshot.items);
-        setGeneratedAt(snapshot.generatedAt);
-        setFeedMeta(snapshot.feedMeta);
-        setMissingSources(snapshot.missingSources);
-        setCitationHealth(snapshot.citationHealth);
-        setViewingEdition(snapshot.viewingEdition);
-        setNewEdition(snapshot.newEdition);
-        setExpanded(snapshot.expanded);
-        setEditionNote("That edition did not load. You are still looking at the edition you had open.");
-        setStatus("ready");
-      } else {
-        setStatus("error");
-      }
+       page error remains for when nothing is on screen to restore.
+       The edition on screen stays up while the next one loads. */
+    const snapshot = { items, generatedAt, feedMeta, healthIssues, citationHealth, viewingEdition, newEdition, expanded, editions };
+    const restoreSnapshot = (note) => {
+      setItems(snapshot.items);
+      setGeneratedAt(snapshot.generatedAt);
+      setFeedMeta(snapshot.feedMeta);
+      setHealthIssues(snapshot.healthIssues);
+      setCitationHealth(snapshot.citationHealth);
+      viewingEditionRef.current = snapshot.viewingEdition;
+      setViewingEdition(snapshot.viewingEdition);
+      setNewEdition(snapshot.newEdition);
+      setExpanded(snapshot.expanded);
+      setEditions(snapshot.editions);
+      setEditionNote(note);
+      setStatus("ready");
     };
-    setStatus("loading");
+    const failEdition = () => {
+      setEditionBusy(false);
+      failedEditionRef.current = id;
+      if (snapshot.items.length > 0) restoreSnapshot("That edition did not load. You are still looking at the edition you had open.");
+      else setStatus("error");
+    };
+    setEditionBusy(true);
+    setEditionNote("");
+    if (!snapshot.items.length) setStatus("loading");
     fetch(`/api/trending?edition=${encodeURIComponent(id)}`)
       .then((res) => res.json().then((data) => ({ ok: res.ok, data })))
       .then(({ ok, data }) => {
@@ -15318,24 +15414,76 @@ function TrendingView({ P, accent, at, isMobile, onAsk, onSaveStory, isStorySave
         setFeedMeta({ stale: false, degraded: false });
         if (Array.isArray(data.editions)) setEditions(data.editions);
         if (Array.isArray(data.sourceHealth)) {
-          setMissingSources(data.sourceHealth.filter((s) => s && s.source !== "Citation counts" && !s.ok).map((s) => s.source));
+          setHealthIssues(trendHealthIssues(data.sourceHealth));
           setCitationHealth(data.sourceHealth.find((s) => s && s.source === "Citation counts") || null);
-        }
+        } else { setHealthIssues([]); setCitationHealth(null); }
         setExpanded(null);
+        resetEditionFilters();
         failedEditionRef.current = null;
         setEditionNote("");
+        setEditionBusy(false);
         setStatus("ready");
       })
       .catch(() => failEdition());
   };
   const backToCurrent = () => {
-    viewingEditionRef.current = null;
-    setViewingEdition(null);
-    failedEditionRef.current = null;
+    if (editionBusy) return;
+    const snapshot = { items, generatedAt, feedMeta, healthIssues, citationHealth, viewingEdition, newEdition, expanded, editions };
+    const failBack = () => {
+      setEditionBusy(false);
+      failedEditionRef.current = null;
+      if (snapshot.items.length > 0) {
+        setItems(snapshot.items);
+        setGeneratedAt(snapshot.generatedAt);
+        setFeedMeta(snapshot.feedMeta);
+        setHealthIssues(snapshot.healthIssues);
+        setCitationHealth(snapshot.citationHealth);
+        viewingEditionRef.current = snapshot.viewingEdition;
+        setViewingEdition(snapshot.viewingEdition);
+        setNewEdition(snapshot.newEdition);
+        setExpanded(snapshot.expanded);
+        setEditions(snapshot.editions);
+        setEditionNote("The latest edition did not load. You are still looking at the edition you had open.");
+        setStatus("ready");
+      } else setStatus("error");
+    };
+    setEditionBusy(true);
     setEditionNote("");
-    setReloadTick((n) => n + 1);
+    if (!snapshot.items.length) setStatus("loading");
+    fetch("/api/trending")
+      .then((res) => res.json().then((data) => ({ ok: res.ok, data })))
+      .then(({ ok, data }) => {
+        if (!ok || !data || !Array.isArray(data.items) || data.items.length === 0) { failBack(); return; }
+        viewingEditionRef.current = null;
+        setViewingEdition(null);
+        if (data.edition) { currentEditionRef.current = data.edition; setCurrentEditionId(data.edition); }
+        setItems(data.items);
+        setGeneratedAt(data.generatedAt || Date.now());
+        setFeedMeta({ stale: !!data.stale, degraded: !!data.degraded });
+        if (Array.isArray(data.editions)) setEditions(data.editions);
+        if (Array.isArray(data.sourceHealth)) {
+          setHealthIssues(trendHealthIssues(data.sourceHealth));
+          setCitationHealth(data.sourceHealth.find((s) => s && s.source === "Citation counts") || null);
+        } else { setHealthIssues([]); setCitationHealth(null); }
+        setExpanded(null);
+        resetEditionFilters();
+        setNewEdition(false);
+        failedEditionRef.current = null;
+        setEditionNote("");
+        setEditionBusy(false);
+        setStatus("ready");
+        emitNovaActivity("search", "success");
+      })
+      .catch(() => failBack());
   };
-  const fmtEditionDay = (ts) => new Date(ts).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  const fmtEditionDay = (ts) => {
+    const t = Number(ts);
+    return Number.isFinite(t) && t > 0 ? new Date(t).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }) : "";
+  };
+  const pastEditions = editions.filter((e) => e && e.id && e.id !== currentEditionId);
+  const failedSources = healthIssues.filter((x) => x.state === "failed").map((x) => x.source);
+  const emptySources = healthIssues.filter((x) => x.state === "empty").map((x) => x.source);
+  const unknownSources = healthIssues.filter((x) => x.state === "unknown").map((x) => x.source);
 
   // Deduped here regardless of what the backend already did (see
   // dedupeTrendingItems above) — a safety net against a stale cache row or
@@ -15366,9 +15514,14 @@ function TrendingView({ P, accent, at, isMobile, onAsk, onSaveStory, isStorySave
     ? filteredItems
     : [...filteredItems].sort((a, b) => effectiveSort === "trend"
       ? compareByTrend(a, b)
-      : new Date(b.publishedAt || 0).getTime() - new Date(a.publishedAt || 0).getTime());
+      : trendTimeOf(b) - trendTimeOf(a));
   const [hero, ...rest] = visibleItems;
   const categories = ["All", ...Array.from(new Set(stories.map((x) => x.category).filter(Boolean)))];
+  const categoryKey = categories.join("|");
+  useEffect(() => {
+    if (status === "ready" && stories.length > 0 && trendCat !== "All" && !categories.includes(trendCat)) setTrendCat("All");
+    // categories is rebuilt each render, so its joined key is the dependency.
+  }, [status, stories.length, trendCat, categoryKey]);
   const categoryCount = (cat) => (cat === "All" ? stories.length : stories.filter((x) => x.category === cat).length);
   const paperCount = stories.filter((x) => trendKind(x) !== "News report").length;
   const pressCount = stories.length - paperCount;
@@ -15377,7 +15530,7 @@ function TrendingView({ P, accent, at, isMobile, onAsk, onSaveStory, isStorySave
      appear twice on one page. */
   const isDefaultView = !query && trendCat === "All" && effectiveSort === "trend";
   const heroLabel = isDefaultView ? "Top story" : query ? "First match" : "First in this view";
-  const pubTimes = stories.map((x) => new Date(x.publishedAt || 0).getTime()).filter((t) => t > 0);
+  const pubTimes = stories.map((x) => trendTimeOf(x)).filter((t) => t > 0);
   const fmtDay = (ts) => new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" });
   const pubRange = pubTimes.length > 1 && Math.max(...pubTimes) - Math.min(...pubTimes) > 86400000
     ? `Published ${fmtDay(Math.min(...pubTimes))} to ${fmtDay(Math.max(...pubTimes))}`
@@ -15530,8 +15683,8 @@ function TrendingView({ P, accent, at, isMobile, onAsk, onSaveStory, isStorySave
 
   // A newspaper dateline, not a "Live" badge. The feed refreshes on a real
   // hourly clock; the honest signal is when this edition was printed.
-  const dateline = generatedAt
-    ? new Date(generatedAt).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })
+  const dateline = Number.isFinite(Number(generatedAt)) && Number(generatedAt) > 0
+    ? new Date(Number(generatedAt)).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })
     : "";
 
   return (
@@ -15561,7 +15714,7 @@ function TrendingView({ P, accent, at, isMobile, onAsk, onSaveStory, isStorySave
           {status === "ready" && stories.length > 0 && (
             <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginTop: 12 }}>
               <span role="status" style={{ fontSize: FONT_SIZES.caption, color: P.ink2, fontFamily: "var(--cb-font)", lineHeight: 1.55 }}>
-                {stories.length} stor{stories.length === 1 ? "y" : "ies"} in this edition.{missingSources.length > 0 ? " One or more of the four sources gave no stories this time." : ""}{(feedMeta.degraded || feedMeta.stale) ? " This is the last good edition while the live feed recovers." : ""}{citationHealth && !citationHealth.ok && citationHealth.attempted > 0 ? " Citation counts are partial this round." : ""}
+                {stories.length} stor{stories.length === 1 ? "y" : "ies"} in this edition.{failedSources.length > 0 || unknownSources.length > 0 ? " One or more of the four sources gave no stories this time." : emptySources.length > 0 ? " One or more of the four sources had no stories for this edition." : ""}{(feedMeta.degraded || feedMeta.stale) ? " This is the last good edition while the live feed recovers." : ""}{citationHealth && !citationHealth.ok && citationHealth.attempted > 0 ? " Citation counts are partial this round." : ""}
               </span>
               <button type="button" onClick={() => setHealthOpen((v) => !v)} aria-expanded={healthOpen} className="cb-today-ctl"
                 style={{ minHeight: 48, padding: "6px 12px", borderRadius: RADIUS.pill, border: `1px solid ${P.line}`, background: "transparent", color: P.ink2, fontFamily: "var(--cb-font)", fontSize: FONT_SIZES.caption, cursor: "pointer" }}>
@@ -15589,9 +15742,11 @@ function TrendingView({ P, accent, at, isMobile, onAsk, onSaveStory, isStorySave
                   The October 23 2026 owner photo showed the rate limit
                   box alone eating the first phone screen above every
                   story, which is why the long forms moved in here. */}
-              {missingSources.length > 0 && (
+              {healthIssues.length > 0 && (
                 <div role="status" style={{ marginTop: 12, fontSize: FONT_SIZES.caption, color: P.ink2, background: withAlpha(STATUS.warn, 0.1), border: `1px solid ${withAlpha(STATUS.warn, 0.3)}`, borderRadius: RADIUS.md, padding: "9px 13px", maxWidth: 640, lineHeight: 1.55 }}>
-                  Missing this round: {missingSources.join(", ")}. There are no stories from it here because that source gave us nothing this time, not because it published nothing.
+                  {failedSources.length > 0 && <div>Missing this round: {failedSources.join(", ")}. That source did not answer, so there are no stories from it here. That does not mean it published nothing.</div>}
+                  {emptySources.length > 0 && <div>Answered with no stories for this edition: {emptySources.join(", ")}. That source answered, and nothing it sent belongs in this edition.</div>}
+                  {unknownSources.length > 0 && <div>Gave no stories this round: {unknownSources.join(", ")}. This edition cannot tell whether that source failed to answer or had nothing to send.</div>}
                 </div>
               )}
               {citationHealth && !citationHealth.ok && citationHealth.attempted > 0 && (
@@ -15612,26 +15767,27 @@ function TrendingView({ P, accent, at, isMobile, onAsk, onSaveStory, isStorySave
               )}
             </div>
           )}
-          {status === "ready" && editions.length > 1 && (
+          {status === "ready" && (pastEditions.length > 0 || (newEdition && !viewingEdition) || editionBusy) && (
             <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginTop: 14, fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>
-              <label style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              {pastEditions.length > 0 && <label style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                 Pick an edition
-                <select aria-label="Choose an edition" value={viewingEdition || ""} className="cb-today-ctl"
+                <select aria-label="Choose an edition" value={viewingEdition || ""} disabled={editionBusy} className="cb-today-ctl"
                   onChange={(e) => { const v = e.target.value; if (v) openEdition(v); else backToCurrent(); }}
                   style={{ minHeight: 48, padding: "6px 10px", borderRadius: RADIUS.md, border: `1px solid ${P.line}`, background: P.bg, color: P.ink, fontFamily: "var(--cb-font)", fontSize: 16, cursor: "pointer" }}>
                   <option value="">Latest edition</option>
-                  {editions.slice(1).map((e) => (
+                  {pastEditions.map((e) => (
                     <option key={e.id} value={e.id}>{fmtEditionDay(e.generatedAt)}</option>
                   ))}
                 </select>
-              </label>
+              </label>}
+              {editionBusy && <span role="status" style={{ color: P.ink2, fontWeight: 500 }}>Loading that edition. The edition on screen stays up.</span>}
               {newEdition && !viewingEdition && <span style={{ color: P.ink2, fontWeight: 500 }}>A new edition has come out since your last visit</span>}
             </div>
           )}
           {status === "ready" && viewingEdition && (
             <div role="status" style={{ marginTop: 12, fontSize: FONT_SIZES.caption, color: P.ink2, background: withAlpha(accent, 0.08), border: `1px solid ${withAlpha(accent, 0.3)}`, borderRadius: RADIUS.md, padding: "9px 13px", maxWidth: 640, lineHeight: 1.55, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
               <span>You are reading a past edition, as it was gathered on {fmtEditionDay(generatedAt)}. It does not update.</span>
-              <button type="button" onClick={backToCurrent} className="cb-today-ctl"
+              <button type="button" onClick={backToCurrent} disabled={editionBusy} className="cb-today-ctl"
                 style={{ minHeight: 48, padding: "6px 12px", borderRadius: RADIUS.pill, border: `1px solid ${P.line}`, background: P.bg, color: P.ink, fontFamily: "var(--cb-font)", fontSize: FONT_SIZES.caption, fontWeight: 500, cursor: "pointer" }}>
                 Back to the latest edition
               </button>
@@ -15716,7 +15872,7 @@ function TrendingView({ P, accent, at, isMobile, onAsk, onSaveStory, isStorySave
           }}>
             <span style={{ flex: "1 1 220px" }}>{editionNote}</span>
             <button type="button" className="cb-today-ctl"
-              onClick={() => { const fid = failedEditionRef.current; if (fid) openEdition(fid); }}
+              onClick={() => { const fid = failedEditionRef.current; if (fid) openEdition(fid); else backToCurrent(); }}
               style={{ minHeight: 40, padding: "0 16px", borderRadius: RADIUS.sm, cursor: "pointer", fontSize: FONT_SIZES.label, fontWeight: 500, fontFamily: "var(--cb-font)", background: "transparent", color: P.ink, border: `1px solid ${P.line}` }}
             >Try again</button>
             <button type="button" className="cb-today-ctl"
@@ -15797,9 +15953,9 @@ function TrendingView({ P, accent, at, isMobile, onAsk, onSaveStory, isStorySave
                           Covered by {item.coverageCount} reports
                         </span>
                       )}
-                      {trendImageCredit(item) && (
+                      {trendImageCredit(item, narrow) && (
                         <span style={{ display: "block", fontSize: FONT_SIZES.caption, color: P.faint, marginTop: 4 }}>
-                          Image: {trendImageCredit(item)}
+                          Image: {trendImageCredit(item, narrow)}
                         </span>
                       )}
                     </span>
@@ -23080,6 +23236,14 @@ function App({ profileHandle = null, initialView = null } = {}) {
   // Re-pull Pro status whenever the account changes (sign-in/out, grant).
   useEffect(() => { refreshPro(); }, [user?.id, refreshPro]);
   const [syncReady, setSyncReady] = useState(false);
+  /* Whether the last profile pull actually landed (Dec 17 2026,
+     afternoon Lane E). syncReady is the profile push gate, and it
+     may only open when this is true: a failed pull leaves the local
+     profile fields standing in this browser, and opening the gate
+     would push those stale fields over the account copy. Kept in a
+     ref so the import prompt and vault paths, which open gates
+     later, read the same pull result instead of assuming success. */
+  const profileSyncOkRef = useRef(false);
   const [importPrompt, setImportPrompt] = useState(null);
   /* Per store sync gates (Dec 17 2026, Lane A items 1 and 3). One
      shared gate let a failed saved pull ride in on a good history
@@ -23107,6 +23271,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
   const libraryConflictRef = useRef({ saved: null, history: null, flowcharts: null });
   const resetLibrarySync = () => {
     librarySyncGenRef.current += 1;
+    profileSyncOkRef.current = false;
     setSyncReady(false);
     setStoreSyncReady({ saved: false, history: false, flowcharts: false });
     libraryBaseRef.current = emptyLibraryBases();
@@ -23328,6 +23493,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
   // see the comment on that effect in InboxView for why the hand-back
   // matters.
   const [pendingThreadId, setPendingThreadId] = useState(null);
+  const [pendingLearnEntryId, setPendingLearnEntryId] = useState(null);
   // The paper being shared into a conversation, as a paper attachment
   // built from a source card or a saved source, or null.
   const [sharePaper, setSharePaper] = useState(null);
@@ -23417,6 +23583,8 @@ function App({ profileHandle = null, initialView = null } = {}) {
     const colOk = !!(colRes && Array.isArray(colRes.items));
     const chartsOk = !!(chartsRes && Array.isArray(chartsRes.items));
     const inboxOk = !!(inboxRes && Array.isArray(inboxRes.items));
+    const profileOk = !!(profileRes && profileRes.user);
+    profileSyncOkRef.current = profileOk;
     const serverSaved = savedOk ? savedRes.items : [];
     const serverHist = histOk ? histRes.items : [];
     const failedStores = [];
@@ -23425,6 +23593,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
     if (!colOk) failedStores.push("collections");
     if (!chartsOk) failedStores.push("diagrams");
     if (!inboxOk) failedStores.push("inbox");
+    if (!profileOk) failedStores.push("profile");
     // Evidence maps: the account's copy wins on id conflicts, but charts
     // that exist only in this browser (saved before this sync existed, or
     // on a device that hasn't synced yet) are kept rather than dropped —
@@ -23486,6 +23655,9 @@ function App({ profileHandle = null, initialView = null } = {}) {
     // fetch itself can still fail (network blip, a 500), and silently
     // keeping whatever was in localStorage beats wiping a signed-in
     // person's profile fields back to blank over a transient error.
+    // Keeping them is only safe while the push gate stays shut, so a
+    // failed pull also leaves syncReady closed and joins the plain
+    // failed stores toast above (afternoon Lane E).
     if (profileRes?.user) {
       setProfile((p) => ({
         ...p,
@@ -23596,13 +23768,13 @@ function App({ profileHandle = null, initialView = null } = {}) {
         stores: promptStores,
       });
     } else {
-      setSyncReady(true);
+      setSyncReady(profileSyncOkRef.current);
     }
     if (failedStores.length > 0) {
       const failedLabel = failedStores.length > 2
         ? `${failedStores.slice(0, -1).join(", ")} and ${failedStores[failedStores.length - 1]}`
         : failedStores.join(" and ");
-      toast(`Your ${failedLabel} could not load from your account. Syncing is paused for ${failedStores.length === 1 ? "that part" : "those parts"} of your library so nothing here overwrites your account copy. Sign in again to retry.`, { tone: "error" });
+      toast(`Your ${failedLabel} could not load from your account. Syncing is paused for ${failedStores.length === 1 ? "that part" : "those parts"} so nothing here overwrites your account copy. Sign in again to retry.`, { tone: "error" });
     }
     // Private Vault: when the account has a vault row it becomes the
     // source of truth (decrypted locally), replacing the plaintext
@@ -23618,7 +23790,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
          a plaintext overwrite after the vault is turned off.
          Diagrams are not vault owned and keep their own gate. */
       setImportPrompt(null);
-      setSyncReady(true);
+      setSyncReady(profileSyncOkRef.current);
       setStoreSyncReady((prev) => ({ ...prev, saved: true, history: true }));
     }
     // returnTo intent: the Pro modal's sign-in button opens auth, and the
@@ -24612,6 +24784,10 @@ function App({ profileHandle = null, initialView = null } = {}) {
     migPending: vaultMigPending,
     setMigPending: setVaultMigPending,
     localOnly: vaultLocalOnly,
+    /* The library guard itself, for Settings workspace import and
+       Clear everything: same refusal, same plain copy, read from
+       the live refs at call time. */
+    refuseChange: () => refuseSavedChange(),
     setLocalOnly: setVaultLocalOnly,
     isLocalOnly: () => vaultLocalOnlyRef.current,
     pushBatched: zkPushBatched,
@@ -26529,7 +26705,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
       case "investigations": setView("investigations"); break;
       case "library": setView("library"); break;
       case "refcheck": setView("refcheck"); break;
-      case "learn": setView("learn"); break;
+      case "learn": setPendingLearnEntryId(null); setView("learn"); break;
       case "usage": if (user) setView("usage"); else openAuthForView("usage"); break;
       case "collections": setLibraryTab("collections"); setView("library"); break;
       case "settings": openSettings(); break;
@@ -26549,7 +26725,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
   const handleDeskOpenItem = (item) => {
     if (!item) return;
     if (item.kind === "derivation") setView("derive");
-    else if (item.kind === "review") setView("learn");
+    else if (item.kind === "review") { setPendingLearnEntryId(null); setView("learn"); }
     else if (item.kind === "reading") setView("library");
     else if (item.kind === "exam") { setView("search"); ask(item.title); }
   };
@@ -26731,12 +26907,13 @@ function App({ profileHandle = null, initialView = null } = {}) {
   // next server round-trip to acquire one.
   function toggleSave(s) {
     if (refuseSavedChange()) return false;
-    sfx(); setSaved((prev) => { const k = sourceKey(s); if (!prev.some((x) => sourceKey(x) === k)) return [...prev, { ...s, savedAt: s.savedAt || Date.now(), ...(vaultModeRef.current === "unlocked" ? { zkId: makeItemId("paper"), zkRev: 0 } : {}) }]; const sk = savedKey(s); let idx = sk ? prev.findIndex((x) => savedKey(x) === sk) : -1; if (idx < 0) idx = prev.findIndex((x) => sourceKey(x) === k); return prev.filter((_, i) => i !== idx); });
+    sfx(); setSaved((prev) => { const k = sourceKey(s); const sk = savedKey(s); let idx = sk ? prev.findIndex((x) => savedKey(x) === sk && sourceRecordsMatch(x, s)) : -1; if (idx < 0) idx = prev.findIndex((x) => sourceKey(x) === k && sourceRecordsMatch(x, s)); if (idx < 0) idx = prev.findIndex((x) => sourceRecordsMatch(x, s)); if (idx < 0) return [...prev, { ...s, savedAt: s.savedAt || Date.now(), ...(vaultModeRef.current === "unlocked" ? { zkId: makeItemId("paper"), zkRev: 0 } : {}) }]; return prev.filter((_, i) => i !== idx); });
     return true;
   }
   function isPinned(s) { const k = sourceKey(s); return pinnedSources.some((x) => sourceKey(x) === k); }
   function togglePin(s) { sfx(); setPinnedSources((prev) => { const k = sourceKey(s); return prev.some((x) => sourceKey(x) === k) ? prev.filter((x) => sourceKey(x) !== k) : [...prev, s]; }); }
   const isSaved = (s) => saved.some((x) => sourceKey(x) === sourceKey(s));
+  const isSavedByAnyKey = (s) => saved.some((x) => sourceRecordsMatch(x, s));
 
   const commands = [
     { label: "New search", hint: kbdLabel("J"), run: () => { newSession(); setView("search"); } },
@@ -27745,7 +27922,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   return (
                     <div key={t.id ?? ti} className={diveAscend ? "cb-turn-ascend" : undefined}
                       onAnimationEnd={diveAscend ? (e) => { if (e.target === e.currentTarget) setDiveAscendId(null); } : undefined}>
-                      <TurnRow t={t} askRef={askRef} P={P} accent={accent} at={at} S={S} typewriter={typewriter} busyNow={busy} last={ti === turns.length - 1} user={user} autoRead={autoplay && askedThisSession} onWatchChanged={stableOnWatchChanged} hoverCite={hoverCite} setHoverCite={setHoverCite} onRelated={stableOnRelated} citationStyle={citationStyle} setCitationStyle={setCitationStyle} onShowAutopsy={setAutopsyTurn} onShowFlowchart={stableOnShowFlowchart} onRequireAuth={stableOnRequireAuth} onSharePaper={handleSharePaper} onOpenPaper={handleOpenPaper} saveState={saveState} retrySave={retrySave} onSaveInvestigation={pinInvestigationForTurn} onOpenDocumentMode={() => setView("document")} onShowLearn={() => setView("learn")} onFollowUp={() => { const el = document.querySelector('input[data-cb-followup="true"]'); if (el) { el.scrollIntoView({ behavior: scrollBehavior(), block: "center" }); setTimeout(() => { try { el.focus({ preventScroll: true }); } catch { el.focus(); } }, 350); } }} evidenceFilter={evidenceFilter} onClearFilterAndRetry={(q) => { setEvidenceFilter("all"); askRef.current?.(q, { evidenceFilter: "all" }); }} />
+                      <TurnRow t={t} askRef={askRef} P={P} accent={accent} at={at} S={S} typewriter={typewriter} busyNow={busy} last={ti === turns.length - 1} user={user} autoRead={autoplay && askedThisSession} onWatchChanged={stableOnWatchChanged} hoverCite={hoverCite} setHoverCite={setHoverCite} onRelated={stableOnRelated} citationStyle={citationStyle} setCitationStyle={setCitationStyle} onShowAutopsy={setAutopsyTurn} onShowFlowchart={stableOnShowFlowchart} onRequireAuth={stableOnRequireAuth} onSharePaper={handleSharePaper} onOpenPaper={handleOpenPaper} saveState={saveState} retrySave={retrySave} onSaveInvestigation={pinInvestigationForTurn} onOpenDocumentMode={() => setView("document")} onShowLearn={(entryId) => { setPendingLearnEntryId(entryId || null); setView("learn"); }} onFollowUp={() => { const el = document.querySelector('input[data-cb-followup="true"]'); if (el) { el.scrollIntoView({ behavior: scrollBehavior(), block: "center" }); setTimeout(() => { try { el.focus({ preventScroll: true }); } catch { el.focus(); } }, 350); } }} evidenceFilter={evidenceFilter} onClearFilterAndRetry={(q) => { setEvidenceFilter("all"); askRef.current?.(q, { evidenceFilter: "all" }); }} />
                     </div>
                   );
                 })}
@@ -27888,7 +28065,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
         </Reveal>
       )}
       {view === "trending" && (
-        <Reveal style={{ ...S.pageView, background: P.bg }} deps={[view]}><TrendingView P={P} accent={accent} at={at} isMobile={isMobile} onAsk={(q) => { setView("search"); ask(q); }} onSaveStory={(item) => { const src = trendingStoryToSource(item); if (src) toggleSave(src); }} isStorySaved={(item) => { const src = trendingStoryToSource(item); return src ? isSaved(src) : false; }} /></Reveal>
+        <Reveal style={{ ...S.pageView, background: P.bg }} deps={[view]}><TrendingView P={P} accent={accent} at={at} isMobile={isMobile} onAsk={(q) => { setView("search"); ask(q); }} onSaveStory={(item) => { const src = trendingStoryToSource(item); if (src) toggleSave(src); }} isStorySaved={(item) => { const src = trendingStoryToSource(item); return src ? isSavedByAnyKey(src) : false; }} /></Reveal>
       )}
       {view === "usage" && (
         <Reveal style={{ ...S.pageView, background: P.bg }} deps={[view]}><UsageView P={P} accent={accent} at={at} user={user} proStatus={proStatus} proStatusFailed={proStatusFailed} onRetryPro={refreshPro} isMobile={isMobile} onOpenPro={openPro} onOpenAuth={(tab) => { setAuthInitialTab(tab); setAuthOpen(true); }} /></Reveal>
@@ -28944,6 +29121,8 @@ function App({ profileHandle = null, initialView = null } = {}) {
               it. */}
           <FieldNotesView
             P={P} accent={accent} at={at}
+            initialEntryId={pendingLearnEntryId}
+            onConsumeInitialEntryId={() => setPendingLearnEntryId(null)}
             onNavigate={(v) => setView(v)}
           />
         </Reveal>
@@ -29008,7 +29187,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
         <Beta2Announcement
           P={P} accent={accent} at={at}
           onClose={dismissBeta2}
-          onTryLearn={() => { dismissBeta2(); setView("learn"); }}
+          onTryLearn={() => { dismissBeta2(); setPendingLearnEntryId(null); setView("learn"); }}
         />
       )}
       {networkSearchOpen && (
@@ -29057,7 +29236,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
           onImport={() => {
             const stores = importPrompt.stores || [];
             setImportPrompt(null);
-            setSyncReady(true);
+            setSyncReady(profileSyncOkRef.current);
             setStoreSyncReady((prev) => ({
               ...prev,
               saved: prev.saved || stores.includes("saved"),
@@ -29069,7 +29248,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
             if (importPrompt.stores.includes("saved")) setSaved([]);
             if (importPrompt.stores.includes("history")) setHistory([]);
             setImportPrompt(null);
-            setSyncReady(true);
+            setSyncReady(profileSyncOkRef.current);
             setStoreSyncReady((prev) => ({
               ...prev,
               saved: prev.saved || stores.includes("saved"),

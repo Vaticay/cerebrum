@@ -11,7 +11,11 @@
  * and an autofilter. `buildPapersWorkbook(papers, opts)` exposes the workbook
  * itself for tests and non-download consumers.
  *
- * Paper shape: { title, authors, authorsFull, journal, year, url, doi, citations }.
+ * Paper shape: { title, authors, authorsFull, journal, year, url, doi, citations, abstract }.
+ * The Abstract column carries the record summary when it has one
+ * (Dec 17 2026, afternoon Lane E), the same text the RIS, BibTeX,
+ * CSV, and Zotero writers already carry. Only a real string counts,
+ * so a crafted record cannot export an object as text.
  * `authors` is normally a pre-joined string but an array is tolerated.
  * The Authors cell prefers `authorsFull` (the full list the server
  * serves since 2026-11-06) over the display string in `authors`.
@@ -40,6 +44,7 @@ const COLUMNS = [
   { key: "citations", header: "Citations", width: 11 },
   { key: "stance", header: "Stance", width: 13 },
   { key: "link", header: "Link", width: 11 },
+  { key: "abstract", header: "Abstract", width: 80 },
 ];
 
 /* One typeface for the whole workbook: Inter, the app's own face. */
@@ -203,14 +208,14 @@ export async function buildPapersWorkbook(papers, opts = {}) {
   }
 
   /* ── Title / subtitle ── */
-  ws.mergeCells("A2:I2");
+  ws.mergeCells("A2:J2");
   const titleCell = ws.getCell("A2");
   titleCell.value = title;
   titleCell.font = { name: FONT_NAME, size: 16, bold: true, color: { argb: "FF1F2937" } };
   titleCell.alignment = { vertical: "middle" };
   ws.getRow(2).height = 28;
 
-  ws.mergeCells("A3:I3");
+  ws.mergeCells("A3:J3");
   const subCell = ws.getCell("A3");
   subCell.value = subtitle;
   subCell.font = { name: FONT_NAME, size: 10, color: { argb: "FF6B7280" } };
@@ -232,7 +237,7 @@ export async function buildPapersWorkbook(papers, opts = {}) {
     };
   });
   ws.columns = COLUMNS.map((c) => ({ width: c.width }));
-  ws.autoFilter = "A5:I5";
+  ws.autoFilter = "A5:J5";
   headerRow.height = 20;
 
   /* ── Paper rows ── */
@@ -281,6 +286,10 @@ export async function buildPapersWorkbook(papers, opts = {}) {
       linkCell.font = { ...bodyFont, color: { argb: headerFill }, underline: true };
     }
     linkCell.alignment = { vertical: "center", horizontal: "center" };
+
+    const abstractCell = row.getCell(10);
+    abstractCell.value = typeof paper.abstract === "string" ? cleanText(paper.abstract) : "";
+    abstractCell.alignment = { vertical: "center", wrapText: true };
 
     row.height = 30;
     row.eachCell((cell) => {

@@ -68,7 +68,7 @@ function cleanTitle(v) {
  * turn question, and a ts stamp).
  * Everything returned is either a count of real rows or a title
  * copied from a real row. No synthesis, no guessing. */
-export function benchFacts({ saved = [], history = [], readIds = [], reviewState = {}, entries = [], lastVisitMs = 0, nowMs = Date.now() } = {}) {
+export function benchFacts({ saved = [], history = [], readIds = [], reviewState = {}, sessions = {}, entries = [], lastVisitMs = 0, nowMs = Date.now() } = {}) {
   const savedRows = (Array.isArray(saved) ? saved : []).filter((s) => s && cleanTitle(s.title));
   const histRows = (Array.isArray(history) ? history : []).filter((h) => h && (cleanTitle(h.title) || cleanTitle(h.turns && h.turns[0] && h.turns[0].q)));
   const since = lastVisitMs || 0;
@@ -97,10 +97,22 @@ export function benchFacts({ saved = [], history = [], readIds = [], reviewState
   if (repeatCount < 2) { repeatTitle = null; repeatCount = 0; }
 
   const read = new Set(Array.isArray(readIds) ? readIds : []);
-  const dueIds = Object.entries(reviewState || {})
-    .filter(([, r]) => r && r.dueAt && r.dueAt <= nowMs)
-    .map(([id]) => id);
-  const dueEntries = (entries || []).filter((e) => dueIds.includes(e.id));
+  const entryRows = Array.isArray(entries) ? entries.filter((e) => e && e.id) : [];
+  /* Due reviews in due order, most overdue first, so the
+   * specimen on the bench is the one that waited longest. A
+   * record with a broken due stamp counts as due at the epoch
+   * instead of vanishing, matching dueEntryReviews. */
+  const reviewRows = reviewState && typeof reviewState === "object" && !Array.isArray(reviewState) ? reviewState : {};
+  const dueAtOf = (id) => {
+    const n = Number(reviewRows[id] && reviewRows[id].dueAt);
+    return Number.isFinite(n) ? n : 0;
+  };
+  const dueEntries = entryRows
+    .filter((e) => {
+      const rec = reviewRows[e.id];
+      return rec && typeof rec === "object" && !Array.isArray(rec) && dueAtOf(e.id) <= nowMs;
+    })
+    .sort((a, b) => dueAtOf(a.id) - dueAtOf(b.id));
 
   /* What she puts on the bench. A due review first, because she
    * promised it would come back around. Then an entry whose marks
@@ -118,16 +130,24 @@ export function benchFacts({ saved = [], history = [], readIds = [], reviewState
       ...recentHist.slice(0, 5).map((h) => String(h.title || (h.turns && h.turns[0] && h.turns[0].q) || "")),
     ].join(" ");
     if (hay.trim()) {
-      for (const e of entries || []) {
+      for (const e of entryRows) {
         if (textMatchesEntry(hay, e)) { onBench = e; onBenchWhy = "match"; break; }
       }
     }
   }
   if (!onBench) {
-    onBench = (entries || []).find((e) => !read.has(e.id)) || null;
+    /* Opened counts as examined here too. An entry the reader
+     * already opened and backed out of is not offered again as
+     * the unread specimen on the next visit. */
+    const sessionRows = sessions && typeof sessions === "object" && !Array.isArray(sessions) ? sessions : {};
+    const opened = (id) => {
+      const rec = sessionRows[id];
+      return !!(rec && typeof rec === "object" && !Array.isArray(rec) && Number.isFinite(Number(rec.openedAt)) && Number(rec.openedAt) > 0);
+    };
+    onBench = entryRows.find((e) => !read.has(e.id) && !opened(e.id)) || null;
     if (onBench) onBenchWhy = "unread";
   }
-  if (!onBench && (entries || []).length) { onBench = entries[0]; onBenchWhy = "latest"; }
+  if (!onBench && entryRows.length) { onBench = entryRows[0]; onBenchWhy = "latest"; }
 
   return {
     firstVisit: !lastVisitMs,
@@ -140,7 +160,7 @@ export function benchFacts({ saved = [], history = [], readIds = [], reviewState
     repeatCount,
     dueCount: dueEntries.length,
     readCount: read.size,
-    entryCount: (entries || []).length,
+    entryCount: entryRows.length,
     onBench,
     onBenchWhy,
   };
@@ -189,8 +209,10 @@ export function benchOpeningLines(facts) {
  * Records are the bench form of the old read state: dated proof of
  * a visit, kept beside the read ids the notebook already stores. */
 export function makeSessionRecord(prev, entryId, patch, nowMs = Date.now()) {
-  const base = (prev && typeof prev === "object" && prev[entryId]) || {};
-  return { ...(prev || {}), [entryId]: { ...base, ...patch, updatedAt: nowMs } };
+  const rows = prev && typeof prev === "object" && !Array.isArray(prev) ? prev : {};
+  const held = rows[entryId];
+  const base = held && typeof held === "object" && !Array.isArray(held) ? held : {};
+  return { ...rows, [entryId]: { ...base, ...patch, updatedAt: nowMs } };
 }
 
 export function sessionDateLabel(record) {
