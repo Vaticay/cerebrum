@@ -205,9 +205,9 @@ await test("H1 and H2: the resume row obeys the substantial rule and needs turns
 });
 
 await test("A1: sign out and account deletion land on the search view", () => {
-  const signOut = appSrc.slice(appSrc.indexOf("async function signOut()"), appSrc.indexOf("async function signOut()") + 2400);
+  const signOut = appSrc.slice(appSrc.indexOf("async function signOut()"), appSrc.indexOf("function onAccountDeleted()"));
   assert.match(signOut, /setView\("search"\)/);
-  const deleted = appSrc.slice(appSrc.indexOf("function onAccountDeleted()"), appSrc.indexOf("function onAccountDeleted()") + 2400);
+  const deleted = appSrc.slice(appSrc.indexOf("function onAccountDeleted()"), appSrc.indexOf("function onAccountDeleted()") + 4000);
   assert.match(deleted, /setView\("search"\)/);
 });
 

@@ -409,6 +409,43 @@ function composerDraftClearedElsewhere(ev) {
   if (ev.key === null) return true;
   return ev.key === "cb_composer_draft_v1" && ev.newValue === null;
 }
+/* Sign out must take this browser's Web Push binding with it. The
+   subscription row is keyed to the account server side, so leaving
+   it meant message and call pushes for the signed out account kept
+   arriving on a shared device, and the next account found push
+   showing on while the binding belonged to someone else. The
+   unsubscribe route needs a live session, so this runs before the
+   logout call. Scoped to this browser's endpoint on purpose: an
+   empty body would clear the account's other devices too. The
+   registration is read with getRegistration rather than ready,
+   because ready can wait forever where no worker ever registered
+   and sign out must not hang on it. Returns true only when nothing
+   is left bound here; the caller reports a false plainly and signs
+   out either way. The Settings toggle in settings.jsx inlines the
+   same endpoint call; there is no shared client helper to reuse. */
+async function unsubscribePushForSignOut(nav, fetchFn) {
+  try {
+    if (!nav || !("serviceWorker" in nav)) return true;
+    const reg = await nav.serviceWorker.getRegistration();
+    if (!reg || !reg.pushManager) return true;
+    const sub = await reg.pushManager.getSubscription();
+    if (!sub) return true;
+    const endpoint = sub.endpoint;
+    let ok = true;
+    try {
+      const res = await fetchFn("/api/push/unsubscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ endpoint }),
+      });
+      if (!res || !res.ok) ok = false;
+    } catch { ok = false; }
+    try {
+      if ((await sub.unsubscribe()) === false) ok = false;
+    } catch { ok = false; }
+    return ok;
+  } catch { return false; }
+}
 /* Export honesty (2026-11-06): cut text at the last word boundary
    before the cap, never mid word. A single word longer than the cap
    still cuts at the cap; there is no boundary to cut at. Returns
@@ -24032,6 +24069,18 @@ function App({ profileHandle = null, initialView = null } = {}) {
     // The vault's keys live in memory: signing out locks them away. The
     // next sign-in re-checks the vault from scratch in handleAuthed.
     zkLockNow();
+    /* The unsent question leaves with the account, the same rule the
+       inbox drafts follow below. Both halves matter: clearing only
+       the key leaves the text sitting in the composer, and clearing
+       only the input lets the next keystroke write the draft back.
+       setInput is declared below with the composer state; this runs
+       from a click long after that declaration has executed. */
+    setInput("");
+    try { localStorage.removeItem("cb_composer_draft_v1"); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx signOut: clear composer draft:", cbErr); }
+    /* Unbind push while the session is still valid. A failure here
+       does not block sign out, but it is named at the end instead of
+       passing as a clean exit. */
+    const pushUnbound = await unsubscribePushForSignOut(navigator, fetch);
     try { await apiAuth("logout", {}); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx signOut: await apiAuth('logout', {}); }:", cbErr); }
     /* The account library leaves this browser with the account
        (item 2), the same rule account deletion and vault lock
@@ -24046,7 +24095,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
     setUser(null); setCollections([]); setSaved([]); setHistory([]); setFlowcharts([]);
     setImportPrompt(null);
     try {
-      for (const key of ["cb_saved", "cb_history", "cb_flowcharts", "cb_collections", "cb_inbox_drafts_v1", "cb_inbox_outbox_v1"]) localStorage.removeItem(key);
+      for (const key of ["cb_saved", "cb_history", "cb_flowcharts", "cb_collections", "cb_inbox_drafts_v1", "cb_inbox_outbox_v1", "cb_composer_draft_v1"]) localStorage.removeItem(key);
     } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx signOut: clear library keys:", cbErr); }
     setProfile({}); setProfileMeta({ followers: 0, followingCount: 0, badges: [] }); setThreads([]);
     /* Site debug A1, 2026-11-06: land on the search view, the one
@@ -24056,6 +24105,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
        had just been cleared. */
     setView("search");
     sfx();
+    if (!pushUnbound) toast("You are signed out. Background notifications could not be turned off on this device.", { tone: "error" });
   }
 
   // Deletion is real and immediate server-side (see functions/api/auth.js's
@@ -24067,6 +24117,11 @@ function App({ profileHandle = null, initialView = null } = {}) {
     investigationRequest.current += 1;
     setBusy(false); setTurns([]); setAllSources([]);
     zkLockNow();
+    /* Same composer rule as sign out: the unsent question was the
+       deleted account's writing, so the live input and its draft
+       key below both go. Push rows are purged server side with the
+       account, so there is no session left to unbind through. */
+    setInput("");
     // The deleted account's E2EE device identity must not survive: without
     // this, a new account in the same browser resurrects the old Olm
     // identity and publishes its keys under the new account.
@@ -24076,7 +24131,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
     setUser(null); setCollections([]); setSaved([]); setHistory([]); setFlowcharts([]);
     setImportPrompt(null);
     try {
-      for (const key of ["cb_saved", "cb_history", "cb_flowcharts", "cb_collections", "cb_inbox_drafts_v1", "cb_inbox_outbox_v1"]) localStorage.removeItem(key);
+      for (const key of ["cb_saved", "cb_history", "cb_flowcharts", "cb_collections", "cb_inbox_drafts_v1", "cb_inbox_outbox_v1", "cb_composer_draft_v1"]) localStorage.removeItem(key);
     } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx onAccountDeleted: clear library keys:", cbErr); }
     setProfile({}); setProfileMeta({ followers: 0, followingCount: 0, badges: [] }); setThreads([]);
     /* Site debug A1, 2026-11-06: same landing as sign out. A deleted

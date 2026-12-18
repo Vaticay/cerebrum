@@ -223,6 +223,22 @@ export async function consumeStudentVerification(env, verificationId) {
   return (res.meta.changes || 0) > 0;
 }
 
+// Consume on payment, not on checkout session creation (2026-12-18, M1).
+// Abandoning a student checkout used to burn the one discount for good,
+// because used_at was set before the Stripe session existed and reissue
+// refuses a verified row. Now the verification stays usable until money
+// actually moves: the checkout.session.completed webhook, the verify
+// session grant, and a paid Lite to student upgrade call this. One
+// verification per account is enforced at issue time, so matching by user
+// is exact. No schema change: used_at already carries the whole state.
+export async function consumeStudentVerificationForUser(env, userId) {
+  await ensureProTables(env);
+  const res = await env.DB.prepare(
+    "UPDATE student_verifications SET used_at = ? WHERE user_id = ? AND verified_at IS NOT NULL AND used_at IS NULL"
+  ).bind(Date.now(), userId).run();
+  return (res.meta.changes || 0) > 0;
+}
+
 // ── Schema ────────────────────────────────────────────────────────────────
 
 let _proTablesEnsured = false;
@@ -744,6 +760,11 @@ export async function applyStripeEvent(env, event) {
       // verify-session check. The tier comes from the checkout metadata the
       // server itself wrote — the client never chooses it.
       if (userId && obj.payment_status === "paid") {
+        // M1: the student discount is consumed here, when payment lands,
+        // never when the checkout session was merely created.
+        if (obj.metadata && obj.metadata.plan === "student") {
+          await consumeStudentVerificationForUser(env, userId);
+        }
         return grantSubscriptionPro(userId, null, tierForCheckoutPlan(obj.metadata && obj.metadata.plan));
       }
       return { applied: !!userId, action: "link-customer", userId };

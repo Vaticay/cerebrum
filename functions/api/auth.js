@@ -1088,8 +1088,14 @@ export async function onRequest(context) {
         return json({ error: "Pick a passkey to remove.", code: "bad_request" }, 400, cors);
       }
       await ensurePasskeyTables(env);
-      await env.DB.prepare("DELETE FROM passkey_credentials WHERE user_id = ? AND credential_id = ?")
+      const removed = await env.DB.prepare("DELETE FROM passkey_credentials WHERE user_id = ? AND credential_id = ?")
         .bind(me.id, credentialId).run();
+      // Zero rows means the credential was already gone (a stale list, a
+      // second tab). Claiming success would toast "Passkey removed" for
+      // a removal that never happened, so say so plainly instead.
+      if (removed && removed.meta && removed.meta.changes === 0) {
+        return json({ error: "That passkey was already gone. Refresh the list and check again.", code: "passkey_not_found" }, 404, cors);
+      }
       return json({ ok: true }, 200, cors);
     }
 
@@ -1166,32 +1172,77 @@ export async function onRequest(context) {
       const uid = current.id;
       const emailLower = String(current.email || "").toLowerCase();
 
+      // A live subscription must never be orphaned by deleting the
+      // account that manages it: the Stripe subscription would keep
+      // charging a card with no account left to cancel it from, and
+      // signing up again with the same email would not reconnect it.
+      // Refuse while pro_source is subscription and send them to the
+      // billing portal first. Lifetime and founder rows carry no
+      // billing, so they delete fine.
+      let billing = null;
+      try {
+        billing = await env.DB.prepare("SELECT plan, pro_source FROM users WHERE id = ?").bind(uid).first();
+      } catch (e) {
+        // Billing columns absent means billing was never provisioned on
+        // this deployment, so no subscription can exist to orphan. Any
+        // other failure blocks deletion rather than guessing.
+        if (!/no such (table|column)/i.test(String((e && e.message) || e))) throw e;
+      }
+      if (billing && billing.pro_source === "subscription") {
+        return json(
+          { error: "You still have a live subscription. Cancel it in the billing portal first, then delete your account. Deleting now would leave the subscription charging with no account left to manage it from.", code: "subscription_active" },
+          409,
+          cors
+        );
+      }
+
+      // Every step below is attempted, but only a missing table is
+      // tolerated. Any real failure is collected and stops the deletion
+      // before the user row goes and before the session is tombstoned,
+      // so the person is still signed in and can simply retry. The old
+      // shape logged failures and deleted anyway, orphaning whatever
+      // the failed purge left behind with no way back in.
+      const failed = [];
+      const noteFailure = (label, e) => {
+        if (/no such table/i.test(String((e && e.message) || e))) {
+          console.error("delete-account step skipped, table absent:", label, e);
+          return;
+        }
+        failed.push(label);
+        console.error("delete-account step failed:", label, e);
+      };
+      const deleteIncomplete = () => json(
+        { error: "We could not finish deleting your account. Your account is still here and you are still signed in, so please try again in a bit.", code: "delete_incomplete" },
+        500,
+        cors
+      );
+
       // Anonymise first, so a failure part-way through never leaves a report
       // pointing at a user row that has already gone.
       const anonymise = [
-        "UPDATE content_reports SET reporter_id = NULL WHERE reporter_id = ?",
-        "UPDATE content_reports SET reported_user_id = NULL WHERE reported_user_id = ?",
+        ["content_reports_reporter", "UPDATE content_reports SET reporter_id = NULL WHERE reporter_id = ?"],
+        ["content_reports_reported", "UPDATE content_reports SET reported_user_id = NULL WHERE reported_user_id = ?"],
         // Feedback reports carry a nullable user_id in the code created
         // shape; the report stays (it is the product's feedback trail),
         // the person on it does not.
-        "UPDATE reports SET user_id = NULL WHERE user_id = ?",
+        ["reports", "UPDATE reports SET user_id = NULL WHERE user_id = ?"],
         // The row is the thread's ciphertext only switch; blanking the
         // reference severs the link without downgrading the thread for
         // the people still in it.
-        "UPDATE e2ee_threads SET upgraded_by = '' WHERE upgraded_by = ?",
+        ["e2ee_threads", "UPDATE e2ee_threads SET upgraded_by = '' WHERE upgraded_by = ?"],
       ];
-      for (const sql of anonymise) {
-        try { await env.DB.prepare(sql).bind(uid).run(); } catch (e) { console.error("delete-account anonymise:", e); }
+      for (const [label, sql] of anonymise) {
+        try { await env.DB.prepare(sql).bind(uid).run(); } catch (e) { noteFailure(label, e); }
       }
       // Email keyed references on rows that stay: published catalog
       // entries keep their place in the catalog with the creator email
       // blanked, and creator grants no longer name this account as the
       // grantor.
-      for (const sql of [
-        "UPDATE cortex_catalog SET created_by = '' WHERE created_by = ?",
-        "UPDATE cortex_creators SET granted_by = '' WHERE granted_by = ?",
+      for (const [label, sql] of [
+        ["cortex_catalog", "UPDATE cortex_catalog SET created_by = '' WHERE created_by = ?"],
+        ["cortex_creators_grantor", "UPDATE cortex_creators SET granted_by = '' WHERE granted_by = ?"],
       ]) {
-        try { await env.DB.prepare(sql).bind(emailLower).run(); } catch (e) { console.error("delete-account anonymise email:", e); }
+        try { await env.DB.prepare(sql).bind(emailLower).run(); } catch (e) { noteFailure(label, e); }
       }
 
       // Every table that holds a reference to this account. Each is attempted
@@ -1237,25 +1288,24 @@ export async function onRequest(context) {
         ["tenant_budgets",     "DELETE FROM tenant_budgets WHERE user_id = ?"],
         ["llm_usage",          "DELETE FROM llm_usage WHERE user_id = ?"],
       ];
-      const failed = [];
       for (const [label, sql] of purges) {
         try { await env.DB.prepare(sql).bind(uid).run(); }
-        catch (e) { failed.push(label); console.error("delete-account purge failed:", label, e); }
+        catch (e) { noteFailure(label, e); }
       }
       // Email-keyed rows.
-      for (const sql of [
-        "DELETE FROM otp_codes WHERE email_lower = ?",
-        "DELETE FROM magic_links WHERE email_lower = ?",
+      for (const [label, sql] of [
+        ["otp_codes", "DELETE FROM otp_codes WHERE email_lower = ?"],
+        ["magic_links", "DELETE FROM magic_links WHERE email_lower = ?"],
         // Pending passkey challenges carry the email with a NULL user_id
         // (they exist before sign in completes), so the user_id purge
         // above never reaches them.
-        "DELETE FROM passkey_challenges WHERE email_lower = ?",
+        ["passkey_challenges_email", "DELETE FROM passkey_challenges WHERE email_lower = ?"],
         // A creator grant is keyed by the email itself: without this,
         // the same address signing up again would silently regain
         // creator status the deleted account held.
-        "DELETE FROM cortex_creators WHERE email = ?",
+        ["cortex_creators", "DELETE FROM cortex_creators WHERE email = ?"],
       ]) {
-        try { await env.DB.prepare(sql).bind(emailLower).run(); } catch (e) { console.error("delete-account email purge:", e); }
+        try { await env.DB.prepare(sql).bind(emailLower).run(); } catch (e) { noteFailure(label, e); }
       }
 
       // Threads left with no participants are orphans; remove them and any
@@ -1268,25 +1318,36 @@ export async function onRequest(context) {
         await env.DB.prepare(
           "DELETE FROM threads WHERE id NOT IN (SELECT thread_id FROM thread_participants)"
         ).run();
-      } catch (e) { console.error("delete-account orphan sweep:", e); }
+      } catch (e) { noteFailure("orphan_sweep", e); }
+
+      // A real failure anywhere above stops here, before the tombstone
+      // and before the user row: the account still exists, the session
+      // still works, and retrying reruns the same idempotent steps.
+      if (failed.length) {
+        console.error("delete-account stopped, retryable:", failed.join(","));
+        return deleteIncomplete();
+      }
 
       // Tombstone before the row goes, so any JWT still in flight is refused.
-      try { await auth.bumpSessionEpoch(env, uid, { tombstone: true }); } catch (e) { console.error("delete-account tombstone:", e); }
+      // If the tombstone write itself fails, stop the same way: the row
+      // still stands and the session was not tombstoned, so retry works.
+      try { await auth.bumpSessionEpoch(env, uid, { tombstone: true }); }
+      catch (e) { console.error("delete-account tombstone:", e); return deleteIncomplete(); }
 
       try {
         await env.DB.prepare("DELETE FROM users WHERE id = ?").bind(uid).run();
       } catch (e) {
         // If the account row itself cannot be removed, do NOT report success.
-        // Claiming deletion that did not happen is worse than an error.
+        // Claiming deletion that did not happen is worse than an error. The
+        // tombstone above already landed, so this session cannot retry;
+        // the copy says to email us rather than promising a retry.
         console.error("delete-account: users row delete failed:", e);
         return json(
-          { error: "We couldn't finish deleting your account. Nothing was partially removed that you need to act on — please try again, or email us.", code: "delete_incomplete" },
+          { error: "We could not finish deleting your account. Please email us so we can finish it for you.", code: "delete_incomplete" },
           500,
           cors
         );
       }
-
-      if (failed.length) console.error("delete-account completed with residue:", failed.join(","));
       return json({ ok: true }, 200, {
         ...cors,
         "Set-Cookie": auth.clearSessionCookieHeader(isSecure),

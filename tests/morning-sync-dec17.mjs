@@ -190,7 +190,7 @@ await test("item 1: guest collections merge only when saved papers will be kept"
 await test("item 2: sign out clears the account library and its browser keys", () => {
   const start = appSrc.indexOf("async function signOut()");
   assert.ok(start >= 0, "signOut not found");
-  const signOut = appSrc.slice(start, start + 2200);
+  const signOut = appSrc.slice(start, appSrc.indexOf("function onAccountDeleted()", start));
   for (const call of ["setSaved([])", "setHistory([])", "setFlowcharts([])", "setCollections([])"]) {
     assert.ok(signOut.includes(call), `signOut does not call ${call}`);
   }

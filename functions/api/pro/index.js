@@ -31,13 +31,13 @@ import {
   ensureProTables, getUserProRow, resolveAiGate,
   getDocReads, getFlowchartCount, consumeFlowchart,
   recordFlowchart, getPeriodUsage,
-  verifyStripeWebhookSignature, verifyWebhookSignatureAny, applyStripeEvent,
+  verifyStripeWebhookSignature, verifyWebhookSignatureAny, applyStripeEvent, subscriptionTransition,
   normalizeEmail, validateGrantTarget,
   grantLifetimePro, revokeLifetimePro, listLifetimePros,
   stripeRequest, priceIdForPlan, buildCheckoutParams,
   intervalToPlan, subscriptionInterval,
   isStudentEmail, issueStudentCode, checkStudentCode,
-  getUsableStudentVerification, consumeStudentVerification,
+  getUsableStudentVerification, consumeStudentVerificationForUser,
 } from "../../lib/proEntitlement.js";
 
 function isBillingConfigured(env) {
@@ -167,13 +167,94 @@ async function findOrCreateCustomer(env, user, row) {
     "metadata[user_id]": user.id,
   });
   if (!customer || !customer.id) throw new Error("stripe_error: customer create failed");
-  await env.DB.prepare(
-    "UPDATE users SET stripe_customer_id = ? WHERE id = ?"
+  // Claim atomically (2026-12-18, H2). Two concurrent first checkouts used
+  // to mint two Stripe customers and the row kept whichever wrote last, so
+  // one subscription had no portal cancel path. The conditional update
+  // lets exactly one claim win; the loser rereads and uses the winner for
+  // its session. The loser customer object stays empty in Stripe with no
+  // subscription on it, which is harmless.
+  const claimed = await env.DB.prepare(
+    "UPDATE users SET stripe_customer_id = ? WHERE id = ? AND stripe_customer_id IS NULL"
   ).bind(customer.id, user.id).run();
+  if (claimed && claimed.meta && claimed.meta.changes > 0) return customer.id;
+  const winner = await getUserProRow(env, user.id);
+  if (winner && winner.stripe_customer_id) return winner.stripe_customer_id;
   return customer.id;
 }
 
 // ── POST: create-checkout ─────────────────────────────────────────────────
+
+const TIER_RANK = { free: 0, lite: 1, pro: 2 };
+
+function alreadyCovered(cors, row, requestedTier) {
+  const currentTier = tierOfRow(row);
+  let message;
+  if (row && row.pro_source === "lifetime") {
+    message = "You already have Pro for life, so there is nothing to buy here.";
+  } else if (currentTier === "pro" && requestedTier === "lite") {
+    message = "You already have Pro, which covers more than Lite. Manage your plan from billing in Settings.";
+  } else if (currentTier === "pro") {
+    message = "You already have Pro. Manage your plan from billing in Settings.";
+  } else {
+    message = "You already have Lite. Manage your plan from billing in Settings.";
+  }
+  return errorResponse(409, "already_covered", message, cors);
+}
+
+// Lite to Pro is a price change on the subscription that already exists,
+// never a second checkout charging in parallel (2026-12-18, H2). The Dec 17
+// Lite upgrade buttons call create checkout with the annual plan, so this
+// path has to work from that same action. The client caller navigates to
+// r.url and nothing else, so a finished upgrade returns a same origin URL
+// that reloads the app onto the new tier. Returns null when the row says
+// Lite but Stripe shows no live subscription, so the caller falls through
+// to one fresh checkout on the same customer instead of stranding them.
+async function upgradeLiteSubscription({ request, env, cors, user, row, plan, priceId, couponId }) {
+  if (!row || !row.stripe_customer_id) return alreadyCovered(cors, row, "pro");
+  try {
+    const listed = await stripeRequest(env, "GET",
+      "/subscriptions?customer=" + encodeURIComponent(row.stripe_customer_id) + "&status=all&limit=100");
+    const subs = listed && Array.isArray(listed.data) ? listed.data : [];
+    const live = subs.filter((sub) => subscriptionTransition(sub && sub.status) === "grant");
+    if (live.length === 0) return null;
+    if (live.length > 1) return alreadyCovered(cors, row, "pro");
+    const sub = live[0];
+    const item = sub.items && Array.isArray(sub.items.data) ? sub.items.data[0] : null;
+    if (!item || !item.id) throw new Error("stripe_error: subscription has no item");
+    const params = {
+      "items[0][id]": item.id,
+      "items[0][price]": priceId,
+      // Invoice the prorated difference now, with credit for unused Lite
+      // time, and refuse the change outright if that payment cannot be
+      // taken. Lite stays exactly as it was on a failed card.
+      proration_behavior: "always_invoice",
+      payment_behavior: "error_if_incomplete",
+      "metadata[user_id]": user.id,
+      "metadata[plan]": plan,
+    };
+    if (couponId) params["discounts[0][coupon]"] = couponId;
+    const updated = await stripeRequest(env, "POST", "/subscriptions/" + encodeURIComponent(sub.id), params);
+    if (!updated || subscriptionTransition(updated.status) !== "grant") {
+      return errorResponse(409, "upgrade_incomplete",
+        "Your card needs attention before that upgrade can finish. Open billing in Settings to sort it out.", cors);
+    }
+    await env.DB.prepare(
+      "UPDATE users SET plan = ?, pro_source = 'subscription', " +
+        "pro_interval = COALESCE(?, pro_interval) WHERE id = ? " +
+        "AND (pro_source IS NULL OR pro_source = 'subscription')"
+    ).bind("pro", plan === "annual" ? "year" : "month", user.id).run();
+    if (plan === "student") await consumeStudentVerificationForUser(env, user.id);
+    const origin = new URL(request.url).origin;
+    return json({ url: origin + "/?pro=upgraded", upgraded: true, isPro: true, tier: "pro" }, 200, cors);
+  } catch (e) {
+    const msg = String((e && e.message) || "");
+    if (msg.startsWith("stripe_not_configured") || msg.startsWith("stripe_error")) {
+      console.error("pro upgrade:", msg.slice(0, 200));
+      return errorResponse(502, "checkout_failed", "Could not finish that upgrade. Try again in a moment.", cors);
+    }
+    throw e;
+  }
+}
 
 async function handleCreateCheckout(request, env, cors, body) {
   let user = null;
@@ -196,35 +277,48 @@ async function handleCreateCheckout(request, env, cors, body) {
   }
   // Student perk: the monthly price with the student coupon applied. Requires
   // a verified, unused .edu verification bound to this account. The coupon
-  // (60.05% off, repeating 12 months) comes from env — never from the client.
+  // (60.05% off, repeating 12 months) comes from env, never from the client.
   let priceId = priceIdForPlan(env, plan);
   let couponId = null;
-  let studentVerificationId = null;
   if (plan === "student") {
     priceId = env.STRIPE_PRICE_MONTHLY || "";
     couponId = env.STRIPE_COUPON_STUDENT || "";
     if (!couponId) {
       return errorResponse(503, "billing_not_configured", "The student plan isn't switched on yet.", cors);
     }
-    const verification = await getUsableStudentVerification(env, user.id);
-    if (!verification) {
-      return errorResponse(403, "student_not_verified",
-        "Verify your student email first — the discount unlocks after verification.", cors);
-    }
-    studentVerificationId = verification.id;
-    // Consume first (atomic conditional UPDATE: exactly one request wins a
-    // race). If Stripe then fails, the verification is released below.
-    const consumed = await consumeStudentVerification(env, studentVerificationId);
-    if (!consumed) {
-      return errorResponse(409, "verification_used",
-        "That verification was already used. Request a new code if you need one.", cors);
-    }
   }
   if (!priceId) {
     return errorResponse(503, "billing_not_configured", "That plan has no price configured.", cors);
   }
+  // Already subscribed guard (2026-12-18, H2). The modal hides buy buttons
+  // for members, but the server is the money path: a stale tab or a direct
+  // call must not mint a second subscription charging in parallel. Same
+  // tier, lower tier, and lifetime are already covered and belong in the
+  // portal. Lite asking for Pro upgrades the existing subscription above.
+  const row = await getUserProRow(env, user.id);
+  const currentTier = tierOfRow(row);
+  const requestedTier = tierForCheckoutPlan(plan);
+  if (row && row.pro_source === "lifetime") return alreadyCovered(cors, row, requestedTier);
+  if (currentTier !== "free" && TIER_RANK[requestedTier] <= TIER_RANK[currentTier]) {
+    return alreadyCovered(cors, row, requestedTier);
+  }
+  if (plan === "student") {
+    const verification = await getUsableStudentVerification(env, user.id);
+    if (!verification) {
+      return errorResponse(403, "student_not_verified",
+        "Verify your student email first. The discount unlocks after verification.", cors);
+    }
+    // M1: the verification is NOT consumed here. Abandoning this checkout
+    // must leave the discount usable. It is consumed when payment lands,
+    // in the webhook, in verify session, or in the upgrade path below.
+  }
+  if (currentTier === "lite" && requestedTier === "pro") {
+    const upgraded = await upgradeLiteSubscription({ request, env, cors, user, row, plan, priceId, couponId });
+    if (upgraded) return upgraded;
+    // No live subscription behind the Lite row. Fall through to one fresh
+    // checkout on the same customer.
+  }
   try {
-    const row = await getUserProRow(env, user.id);
     const customerId = await findOrCreateCustomer(env, user, row);
     const origin = new URL(request.url).origin;
     const session = await stripeRequest(env, "POST", "/checkout/sessions",
@@ -239,16 +333,6 @@ async function handleCreateCheckout(request, env, cors, body) {
     if (!session || !session.url) throw new Error("stripe_error: no checkout url");
     return json({ url: session.url }, 200, cors);
   } catch (e) {
-    // Release the student verification so a Stripe failure doesn't burn the
-    // one-time discount. Only this request could have consumed it (the
-    // conditional UPDATE above), so clearing used_at is safe.
-    if (studentVerificationId) {
-      try {
-        await env.DB.prepare(
-          "UPDATE student_verifications SET used_at = NULL WHERE id = ?"
-        ).bind(studentVerificationId).run();
-      } catch { /* best effort; the row stays consumed rather than corrupt */ }
-    }
     const msg = String((e && e.message) || "");
     if (msg.startsWith("stripe_not_configured") || msg.startsWith("stripe_error")) {
       console.error("pro checkout:", msg.slice(0, 200));
@@ -306,29 +390,58 @@ async function handleVerifySession(request, env, cors, body) {
   if (!isBillingConfigured(env)) {
     return errorResponse(503, "billing_not_configured", "Billing isn't switched on yet.", cors);
   }
-  try {
-    const session = await stripeRequest(env, "GET", "/checkout/sessions/" + encodeURIComponent(sessionId) + "?expand[]=line_items.data.price");
-    const paid = session && session.payment_status === "paid";
-    const forMe = session && session.metadata && session.metadata.user_id === user.id;
-    if (paid && forMe) {
-      const customerId = typeof session.customer === "string" ? session.customer : (session.customer && session.customer.id);
-      if (customerId) {
-        await env.DB.prepare("UPDATE users SET stripe_customer_id = ? WHERE id = ?")
-          .bind(customerId, user.id).run();
-      }
-      // The tier comes from the checkout metadata the server itself wrote.
-      // Lifetime guard included: a hand-granted row is never overwritten.
-      // COALESCE keeps the webhook-set interval when this check runs first.
-      const paidTier = tierForCheckoutPlan(session.metadata && session.metadata.plan);
-      await env.DB.prepare(
-        "UPDATE users SET plan = ?, pro_source = 'subscription', " +
-          "pro_interval = COALESCE(?, pro_interval) WHERE id = ? " +
-          "AND (pro_source IS NULL OR pro_source = 'subscription')"
-      ).bind(paidTier, subscriptionInterval(session), user.id).run();
-      return json({ isPro: paidTier === "pro", isLite: paidTier === "lite", tier: paidTier }, 200, cors);
-    }
+  const gateState = async () => {
     const gate = await resolveAiGate(env, user);
     return json({ isPro: gate.kind === "pro", isLite: gate.kind === "lite", tier: gate.kind === "anonymous" ? "free" : gate.kind }, 200, cors);
+  };
+  try {
+    const session = await stripeRequest(env, "GET",
+      "/checkout/sessions/" + encodeURIComponent(sessionId) +
+      "?expand[]=line_items.data.price&expand[]=subscription");
+    const paid = session && session.payment_status === "paid";
+    const forMe = session && session.metadata && session.metadata.user_id === user.id;
+    if (!paid || !forMe) return gateState();
+    // A paid session says paid forever, so paid alone can never grant
+    // (2026-12-18, H1). Every checkout plan here is a subscription, and
+    // lifetime is founder granted with no checkout at all, so a session
+    // with no subscription behind it grants nothing. The subscription
+    // must be live under the same semantics the webhook uses: active,
+    // trialing, and past_due grant, terminal states do not. A canceled
+    // subscription replayed from browser history returns the current
+    // gate state and writes nothing.
+    let subscription = session.subscription || null;
+    if (typeof subscription === "string") {
+      subscription = await stripeRequest(env, "GET", "/subscriptions/" + encodeURIComponent(subscription));
+    }
+    if (!subscription || subscriptionTransition(subscription.status) !== "grant") {
+      return gateState();
+    }
+    const paidTier = tierForCheckoutPlan(session.metadata && session.metadata.plan);
+    const row = await getUserProRow(env, user.id);
+    // Never downgrade. A Lite session replayed over a later Pro row, and
+    // any session replayed over a lifetime row, leaves the row exactly
+    // as it stands and reports the tier the person actually holds.
+    if (row && row.pro_source === "lifetime") return gateState();
+    if (TIER_RANK[tierOfRow(row)] > TIER_RANK[paidTier]) return gateState();
+    const customerId = typeof session.customer === "string" ? session.customer : (session.customer && session.customer.id);
+    if (customerId) {
+      await env.DB.prepare(
+        "UPDATE users SET stripe_customer_id = ? WHERE id = ? AND (stripe_customer_id IS NULL OR stripe_customer_id = ?)"
+      ).bind(customerId, user.id, customerId).run();
+    }
+    // The tier comes from the checkout metadata the server itself wrote.
+    // Lifetime guard included: a hand granted row is never overwritten.
+    // COALESCE keeps the webhook set interval when this check runs first.
+    await env.DB.prepare(
+      "UPDATE users SET plan = ?, pro_source = 'subscription', " +
+        "pro_interval = COALESCE(?, pro_interval) WHERE id = ? " +
+        "AND (pro_source IS NULL OR pro_source = 'subscription')"
+    ).bind(paidTier, subscriptionInterval(session) || subscriptionInterval(subscription), user.id).run();
+    // M1: a paid student session consumes the discount at grant time.
+    if (session.metadata && session.metadata.plan === "student") {
+      await consumeStudentVerificationForUser(env, user.id);
+    }
+    return json({ isPro: paidTier === "pro", isLite: paidTier === "lite", tier: paidTier }, 200, cors);
   } catch (e) {
     console.error("pro verify-session:", String((e && e.message) || e).slice(0, 200));
     return errorResponse(502, "verify_failed", "Couldn't confirm that payment yet. It usually lands within a minute.", cors);
