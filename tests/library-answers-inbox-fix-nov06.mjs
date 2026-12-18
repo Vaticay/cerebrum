@@ -170,17 +170,17 @@ await test("AN2 behaviour: with the list shrunk to the threshold the way back ex
 // ── AN3: the history write limit matches the pin path ──────────────
 
 await test("AN3 source: both cb_history writes use the pin limit", async () => {
-  srcCount(appSrc, "localStorage.setItem(\"cb_history\", JSON.stringify(history.slice(0, Math.max(40, history.reduce(", 2, "pin limit history writes");
+  srcCount(appSrc, "localStorage.setItem(\"cb_history\", JSON.stringify(trimHistoryList(history)))", 2, "account limit history writes");
   srcLacks(appSrc, "localStorage.setItem(\"cb_history\", JSON.stringify(history.slice(0, 40)))", "flat 40 history write");
 });
 
 await test("AN3 behaviour: pinned answers past position 40 survive the write", async () => {
-  const writeLimit = (history) => Math.max(40, history.reduce((n, e) => n + (e && e.kept ? 1 : 0), 0));
+  const writeLimit = (history) => Math.max(500, history.reduce((n, e) => n + (e && e.kept ? 1 : 0), 0));
   const allKept = Array.from({ length: 45 }, (_, i) => ({ id: `h${i}`, kept: true }));
   assert.equal(allKept.slice(0, writeLimit(allKept)).length, 45);
   const fiveKept = Array.from({ length: 45 }, (_, i) => ({ id: `h${i}`, kept: i < 5 }));
   const written = fiveKept.slice(0, writeLimit(fiveKept));
-  assert.equal(written.length, 40);
+  assert.equal(written.length, 45);
   assert.equal(written.filter((e) => e.kept).length, 5, "kept entries sit inside the written window");
 });
 

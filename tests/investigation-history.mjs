@@ -9,9 +9,9 @@ import { transformSync } from 'esbuild';
 // extracts it from the app source instead of importing a module.
 const source = fs.readFileSync('src/CerebrumApp.jsx', 'utf8');
 const ast = parse(source, { sourceType: 'module', plugins: ['jsx'] });
-const node = ast.program.body.find((n) => n.type === 'FunctionDeclaration' && n.id.name === 'saveInvestigation');
-assert.ok(node, 'saveInvestigation must be declared in src/CerebrumApp.jsx');
-const js = transformSync(source.slice(node.start, node.end), { loader: 'js' }).code;
+const nodes = ast.program.body.filter((n) => n.type === 'FunctionDeclaration' && ['saveInvestigation','trimHistoryList'].includes(n.id.name));
+assert.equal(nodes.length, 2, 'saveInvestigation and trimHistoryList must be declared in src/CerebrumApp.jsx');
+const js = transformSync(nodes.map((n) => source.slice(n.start, n.end)).join('\n'), { loader: 'js' }).code;
 const context = vm.createContext({});
 vm.runInContext(js, context);
 const { saveInvestigation } = context;
@@ -29,5 +29,7 @@ assert.equal(saveInvestigation(restored,[first,followup],first.sources,300).leng
 assert.equal(saveInvestigation(updated,[],[],400),updated);
 assert.equal(saveInvestigation(null,[first],[],500).length,1);
 let many=[];for(let i=0;i<45;i++)many=saveInvestigation(many,[{id:i,q:`Question ${i}`}],[],i);
-assert.equal(many.length,40);assert.equal(many[0].title,'Question 44');
+assert.equal(many.length,45);assert.equal(many[0].title,'Question 44');
+let capped=[];for(let i=0;i<505;i++)capped=saveInvestigation(capped,[{id:i,q:`Question ${i}`}],[],i);
+assert.equal(capped.length,500);assert.equal(capped[0].title,'Question 504');
 console.log('Investigation history: new answers, follow-ups, restore, deduplication, empty input and retention passed.');

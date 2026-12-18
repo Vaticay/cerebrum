@@ -127,8 +127,8 @@ test("rateSavedPaper uses the same guard, local only included", () => {
 
 test("undo restore of papers refuses and keeps the parked entry", () => {
   const body = sliceBetween("const undoLibDelete", "Star rating from the Library");
-  assert.match(body, /refuseSavedChange\(\)/);
-  assert.ok(body.indexOf("refuseSavedChange()") < body.indexOf("clearTimeout(libUndoTimer.current)"), "guard before the entry is consumed");
+  assert.match(body, /refuseHistoryChange\(\)/);
+  assert.ok(body.indexOf("refuseHistoryChange()") < body.indexOf("clearTimeout(libUndoTimer.current)"), "guard before the entry is consumed");
 });
 
 test("remove all papers refuses before clearing", () => {

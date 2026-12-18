@@ -610,6 +610,18 @@ function cleanTemplatePlan(raw) {
 // Exported for unit tests (tests/template-plan-sync.mjs).
 export { cleanTemplatePlan };
 
+// Pin and last opened ride the history blob beside turns, allSources
+// and templatePlan (M2). kept is a strict boolean and lastOpened is
+// an epoch ms stamp or null, coerced the same way on write and on
+// read so a malformed or legacy row can never echo a shape the
+// client does not expect.
+function cleanHistoryKept(raw) {
+  return raw === true;
+}
+function cleanHistoryLastOpened(raw) {
+  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : null;
+}
+
 // Commit 74 — the founder's account.
 //
 // Driven entirely by the FOUNDER_EMAIL environment variable, never by a
@@ -1934,48 +1946,45 @@ export async function onRequest(context) {
          frontend. */
 
       if (resource === "history") {
+        // The pull returns at least what replace all accepts (H1).
+        // A smaller LIMIT here handed the client a truncated list,
+        // and the next whole list push made that truncation the
+        // account truth, deleting the rest on an ordinary edit.
         const rows = await env.DB.prepare(
-          "SELECT id, title, turns_json, created_at, updated_at FROM user_history WHERE user_id = ? ORDER BY updated_at DESC LIMIT 200"
-        ).bind(user.id).all();
+          "SELECT id, title, turns_json, created_at, updated_at FROM user_history WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?"
+        ).bind(user.id, MAX_HISTORY_PER_USER).all();
         const items = (rows.results || []).map((r) => {
-          // turns_json actually holds { turns, allSources, templatePlan } — see the
-          // "history"/"replace-all" write path below. Named for the
-          // original column purpose; kept as-is rather than adding a
-          // migration for a rename that doesn't change behavior.
+          // turns_json actually holds { turns, allSources, templatePlan,
+          // kept, lastOpened } — see the "history"/"replace-all" write
+          // path below. Named for the original column purpose; kept
+          // as-is rather than adding a migration for a rename that
+          // doesn't change behavior.
           let blob = { turns: [], allSources: [], templatePlan: null };
           try { blob = JSON.parse(r.turns_json); } catch (cbErr) { console.error("[Cerebrum] data.js if: blob = JSON.parse(r.turns_json); }:", cbErr); }
-          return { id: r.id, title: r.title, turns: blob.turns || [], allSources: blob.allSources || [], templatePlan: cleanTemplatePlan(blob.templatePlan), createdAt: r.created_at, updatedAt: r.updated_at };
+          // A legacy or corrupt row coerces on read too (L1): the
+          // client calls array methods on turns and allSources, so
+          // one non array value must never reach it.
+          if (!blob || typeof blob !== "object" || Array.isArray(blob)) blob = {};
+          return {
+            id: r.id,
+            title: r.title,
+            turns: Array.isArray(blob.turns) ? blob.turns : [],
+            allSources: Array.isArray(blob.allSources) ? blob.allSources : [],
+            templatePlan: cleanTemplatePlan(blob.templatePlan),
+            kept: cleanHistoryKept(blob.kept),
+            lastOpened: cleanHistoryLastOpened(blob.lastOpened),
+            createdAt: r.created_at,
+            updatedAt: r.updated_at,
+          };
         });
         return okRes({ items, revision: await getSyncRevision(env, user.id, "history") }, 200, cors);
       }
-      // Investigation search. Searches the user's own investigation history
-      // by title and turn content. The turns_json blob holds { turns,
-      // allSources, templatePlan }, so a LIKE on the blob covers questions, answers, and
-      // paper titles in one pass. Scoped to the requesting user — nobody
-      // else's investigations are ever visible. `q` needs 2+ characters.
-      if (resource === "history" && action === "search") {
-        const q = typeof body.q === "string" ? body.q.trim().slice(0, 100) : "";
-        if (q.length < 2) return errRes("Search needs at least 2 characters.", 400, "query_too_short", cors);
-        const like = `%${q.replace(/[%_\\]/g, "\\$&")}%`;
-        const rows = await env.DB.prepare(
-          "SELECT id, title, turns_json, created_at, updated_at FROM user_history WHERE user_id = ? AND (title LIKE ? ESCAPE '\\' OR turns_json LIKE ? ESCAPE '\\') ORDER BY updated_at DESC LIMIT 50"
-        ).bind(user.id, like, like).all();
-        const items = (rows.results || []).map((r) => {
-          let blob = { turns: [], allSources: [] };
-          try { blob = JSON.parse(r.turns_json); } catch (cbErr) { console.error("[Cerebrum] data.js history search: blob parse:", cbErr); }
-          // Return a snippet: the first turn question that matches, or the title.
-          let snippet = r.title || "";
-          try {
-            const turns = blob.turns || [];
-            for (const t of turns) {
-              const qq = t.q || t.question || "";
-              if (qq && qq.toLowerCase().includes(q.toLowerCase())) { snippet = qq.slice(0, 160); break; }
-            }
-          } catch (cbErr) { console.error("[Cerebrum] data.js history search: snippet:", cbErr); }
-          return { id: r.id, title: r.title, snippet, turnCount: (blob.turns || []).length, createdAt: r.created_at, updatedAt: r.updated_at };
-        });
-        return okRes({ items, query: q }, 200, cors);
-      }
+      // There is no server history search endpoint (M6). The branch
+      // that used to sit here was unreachable dead code inside the
+      // GET block, reading POST only variables after the plain
+      // history branch had already returned. Search runs over the
+      // list already on the device, so a POST history search falls
+      // through to the unknown action answer below.
       // Evidence maps (Flowchart Studio). Same shape the client keeps in
       // localStorage: { id, title, nodes, edges, sources, direction,
       // updatedAt }. The blob holds { nodes, edges, sources, direction };
@@ -2337,23 +2346,34 @@ export async function onRequest(context) {
       const items = Array.isArray(body.items) ? body.items.slice(0, MAX_HISTORY_PER_USER) : [];
       const now = Date.now();
       const stmts = [env.DB.prepare("DELETE FROM user_history WHERE user_id = ?").bind(user.id)];
+      let written = 0;
       for (const item of items) {
         // templatePlan rides in the same blob, validated by
         // cleanTemplatePlan: a malformed or oversized plan syncs as
         // null rather than stripping the whole investigation, and the
         // blob size check below still bounds the total, plan included.
-        const turnsJson = JSON.stringify({ turns: item?.turns || [], allSources: item?.allSources || [], templatePlan: cleanTemplatePlan(item?.templatePlan) });
-        if (turnsJson.length > MAX_TURNS_JSON_LEN) {
-          return errRes("An investigation is too large to sync. Existing account history has been preserved.", 413, "too_large", cors);
-        }
+        // kept and lastOpened ride the blob too (M2), and non array
+        // turns and allSources coerce to empty arrays on write (L1),
+        // the same shape the read path guarantees.
+        const turnsJson = JSON.stringify({
+          turns: Array.isArray(item?.turns) ? item.turns : [],
+          allSources: Array.isArray(item?.allSources) ? item.allSources : [],
+          templatePlan: cleanTemplatePlan(item?.templatePlan),
+          kept: cleanHistoryKept(item?.kept),
+          lastOpened: cleanHistoryLastOpened(item?.lastOpened),
+        });
+        // One oversized investigation skips and counts instead of
+        // refusing the whole push (M5). The old 413 blocked every
+        // rename, delete and new investigation behind it until the
+        // big thread was deleted. Skipped joins the cap count below
+        // so the response names the loss by number.
+        if (turnsJson.length > MAX_TURNS_JSON_LEN) continue;
+        written++;
         const title = (item?.title || "").toString().slice(0, 300);
         const ts = Number(item?.ts) || now;
         stmts.push(env.DB.prepare("INSERT INTO user_history (id, user_id, title, turns_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
           .bind(newId("hist"), user.id, title, turnsJson, ts, ts));
       }
-      // The revision claim runs after the 413 check above, so an
-      // oversized item still preserves existing history and does not
-      // move the revision either.
       const claim = await claimSyncRevision(env, user.id, "history", body.baseRevision);
       if (!claim.ok) return syncConflictRes(claim.revision, cors);
       // Chunked (see batchedWrites): a full-history sync is hundreds of
@@ -2361,10 +2381,12 @@ export async function onRequest(context) {
       // limits. Chunking trades the single-batch atomicity for bounded
       // batch sizes — a failed chunk leaves a partial sync, but the
       // client's debounced whole-array sync re-sends the full list on the
-      // next change and heals it. (The 413 check above runs before any
-      // write, so an oversized item still preserves existing history.)
+      // next change and heals it.
       await batchedWrites(env.DB, stmts);
-      return new Response(JSON.stringify({ ok: true, count: items.length, skipped: received - items.length, revision: claim.revision }), { status: 200, headers: cors });
+      // Count what was actually written: oversized items skip above
+      // and items past the cap never entered the loop, so skipped is
+      // everything received that was not written.
+      return new Response(JSON.stringify({ ok: true, count: written, skipped: received - written, revision: claim.revision }), { status: 200, headers: cors });
     }
 
     /* Evidence maps (Flowchart Studio) — whole-array replace-all, the same

@@ -18,9 +18,13 @@
  * Identity keys must survive replace all row id churn, so they are
  * built from the content of the record, never from a server row id.
  * Saved papers key by mined DOI, else normalized title plus year plus
- * first author family, else url. Investigations key by title plus
- * timestamp plus first turn question. Diagrams key by their own id,
- * which replace all preserves.
+ * first author family, else url. Investigations key by first turn id,
+ * which no edit changes and which survives the account blob and the
+ * vault payload; title and ts are content, since a rename changes one
+ * and a follow up bumps the other (afternoon Dec 18 2026, lane B, M1).
+ * An investigation whose first turn carries no id, an old record from
+ * before turn ids, falls back to title plus timestamp plus first turn
+ * question. Diagrams key by their own id, which replace all preserves.
  */
 
 /* The server refuses a stale push with this exact sentence. The
@@ -108,6 +112,9 @@ export function libraryItemKey(store, item) {
   }
   if (store === "history") {
     const firstTurn = Array.isArray(s.turns) && s.turns.length ? s.turns[0] : null;
+    if (firstTurn && firstTurn.id != null && firstTurn.id !== "") {
+      return `inv:turn:${firstTurn.id}`;
+    }
     const question = firstTurn ? firstTurn.q || firstTurn.question || "" : "";
     const ts = s.ts != null ? s.ts : s.createdAt != null ? s.createdAt : "";
     return `inv:${normalizeText(s.title)}|${ts}|${normalizeText(question)}`;

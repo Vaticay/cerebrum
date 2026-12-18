@@ -10,6 +10,43 @@ import { normalizePhrase } from "./e2ee/recovery.js";
    deployment hazard (Cloudflare failed the build when the file was
    absent/misnamed). One history entry per conversation, refreshed after
    each completed answer. */
+/* Retention matches the account store, which holds 500 investigations.
+   The old 40 entry slice here deleted account history in bulk: a list
+   pulled from the account, merged, or imported shrank to 40 on the
+   next ask and the smaller list then replaced the account copy.
+   Kept entries are exempt, so the cap is 500 or however many are kept,
+   whichever is larger, and trimming drops the oldest unkept first. */
+function trimHistoryList(history) {
+  const entries = Array.isArray(history) ? history : [];
+  const keptCount = entries.reduce((n, e) => n + (e && e.kept ? 1 : 0), 0);
+  const cap = Math.max(500, keptCount);
+  if (entries.length <= cap) return entries;
+  const next = entries.slice();
+  for (let i = next.length - 1; i >= 0 && next.length > cap; i--) {
+    if (!next[i] || !next[i].kept) next.splice(i, 1);
+  }
+  return next;
+}
+/* Everything a reader might search their own answers by: the title,
+   each question, each answer body, and the papers under it. The old
+   filter tested title and questions only, so a word sitting plainly
+   in the answer found nothing. Malformed turns or sources from an old
+   record read as empty instead of crashing the filter. */
+function historySearchText(h) {
+  if (!h || typeof h !== "object") return "";
+  const parts = [h.title];
+  const paperText = (src) => {
+    if (!src || typeof src !== "object") return;
+    parts.push(src.title, src.authors, src.journal);
+  };
+  for (const t of Array.isArray(h.turns) ? h.turns : []) {
+    if (!t || typeof t !== "object") continue;
+    parts.push(t.q, t.answer);
+    for (const src of Array.isArray(t.sources) ? t.sources : []) paperText(src);
+  }
+  for (const src of Array.isArray(h.allSources) ? h.allSources : []) paperText(src);
+  return parts.filter((v) => typeof v === "string" || typeof v === "number").join(" ");
+}
 function saveInvestigation(history, turns, allSources, now = Date.now()) {
   const entries = Array.isArray(history) ? history : [];
   if (!Array.isArray(turns) || !turns.length || turns[0]?.id == null) return entries;
@@ -27,7 +64,7 @@ function saveInvestigation(history, turns, allSources, now = Date.now()) {
     entry.templatePlan = { ...previous.templatePlan,
       doneQuestions: previous.templatePlan.questions.filter((q) => turns.some((t) => t && t.q === q)) };
   }
-  return [entry, ...entries.filter(item => item.turns?.[0]?.id !== firstId)].slice(0, 40);
+  return trimHistoryList([entry, ...entries.filter(item => item.turns?.[0]?.id !== firstId)]);
 }
 /**
  * CerebrumApp — the Cerebrum interface.
@@ -23325,7 +23362,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
   const mapServerSaved = (items) => items.map(({ id, createdAt, ...rest }) => (
     rest.savedAt ? rest : { ...rest, savedAt: createdAt }
   ));
-  const mapServerHistory = (items) => items.map((h) => ({ id: h.id, title: h.title, ts: h.createdAt, turns: h.turns, allSources: h.allSources, templatePlan: h.templatePlan || null }));
+  const mapServerHistory = (items) => items.map((h) => ({ id: h.id, title: h.title, ts: h.createdAt, turns: h.turns, allSources: h.allSources, templatePlan: h.templatePlan || null, kept: h.kept === true, lastOpened: typeof h.lastOpened === "number" ? h.lastOpened : null }));
   const mapServerLibraryItems = (store, items) => (
     store === "saved" ? mapServerSaved(items) : store === "history" ? mapServerHistory(items) : items
   );
@@ -23758,15 +23795,26 @@ function App({ profileHandle = null, initialView = null } = {}) {
     }
     if (inboxOk) setThreads(inboxRes.items);
     /* Server wins per store, not across both stores with one gate.
-       A store the account already holds loads from the account at
-       once. A store the account holds empty while this browser holds
+       A store the account holds empty while this browser holds
        guest work waits for the import decision on a fresh sign in,
        and keeps the guest work and uploads it on a session restore,
        which is the healing behaviour returning readers rely on. A
-       failed store does neither and its gate stays shut. */
+       failed store does neither and its gate stays shut.
+       Guest work signing into a store the account already holds
+       merges into the account list instead of vanishing under it
+       (afternoon Dec 18 2026, lane B, H3). The merge is the three
+       way helper with an empty base, so guest additions land and
+       copies of work the account already holds dedupe by identity.
+       It runs on a fresh sign in only. On a session restore the
+       browser list is the account copy from last time, and the
+       account list must win whole so deletions made on another
+       device stay deleted. The base snapshot stays the account
+       list either way, so the debounced push sees the merged list
+       as a change and uploads it against the account revision. */
     const promptStores = [];
     if (checkImport && savedOk && serverSaved.length === 0 && saved.length > 0) promptStores.push("saved");
     if (checkImport && histOk && serverHist.length === 0 && history.length > 0) promptStores.push("history");
+    let guestMergedCount = 0;
     const gates = { saved: false, history: false, flowcharts: chartsOk };
     if (savedOk) {
       libraryBaseRef.current.saved = {
@@ -23775,7 +23823,22 @@ function App({ profileHandle = null, initialView = null } = {}) {
       };
       if (serverSaved.length > 0) {
         const mapped = mapServerSaved(serverSaved);
-        setSaved(mapped);
+        let shown = mapped;
+        if (checkImport && serverSaved.length > 0 && saved.length > 0) {
+          /* Guest filing names guest collection ids. When the
+             account collections replaced them above, a merged paper
+             filed under one would point at a collection the account
+             does not hold, so it lands uncategorized instead. A
+             failed collections pull kept the guest collections on
+             screen, and then the filing still means something. */
+          const serverColIds = colOk ? new Set((colRes.items || []).map((c) => c.id)) : null;
+          const guestSaved = serverColIds
+            ? saved.map((s) => (s.collectionId && !serverColIds.has(s.collectionId) ? { ...s, collectionId: null } : s))
+            : saved;
+          shown = mergeLibraryLists("saved", [], guestSaved, mapped);
+          guestMergedCount += shown.length - mapped.length;
+        }
+        setSaved(shown);
         libraryBaseRef.current.saved.items = mapped;
         gates.saved = true;
       } else if (!promptStores.includes("saved")) {
@@ -23789,7 +23852,12 @@ function App({ profileHandle = null, initialView = null } = {}) {
       };
       if (serverHist.length > 0) {
         const mapped = mapServerHistory(serverHist);
-        setHistory(mapped);
+        let shown = mapped;
+        if (checkImport && serverHist.length > 0 && history.length > 0) {
+          shown = mergeLibraryLists("history", [], history, mapped);
+          guestMergedCount += shown.length - mapped.length;
+        }
+        setHistory(shown);
         libraryBaseRef.current.history.items = mapped;
         gates.history = true;
       } else if (!promptStores.includes("history")) {
@@ -23802,7 +23870,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
       // holds empty. Ask before silently attaching it. The covered
       // store gates stay shut until the person answers, so no push
       // can fire on undecided state first. Stores the account
-      // already holds loaded above and sync as normal.
+      // already holds merged above and sync as normal.
       setImportPrompt({
         savedCount: promptStores.includes("saved") ? saved.length : 0,
         historyCount: promptStores.includes("history") ? history.length : 0,
@@ -23833,6 +23901,10 @@ function App({ profileHandle = null, initialView = null } = {}) {
       setImportPrompt(null);
       setSyncReady(profileSyncOkRef.current);
       setStoreSyncReady((prev) => ({ ...prev, saved: true, history: true }));
+    } else if (guestMergedCount > 0) {
+      /* Said out loud, and only once the vault has not taken over,
+         so the words never claim a merge the vault then replaced. */
+      toast("Your guest work was added to your account.");
     }
     // returnTo intent: the Pro modal's sign-in button opens auth, and the
     // highest-intent click in the app shouldn't dead-end at the sign-in
@@ -24456,8 +24528,13 @@ function App({ profileHandle = null, initialView = null } = {}) {
     return rest;
   };
   /* 2026-10-19 (audit H20): templatePlan rides in the vault payload so
-     the checklist survives the encrypted round trip as well. */
-  const zkInvPayload = (h) => ({ title: h.title, ts: h.ts, turns: h.turns, allSources: h.allSources, templatePlan: h.templatePlan || null });
+     the checklist survives the encrypted round trip as well.
+     Afternoon Dec 18 2026, lane B, H2: id rides too, with kept and
+     lastOpened. Without id every vault investigation came back from
+     unlock with id undefined, and one ledger delete matched all of
+     them. The id is work identity, not vault bookkeeping, so it
+     belongs in the ciphertext beside the turns. */
+  const zkInvPayload = (h) => ({ id: h.id, title: h.title, ts: h.ts, turns: h.turns, allSources: h.allSources, templatePlan: h.templatePlan || null, kept: h.kept === true, lastOpened: typeof h.lastOpened === "number" ? h.lastOpened : null });
   const zkColPayload = (c) => ({ name: c.name, createdAt: c.created_at || c.createdAt || Date.now() });
   const zkNextRev = (id) => {
     const n = (zkRevRef.current.get(id) || 0) + 1;
@@ -24649,7 +24726,10 @@ function App({ profileHandle = null, initialView = null } = {}) {
       if (row.kind === "paper") {
         papers.push({ ...(row.payload || {}), collectionId: row.collectionId != null ? row.collectionId : (row.payload && row.payload.collectionId) || null, zkId: row.id, zkRev: row.rev || 0 });
       } else if (row.kind === "investigation") {
-        invs.push({ ...(row.payload || {}), zkId: row.id, zkRev: row.rev || 0 });
+        /* Payloads written before id rode along heal here: the row
+           id stands in, unique per investigation, so ledger actions
+           key on a real id from the first unlock onward (H2). */
+        invs.push({ ...(row.payload || {}), id: (row.payload && row.payload.id) || row.id, kept: !!(row.payload && row.payload.kept), lastOpened: row.payload && typeof row.payload.lastOpened === "number" ? row.payload.lastOpened : null, zkId: row.id, zkRev: row.rev || 0 });
       } else if (row.kind === "collection-meta") {
         cols.push({ id: row.id, name: (row.payload && row.payload.name) || "Collection", created_at: (row.payload && row.payload.createdAt) || row.updatedAt || Date.now(), zkId: row.id, zkRev: row.rev || 0 });
       }
@@ -24877,28 +24957,41 @@ function App({ profileHandle = null, initialView = null } = {}) {
     /* A stored turn can be null in an old or interrupted record; the
        (t && t.q) guard keeps one bad turn from crashing the filter the
        moment a query misses the title and reaches the turns (2026-11-06). */
-    const legacyMatch = (h) => String(h.title || "").toLowerCase().includes(ql)
-      || (h.turns || []).some((t) => String((t && t.q) || "").toLowerCase().includes(ql));
+    const legacyMatch = (h) => historySearchText(h).toLowerCase().includes(ql);
     const ids = zkQueryIds(q);
     if (!ids) return history.filter(legacyMatch);
     return history.filter((h) => (h.zkId ? ids.has(h.zkId) || legacyMatch(h) : legacyMatch(h)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [history, historyQuery, zkIndexReady]);
   /* Investigations ledger (Pass 4): stable accession IDs and conservative
-     status. Accession = creation date + a short hash of the item's stable
-     id. The id never changes, so the accession never renumbers — deleting
-     another item (even from the same day) cannot shift it. Status is
-     derived, never asserted: Draft = no turns yet; Answered = the latest
-     turn carries a substantive answer; Needs review = the latest turn has
-     no answer (interrupted, or never completed). */
+     status. Accession = first turn date + a short hash of the first
+     turn id (afternoon Dec 18 2026, lane B, L2). The row id churns on
+     every account replace all and the entry ts bumps on every follow
+     up, so keying on either renumbered the accession after a sync
+     round trip. The first turn id and its date never change, so the
+     accession never renumbers and deleting another item cannot shift
+     it. An entry whose first turn carries no id falls back to its own
+     id and ts, and an entry with no id at all claims no map key, so
+     two such entries cannot share one accession cell. Status is
+     derived, never asserted: Draft = no turns yet; Answered = the
+     latest turn carries a substantive answer; Needs review = the
+     latest turn has no answer (interrupted, or never completed). */
   const accessionById = useMemo(() => {
     const map = new Map();
     for (const h of history || []) {
-      const d = h.ts ? new Date(h.ts) : new Date();
+      if (!h || h.id == null) continue;
+      const firstTurn = Array.isArray(h.turns) && h.turns.length ? h.turns[0] : null;
+      const stamp = (firstTurn && firstTurn.ts) || h.ts;
+      const d = stamp ? new Date(stamp) : new Date();
       const ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
       let x = 0;
-      const s = String(h.id || "");
+      const s = String(firstTurn && firstTurn.id != null && firstTurn.id !== "" ? firstTurn.id : h.id);
       for (let i = 0; i < s.length; i++) x = (x * 31 + s.charCodeAt(i)) >>> 0;
+      /* Turn ids are short numbers, so the raw hash sits in the low
+         bits and the leading hex digits would read as zeros for
+         every entry. One mix round spreads it before printing. */
+      x = Math.imul(x ^ (x >>> 16), 2246822519) >>> 0;
+      x = (x ^ (x >>> 13)) >>> 0;
       map.set(h.id, `INV-${ds}-${x.toString(16).padStart(8, "0").slice(0, 6).toUpperCase()}`);
     }
     return map;
@@ -24941,13 +25034,40 @@ function App({ profileHandle = null, initialView = null } = {}) {
      paused, the change would live only in memory and vanish on
      unlock or never reach the account, so it is refused in plain
      words and nothing changes. Returns true when refused. */
+  /* History changes run the same refusal saved papers use. While
+     readable syncing is paused or the vault is locked the push never
+     runs, so a rename, delete, pin, or clear here would claim success
+     and then revert or resurrect on the next pull. */
+  const refuseHistoryChange = () => refuseSavedChange();
+  /* First turn ids the reader deleted or cleared while the thread was
+     still open. The save path refuses to write one back, so a follow
+     up asked in a thread that survived behind another view cannot
+     resurrect the deleted investigation whole. Undo lifts the mark. */
+  const deletedThreadIdsRef = useRef(new Set());
+  const forgetHistoryEntry = (h) => {
+    const firstId = h && Array.isArray(h.turns) && h.turns[0] ? h.turns[0].id : null;
+    if (firstId == null) return;
+    deletedThreadIdsRef.current.add(firstId);
+    if (Array.isArray(turns) && turns[0] && turns[0].id === firstId) newSession();
+  };
+  const clearHistoryAndThread = () => {
+    for (const h of history || []) {
+      const firstId = h && Array.isArray(h.turns) && h.turns[0] ? h.turns[0].id : null;
+      if (firstId != null) deletedThreadIdsRef.current.add(firstId);
+    }
+    if (Array.isArray(turns) && turns.length) {
+      if (turns[0] && turns[0].id != null) deletedThreadIdsRef.current.add(turns[0].id);
+      newSession();
+    }
+    setHistory([]);
+  };
   const refuseSavedChange = () => {
     if (vaultLocalOnlyRef.current) { toast("Readable syncing is paused. Resume it in Settings to change your library.", { tone: "error" }); return true; }
     if (vaultModeRef.current === "locked" || vaultTransitionRef.current) { toast("Private Vault is locked on this device. Confirm your recovery phrase in Settings to resume syncing.", { tone: "error" }); return true; }
     return false;
   };
   const undoLibDelete = () => {
-    if (libUndo && Array.isArray(libUndo.papers) && libUndo.papers.length && refuseSavedChange()) return;
+    if (libUndo && ((Array.isArray(libUndo.papers) && libUndo.papers.length) || libUndo.historyItem) && refuseHistoryChange()) return;
     clearTimeout(libUndoTimer.current);
     setLibUndo((cur) => {
       if (cur) {
@@ -24955,7 +25075,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
         if (Array.isArray(cur.maps) && cur.maps.length) setFlowcharts((prev) => [...cur.maps.filter((m) => !prev.some((x) => x.id === m.id)), ...prev]);
         // The list reads newest first: a restored answer goes back
         // in ts order, not at the top whatever its age.
-        if (cur.historyItem) setHistory((prev) => (prev.some((x) => x.id === cur.historyItem.id) ? prev : [...prev, cur.historyItem].sort((a, b) => (b.ts || 0) - (a.ts || 0))));
+        if (cur.historyItem) { const fid = cur.historyItem.turns && cur.historyItem.turns[0] ? cur.historyItem.turns[0].id : null; if (fid != null) deletedThreadIdsRef.current.delete(fid); setHistory((prev) => (prev.some((x) => x.id === cur.historyItem.id) ? prev : [...prev, cur.historyItem].sort((a, b) => (b.ts || 0) - (a.ts || 0)))); }
       }
       return null;
     });
@@ -25090,8 +25210,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
        exact phrase. */
     const terms = librarySearchTerms(q);
     const legacyMatch = (h) => {
-      const haystack = [h && h.title, ...((h && h.turns) || []).map((t) => t && t.q)]
-        .map(foldLibrarySearchText).join(" ");
+      const haystack = foldLibrarySearchText(historySearchText(h));
       if (!terms.length) return false;
       return terms.every((t) => haystack.includes(t));
     };
@@ -25931,6 +26050,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
       // unlocked, so the encrypted push and the local search index see a
       // stable identity immediately instead of waiting for the write-back.
       setHistory((previous) => {
+        if (nextTurns[0] && deletedThreadIdsRef.current.has(nextTurns[0].id)) return previous;
         const next = saveInvestigation(previous, nextTurns, nextSources);
         /* 2026-10-19 (audit H20): attach a pending template plan to the
            investigation this ask just created, but only when the new
@@ -26001,6 +26121,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
      answer; pinning is the durable "keep this one" gesture. */
   const pinInvestigationForTurn = useCallback((turn) => {
     if (!turn || turn.id == null) return;
+    if (refuseHistoryChange()) return;
     const tid = turn.id;
     setHistory((prev) => {
       const entries = Array.isArray(prev) ? prev : [];
@@ -26018,7 +26139,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
       }
       const kept = next.filter((e) => e.kept);
       const rest = next.filter((e) => !e.kept);
-      return [...kept, ...rest].slice(0, Math.max(40, kept.length));
+      return trimHistoryList([...kept, ...rest]);
     });
     toast("Saved to Investigations.");
   }, []);
@@ -26446,7 +26567,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
   const retrySave = useCallback(() => {
     setSaveState("saving");
     try {
-      if (vaultModeRef.current === "off" && history.length > 0) localStorage.setItem("cb_history", JSON.stringify(history.slice(0, Math.max(40, history.reduce((n, e) => n + (e && e.kept ? 1 : 0), 0)))));
+      if (vaultModeRef.current === "off" && history.length > 0) localStorage.setItem("cb_history", JSON.stringify(trimHistoryList(history)));
       else { try { localStorage.removeItem("cb_history"); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: localStorage.removeItem('cb_history'); }:", cbErr); } }
       setSaveState("saved");
     } catch {
@@ -26456,10 +26577,10 @@ function App({ profileHandle = null, initialView = null } = {}) {
   useEffect(() => {
     setSaveState("saving");
     try {
-      // The write limit is the pin path's own limit: kept entries
-      // survive past 40. A flat slice(0, 40) here silently dropped
+      // The write limit is the account limit: 500, kept entries exempt.
+      // The old 40 entry slice silently dropped account history and
       // pinned answers past that position on the next reload.
-      if (vaultModeRef.current === "off" && history.length > 0) localStorage.setItem("cb_history", JSON.stringify(history.slice(0, Math.max(40, history.reduce((n, e) => n + (e && e.kept ? 1 : 0), 0)))));
+      if (vaultModeRef.current === "off" && history.length > 0) localStorage.setItem("cb_history", JSON.stringify(trimHistoryList(history)));
       else { try { localStorage.removeItem("cb_history"); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: localStorage.removeItem('cb_history'); }:", cbErr); } }
       setSaveState("saved");
     } catch {
@@ -26468,6 +26589,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
     }
   }, [history]);
   const historySyncTimer = useRef(null);
+  const historySkipSigRef = useRef("");
   useEffect(() => {
     if (!user || !storeSyncReady.history) return;
     clearTimeout(historySyncTimer.current);
@@ -26480,7 +26602,21 @@ function App({ profileHandle = null, initialView = null } = {}) {
       if (libraryBaseRef.current.history.revision === null) return;
       if (history === libraryBaseRef.current.history.items) return;
       if (history === libraryConflictRef.current.history) return;
-      libraryPush("history", history).catch(() => toast("Investigations could not sync to your account. Your browser copy is still available; check your connection before closing.", { tone: "error" }));
+      libraryPush("history", history).then((res) => {
+        /* Same honesty saved papers get: the account cap can skip
+           investigations, and the count is said plainly once per
+           distinct skip set instead of dropping them in silence. */
+        const skipped = res && typeof res.skipped === "number" ? res.skipped : 0;
+        if (skipped > 0) {
+          const sig = `${history.length}:${skipped}`;
+          if (historySkipSigRef.current !== sig) {
+            historySkipSigRef.current = sig;
+            toast(`${skipped} investigation${skipped === 1 ? " was" : "s were"} not saved to your account. The account holds up to 500. Export your answers or remove some so the rest can save.`, { tone: "error" });
+          }
+        } else {
+          historySkipSigRef.current = "";
+        }
+      }).catch(() => toast("Investigations could not sync to your account. Your browser copy is still available; check your connection before closing.", { tone: "error" }));
     }, 900);
     return () => clearTimeout(historySyncTimer.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -26718,7 +26854,10 @@ function App({ profileHandle = null, initialView = null } = {}) {
     /* Pass 4: the investigations ledger shows "last opened". It is recorded
        here, the single point every open flows through, and items that
        predate it leave the cell empty (2026-10-19, audit tail 22). */
-    setHistory((prev) => prev.map((x) => x.id === entry.id ? { ...x, lastOpened: Date.now() } : x));
+    /* An undefined id matches every other undefined id, so an entry
+       with no id stamps nothing rather than stamping the whole list
+       (afternoon Dec 18 2026, lane B, H2). */
+    setHistory((prev) => (entry.id == null ? prev : prev.map((x) => x.id === entry.id ? { ...x, lastOpened: Date.now() } : x)));
     setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, left: 0, behavior: "instant" }), 60);
   }
   // Single dispatch point for every Sidebar item. Four destinations (search,
@@ -28120,7 +28259,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
       )}
       {view === "settings" && (
         <Reveal deps={[view]} style={{ ...S.pageView, background: P.bg }}>
-        <SettingsView key={settingsOpenNonce} {...{ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPaletteName, accentName, setAccentName, customAccent, setCustomAccent, answerLength, setAnswerLength, factCheck, setFactCheck, typewriter, setTypewriter, muted, setMuted, soundMode, setSoundMode, animationMode, setAnimationMode, animSpeed, setAnimSpeed, sfx, setSessions: setSessionsFromSettings, setSaved, saved, history, setHistory, highContrast, setHighContrast, fontSize, setFontSize, reducedTransparency, setReducedTransparency, autoplay, setAutoplay, dyslexicFont, setDyslexicFont, lineSpacing, setLineSpacing, focusHighlight, setFocusHighlight, citationStyle, setCitationStyle, readingProfile, setReadingProfile, user, onSignOut: signOut, onAccountDeleted, onOpenAuth: (tab) => { setAuthInitialTab(tab); setAuthOpen(true); }, initialTab: settingsInitialTab, onTabChange: setSettingsTab, close: () => setView("search"), dataDensity, setDataDensity, collections, setCollections, flowcharts, setFlowcharts, profile, setProfile, vaultCtl, proStatus, onOpenPro: openPro, onProChanged: async () => { const u = await apiWhoAmI(); if (u) setUser(u); await refreshPro(); }, onRegisterPasskey: registerPasskey }} />
+        <SettingsView key={settingsOpenNonce} {...{ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPaletteName, accentName, setAccentName, customAccent, setCustomAccent, answerLength, setAnswerLength, factCheck, setFactCheck, typewriter, setTypewriter, muted, setMuted, soundMode, setSoundMode, animationMode, setAnimationMode, animSpeed, setAnimSpeed, sfx, setSessions: setSessionsFromSettings, setSaved, saved, history, setHistory, onClearHistory: clearHistoryAndThread, highContrast, setHighContrast, fontSize, setFontSize, reducedTransparency, setReducedTransparency, autoplay, setAutoplay, dyslexicFont, setDyslexicFont, lineSpacing, setLineSpacing, focusHighlight, setFocusHighlight, citationStyle, setCitationStyle, readingProfile, setReadingProfile, user, onSignOut: signOut, onAccountDeleted, onOpenAuth: (tab) => { setAuthInitialTab(tab); setAuthOpen(true); }, initialTab: settingsInitialTab, onTabChange: setSettingsTab, close: () => setView("search"), dataDensity, setDataDensity, collections, setCollections, flowcharts, setFlowcharts, profile, setProfile, vaultCtl, proStatus, onOpenPro: openPro, onProChanged: async () => { const u = await apiWhoAmI(); if (u) setUser(u); await refreshPro(); }, onRegisterPasskey: registerPasskey }} />
         </Reveal>
       )}
       {view === "trending" && (
@@ -28487,12 +28626,12 @@ function App({ profileHandle = null, initialView = null } = {}) {
                 {visibleLibraryAnswers.length === 0 ? (
                   <WorkspaceEmpty P={P} accent={accent} icon="search" className="cb-lib-empty"
                     title="No matches"
-                    body={`Nothing in your answers matches "${libraryQuery}". Try words from the first question or from a follow up.`}
+                    body={`Nothing in your answers matches "${libraryQuery}". Try words from a question, an answer, or a paper title.`}
                     action={<UIButton P={P} accent={accent} at={at} variant="primary" onClick={() => setLibraryQuery("")}>Clear the search</UIButton>} />
                 ) : (
                 <div role="list" aria-label="Saved answers" style={{ border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, background: P.surface, overflow: "hidden" }}>
                   {visibleLibraryAnswers.map((h, i) => (
-                      <div key={h.id} role="listitem" className="cb-lib-item" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", padding: "14px 16px", borderTop: i ? `1px solid ${P.line}` : "none", "--cb-lib-i": Math.min(i, 8) }}>
+                      <div key={h.id != null ? h.id : `row-${i}`} role="listitem" className="cb-lib-item" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", padding: "14px 16px", borderTop: i ? `1px solid ${P.line}` : "none", "--cb-lib-i": Math.min(i, 8) }}>
                         <span style={{ flex: "1 1 220px", minWidth: 0 }}>
                           <span style={{ display: "block", fontSize: FONT_SIZES.body, fontWeight: 500, color: P.ink, lineHeight: 1.4, fontFamily: "var(--cb-font)" }}>{historyEntryLabel(h)}</span>
                           <span style={{ display: "block", fontSize: FONT_SIZES.caption, color: P.faint, marginTop: 4, fontFamily: "var(--cb-font)" }}>
@@ -28500,7 +28639,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                           </span>
                         </span>
                         <UIButton P={P} accent={accent} at={at} size="sm" onClick={() => { sfx(); openHistoryItem(h); }}>Open</UIButton>
-                        <UIButton P={P} accent={accent} at={at} size="sm" variant="ghost" onClick={() => { setHistory((prev) => prev.filter((x) => x.id !== h.id)); parkLibUndo({ historyItem: h, text: `Removed the answer "${historyEntryLabel(h)}" from your library.` }); sfx(); }}>Remove</UIButton>
+                        <UIButton P={P} accent={accent} at={at} size="sm" variant="ghost" onClick={() => { if (h.id == null || refuseHistoryChange()) return; setHistory((prev) => prev.filter((x) => x.id !== h.id)); forgetHistoryEntry(h); parkLibUndo({ historyItem: h, text: `Removed the answer "${historyEntryLabel(h)}" from your library.` }); sfx(); }}>Remove</UIButton>
                       </div>
                     ))}
                 </div>
@@ -28923,7 +29062,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                       const invTitle = historyEntryLabel(h, "Untitled");
                       const statusTone = status === "Answered" ? accent : status === "Needs review" ? statusWarn(P) : P.faint;
                       return (
-                      <div key={h.id} role="listitem"
+                      <div key={h.id != null ? h.id : `row-${hi}`} role="listitem"
                         style={{ display: "flex", alignItems: isMobile ? "flex-start" : "center", gap: 12, padding: isMobile ? "14px 16px" : "12px 16px", borderTop: hi ? `1px solid ${P.line}` : "none", minWidth: isMobile ? 0 : 880 }}>
                               {/* While renaming, the row is not a button at all:
                                   an input nested inside a <button> is invalid
@@ -28939,7 +29078,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                                       onKeyDown={(e) => {
                                         if (e.key === "Enter") {
                                           const v = historyRenameValue.trim();
-                                          if (v) setHistory((prev) => prev.map((x) => x.id === h.id ? { ...x, title: v } : x));
+                                          if (v && h.id != null && !refuseHistoryChange()) setHistory((prev) => prev.map((x) => x.id === h.id ? { ...x, title: v } : x));
                                           setHistoryRenameId(null);
                                         } else if (e.key === "Escape") setHistoryRenameId(null);
                                       }}
@@ -29095,7 +29234,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                                 <span style={{ display: "inline-flex", gap: 6, flexShrink: 0 }}>
                                   <UIButton P={P} accent={accent} at={at} size="sm" onClick={() => {
                                     const v = historyRenameValue.trim();
-                                    if (v) setHistory((prev) => prev.map((x) => x.id === h.id ? { ...x, title: v } : x));
+                                    if (v && h.id != null && !refuseHistoryChange()) setHistory((prev) => prev.map((x) => x.id === h.id ? { ...x, title: v } : x));
                                     setHistoryRenameId(null);
                                   }}>Save</UIButton>
                                   <UIButton P={P} accent={accent} at={at} size="sm" variant="ghost" onClick={() => setHistoryRenameId(null)}>Cancel</UIButton>
@@ -29107,7 +29246,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                                   </span>
                                   <span style={{ display: "inline-flex", gap: 6, flexShrink: 0 }}>
                                     <UIButton P={P} accent={accent} at={at} size="sm" onClick={() => setHistoryConfirmId(null)}>Cancel</UIButton>
-                                    <UIButton P={P} accent={accent} at={at} size="sm" variant="destructive" onClick={() => { setHistory((prev) => prev.filter((x) => x.id !== h.id)); setHistoryConfirmId(null); }}>Confirm</UIButton>
+                                    <UIButton P={P} accent={accent} at={at} size="sm" variant="destructive" onClick={() => { if (refuseHistoryChange()) return; setHistory((prev) => (h.id == null ? prev : prev.filter((x) => x.id !== h.id))); forgetHistoryEntry(h); setHistoryConfirmId(null); }}>Confirm</UIButton>
                                   </span>
                                 </>
                               ) : null}

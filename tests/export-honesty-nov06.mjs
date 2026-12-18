@@ -424,7 +424,7 @@ await test("Clear everything removes the five Bench stores", () => {
 
 await test("the Clear everything handler runs the Bench clear beside its three setters, and the dialog names what goes", () => {
   const body = region(settingsSrc, '<Dialog label="Clear all data"', ">Clear everything<");
-  assert.ok(body.includes("setSessions([]); setSaved([]); setHistory([]);"),
+  assert.ok(body.includes("setSessions([]); setSaved([]); if (onClearHistory) onClearHistory(); else setHistory([]);"),
     "the clear handler lost one of its three existing clears");
   assert.ok(body.includes("clearWorkspaceBenchState(localStorage)"),
     "the clear handler never clears the Bench stores");

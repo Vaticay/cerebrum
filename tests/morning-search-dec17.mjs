@@ -45,7 +45,10 @@ function loadLibrarySearch({ saved, history, libraryQuery, collections = [] }) {
   const start = appSource.indexOf("const foldLibrarySearchText");
   const end = appSource.indexOf("/* 2026-10-20, tail item 6:");
   assert.ok(start !== -1 && end > start, "library search helpers and memos not found in CerebrumApp.jsx");
-  const code = appSource.slice(start, end);
+  const helperStart = appSource.indexOf("function historySearchText");
+  const helperEnd = appSource.indexOf("\n}", helperStart) + 2;
+  assert.ok(helperStart !== -1 && helperEnd > helperStart, "historySearchText helper not found");
+  const code = appSource.slice(helperStart, helperEnd) + "\n" + appSource.slice(start, end);
   const run = new Function(
     "useMemo", "saved", "history", "libraryQuery", "librarySort",
     "collections", "zkQueryIds", "zkIndexReady", "toMs",
