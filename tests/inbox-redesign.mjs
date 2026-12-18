@@ -347,7 +347,7 @@ await test("failed sends persist in a per thread outbox, written before the send
   assert.ok(entry.includes("text: payload.text"), "the entry does not carry the text");
   assert.ok(entry.includes("attachment: payload.attachment"), "the entry does not carry the attachment the send path uses");
   assert.ok(entry.includes("clientMsgId: payload.clientMsgId"), "the entry does not carry the client identity");
-  assert.ok(inboxSrc.includes('localStorage.setItem("cb_inbox_outbox_v1"'), "the outbox is never persisted");
+  assert.ok(inboxSrc.includes('writeInboxStore("cb_inbox_outbox_v1", outboxByThread)'), "the outbox is never persisted");
 });
 
 await test("a failed send survives a reload: restore on open rebuilds the row with its retry payload", () => {
@@ -541,7 +541,7 @@ await test("a failed outbox write is surfaced at the composer and checked at sen
   assert.ok(inboxSrc.includes("This browser could not save messages for retry"), "the composer shows no warning when the write fails");
   assert.ok(inboxSrc.includes("setOutboxSaveFailed(true)"), "a failed write never raises the flag");
   const sendIdx = inboxSrc.indexOf("const sendMessage = async");
-  const block = inboxSrc.slice(sendIdx, sendIdx + 3200);
+  const block = inboxSrc.slice(sendIdx, sendIdx + 4200);
   assert.ok(block.includes("probeEntry"), "sendMessage never probes the durable write before relying on the queue");
   assert.ok(block.indexOf("probeEntry") < block.indexOf("outboxPut(threadId, {"), "the durability probe runs after the queue write it is meant to check");
 });
@@ -632,8 +632,8 @@ await test("encrypted threads keep drafts and outbox entries in memory only", ()
   // Bug 12: both persistence effects filter encrypted threads out
   // before anything reaches localStorage, and the send time probe
   // is skipped for encrypted sends.
-  assert.ok(inboxSrc.includes("withoutEncrypted(draftsByThread, encryptedThreadIds)"), "drafts still persist encrypted plaintext");
-  assert.ok(inboxSrc.includes("withoutEncrypted(outboxByThread, encryptedThreadIds)"), "the outbox still persists encrypted plaintext");
+  assert.ok(inboxSrc.includes('writeInboxStore("cb_inbox_drafts_v1", draftsByThread)'), "drafts still persist encrypted plaintext");
+  assert.ok(inboxSrc.includes("withoutEncryptedThreads(byThread, encryptedThreadIds)"), "the one writer does not filter encrypted plaintext");
   assert.ok(inboxSrc.includes("if (!isEncrypted) {"), "the send time storage probe still runs for encrypted sends");
 });
 

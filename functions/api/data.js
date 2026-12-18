@@ -518,6 +518,25 @@ export function peopleSearchRank(row, rawQuery) {
 // isBlockedPair now lives in functions/lib/authHelpers.js (Commit 50) — it
 // gained a second caller (call-signal.js) and a duplicated copy of a
 // security-relevant check is exactly the kind of thing that quietly drifts.
+//
+// Direction for the payloads a person reads. Enforcement stays mutual
+// through isBlockedPair, but the inbox, the open thread and the toggle
+// answer also carry who blocked whom. One directionless flag told a
+// reader they had blocked someone who had in fact blocked them, and
+// the Unblock it offered inserted a block they never chose.
+async function blockDirections(env, meId, otherId) {
+  if (!otherId) return { blocked: false, blockedByMe: false, blockedByThem: false };
+  const rows = await env.DB.prepare(
+    "SELECT blocker_id FROM user_blocks WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)"
+  ).bind(meId, otherId, otherId, meId).all();
+  let blockedByMe = false;
+  let blockedByThem = false;
+  for (const r of rows.results || []) {
+    if (r.blocker_id === meId) blockedByMe = true;
+    if (r.blocker_id === otherId) blockedByThem = true;
+  }
+  return { blocked: blockedByMe || blockedByThem, blockedByMe, blockedByThem };
+}
 
 // Origin policy lives in lib/http.js — one copy, one behaviour.
 
@@ -1193,7 +1212,9 @@ export async function onRequest(context) {
           // said), only sending/calling is gated. Groups aren't covered:
           // there's no group-membership-removal flow yet, so "block" for a
           // group would just be confusing half-measure moderation.
-          const blocked = otherId ? await isBlockedPair(env, user.id, otherId) : false;
+          // Direction rides beside the combined flag so the client can
+          // word the banner and the menu from who actually blocked whom.
+          const { blocked, blockedByMe, blockedByThem } = await blockDirections(env, user.id, otherId);
           const lastCreatedAt = last ? toEpochMs(last.created_at) : 0;
           // Unread means: the most recent message exists, isn't mine, and
           // landed after the last time I opened this thread (or I've never
@@ -1228,6 +1249,8 @@ export async function onRequest(context) {
             otherAffiliation,
             otherLastActiveAt,
             blocked,
+            blockedByMe,
+            blockedByThem,
             unread,
             unreadCount,
             pinned: !!t.pinned_at,
@@ -1439,19 +1462,20 @@ export async function onRequest(context) {
           // unnamed DM is the common case and it needs the heartbeat
           // exactly as much as a named one does.
           otherLastActiveAt = other && other.last_active_at ? toEpochMs(other.last_active_at) : null;
-        }
-        if (!name && threadRow.kind === "dm") {
-          const other = participants.find((p) => p.id !== user.id);
-          name = other ? displayNameFor(other) : "Conversation";
+          // The other person is named for every DM, not only an unnamed
+          // one. A named DM used to return no otherId at all, which also
+          // made its blocked flag read false whatever the block rows said.
           otherId = other?.id || null;
           otherUsername = other?.username || null;
           otherAffiliation = other && other.show_affiliation !== 0 ? (other.affiliation || null) : null;
           otherLastReadAt = other ? toEpochMs(other.last_read_at) : null;
+          if (!name) name = other ? displayNameFor(other) : "Conversation";
         }
         // Commit 48: same "either direction blocks" flag as the inbox list
         // (see isBlockedPair above) — this is what the Inbox composer and
         // Huddle button gate on once a conversation is actually open.
-        const blocked = otherId ? await isBlockedPair(env, user.id, otherId) : false;
+        // Direction rides beside it, as in the inbox list.
+        const { blocked, blockedByMe, blockedByThem } = await blockDirections(env, user.id, otherId);
         // Every message's sender is guaranteed to be a thread participant
         // (send-message enforces that on the way in), so the participant
         // rows already fetched above double as the sender-lookup table —
@@ -1551,6 +1575,8 @@ export async function onRequest(context) {
           muted: myMuted,
           archived: myArchived,
           blocked,
+          blockedByMe,
+          blockedByThem,
           encrypted: !!e2eeRow,
           e2eeProtocol: e2eeRow ? e2eeRow.protocol : null,
           messages,
@@ -1651,13 +1677,25 @@ export async function onRequest(context) {
           // a hit inside a voice note transcript is labeled as one,
           // so the reader knows what they are looking at.
           const candidates = [{ in: "text", body: m.text || "" }];
-          let transcript = null;
+          let meta = null;
           try {
-            const meta = m.attachment_meta ? JSON.parse(m.attachment_meta) : null;
-            transcript = meta && typeof meta.transcript === "string" ? meta.transcript : null;
-          } catch { transcript = null; }
+            meta = m.attachment_meta ? JSON.parse(m.attachment_meta) : null;
+          } catch { meta = null; }
+          const transcript = meta && typeof meta.transcript === "string" ? meta.transcript : null;
           if (transcript) candidates.push({ in: "transcript", body: transcript });
           if (m.attachment_title) candidates.push({ in: "attachment", body: m.attachment_title });
+          // The SQL above also matches the whole metadata blob, so a
+          // hit can live in a field past the transcript, like a paper
+          // DOI or journal. Those fields are candidates too, labeled
+          // attachment, or the fallback below would show the message
+          // text and claim the match was there when it never was.
+          if (meta && typeof meta === "object" && !Array.isArray(meta)) {
+            for (const [field, value] of Object.entries(meta)) {
+              if (field === "transcript") continue;
+              if (typeof value === "string" && value) candidates.push({ in: "attachment", body: value });
+              else if (typeof value === "number" || typeof value === "boolean") candidates.push({ in: "attachment", body: String(value) });
+            }
+          }
           for (const c of candidates) {
             const idx = c.body.toLowerCase().indexOf(needle);
             if (idx === -1) continue;
@@ -1665,8 +1703,11 @@ export async function onRequest(context) {
             const slice = c.body.slice(start, start + 150).replace(/\s+/g, " ").trim();
             return { matchedIn: c.in, snippet: (start > 0 ? "…" : "") + slice + (start + 150 < c.body.length ? "…" : "") };
           }
-          const first = candidates[0];
-          return { matchedIn: first.in, snippet: first.body.slice(0, 150).replace(/\s+/g, " ").trim() };
+          // The match lived somewhere no candidate can show, like a
+          // metadata key name or a legacy row whose metadata no
+          // longer parses. Say attachment and show the title. Never
+          // label it text, because the text did not match.
+          return { matchedIn: "attachment", snippet: (m.attachment_title || "Attachment").slice(0, 150).replace(/\s+/g, " ").trim() };
         };
         const results = found.map((m) => {
           const s = snippetFor(m);
@@ -1766,7 +1807,17 @@ export async function onRequest(context) {
         // excluded in the query, and email and affiliation are never
         // matched against.
         const qTokens = [...new Set(peopleTokens(q.toLowerCase()))].slice(0, 4);
-        const likeTerms = [...new Set([q, ...qTokens])].filter((t) => t.length >= 1);
+        // One letter tokens stay out of the candidate LIKE terms
+        // whenever a longer term can carry the search. A surname
+        // initial matches a crowd, and that crowd used to fill the
+        // unordered candidate cut below before the person named by
+        // the longer token ever reached ranking, so a first name
+        // plus surname initial found nobody. Ranking still sees the
+        // initial and still matches on it. When every token is one
+        // letter there is no longer term, so the initials stay and
+        // the ordering below carries the cut instead.
+        const longTokens = qTokens.filter((t) => t.length >= 2);
+        const likeTerms = [...new Set([q, ...(longTokens.length ? longTokens : qTokens)])].filter((t) => t.length >= 1);
         const likeClauses = [];
         const likeBinds = [];
         for (const term of likeTerms) {
@@ -1774,6 +1825,11 @@ export async function onRequest(context) {
           likeClauses.push("(u.username LIKE ? ESCAPE '\\' OR u.name LIKE ? ESCAPE '\\' OR u.interests LIKE ? ESCAPE '\\')");
           likeBinds.push(lk, lk, lk);
         }
+        // Exact and prefix hits sort ahead of the candidate cut, so
+        // the limit can only drop loose token matches, never the
+        // person the query names outright.
+        const qPrefix = escapeLikeWildcards(q.toLowerCase()) + "%";
+        const qContains = "%" + escapeLikeWildcards(q.toLowerCase()) + "%";
         const rows = await env.DB.prepare(
           `SELECT u.id, u.username, u.name, u.affiliation, u.show_affiliation, u.degree, u.grad_year, u.plan,
                   u.avatar_base64, u.interests,
@@ -1788,8 +1844,13 @@ export async function onRequest(context) {
                WHERE (b.blocker_id = u.id AND b.blocked_id = ?)
                   OR (b.blocker_id = ? AND b.blocked_id = u.id)
              )
+           ORDER BY CASE
+             WHEN LOWER(u.username) = LOWER(?) THEN 0
+             WHEN LOWER(u.username) LIKE ? ESCAPE '\\' OR LOWER(u.name) LIKE ? ESCAPE '\\' THEN 1
+             WHEN LOWER(u.username) LIKE ? ESCAPE '\\' OR LOWER(u.name) LIKE ? ESCAPE '\\' THEN 2
+             ELSE 3 END, u.name, u.username
            LIMIT 200`
-        ).bind(user.id, user.id, ...likeBinds, user.id, user.id).all();
+        ).bind(user.id, user.id, ...likeBinds, user.id, user.id, q, qPrefix, qPrefix, qContains, qContains).all();
 
         const ranked = [];
         for (const r of (rows.results || [])) {
@@ -2632,7 +2693,12 @@ export async function onRequest(context) {
 
     if (action === "send-message") {
       const threadId = safeId(body.thread_id);
-      const text = typeof body.text === "string" ? body.text.trim().slice(0, MAX_MESSAGE_LEN) : "";
+      const text = typeof body.text === "string" ? body.text.trim() : "";
+      // Over length text is refused plainly. It used to be sliced
+      // at the cap, so the end vanished while the send succeeded.
+      if (text.length > MAX_MESSAGE_LEN) {
+        return errRes("That message is too long. Keep it under 4000 characters.", 413, "message_too_long", cors);
+      }
       // attachment_title wasn't in the original spec — it's a real column
       // on the live `messages` table this code wasn't using at all, and it
       // maps directly onto the paper-attachment card the Inbox preview in
@@ -2650,7 +2716,39 @@ export async function onRequest(context) {
        * real scheme check. Same validator both places now. */
       const attachmentUrl = safeUrl(body.attachment_url, MAX_ATTACHMENT_URL_LEN) || "";
       let attachmentMeta = "";
-      try { attachmentMeta = body.attachment_meta ? JSON.stringify(body.attachment_meta).slice(0, MAX_ATTACHMENT_META_LEN) : ""; } catch { attachmentMeta = ""; }
+      try {
+        // Fields trim before stringifying, never the JSON text
+        // after. Slicing the string stored broken JSON, so a long
+        // transcript vanished while the send reported success. A
+        // shape that is not a plain record is dropped, the
+        // forgiving treatment this field has always had.
+        const rawMeta = body.attachment_meta;
+        if (rawMeta && typeof rawMeta === "object" && !Array.isArray(rawMeta)) {
+          const meta = {};
+          for (const [field, value] of Object.entries(rawMeta).slice(0, 20)) {
+            if (field === "__proto__" || field === "constructor" || field === "prototype") continue;
+            meta[field.slice(0, 64)] = value;
+          }
+          let encoded = JSON.stringify(meta);
+          while (encoded.length > MAX_ATTACHMENT_META_LEN) {
+            // Largest field first. A large string trims, keeping
+            // its start. A large nested value goes whole, so a
+            // short DOI is never trimmed away for bulk.
+            const fields = Object.keys(meta);
+            if (!fields.length) break;
+            fields.sort((a, b) => JSON.stringify(meta[b] ?? null).length - JSON.stringify(meta[a] ?? null).length);
+            const largest = fields[0];
+            if (typeof meta[largest] === "string" && meta[largest].length > 0) {
+              const cut = Math.min(meta[largest].length, encoded.length - MAX_ATTACHMENT_META_LEN);
+              meta[largest] = meta[largest].slice(0, meta[largest].length - cut);
+            } else {
+              delete meta[largest];
+            }
+            encoded = JSON.stringify(meta);
+          }
+          attachmentMeta = encoded;
+        }
+      } catch { attachmentMeta = ""; }
       // Durable sends: the client's idempotency key for this exact
       // send (see ensureMessageClientKey). Optional — a client that
       // sends none gets the old fire-and-forget behavior — and a
@@ -3937,13 +4035,30 @@ export async function onRequest(context) {
       if (!targetId) return errRes("Missing target_id.", 400, "missing_id", cors);
       if (targetId === user.id) return errRes("You can't block yourself.", 400, "bad_request", cors);
       const target = await env.DB.prepare("SELECT id, discoverable FROM users WHERE id = ?").bind(targetId).first();
-      if (!target || target.discoverable === 0) return errRes("That account isn't available.", 404, "not_available", cors);
-      const myRow = await env.DB.prepare(
+      const myRow = target ? await env.DB.prepare(
         "SELECT 1 FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?"
-      ).bind(user.id, targetId).first();
-      const theirRow = await env.DB.prepare(
+      ).bind(user.id, targetId).first() : null;
+      const theirRow = target ? await env.DB.prepare(
         "SELECT 1 FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?"
-      ).bind(targetId, user.id).first();
+      ).bind(targetId, user.id).first() : null;
+      // Opting out of discovery used to refuse here before any existing
+      // relationship was looked at, so the safety control inside a live
+      // conversation was dead and a block already in place could never
+      // be lifted. The same exception shape as toggle-follow: a block
+      // row in either direction, or a shared thread, keeps the toggle
+      // working. A hidden stranger still shares the missing account 404,
+      // so this cannot confirm a hidden account exists.
+      let sharedThread = null;
+      if (target && target.discoverable === 0 && !myRow && !theirRow) {
+        sharedThread = await env.DB.prepare(
+          `SELECT 1 FROM thread_participants a
+             JOIN thread_participants b ON a.thread_id = b.thread_id
+            WHERE a.user_id = ? AND b.user_id = ? LIMIT 1`
+        ).bind(user.id, targetId).first();
+      }
+      if (!target || (target.discoverable === 0 && !myRow && !theirRow && !sharedThread)) {
+        return errRes("That account isn't available.", 404, "not_available", cors);
+      }
       if (myRow) {
         await env.DB.prepare(
           "DELETE FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?"
@@ -3953,7 +4068,9 @@ export async function onRequest(context) {
           "INSERT OR IGNORE INTO user_blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)"
         ).bind(user.id, targetId, Date.now()).run();
       }
-      return okRes({ blocked: !myRow || !!theirRow }, 200, cors);
+      const blockedByMe = !myRow;
+      const blockedByThem = !!theirRow;
+      return okRes({ blocked: blockedByMe || blockedByThem, blockedByMe, blockedByThem }, 200, cors);
     }
 
     // Commit 48: user/message/call conduct reports, filed from the Inbox
@@ -3978,7 +4095,7 @@ export async function onRequest(context) {
       // Optional ids, but when present they must look like ids we generated —
       // a 40KB string in reported_user_id previously rode straight into a
       // query bind.
-      const reportedUserId = body.reported_user_id == null ? null : safeId(body.reported_user_id);
+      let reportedUserId = body.reported_user_id == null ? null : safeId(body.reported_user_id);
       const threadId = body.thread_id == null ? null : safeId(body.thread_id);
       const messageId = body.message_id == null ? null : safeId(body.message_id);
       if ((body.reported_user_id != null && !reportedUserId) ||
@@ -3992,6 +4109,18 @@ export async function onRequest(context) {
       if (reportedUserId === user.id) {
         return errRes("You can't report yourself.", 400, "self_report", cors);
       }
+      // A message or call report is about a conversation, so it has to
+      // name one, and a message report has to name the message. Only a
+      // person report may stand on its own, which is the profile shape
+      // below. Without this, a message report with no thread could ride
+      // the profile path and file against a stranger with no message
+      // behind it at all.
+      if ((kind === "message" || kind === "call" || messageId) && !threadId) {
+        return errRes("That report is missing the conversation it is about.", 400, "bad_request", cors);
+      }
+      if (kind === "message" && !messageId) {
+        return errRes("That report is missing the message it is about.", 400, "bad_request", cors);
+      }
 
       /* SECURITY: the membership guard below only ran when a thread_id was
        * supplied. A report naming only reported_user_id skipped every check,
@@ -4000,21 +4129,73 @@ export async function onRequest(context) {
        * exist. That is a report-bombing primitive and a way to poison a
        * moderation queue against a chosen target.
        *
-       * A report now requires a real relationship: a shared conversation, or
-       * a follow edge in either direction. You can report someone you have
-       * actually encountered, not an id you guessed. */
-      if (reportedUserId && !threadId) {
-        const related = await env.DB.prepare(
+       * That guard then overshot. Report this person on a public profile
+       * names no thread, so a stranger reached through People search hit a
+       * report flow that could only fail. A profile is an encounter: a
+       * signed in reader may report a discoverable account with no thread
+       * named, inside the tight limits further down. A hidden account
+       * still needs a real relationship, a shared conversation or a follow
+       * edge in either direction, and a hidden stranger shares one refusal
+       * with a missing account so this cannot confirm a hidden account
+       * exists. You can report someone you have actually encountered, not
+       * an id you guessed. */
+      const profileReport = !threadId;
+      if (profileReport) {
+        const target = await env.DB.prepare(
+          "SELECT id, discoverable FROM users WHERE id = ?"
+        ).bind(reportedUserId).first();
+        const related = target ? await env.DB.prepare(
           `SELECT 1 FROM thread_participants a
              JOIN thread_participants b ON a.thread_id = b.thread_id
             WHERE a.user_id = ? AND b.user_id = ?
             UNION ALL
            SELECT 1 FROM follows WHERE (follower_id = ? AND following_id = ?) OR (follower_id = ? AND following_id = ?)
             LIMIT 1`
-        ).bind(user.id, reportedUserId, user.id, reportedUserId, reportedUserId, user.id).first();
-        if (!related) {
+        ).bind(user.id, reportedUserId, user.id, reportedUserId, reportedUserId, user.id).first() : null;
+        if (!target || (target.discoverable === 0 && !related)) {
           return errRes("You can only report someone you've interacted with.", 403, "no_relationship", cors);
         }
+      }
+
+      // Same membership guard as send-message/thread: reporting a
+      // conversation (or a message/call inside one) you're not actually
+      // part of isn't a real report. The reported person has to be part
+      // of it too. Only the reporter membership was checked before, so
+      // attaching any own thread named any account at all, which walked
+      // straight around the relationship guard above and poisoned the
+      // queue against a chosen target, one report per thread pair.
+      if (threadId) {
+        const membership = await env.DB.prepare(
+          "SELECT 1 FROM thread_participants WHERE thread_id = ? AND user_id = ?"
+        ).bind(threadId, user.id).first();
+        if (!membership) return errRes("You're not part of that conversation.", 403, "forbidden", cors);
+        if (reportedUserId) {
+          const reportedMembership = await env.DB.prepare(
+            "SELECT 1 FROM thread_participants WHERE thread_id = ? AND user_id = ?"
+          ).bind(threadId, reportedUserId).first();
+          if (!reportedMembership) {
+            return errRes("That person is not part of that conversation.", 403, "forbidden", cors);
+          }
+        }
+      }
+      // A reported message has to actually belong to the reported thread —
+      // otherwise thread_id and message_id could point at two unrelated
+      // conversations and the report would misfile. The person named has
+      // to be the sender. A group message report names no user from the
+      // client, so the sender fills that in and the queue row names a
+      // real person instead of nobody.
+      if (messageId) {
+        const msgRow = await env.DB.prepare("SELECT thread_id, sender_id FROM messages WHERE id = ?").bind(messageId).first();
+        if (!msgRow || msgRow.thread_id !== threadId) {
+          return errRes("That message couldn't be found in that conversation.", 400, "bad_request", cors);
+        }
+        if (msgRow.sender_id === user.id) {
+          return errRes("You can't report your own message.", 403, "self_report", cors);
+        }
+        if (reportedUserId && reportedUserId !== msgRow.sender_id) {
+          return errRes("That message was not sent by the person you named.", 403, "forbidden", cors);
+        }
+        if (!reportedUserId) reportedUserId = msgRow.sender_id;
       }
 
       // One open report per target per reporter. Without this, the guard
@@ -4028,24 +4209,29 @@ export async function onRequest(context) {
         "SELECT 1 FROM content_reports WHERE reporter_id = ? AND reported_user_id IS ? AND thread_id IS ? AND created_at > ? LIMIT 1"
       ).bind(user.id, reportedUserId, threadId, Date.now() - 24 * 60 * 60 * 1000).first().catch(() => null);
       if (dupe) {
-        return errRes("You've already reported this. We're looking at it.", 429, "duplicate_report", cors);
+        return errRes("You've already reported this. We're looking at it.", 429, "duplicate_report", { ...cors, "Retry-After": "86400" });
       }
-      // Same membership guard as send-message/thread: reporting a
-      // conversation (or a message/call inside one) you're not actually
-      // part of isn't a real report.
-      if (threadId) {
-        const membership = await env.DB.prepare(
-          "SELECT 1 FROM thread_participants WHERE thread_id = ? AND user_id = ?"
-        ).bind(threadId, user.id).first();
-        if (!membership) return errRes("You're not part of that conversation.", 403, "forbidden", cors);
-      }
-      // A reported message has to actually belong to the reported thread —
-      // otherwise thread_id and message_id could point at two unrelated
-      // conversations and the report would misfile.
-      if (messageId) {
-        const msgRow = await env.DB.prepare("SELECT thread_id FROM messages WHERE id = ?").bind(messageId).first();
-        if (!msgRow || msgRow.thread_id !== threadId) {
-          return errRes("That message couldn't be found in that conversation.", 400, "bad_request", cors);
+      // Profile reports carry no thread and no message, so the pair
+      // dedupe above is not enough on its own. It allowed the same
+      // target again every day, and any number of distinct targets up
+      // to the shared request budget. Two tighter limits close that
+      // without touching thread reports, where a new incident in a real
+      // conversation stays reportable: one profile report per reporter
+      // per target in seven days, counting a thread report against the
+      // same person inside that week too, and five profile reports per
+      // reporter in a day across all targets.
+      if (profileReport) {
+        const recentTarget = await env.DB.prepare(
+          "SELECT 1 FROM content_reports WHERE reporter_id = ? AND reported_user_id = ? AND created_at > ? LIMIT 1"
+        ).bind(user.id, reportedUserId, Date.now() - 7 * 24 * 60 * 60 * 1000).first().catch(() => null);
+        if (recentTarget) {
+          return errRes("You've already reported this. We're looking at it.", 429, "duplicate_report", { ...cors, "Retry-After": "86400" });
+        }
+        const todayCount = await env.DB.prepare(
+          "SELECT COUNT(*) AS n FROM content_reports WHERE reporter_id = ? AND thread_id IS NULL AND created_at > ?"
+        ).bind(user.id, Date.now() - 24 * 60 * 60 * 1000).first().catch(() => null);
+        if (todayCount && todayCount.n >= 5) {
+          return errRes("You have sent a lot of reports today. Please wait a bit before sending more.", 429, "rate_limited", { ...cors, "Retry-After": "86400" });
         }
       }
       await env.DB.prepare(

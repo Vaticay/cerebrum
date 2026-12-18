@@ -14913,6 +14913,10 @@ function UsageView({ P, accent, at, user, proStatus, proStatusFailed = false, on
      proStatus payload that lags a grant cannot demote a Pro user. */
   const isPro = tier === "pro" || !!user?.isPro;
   const isLite = !isPro && (tier === "lite" || !!proStatus?.isLite);
+  /* The compare table reads this, never the raw tier, so a status
+     payload that lags a grant cannot call Free the current plan
+     while the header and gauges above say Pro or Lite. */
+  const effectiveTier = isPro ? "pro" : isLite ? "lite" : "free";
   const plans = proStatus?.plans || {};
   const q = proStatus?.quota;
   const dq = proStatus?.docReads;
@@ -14998,7 +15002,7 @@ function UsageView({ P, accent, at, user, proStatus, proStatusFailed = false, on
     }
   };
   const tierAction = (id) => {
-    if (id === tier) return <span style={{ fontSize: FONT_SIZES.caption, fontWeight: 500, color: P.faint, fontFamily: "var(--cb-font)" }}>Current plan</span>;
+    if (id === effectiveTier) return <span style={{ fontSize: FONT_SIZES.caption, fontWeight: 500, color: P.faint, fontFamily: "var(--cb-font)" }}>Current plan</span>;
     if (id === "free") {
       /* A paid member looking at the Free column. Until 2026-11-06 this
          button promised a switch to Free and opened the Pro modal,
@@ -15132,7 +15136,7 @@ function UsageView({ P, accent, at, user, proStatus, proStatusFailed = false, on
             <tr>
               <th style={{ textAlign: "left", padding: "12px 16px", fontSize: FONT_SIZES.caption, fontWeight: 500, letterSpacing: TRACKING.eyebrow, color: P.faint, borderBottom: `1px solid ${P.line}` }}></th>
               {tiers.map((t) => (
-                <th key={t.id} style={{ textAlign: "center", padding: "12px 8px", fontSize: FONT_SIZES.label, fontWeight: 500, color: t.id === tier ? P.ink : P.ink2, borderBottom: `1px solid ${P.line}`, background: t.id === tier ? withAlpha(REGISTER_GOLD, 0.06) : "transparent" }}>
+                <th key={t.id} style={{ textAlign: "center", padding: "12px 8px", fontSize: FONT_SIZES.label, fontWeight: 500, color: t.id === effectiveTier ? P.ink : P.ink2, borderBottom: `1px solid ${P.line}`, background: t.id === effectiveTier ? withAlpha(REGISTER_GOLD, 0.06) : "transparent" }}>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>{(t.id === "pro" || t.id === "student") && <ProBadge />}{t.name}</span>
                 </th>
               ))}
@@ -15143,14 +15147,14 @@ function UsageView({ P, accent, at, user, proStatus, proStatusFailed = false, on
               <tr key={key}>
                 <td style={{ padding: "12px 16px", fontSize: FONT_SIZES.label, color: P.ink2, borderBottom: `1px solid ${P.line}` }}>{label}</td>
                 {tiers.map((t) => (
-                  <td key={t.id} style={{ padding: "12px 8px", fontSize: FONT_SIZES.label, fontWeight: t.id === tier ? 500 : 400, color: P.ink, textAlign: "center", borderBottom: `1px solid ${P.line}`, background: t.id === tier ? withAlpha(REGISTER_GOLD, 0.06) : "transparent" }}>{t[key]}</td>
+                  <td key={t.id} style={{ padding: "12px 8px", fontSize: FONT_SIZES.label, fontWeight: t.id === effectiveTier ? 500 : 400, color: P.ink, textAlign: "center", borderBottom: `1px solid ${P.line}`, background: t.id === effectiveTier ? withAlpha(REGISTER_GOLD, 0.06) : "transparent" }}>{t[key]}</td>
                 ))}
               </tr>
             ))}
             <tr>
               <td style={{ padding: "12px 16px", fontSize: FONT_SIZES.label, color: P.ink2 }}>Price</td>
               {tiers.map((t) => (
-                <td key={t.id} style={{ padding: "12px 8px", textAlign: "center", background: t.id === tier ? withAlpha(REGISTER_GOLD, 0.06) : "transparent" }}>
+                <td key={t.id} style={{ padding: "12px 8px", textAlign: "center", background: t.id === effectiveTier ? withAlpha(REGISTER_GOLD, 0.06) : "transparent" }}>
                   <div style={{ fontSize: FONT_SIZES.label, fontWeight: 500, color: P.ink, marginBottom: 8 }}>{t.price}</div>
                   {tierAction(t.id)}
                 </td>
@@ -15164,7 +15168,7 @@ function UsageView({ P, accent, at, user, proStatus, proStatusFailed = false, on
          44px target. Desktop never sees this. */}
       <div className="cb-usage-cards">
         {tiers.map((t) => {
-          const current = t.id === tier;
+          const current = t.id === effectiveTier;
           return (
             <div key={t.id} style={{
               border: current ? "1px solid rgba(212,175,55,0.6)" : `1px solid ${P.line}`,
@@ -15203,7 +15207,7 @@ function UsageView({ P, accent, at, user, proStatus, proStatusFailed = false, on
               Go Pro: $20/mo or $144/yr
             </button>
             {!isLite && (
-              <UIButton P={P} variant="ghost" onClick={onOpenPro} style={{ padding: "12px 24px", minHeight: 44, fontSize: FONT_SIZES.label, fontWeight: 500, background: "transparent", color: P.ink, border: `1px solid ${P.line2}`, borderRadius: RADIUS.lg, cursor: "pointer", fontFamily: "var(--cb-font)" }}>
+              <UIButton P={P} variant="ghost" onClick={() => onOpenPro("lite-monthly")} style={{ padding: "12px 24px", minHeight: 44, fontSize: FONT_SIZES.label, fontWeight: 500, background: "transparent", color: P.ink, border: `1px solid ${P.line2}`, borderRadius: RADIUS.lg, cursor: "pointer", fontFamily: "var(--cb-font)" }}>
                 Or start with Lite: {liteMonthly}/mo or $39/yr
               </UIButton>
             )}
@@ -24042,7 +24046,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
     setUser(null); setCollections([]); setSaved([]); setHistory([]); setFlowcharts([]);
     setImportPrompt(null);
     try {
-      for (const key of ["cb_saved", "cb_history", "cb_flowcharts", "cb_collections"]) localStorage.removeItem(key);
+      for (const key of ["cb_saved", "cb_history", "cb_flowcharts", "cb_collections", "cb_inbox_drafts_v1", "cb_inbox_outbox_v1"]) localStorage.removeItem(key);
     } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx signOut: clear library keys:", cbErr); }
     setProfile({}); setProfileMeta({ followers: 0, followingCount: 0, badges: [] }); setThreads([]);
     /* Site debug A1, 2026-11-06: land on the search view, the one
@@ -24072,7 +24076,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
     setUser(null); setCollections([]); setSaved([]); setHistory([]); setFlowcharts([]);
     setImportPrompt(null);
     try {
-      for (const key of ["cb_saved", "cb_history", "cb_flowcharts", "cb_collections"]) localStorage.removeItem(key);
+      for (const key of ["cb_saved", "cb_history", "cb_flowcharts", "cb_collections", "cb_inbox_drafts_v1", "cb_inbox_outbox_v1"]) localStorage.removeItem(key);
     } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx onAccountDeleted: clear library keys:", cbErr); }
     setProfile({}); setProfileMeta({ followers: 0, followingCount: 0, badges: [] }); setThreads([]);
     /* Site debug A1, 2026-11-06: same landing as sign out. A deleted

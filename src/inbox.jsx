@@ -170,17 +170,27 @@ function PaperSharePicker({ P, accent, at, paper, threads, onClose, onSent }) {
      never ran into "Nobody matches that". */
   const [searchFailed, setSearchFailed] = useState(false);
   const [searchRetry, setSearchRetry] = useState(0);
+  /* Stale answer guard, the searchSeq pattern from Find People. A
+     slow answer for an old query must never land under the new one,
+     because a row here sends the paper at once. Results clear the
+     moment the query changes, so nobody from the old search stays
+     tappable while the new one runs. */
+  const shareSearchSeqRef = useRef(0);
+  const shareSearchQueryRef = useRef("");
   const att = paperAttachmentFromSource(paper);
   useEffect(() => {
     const q = query.trim();
+    const seq = ++shareSearchSeqRef.current;
+    if (shareSearchQueryRef.current !== q) { shareSearchQueryRef.current = q; setResults([]); }
     if (q.length < 2) { setResults([]); setSearching(false); setSearchFailed(false); return; }
     setSearching(true);
     const t = setTimeout(() => {
       apiDataGet("search-users", { q }).then((d) => {
+        if (seq !== shareSearchSeqRef.current) return;
         if (d && Array.isArray(d.items)) { setResults(d.items); setSearchFailed(false); }
         else setSearchFailed(true);
         setSearching(false);
-      }).catch(() => { setSearchFailed(true); setSearching(false); });
+      }).catch(() => { if (seq !== shareSearchSeqRef.current) return; setSearchFailed(true); setSearching(false); });
     }, 250);
     return () => clearTimeout(t);
   }, [query, searchRetry]);
@@ -430,6 +440,42 @@ function cleanInboxOutbox(value) {
   return out;
 }
 
+/* The server keeps the first 4000 characters of a message and says
+   nothing about the rest, so the composer stops at the same number
+   and counts up to it instead of letting the tail vanish. */
+const MESSAGE_TEXT_LIMIT = 4000;
+
+/* The one filter every inbox storage write passes through. A thread
+   known to be encrypted contributes nothing, and an outbox entry
+   marked encrypted contributes nothing even under a thread id the
+   filter has not seen, so plaintext from an encrypted conversation
+   cannot reach localStorage by any path. Ids compare as strings,
+   because storage keys are strings whatever the payload used. */
+function withoutEncryptedThreads(byThread, encryptedIds) {
+  const ids = new Set([...(encryptedIds || [])].map((id) => String(id)));
+  const out = {};
+  for (const [tid, v] of Object.entries(byThread || {})) {
+    if (ids.has(String(tid))) continue;
+    if (Array.isArray(v)) {
+      const kept = v.filter((e) => !(e && e.encrypted));
+      if (kept.length) out[tid] = kept;
+    } else out[tid] = v;
+  }
+  return out;
+}
+
+/* Who blocked whom. The server now sends blockedByMe and
+   blockedByThem beside the combined blocked flag. When the fields
+   are absent, an older payload, the combined flag keeps its old
+   reading so nothing changes against an older server. */
+function blockDirection(thread) {
+  if (!thread) return { byMe: false, byThem: false, known: false };
+  if (typeof thread.blockedByMe === "boolean" || typeof thread.blockedByThem === "boolean") {
+    return { byMe: !!thread.blockedByMe, byThem: !!thread.blockedByThem, known: true };
+  }
+  return { byMe: !!thread.blocked, byThem: false, known: false };
+}
+
 function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThreadId, onConsumeInitialThread, onCompose }) {
   const [activeId, setActiveId] = useState(null);
   const [activeThread, setActiveThread] = useState(null);
@@ -458,6 +504,8 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
   // sentence. The old single draft was wiped on every thread switch,
   // so looking at another conversation destroyed the reply you were
   // writing. Persisted locally, like every other messaging app.
+  const [showArchived, setShowArchived] = useState(false);
+  const [archivedThreads, setArchivedThreads] = useState([]);
   const [draftsByThread, setDraftsByThread] = useState(() => {
     try { return cleanInboxDrafts(JSON.parse(localStorage.getItem("cb_inbox_drafts_v1") || "{}")); } catch { return {}; }
   });
@@ -468,18 +516,29 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
      thread ids comes from the list payload plus the open thread, and
      the persistence effects below filter on it every time they run,
      which also scrubs anything stored by an older build. */
+  /* Every thread id seen encrypted this session, kept for the whole
+     session. Archiving or deleting a conversation takes it out of
+     the lists below, and the filter must not forget it at exactly
+     that moment and write its draft or failed send in plaintext.
+     Archived rows feed the set too, so a conversation archived
+     before this view opened is covered once its list loads. */
+  const seenEncryptedThreadIdsRef = useRef(new Set());
   const encryptedThreadIds = useMemo(() => {
-    const ids = new Set((threads || []).filter((t) => t && t.encrypted).map((t) => t.id));
-    if (activeThread && activeThread.encrypted && activeThread.id) ids.add(activeThread.id);
-    return ids;
-  }, [threads, activeThread]);
-  const withoutEncrypted = (byThread, ids) => {
-    const out = {};
-    for (const [tid, v] of Object.entries(byThread || {})) { if (!ids.has(tid)) out[tid] = v; }
-    return out;
+    for (const t of [...(threads || []), ...(archivedThreads || [])]) {
+      if (t && t.encrypted && t.id != null) seenEncryptedThreadIdsRef.current.add(String(t.id));
+    }
+    if (activeThread && activeThread.encrypted && activeThread.id != null) seenEncryptedThreadIdsRef.current.add(String(activeThread.id));
+    return new Set(seenEncryptedThreadIdsRef.current);
+  }, [threads, archivedThreads, activeThread]);
+  /* The one writer for both inbox keys. The persistence effects and
+     the send durability probe all write through here, so no path
+     can store an unfiltered outbox beside a filtered one. */
+  const writeInboxStore = (key, byThread) => {
+    localStorage.setItem(key, JSON.stringify(withoutEncryptedThreads(byThread, encryptedThreadIds)));
   };
   useEffect(() => {
-    try { localStorage.setItem("cb_inbox_drafts_v1", JSON.stringify(withoutEncrypted(draftsByThread, encryptedThreadIds))); } catch {}
+    try { writeInboxStore("cb_inbox_drafts_v1", draftsByThread); } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftsByThread, encryptedThreadIds]);
   /* The durable outbox: sends that have not provably landed, kept
      per thread in localStorage exactly the way drafts are, so a
@@ -510,7 +569,7 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
   const [outboxSaveFailed, setOutboxSaveFailed] = useState(false);
   useEffect(() => {
     try {
-      localStorage.setItem("cb_inbox_outbox_v1", JSON.stringify(withoutEncrypted(outboxByThread, encryptedThreadIds)));
+      writeInboxStore("cb_inbox_outbox_v1", outboxByThread);
       setOutboxSaveFailed(false);
     } catch {
       // Storage full or unavailable: the outbox stays in memory for
@@ -652,8 +711,6 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
   // thread without opening it, so acting never reads the thread.
   const [rowMenuId, setRowMenuId] = useState(null);
   const [pendingDeleteThreadId, setPendingDeleteThreadId] = useState(null);
-  const [showArchived, setShowArchived] = useState(false);
-  const [archivedThreads, setArchivedThreads] = useState([]);
   // Attachment payloads fetched on demand, keyed by message id, so a
   // poll that returns metadata only never loses a payload the reader
   // already loaded.
@@ -755,6 +812,8 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
      people searches below, same pattern as the share picker. */
   const [groupSearchFailed, setGroupSearchFailed] = useState(false);
   const [groupSearchRetry, setGroupSearchRetry] = useState(0);
+  const groupSearchSeqRef = useRef(0);
+  const groupSearchQueryRef = useRef("");
   const [groupMembers, setGroupMembers] = useState([]);
   const [groupCreating, setGroupCreating] = useState(false);
   // Group info panel — roster, add/remove people, rename, leave. The Add
@@ -766,6 +825,8 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
   const [settingsSearching, setSettingsSearching] = useState(false);
   const [settingsSearchFailed, setSettingsSearchFailed] = useState(false);
   const [settingsSearchRetry, setSettingsSearchRetry] = useState(0);
+  const settingsSearchSeqRef = useRef(0);
+  const settingsSearchQueryRef = useRef("");
   // settingsBusy: "" | "add" | "rename" | "leave" | "remove:<memberId>"
   const [settingsBusy, setSettingsBusy] = useState("");
   // Commit 56 — attachments. `attachBusy` covers both the compression pass
@@ -922,10 +983,16 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
   // search-users endpoint as Find People (2+ chars, excludes blocked).
   useEffect(() => {
     const q = groupQuery.trim();
+    /* Same stale answer guard as the share picker: a slow answer
+       for an old query never lands under the new one, and the old
+       rows clear when the query changes. */
+    const seq = ++groupSearchSeqRef.current;
+    if (groupSearchQueryRef.current !== q) { groupSearchQueryRef.current = q; setGroupResults([]); }
     if (!groupModalOpen || q.length < 2) { setGroupResults([]); setGroupSearching(false); setGroupSearchFailed(false); return; }
     setGroupSearching(true);
     const t = setTimeout(() => {
       apiDataGet("search-users", { q }).then((d) => {
+        if (seq !== groupSearchSeqRef.current) return;
         /* Site debug P1, 2026-11-06: null means the search failed;
            previous results stay and the failure state shows instead
            of the no match copy. */
@@ -935,7 +1002,7 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
           setGroupSearchFailed(false);
         } else setGroupSearchFailed(true);
         setGroupSearching(false);
-      }).catch(() => { setGroupSearchFailed(true); setGroupSearching(false); });
+      }).catch(() => { if (seq !== groupSearchSeqRef.current) return; setGroupSearchFailed(true); setGroupSearching(false); });
     }, 250);
     return () => clearTimeout(t);
   }, [groupQuery, groupModalOpen, groupMembers, groupSearchRetry]);
@@ -945,10 +1012,13 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
   // always a real add.
   useEffect(() => {
     const q = settingsQuery.trim();
+    const seq = ++settingsSearchSeqRef.current;
+    if (settingsSearchQueryRef.current !== q) { settingsSearchQueryRef.current = q; setSettingsResults([]); }
     if (!groupInfoOpen || q.length < 2) { setSettingsResults([]); setSettingsSearching(false); setSettingsSearchFailed(false); return; }
     setSettingsSearching(true);
     const t = setTimeout(() => {
       apiDataGet("search-users", { q }).then((d) => {
+        if (seq !== settingsSearchSeqRef.current) return;
         /* Site debug P1, 2026-11-06: null means the search failed;
            previous results stay and the failure state shows instead
            of the no match copy. */
@@ -958,7 +1028,7 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
           setSettingsSearchFailed(false);
         } else setSettingsSearchFailed(true);
         setSettingsSearching(false);
-      }).catch(() => { setSettingsSearchFailed(true); setSettingsSearching(false); });
+      }).catch(() => { if (seq !== settingsSearchSeqRef.current) return; setSettingsSearchFailed(true); setSettingsSearching(false); });
     }, 250);
     return () => clearTimeout(t);
     // activeThread.members changes as people are added/removed — refilter.
@@ -1560,6 +1630,13 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
     // An attachment is a complete message on its own: a photo of a
     // gel or a short voice note needs no caption to be worth sending.
     if ((!text && !attachment) || !activeId || !activeThread) return;
+    /* The composer caps typing at the server limit, but a draft
+       restored from storage can still be longer. Refuse it in plain
+       words rather than letting the server cut the tail in silence. */
+    if (text.length > MESSAGE_TEXT_LIMIT) {
+      toast("That message is too long to send in one piece. Send part of it, then write the rest in a second message.", { tone: "error" });
+      return;
+    }
     const isEncrypted = !!activeThread.encrypted;
     // E2EE Phase 1 is text-only: the server rejects attachments in
     // encrypted threads, so the UI refuses up front with a clear reason
@@ -1595,7 +1672,7 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
           encrypted: payload.encrypted, otherId: payload.otherId, createdAt: Date.now(), state: "sending",
         };
         const nextThreadEntries = [...(Array.isArray(outboxByThread[threadId]) ? outboxByThread[threadId] : []).filter((e) => e && e.clientMsgId !== payload.clientMsgId), probeEntry];
-        localStorage.setItem("cb_inbox_outbox_v1", JSON.stringify({ ...outboxByThread, [threadId]: nextThreadEntries }));
+        writeInboxStore("cb_inbox_outbox_v1", { ...outboxByThread, [threadId]: nextThreadEntries });
         setOutboxSaveFailed(false);
       } catch {
         setOutboxSaveFailed(true);
@@ -1805,6 +1882,11 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
     setMenuOpen(false);
     try {
       await apiDataAction("delete-thread", { thread_id: tid });
+      /* The draft and any failed send for this conversation go with
+         it. Left behind, they outlive the conversation in storage
+         and an encrypted one would lose its filter cover here. */
+      setDraftsByThread((prev) => { if (!(tid in prev)) return prev; const next = { ...prev }; delete next[tid]; return next; });
+      setOutboxByThread((prev) => { if (!(tid in prev)) return prev; const next = { ...prev }; delete next[tid]; return next; });
       setThreads((prev) => prev.filter((t) => t.id !== tid));
       setArchivedThreads((prev) => prev.filter((t) => t.id !== tid));
       if (tid === activeId) { setActiveId(null); setActiveThread(null); }
@@ -1858,9 +1940,16 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
     setMenuOpen(false);
     try {
       const res = await apiDataAction("toggle-block", { target_id: activeThread.otherId });
-      setActiveThread((t) => (t ? { ...t, blocked: res.blocked } : t));
-      setThreads((prev) => prev.map((t) => (t.id === activeId ? { ...t, blocked: res.blocked } : t)));
-      toast(res.blocked ? "Blocked. They can no longer message you." : "Unblocked.");
+      /* Mirror the direction fields beside the combined flag, so
+         the banner, menu, and composer word the state from who
+         blocked whom. Absent fields keep the old reading. */
+      const mirror = { blocked: res.blocked, blockedByMe: res.blockedByMe, blockedByThem: res.blockedByThem };
+      setActiveThread((t) => (t ? { ...t, ...mirror } : t));
+      setThreads((prev) => prev.map((t) => (t.id === activeId ? { ...t, ...mirror } : t)));
+      const dir = blockDirection(mirror);
+      if (dir.known && dir.byMe && dir.byThem) toast("Blocked. They blocked you too, so neither of you can send messages here.");
+      else if (dir.known && !dir.byMe && dir.byThem) toast("Unblocked on your side. They still have you blocked, so messages cannot go through here.");
+      else toast(dir.byMe ? "Blocked. They can no longer message you." : "Unblocked.");
     } catch (e) {
       toast(e.message || "Couldn't update that block.", { tone: "error" });
     } finally {
@@ -1938,6 +2027,7 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
     toast("Noted. Keep the phrase somewhere safe.");
   };
 
+  const activeBlock = blockDirection(activeThread);
   const subtitle = activeThread
     ? (activeThread.kind === "group"
       // Group subtitle: member names, truncated. The full roster is one
@@ -2530,7 +2620,7 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
                         </button>
                         {activeThread.kind === "dm" && activeThread.otherId && (<>
                         <UIButton P={P} variant="ghost" onClick={toggleBlock} disabled={blockBusy} style={{ minHeight: 48, display: "flex", alignItems: "center", gap: 9, padding: "9px 12px", borderRadius: RADIUS.md, border: "none", background: "transparent", color: P.ink, fontFamily: "var(--cb-font)", fontSize: FONT_SIZES.label, fontWeight: 500, cursor: blockBusy ? "default" : "pointer", textAlign: "left" }}>
-                          <Icon name="block" size={15} style={{ minHeight: 44, color: P.ink2, flexShrink: 0 }} /> {activeThread.blocked ? "Unblock" : "Block"} {activeThread.name}
+                          <Icon name="block" size={15} style={{ minHeight: 44, color: P.ink2, flexShrink: 0 }} /> {activeBlock.byMe ? "Unblock" : "Block"} {activeThread.name}
                         </UIButton>
                         <button onClick={() => { setMenuOpen(false); setReportModal({ kind: "user" }); }} style={{ minHeight: 48, display: "flex", alignItems: "center", gap: 9, padding: "9px 12px", borderRadius: RADIUS.md, border: "none", background: "transparent", color: statusBad(P), fontFamily: "var(--cb-font)", fontSize: FONT_SIZES.label, fontWeight: 500, cursor: "pointer", textAlign: "left" }}>
                           <Icon name="flag" size={15} style={{ flexShrink: 0 }} /> Report {activeThread.name}
@@ -2554,10 +2644,14 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
                 {sharedCounts.image > 0 && <span style={{ color: P.ink, fontWeight: 500, background: P.raised || P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.sm, padding: "2px 8px" }}>{sharedCounts.image} {sharedCounts.image === 1 ? "image" : "images"}</span>}
               </div>
             )}
-            {activeThread.blocked && (
+            {(activeBlock.byMe || activeBlock.byThem) && (
               <div className="cb-inbox-thread-in" style={{ padding: `${SP.md}px ${SP.xl}px`, background: withAlpha(STATUS.bad, 0.08), borderBottom: `1px solid ${P.line}`, fontSize: FONT_SIZES.caption, color: P.ink2, display: "flex", alignItems: "center", gap: 8, animationDelay: "70ms" }}>
                 <Icon name="block" size={14} style={{ color: statusBad(P), flexShrink: 0 }} />
-                You blocked {activeThread.name}. Neither of you can send messages here until you unblock them from the menu above.
+                {activeBlock.byMe && activeBlock.byThem
+                  ? <>You and {activeThread.name} have blocked each other. Neither of you can send messages here. You can remove your block from the menu above, but theirs stays until they remove it.</>
+                  : activeBlock.byThem && !activeBlock.byMe
+                    ? <>{activeThread.name} blocked you. You cannot send messages here. Only they can remove that block.</>
+                    : <>You blocked {activeThread.name}. Neither of you can send messages here until you unblock them from the menu above.</>}
               </div>
             )}
             {/* Commit 87 — messages sat at the TOP of the pane.
@@ -2952,9 +3046,13 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
                   <span>This browser could not save messages for retry. If a send fails and you close this tab, that message will be lost.</span>
                 </div>
               )}
-              {activeThread.blocked ? (
+              {(activeBlock.byMe || activeBlock.byThem) ? (
                 <div style={{ textAlign: "center", fontSize: FONT_SIZES.caption, color: P.faint, padding: "8px 0" }}>
-                  You blocked {activeThread.name}. Unblock them from the menu above to send a message.
+                  {activeBlock.byMe && activeBlock.byThem
+                    ? <>You and {activeThread.name} have blocked each other, so messages cannot go through here.</>
+                    : activeBlock.byThem && !activeBlock.byMe
+                      ? <>{activeThread.name} blocked you, so you cannot send messages here.</>
+                      : <>You blocked {activeThread.name}. Unblock them from the menu above to send a message.</>}
                 </div>
               ) : (<>
                 <div className="cb-inbox-composer" style={{ display: "flex", gap: 8, alignItems: "flex-end", background: P.raised || P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.xl, boxShadow: SHADOW.sm(P), padding: 8 }}>
@@ -2968,6 +3066,7 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
                   <textarea
                     ref={composerRef}
                     value={draft}
+                    maxLength={MESSAGE_TEXT_LIMIT}
                     onChange={(e) => updateDraft(e.target.value)}
                     placeholder={`Message ${activeThread.name}…`}
                     aria-label="Reply"
@@ -2984,6 +3083,11 @@ function InboxView({ P, accent, at, isMobile, threads, setThreads, initialThread
                 )}
                 {(isMobile || isTouch) && (
                   <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)", marginTop: 8, paddingLeft: 22 }}>Return starts a new line. Tap Send to send.</div>
+                )}
+                {draft.length >= MESSAGE_TEXT_LIMIT - 400 && (
+                  <div role="status" style={{ fontSize: FONT_SIZES.caption, color: draft.length >= MESSAGE_TEXT_LIMIT ? statusBad(P) : P.faint, fontFamily: "var(--cb-font)", marginTop: 8, paddingLeft: 22, textAlign: "right" }}>
+                    {draft.length} of {MESSAGE_TEXT_LIMIT}{draft.length >= MESSAGE_TEXT_LIMIT ? ". Message limit reached. Send this part, then write the rest in a second message." : ""}
+                  </div>
                 )}
               </>)}
             </div>
