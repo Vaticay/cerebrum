@@ -145,8 +145,10 @@ await test("mount, import, and Player exit read only; completion handlers touch"
   const src = learn.src;
   assert.ok(!src.includes("setProfile(touchStreak(loadProfile()))"),
     "a read path still touches the streak");
-  assert.equal((src.match(/setProfile\(streakOnRead\(loadProfile\(\)\)\)/g) || []).length, 3,
-    "mount, import, and Player exit all read the streak");
+  // Evening wave Dec 18 (M2): the cross tab storage listener is a
+  // fourth read only reload. It still never touches the streak.
+  assert.equal((src.match(/setProfile\(streakOnRead\(loadProfile\(\)\)\)/g) || []).length, 4,
+    "mount, import, Player exit, and the storage listener all read the streak");
   assert.ok(src.includes("if (Array.isArray(doneLessons) && doneLessons.length) p = touchStreak(p);"),
     "lesson completion through handleProgress does not touch");
   assert.ok(src.includes("p = touchStreak(p);\n      saveProfile(p);"),

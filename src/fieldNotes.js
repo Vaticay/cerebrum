@@ -517,8 +517,67 @@ export function paperHasNote(paper, entries = fieldNoteEntries()) {
   return null;
 }
 
-export function threadProgress(thread, readIds) {
-  const read = new Set(readIds || []);
-  const done = thread.entries.filter((e) => read.has(e.id)).length;
+/* Cross tab writes (evening wave Dec 18, lane C, item M2). A
+ * Bench write rereads its store from local storage and merges
+ * only the new value onto that fresh copy, never the whole
+ * snapshot this tab loaded at mount. Two tabs then keep each
+ * other entries, and a tab left open while Clear everything
+ * runs elsewhere writes back only its own new mark, not the
+ * cleared record whole. */
+export function mergeStringStore(fresh, additions) {
+  const out = [];
+  const seen = new Set();
+  for (const list of [fresh, additions]) {
+    if (!Array.isArray(list)) continue;
+    for (const v of list) {
+      if (typeof v !== "string" || !v || seen.has(v)) continue;
+      seen.add(v);
+      out.push(v);
+    }
+  }
+  return out;
+}
+
+/* One counted review answer, decided and written against the
+ * fresh store. When the fresh record says this window already
+ * counted, the store comes back untouched, same reference, so
+ * the caller writes nothing. */
+export function applyEntryReview(freshState, entryId, correct, now = Date.now()) {
+  const base = plainObject(freshState) || {};
+  if (!shouldScheduleEntryReview(base, entryId, now)) return { state: base, counts: false };
+  return { state: scheduleEntryReview(base, entryId, correct, now), counts: true };
+}
+
+/* Examined, derived in one place (item L2): a read mark or a
+ * session answer both count, whichever record survived. A
+ * partial import or a cross tab overwrite can leave one record
+ * without the other, and the thread count, the shelf, the card
+ * status, and her facts must all read this same set or they
+ * disagree about the same sitting. Opening alone is not
+ * examined. */
+export function examinedEntryIds(readIds, sessions) {
+  const out = new Set();
+  if (Array.isArray(readIds)) {
+    for (const id of readIds) if (typeof id === "string" && id) out.add(id);
+  }
+  const rows = plainObject(sessions);
+  if (rows) {
+    for (const [id, rec] of Object.entries(rows)) {
+      const row = plainObject(rec);
+      if (!row) continue;
+      const at = Number(row.answeredAt);
+      if (Number.isFinite(at) && at > 0) out.add(id);
+    }
+  }
+  return out;
+}
+
+export function entryExamined(entryId, readIds, sessions) {
+  return examinedEntryIds(readIds, sessions).has(entryId);
+}
+
+export function threadProgress(thread, readIds, sessions) {
+  const examined = examinedEntryIds(readIds, sessions);
+  const done = thread.entries.filter((e) => examined.has(e.id)).length;
   return { done, total: thread.entries.length, complete: done === thread.entries.length };
 }

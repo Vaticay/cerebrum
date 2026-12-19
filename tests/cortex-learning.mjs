@@ -1034,7 +1034,7 @@ group("Progress export and import: the record can leave this browser as a file")
 // lesson carries one valid quiz card instead of no cards.
 const cortexFixtureState = {
   courses: [{ id: "course-1", title: "Sleep science", lessons: [{ id: "l1", cards: [{ kind: "quiz", question: "Q?", options: ["a", "b"], correct: 0, why: "w" }] }], doneLessons: ["l1"], xpEarned: 40 }],
-  claims: { "claim-1": { id: "claim-1", reps: 3, lapses: 0, stability: 2.4, last: 1760000000000, due: 1760200000000, card: { kind: "quiz", question: "Q?" } } },
+  claims: { "claim-1": { id: "claim-1", reps: 3, lapses: 0, stability: 2.4, last: 1760000000000, due: 1760200000000, card: { kind: "quiz", question: "Q?", options: ["Yes", "No"], correct: 0 } } },
   profile: { xp: 120, days: ["2026-10-11", "2026-10-12", "2026-10-13"], bridged: [], freezes: 1, freezeMilestone: 0, streak: 3 },
   builtinProgress: { lessons: { "sci-questions": { done: true, bestPct: 100 } }, lastPathId: "how-science-works", lastLessonId: "sci-questions" },
   sound: true,
@@ -4254,7 +4254,7 @@ await test("computeNovaMemory reads real progress: the weak subject computes, an
   const matterPath = LEARNING_PATHS.find((p) => p.id === "matter-and-energy");
   for (const l of flattenPathLessons(spacePath).slice(0, 4)) progress = applyLessonResult(progress, spacePath, l.id, 95);
   for (const l of flattenPathLessons(matterPath).slice(0, 4)) progress = applyLessonResult(progress, matterPath, l.id, 60);
-  const profile = { ...cortexEmptyProfile(), days: ["2026-09-24", "2026-10-14"], streak: 6 };
+  const profile = { ...cortexEmptyProfile(), days: ["2026-09-24", "2026-10-09", "2026-10-10", "2026-10-11", "2026-10-12", "2026-10-13", "2026-10-14"], streak: 6 };
   const facts = computeNovaMemory(profile, progress, nowMs);
   assert.equal(facts.daysKnown, 20, "days known should count from the earliest active day");
   assert.equal(facts.streak, 6);
@@ -4297,7 +4297,7 @@ await test("memoryLineFor falls to the furthest path when no subject reading exi
   assert.equal(memoryLineFor(facts),
     `${facts.furthest.pct} percent into ${facts.furthest.title}. Nothing else is close.`);
   // The streak and days line: a week known and a live streak.
-  const known = { ...cortexEmptyProfile(), days: ["2026-10-01"], streak: 3 };
+  const known = { ...cortexEmptyProfile(), days: ["2026-10-01", "2026-10-12", "2026-10-13", "2026-10-14"], streak: 3 };
   const knownFacts = computeNovaMemory(known, cortexEmptyBuiltinProgress(), nowMs);
   assert.equal(memoryLineFor(knownFacts), "Day 14 of this. Streak 3. I keep the tally.");
 });

@@ -2792,8 +2792,18 @@ export function clearWorkspaceLocalRecords(storage) {
        (2026-12-16): her quirks memory of visits and pokes, the
        tips already seen, and the tour stamp. None of the three
        was named here, so Clear everything left her remembering
-       the reader while the dialog said her progress goes. */
+       the reader while the dialog said her progress goes.
+       The last visit stamp and the egg store joined them on
+       2026-12-18 (lane D item L1): the return greeting still
+       knew the gap since the last visit after a clear, and the
+       egg still remembered its dismissals and cooldown, under
+       dialog copy that says what Nova remembers about your
+       visits goes too. The egg session key is not here on
+       purpose: it lives in sessionStorage, holds only a random
+       id for the open tab, and dies when the tab closes, so it
+       carries no visit memory for this clear to remove. */
     "cerebrum-learn2-quirks", "cerebrum-learn2-seentips", "cerebrum-nova-tour-v2",
+    "cerebrum-learn2-lastvisit", "cerebrum-novaegg",
   ];
   const store = storage || (typeof localStorage !== "undefined" ? localStorage : null);
   if (!store || typeof store.removeItem !== "function") return keys.slice();
@@ -2842,7 +2852,7 @@ export function clearEverythingFailureCopy(failedKeys) {
   if (has((k) => k === WORKSPACE_AWAY_KEY)) parts.push("your away news record");
   if (has((k) => [WORKSPACE_INBOX_DRAFTS_KEY, WORKSPACE_INBOX_OUTBOX_KEY, "cb_composer_draft_v1"].includes(k))) parts.push("your inbox drafts and unsent writing");
   if (has((k) => Object.values(WORKSPACE_LEARN_KEYS).includes(k) || k === "cerebrum-learn-xp")) parts.push("your old Nova learning record");
-  if (has((k) => ["cerebrum-learn2-quirks", "cerebrum-learn2-seentips", "cerebrum-nova-tour-v2"].includes(k))) parts.push("what Nova remembers about your visits");
+  if (has((k) => ["cerebrum-learn2-quirks", "cerebrum-learn2-seentips", "cerebrum-nova-tour-v2", "cerebrum-learn2-lastvisit", "cerebrum-novaegg"].includes(k))) parts.push("what Nova remembers about your visits");
   if (has((k) => k === "cb_docmode_docs_v1")) parts.push("your documents");
   if (!parts.length) parts.push("some records in this browser");
   const list = parts.length === 1 ? parts[0] : parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1];
@@ -3631,7 +3641,7 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
               )}
 
               <Section title="Session">
-                <Row label="Sign out" desc="Switches this browser back to guest mode." onClick={() => { onSignOut(); close(); }} last />
+                <Row label="Sign out" desc="Switches this browser back to guest mode. Your Nova progress stays on this browser." onClick={() => { onSignOut(); close(); }} last />
               </Section>
               <Section title="Danger zone" tone="danger" footer="Deletes your email, password, library and history from our servers. Immediately, and for good.">
                 {/* Wave 3 — the old inline Delete/Cancel expander shifted
@@ -4261,7 +4271,7 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
       {deleteOpen && (
         <Dialog label="Delete account" onClose={() => setDeleteOpen(false)} zIndex={240}>
           <p style={{ fontSize: FONT_SIZES.body, fontWeight: 400, color: P.ink, lineHeight: 1.6, margin: "0 0 8px", fontFamily: "var(--cb-font)" }}>
-            Permanently delete your account and all its data: email, library, history, everything on our servers.
+            Permanently delete your account and all its data: email, library, history, everything on our servers. Nova progress lives in this browser, not on our servers, so it stays in this browser after deletion. Clear all data in Settings removes it too.
           </p>
           <p style={{ fontSize: FONT_SIZES.label, fontWeight: 400, color: P.ink2, lineHeight: 1.6, margin: 0, fontFamily: "var(--cb-font)" }}>
             Immediately, and for good. If you have an active subscription,{" "}

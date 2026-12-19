@@ -24162,7 +24162,12 @@ function App({ profileHandle = null, initialView = null } = {}) {
        not restored. That is the safer rule: once work joins an
        account, sign out clears this browser copy of it. The
        persistence effects remove their key on an empty list, so
-       clearing state here cannot write the library back. */
+       clearing state here cannot write the library back. Nova
+       and Bench progress deliberately stays: it lives only in
+       this browser with no sync to restore it from, so clearing
+       it here would destroy it for good. The sign out row in
+       Settings says so in plain words (2026-12-18, lane D item
+       M5), which is the honest half of this rule. */
     resetLibrarySync();
     setUser(null); setCollections([]); setSaved([]); setHistory([]); setFlowcharts([]);
     setImportPrompt(null);
@@ -24184,7 +24189,9 @@ function App({ profileHandle = null, initialView = null } = {}) {
   // "delete-account" action — a cascading DELETE, not a soft flag). Clearing
   // the local mirrors too means nothing about the account lingers anywhere
   // this browser can still show, matching what "delete my account" should
-  // actually mean.
+  // actually mean. Nova and Bench progress is the named exception, same
+  // as sign out: it lives only in this browser, deletion cannot reach
+  // it, and the deletion dialog in Settings says it stays there.
   function onAccountDeleted() {
     investigationRequest.current += 1;
     setBusy(false); setTurns([]); setAllSources([]);

@@ -16,7 +16,7 @@
  * never calls the fleet: everything below runs on cached data.
  */
 
-import { textMatchesEntry } from "./fieldNotes.js";
+import { textMatchesEntry, examinedEntryIds, sameCalendarDay } from "./fieldNotes.js";
 
 export const BENCH_TAGLINE = "Science, one spark at a time.";
 export const BENCH_LAST_VISIT_KEY = "cerebrum-bench-lastvisit";
@@ -62,6 +62,20 @@ function cleanTitle(v) {
   return s || null;
 }
 
+/* Her opening speaks a saved title out loud, so the spoken form
+ * is capped (evening wave Dec 18, lane C, item L2). A corrupt
+ * or hostile stored title cannot turn her first line into a
+ * wall. Normal titles pass through whole. The cut lands on a
+ * word boundary where one is near. */
+export const BENCH_SPOKEN_TITLE_MAX = 160;
+export function spokenTitle(v) {
+  const s = cleanTitle(v);
+  if (!s || s.length <= BENCH_SPOKEN_TITLE_MAX) return s;
+  const cut = s.slice(0, BENCH_SPOKEN_TITLE_MAX);
+  const space = cut.lastIndexOf(" ");
+  return (space > BENCH_SPOKEN_TITLE_MAX - 40 ? cut.slice(0, space) : cut).trim() + "…";
+}
+
 /* The facts her opening is allowed to use, and nothing else.
  * saved: the cb_saved array (papers with title and savedAt).
  * history: the cb_history array (answers with title or a first
@@ -79,7 +93,7 @@ export function benchFacts({ saved = [], history = [], readIds = [], reviewState
 
   const recentHist = [...histRows].sort((a, b) => toMs(b.ts) - toMs(a.ts));
   const lastHist = recentHist[0] || null;
-  const lastQuestion = lastHist ? cleanTitle(lastHist.title) || cleanTitle(lastHist.turns && lastHist.turns[0] && lastHist.turns[0].q) : null;
+  const lastQuestion = lastHist ? spokenTitle(lastHist.title) || spokenTitle(lastHist.turns && lastHist.turns[0] && lastHist.turns[0].q) : null;
 
   /* A topic she can honestly say the reader keeps coming back to:
    * the same question asked more than once in the held history. */
@@ -92,12 +106,17 @@ export function benchFacts({ saved = [], history = [], readIds = [], reviewState
   let repeatCount = 0;
   for (const h of recentHist) {
     const t = cleanTitle(h.title) || cleanTitle(h.turns && h.turns[0] && h.turns[0].q);
-    if (t && (counts.get(t.toLowerCase()) || 0) > repeatCount) { repeatCount = counts.get(t.toLowerCase()) || 0; repeatTitle = t; }
+    if (t && (counts.get(t.toLowerCase()) || 0) > repeatCount) { repeatCount = counts.get(t.toLowerCase()) || 0; repeatTitle = spokenTitle(t); }
   }
   if (repeatCount < 2) { repeatTitle = null; repeatCount = 0; }
 
-  const read = new Set(Array.isArray(readIds) ? readIds : []);
   const entryRows = Array.isArray(entries) ? entries.filter((e) => e && e.id) : [];
+  /* Examined reads the one derivation in fieldNotes.js, session
+   * answers union read marks, and only ids that match a real
+   * entry count. Ghost read ids left by a partial import or a
+   * corrupt store name nothing she examined. */
+  const entryIdSet = new Set(entryRows.map((e) => e.id));
+  const read = new Set([...examinedEntryIds(readIds, sessions)].filter((id) => entryIdSet.has(id)));
   /* Due reviews in due order, most overdue first, so the
    * specimen on the bench is the one that waited longest. A
    * record with a broken due stamp counts as due at the epoch
@@ -154,7 +173,7 @@ export function benchFacts({ saved = [], history = [], readIds = [], reviewState
     daysAway: benchDaysAway(lastVisitMs, nowMs),
     savedCount: savedRows.length,
     newSavedCount: newSaved.length,
-    newestSavedTitle: newSaved.length ? cleanTitle(newSaved[0].title) : null,
+    newestSavedTitle: newSaved.length ? spokenTitle(newSaved[0].title) : null,
     lastQuestion,
     repeatTitle,
     repeatCount,
@@ -186,11 +205,11 @@ export function benchOpeningLines(facts) {
     else if (facts.daysAway === 1) lines.push("Back again. The bench barely cooled.");
     else lines.push("You again. The bench was still warm.");
     if (facts.newSavedCount > 0 && facts.newestSavedTitle) {
-      lines.push("New in your library: " + facts.newestSavedTitle + ".");
+      lines.push("New in your library: " + spokenTitle(facts.newestSavedTitle) + ".");
     } else if (facts.repeatTitle) {
-      lines.push("You keep coming back to " + facts.repeatTitle + ".");
+      lines.push("You keep coming back to " + spokenTitle(facts.repeatTitle) + ".");
     } else if (facts.lastQuestion) {
-      lines.push("Still on my mind: " + facts.lastQuestion + ".");
+      lines.push("Still on my mind: " + spokenTitle(facts.lastQuestion) + ".");
     } else {
       
     }
@@ -213,6 +232,25 @@ export function makeSessionRecord(prev, entryId, patch, nowMs = Date.now()) {
   const held = rows[entryId];
   const base = held && typeof held === "object" && !Array.isArray(held) ? held : {};
   return { ...rows, [entryId]: { ...base, ...patch, updatedAt: nowMs } };
+}
+
+/* Cross tab session write (item M2). The caller passes the
+ * store reread from local storage, and only this entry patch
+ * merges onto it, so another tab sitting survives and a cleared
+ * store gains only the new answer. The first outcome of the
+ * day stands: a stale tab answering again cannot flip it. The
+ * earliest opened stamp stands too. */
+export function mergeSessionRecord(fresh, entryId, patch, nowMs = Date.now()) {
+  const rows = fresh && typeof fresh === "object" && !Array.isArray(fresh) ? fresh : {};
+  const held = rows[entryId];
+  const base = held && typeof held === "object" && !Array.isArray(held) ? held : {};
+  const next = { ...(patch && typeof patch === "object" ? patch : {}) };
+  if (base.openedAt && next.openedAt) next.openedAt = Math.min(Number(base.openedAt) || next.openedAt, next.openedAt);
+  if (base.answeredAt && next.answeredAt && sameCalendarDay(base.answeredAt, next.answeredAt)) {
+    next.answeredAt = base.answeredAt;
+    if ("correct" in base) next.correct = base.correct;
+  }
+  return makeSessionRecord(rows, entryId, next, nowMs);
 }
 
 export function sessionDateLabel(record) {

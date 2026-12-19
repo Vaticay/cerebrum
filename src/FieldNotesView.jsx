@@ -37,9 +37,9 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useIsMobile } from "./appUtils.js";
 import { REGISTER_GROUND, REGISTER_EDGE, REGISTER_LINE, REGISTER_INK, REGISTER_GOLD } from "./registerTokens.js";
-import { NovaLive, emitNovaActivity, loadNovaQuirks, saveNovaQuirks, recordNovaVisit } from "./LearnView.jsx";
-import { FIELD_NOTE_THREADS, fieldNoteEntries, entryIsToday, notebookForFleet, scheduleEntryReview, shouldScheduleEntryReview, sameCalendarDay, threadProgress } from "./fieldNotes.js";
-import { benchFacts, benchOpeningLines, makeSessionRecord, sessionDateLabel, BENCH_TAGLINE, BENCH_LAST_VISIT_KEY, BENCH_SESSIONS_KEY } from "./bench.js";
+import { NovaLive, emitNovaActivity, loadNovaQuirks, saveNovaQuirks, recordNovaVisit, recordNovaLearningDay } from "./LearnView.jsx";
+import { FIELD_NOTE_THREADS, fieldNoteEntries, entryIsToday, notebookForFleet, threadProgress, entryExamined, mergeStringStore, applyEntryReview } from "./fieldNotes.js";
+import { benchFacts, benchOpeningLines, mergeSessionRecord, sessionDateLabel, BENCH_TAGLINE, BENCH_LAST_VISIT_KEY, BENCH_SESSIONS_KEY } from "./bench.js";
 import { loadDeriveStore, saveDeriveStore, dueBrokenSteps } from "./derive/deriveStore.js";
 import { benchRecheck } from "./derive/recheck.mjs";
 import { useOnlineStatus } from "./useOnlineStatus.js";
@@ -121,6 +121,26 @@ export default function FieldNotesView({ P, accent, at, onNavigate, initialEntry
     const next = recordNovaVisit(q);
     if (next !== q) saveNovaQuirks(next);
     try { localStorage.setItem(BENCH_LAST_VISIT_KEY, String(Date.now())); } catch { /* private mode: no stamp, no harm */ }
+  }, []);
+
+  /* Cross tab guard (evening wave Dec 18, lane C, item M2).
+   * Another tab answering, or Clear everything running there,
+   * reloads this tab Bench state from storage, so a stale tab
+   * neither shows the cleared record nor writes it back. The
+   * writes below also reread their store and merge only the new
+   * value, which covers a missed event. A null key means the
+   * whole store was cleared. */
+  useEffect(() => {
+    const onStorage = (e) => {
+      const keys = [FN_READ_KEY, FN_REVIEW_KEY, FN_DAYS_KEY, BENCH_SESSIONS_KEY];
+      if (e && e.key && !keys.includes(e.key)) return;
+      setReadIds(loadArray(FN_READ_KEY, true));
+      setReviewState(loadObject(FN_REVIEW_KEY));
+      setDays(loadArray(FN_DAYS_KEY, true));
+      setSessions(loadObject(BENCH_SESSIONS_KEY));
+    };
+    try { window.addEventListener("storage", onStorage); } catch { return undefined; }
+    return () => { try { window.removeEventListener("storage", onStorage); } catch { /* gone already */ } };
   }, []);
 
   const facts = useMemo(() => benchFacts({
@@ -245,15 +265,14 @@ export default function FieldNotesView({ P, accent, at, onNavigate, initialEntry
   const todayEntry = entries[0];
 
   const markSession = (id, patch) => {
-    setSessions((prev) => {
-      const next = makeSessionRecord(prev, id, patch, Date.now());
-      saveJSON(BENCH_SESSIONS_KEY, next);
-      return next;
-    });
+    const next = mergeSessionRecord(loadObject(BENCH_SESSIONS_KEY), id, patch, Date.now());
+    saveJSON(BENCH_SESSIONS_KEY, next);
+    setSessions(next);
+    return next;
   };
   const openEntry = (id) => {
     setPicked(null); setRevealed(false); setAnswerCounted(true); setScreen({ name: "session", id });
-    markSession(id, { openedAt: (sessions[id] && sessions[id].openedAt) || Date.now() });
+    markSession(id, { openedAt: Date.now() });
     try { window.scrollTo(0, 0); } catch { /* reading fine without it */ }
   };
   const openReview = (id) => { setPicked(null); setRevealed(false); setAnswerCounted(true); setScreen({ name: "review", id }); try { window.scrollTo(0, 0); } catch { /* reading fine without it */ } };
@@ -267,16 +286,16 @@ export default function FieldNotesView({ P, accent, at, onNavigate, initialEntry
     if (initialConsumed.current) return;
     initialConsumed.current = true;
     if (initialEntryId && entries.some((e) => e.id === initialEntryId)) {
-      const held = sessions[initialEntryId];
-      markSession(initialEntryId, { openedAt: (held && typeof held === "object" && held.openedAt) || Date.now() });
+      markSession(initialEntryId, { openedAt: Date.now() });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const markRead = (id) => {
-    if (!readIds.includes(id)) { const next = [...readIds, id]; setReadIds(next); saveJSON(FN_READ_KEY, next); }
-    const tk = todayKey();
-    if (!days.includes(tk)) { const next = [...days, tk]; setDays(next); saveJSON(FN_DAYS_KEY, next); }
+    const nextRead = mergeStringStore(loadArray(FN_READ_KEY, true), [id]);
+    setReadIds(nextRead); saveJSON(FN_READ_KEY, nextRead);
+    const nextDays = mergeStringStore(loadArray(FN_DAYS_KEY, true), [todayKey()]);
+    setDays(nextDays); saveJSON(FN_DAYS_KEY, nextDays);
   };
 
   const answer = (entry, idx, isReview) => {
@@ -286,22 +305,28 @@ export default function FieldNotesView({ P, accent, at, onNavigate, initialEntry
     const correct = idx === entry.question.correct;
     const now = Date.now();
     markRead(entry.id);
-    /* The first outcome of the day stands. Reopening and
-     * answering again cannot flip still loose to answered right
-     * with no spacing at all. */
-    const held = sessions[entry.id];
-    const answeredToday = held && typeof held === "object" && held.answeredAt && sameCalendarDay(held.answeredAt, now);
-    if (!answeredToday) markSession(entry.id, { answeredAt: now, correct });
-    /* One counted answer per due window: no record yet, or the
-     * record was due. Anything else is a same sitting retry and
-     * the ladder does not move. */
-    const counts = shouldScheduleEntryReview(reviewState, entry.id, now);
+    /* The first outcome of the day stands, held inside the
+     * merge against the fresh store. Reopening and answering
+     * again cannot flip still loose to answered right with no
+     * spacing at all, in this tab or a stale one. */
+    markSession(entry.id, { answeredAt: now, correct });
+    /* A finished Bench sitting is a learning day on her profile,
+     * the same as a finished review sitting, so the streak the
+     * public copy promises moves on a Bench only day. Calling
+     * it again the same day is harmless. */
+    recordNovaLearningDay();
+    /* One counted answer per due window, decided against the
+     * fresh review store: no record yet, or the record was due.
+     * Anything else is a same sitting retry and the ladder does
+     * not move. */
+    const { state: nextReview, counts } = applyEntryReview(loadObject(FN_REVIEW_KEY), entry.id, correct, now);
     setAnswerCounted(counts);
     if (counts) {
-      const next = scheduleEntryReview(reviewState, entry.id, correct, now);
-      setReviewState(next);
-      saveJSON(FN_REVIEW_KEY, next);
+      setReviewState(nextReview);
+      saveJSON(FN_REVIEW_KEY, nextReview);
       if (!isReview && correct) emitNovaActivity("review", "correct");
+    } else {
+      setReviewState(nextReview);
     }
   };
 
@@ -410,7 +435,7 @@ export default function FieldNotesView({ P, accent, at, onNavigate, initialEntry
     );
   }
 
-  const completedThreads = FIELD_NOTE_THREADS.filter((t) => threadProgress(t, readIds).complete);
+  const completedThreads = FIELD_NOTE_THREADS.filter((t) => threadProgress(t, readIds, sessions).complete);
   const onBench = facts.onBench || todayEntry;
   return (
     <div style={shell}>
@@ -559,6 +584,7 @@ export default function FieldNotesView({ P, accent, at, onNavigate, initialEntry
           {entries.map((entry, i) => {
             const rec = sessions[entry.id] || null;
             const recLabel = sessionDateLabel(rec);
+            const examined = entryExamined(entry.id, readIds, sessions);
             return (
               <button key={entry.id} onClick={() => openEntry(entry.id)} style={{
                 textAlign: "left",
@@ -570,7 +596,7 @@ export default function FieldNotesView({ P, accent, at, onNavigate, initialEntry
                 <span style={{ display: "block", fontSize: 16, color: REGISTER_INK.ink72, marginTop: 5, lineHeight: 1.5 }}>{entry.body.split(". ")[0]}.</span>
                 <span style={{ display: "block", fontSize: 14, color: REGISTER_GOLD, marginTop: 8 }}>
                   {rec && rec.answeredAt ? "Session · " + (recLabel || entry.dateLabel) + (rec.correct ? " · answered right" : " · still loose, it will come back around")
-                    : readIds.includes(entry.id) ? "Read · one question answered"
+                    : examined ? "Examined · in your record"
                     : rec && rec.openedAt ? "Opened · " + (recLabel || entry.dateLabel) + " · one question waiting"
                     : "Not examined yet · one question waiting"}
                 </span>
@@ -584,7 +610,7 @@ export default function FieldNotesView({ P, accent, at, onNavigate, initialEntry
         <p style={eyebrow}>THREADS SHE KEEPS</p>
         <div style={{ display: "grid", gap: 10 }}>
           {FIELD_NOTE_THREADS.map((t) => {
-            const prog = threadProgress(t, readIds);
+            const prog = threadProgress(t, readIds, sessions);
             return (
               <div key={t.id} style={{ ...REGISTER_EDGE, borderRadius: 16, border: "1px solid #2e2820", padding: "14px 16px", background: "#171410" }}>
                 <span style={{ display: "block", ...serif, fontSize: 18, fontWeight: 500, lineHeight: 1.35 }}>{t.title}</span>

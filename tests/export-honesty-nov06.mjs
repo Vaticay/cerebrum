@@ -177,7 +177,7 @@ const SEEDED_LEARN = {
   courses: [SEEDED_COURSE],
   claims: {},
   profile: { xp: 120, days: ["2026-11-04", "2026-11-05"], bridged: [], freezes: 2, freezeMilestone: 0, sparks: 7, loopDay: "", loop: null, reminderHour: null, leaguesOptIn: false },
-  builtinProgress: { lessons: { "lesson-1": { done: true, best: 0.9, completions: 2, mastered: false, completedAt: "2026-11-05", lastAt: "2026-11-05" } }, lastPathId: "", lastLessonId: "lesson-1" },
+  builtinProgress: { lessons: { "lesson-1": { done: true, best: 90, completions: 2, mastered: false, completedAt: "2026-11-05", lastAt: "2026-11-05" } }, lastPathId: "", lastLessonId: "lesson-1" },
   sound: true,
 };
 storage.setItem("cerebrum-learn2-courses", JSON.stringify(SEEDED_LEARN.courses));

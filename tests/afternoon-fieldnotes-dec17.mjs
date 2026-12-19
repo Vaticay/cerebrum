@@ -87,8 +87,12 @@ await test("six immediate answers through the gate move the ladder once", () => 
   assert.equal(state.e1.dueAt, NOW + 3 * DAY);
 });
 await test("the view gates scheduling and keeps the first outcome of the day", () => {
-  assert.ok(viewSrc.includes("shouldScheduleEntryReview(reviewState, entry.id, now)"), "answer does not gate scheduling");
-  assert.ok(viewSrc.includes("sameCalendarDay(held.answeredAt, now)"), "first outcome of the day is not kept");
+  // Evening wave Dec 18 (M2): the gate and the first outcome rule
+  // now run against the fresh store inside applyEntryReview and
+  // mergeSessionRecord, so a stale tab cannot overwrite the other
+  // tab. Behavior is pinned in evening-bench-dec18.
+  assert.ok(viewSrc.includes("applyEntryReview(loadObject(FN_REVIEW_KEY), entry.id, correct, now)"), "answer does not gate scheduling against the fresh store");
+  assert.ok(viewSrc.includes("mergeSessionRecord(loadObject(BENCH_SESSIONS_KEY), id, patch, Date.now())"), "first outcome of the day is not kept against the fresh store");
   assert.ok(viewSrc.includes("The ladder already has today covered."), "uncounted answer still claims the ladder recorded it");
 });
 await test("sameCalendarDay reads calendar days and refuses garbage", () => {

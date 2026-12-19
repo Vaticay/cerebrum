@@ -138,13 +138,29 @@ async function handleListCreators(request, env, cors) {
 
 async function handleCatalogList(request, env, cors) {
   await ensureTables(env);
+  /* The catalog is public, creator addresses are not (evening wave
+     Dec 18, lane D item M1). The list used to hand every guest the
+     full email of every creator, while the screen only ever shows
+     the part before the at sign. Now everyone gets that display
+     name, except the creator themselves and the founder, who still
+     get the full address so the client owner filter (createdBy
+     equals the signed in email, or founder) keeps working with no
+     client change. */
+  const { user, isFounder } = await founderCheck(request, env);
+  const callerEmail = user ? String(user.email || "").trim().toLowerCase() : "";
   const rows = await env.DB.prepare(
     "SELECT id, title, category, query, blurb, created_by, created_at FROM cortex_catalog ORDER BY created_at DESC LIMIT 200"
   ).all();
-  const entries = (rows.results || []).map((r) => ({
-    id: r.id, title: r.title, category: r.category, query: r.query,
-    blurb: r.blurb || "", createdBy: r.created_by, createdAt: r.created_at,
-  }));
+  const entries = (rows.results || []).map((r) => {
+    const creatorEmail = String(r.created_by || "").trim().toLowerCase();
+    const full = isFounder || (!!callerEmail && callerEmail === creatorEmail);
+    return {
+      id: r.id, title: r.title, category: r.category, query: r.query,
+      blurb: r.blurb || "",
+      createdBy: full ? r.created_by : creatorEmail.split("@")[0],
+      createdAt: r.created_at,
+    };
+  });
   return json({ ok: true, entries }, 200, cors);
 }
 

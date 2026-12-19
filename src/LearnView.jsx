@@ -181,6 +181,21 @@ export function retirePaperBackedLearning(courses, claims) {
     }
     if (kept.xpEarned != null) kept.xpEarned = cortexIsFiniteNumber(kept.xpEarned) ? Math.max(0, kept.xpEarned) : 0;
     if (kept.sourceCount != null) kept.sourceCount = cortexIsFiniteNumber(kept.sourceCount) ? Math.max(0, kept.sourceCount) : 0;
+    /* Completion counts heal at the same boundary (evening wave
+       Dec 18, lane D item L3): a negative or fractional count, or
+       an object where a count belongs, used to ride through and
+       hold the replay scale at full price forever, because the
+       count only rises for lessons not already finished. Whole
+       counts at or above zero survive, floored; anything else
+       drops, and the Player seeds a finished lesson with no
+       count as one completion, so its replay pays half. */
+    if (kept.xpCompletions != null) {
+      kept.xpCompletions = cortexIsPlainObject(kept.xpCompletions)
+        ? Object.fromEntries(Object.entries(kept.xpCompletions)
+          .filter(([, n]) => cortexIsFiniteNumber(n))
+          .map(([id, n]) => [id, Math.max(0, Math.floor(n))]))
+        : {};
+    }
     /* Crash shape only here: the quality gates in the full
        validator belong to the import file, and applying them at
        storage would silently delete legacy courses and mask the
@@ -264,6 +279,15 @@ function saveProfile(p) { saveJSON(PROFILE_KEY, p); }
 export const CORTEX_EXPORT_FORMAT = "cerebrum-cortex-progress";
 export const CORTEX_EXPORT_VERSION = 1;
 
+/* The Nova import size cap (evening wave Dec 18, lane D item
+   M6) mirrors the workspace import cap in settings.jsx, word
+   for word in the refusal, and the file handler checks it
+   before reading. The parser holds the same cap and the count
+   caps as locals, far above a real record, so a hostile or
+   simply wrong file is refused in plain words instead of
+   freezing the tab in the read and the validation loops. */
+export const CORTEX_IMPORT_MAX_BYTES = 50 * 1024 * 1024;
+
 /* The Nova tagline (renames, 2026-10-14). The owner ordered the
    learning product renamed from Cortex to Wick and then, the same
    day, rejected Wick and picked Nova himself, with Asta's line:
@@ -294,9 +318,11 @@ export function buildCortexExport(state, now = new Date()) {
   profile.days = cortexIsStringArray(profile.days) ? [...new Set(profile.days)] : [];
   if (profile.bridged != null && !cortexIsStringArray(profile.bridged)) profile.bridged = [];
   if (profile.freezes != null) profile.freezes = cortexIsFiniteNumber(profile.freezes)
-    ? Math.min(2, Math.max(0, profile.freezes)) : 2;
-  if (profile.freezeMilestone != null && !cortexIsFiniteNumber(profile.freezeMilestone)) profile.freezeMilestone = 0;
-  if (profile.sparks != null) profile.sparks = cortexIsFiniteNumber(profile.sparks) ? Math.max(0, profile.sparks) : 0;
+    ? Math.min(2, Math.max(0, Math.floor(profile.freezes))) : 2;
+  if (profile.freezeMilestone != null) profile.freezeMilestone = cortexIsFiniteNumber(profile.freezeMilestone)
+    ? Math.max(0, Math.floor(profile.freezeMilestone)) : 0;
+  if (profile.sparks != null) profile.sparks = cortexIsFiniteNumber(profile.sparks) ? Math.max(0, Math.floor(profile.sparks)) : 0;
+  if (profile.streak != null) profile.streak = cortexIsFiniteNumber(profile.streak) ? Math.max(0, Math.floor(profile.streak)) : 0;
   if (profile.loop != null && cortexLoopProblem(profile.loop)) profile.loop = null;
   const builtinProgress = cortexIsPlainObject(s.builtinProgress) && cortexIsPlainObject(s.builtinProgress.lessons)
     ? { ...s.builtinProgress, lessons: { ...s.builtinProgress.lessons } } : cortexEmptyBuiltinProgress();
@@ -305,9 +331,9 @@ export function buildCortexExport(state, now = new Date()) {
     if (!cortexIsPlainObject(rec)) { delete builtinProgress.lessons[key]; continue; }
     const kept = { ...rec };
     if (kept.best != null) kept.best = cortexIsFiniteNumber(kept.best)
-      ? Math.min(100, Math.max(0, kept.best)) : 0;
+      ? Math.min(100, Math.max(0, Math.floor(kept.best))) : 0;
     if (kept.completions != null) kept.completions = cortexIsFiniteNumber(kept.completions)
-      ? Math.max(0, kept.completions) : 0;
+      ? Math.max(0, Math.floor(kept.completions)) : 0;
     builtinProgress.lessons[key] = kept;
   }
   return {
@@ -448,6 +474,16 @@ function cortexCourseProblem(course, crashOnly) {
     return "That file's courses section holds a course whose word list is not readable. Nothing was imported.";
   }
   if (course.sourceCount != null && !cortexIsFiniteNumber(course.sourceCount)) return "That file's courses section holds a course whose details are not readable. Nothing was imported.";
+  /* Completion counts drive the replay scale (evening wave
+     Dec 18, lane D item L3): a negative count or an object in
+     place of a count imports as a lesson that pays full price
+     on every replay forever, so the file is refused here. A
+     fractional count is readable and floors in the retirement
+     pass the parser runs next, and stored counts heal there. */
+  if (course.xpCompletions != null && (!cortexIsPlainObject(course.xpCompletions)
+    || Object.values(course.xpCompletions).some((n) => !cortexIsFiniteNumber(n) || n < 0))) {
+    return "That file's courses section holds a course whose completion counts are not readable. Nothing was imported.";
+  }
   return null;
 }
 
@@ -464,17 +500,25 @@ function cortexClaimProblem(claim) {
     }
   }
   /* The review Player plays the stored card, so a claim without a
-     readable card is a claim that cannot be reviewed. The card is
-     held to the course question rules where it carries answers:
-     string words, a kind the Player knows, and a correct index
-     that lands inside its options. A correct index outside its
-     options can never be answered right, so the question would
-     reschedule as a miss forever and the queue would never clear.
-     A legacy card carrying neither options nor a correct index
-     still passes, as it always has. */
+     readable card is a claim that cannot be reviewed. Claim cards
+     are held to the same per kind shape rules course cards are
+     (evening wave Dec 18, lane D item H1). They used to get a
+     weaker pass: a match card with no pairs, an order card with
+     no items or repeated items, and a spot the error card with
+     no wrong index all imported clean, persisted, and then
+     crashed the Player or stuck the card so it could never be
+     answered right and rescheduled as a miss forever. The same
+     validator screens stored claims in the retirement pass, so
+     corrupt storage retires at load through this same path. No
+     legacy exception survives for a card the Player dereferences
+     or cannot score: a quiz with no options sticks the same way.
+     Paper and battle cards are the one pass, because the
+     retirement pass drops them whole and they are never played,
+     exactly as in a course. Reading cards are refused as claims:
+     there is nothing to answer, so nothing to review. */
   if (!cortexIsPlainObject(claim.card)) return "That file's review questions section holds a question with no card to show. Nothing was imported.";
   const card = claim.card;
-  if (card.kind != null && !["quiz", "cloze", "truefalse", "match", "order", "visualq", "spoterror", "predict", "build", "note", "deepen", "summary", "paper", "battle"].includes(card.kind)) {
+  if (!["quiz", "cloze", "truefalse", "match", "order", "visualq", "spoterror", "predict", "build", "note", "deepen", "summary", "paper", "battle"].includes(card.kind)) {
     return "That file's review questions section holds a card Nova does not know how to play. Nothing was imported.";
   }
   for (const field of ["question", "prompt", "statement", "why", "title", "text", "kicker", "outcome", "fix", "vocab", "visual", "claimId"]) {
@@ -486,6 +530,10 @@ function cortexClaimProblem(claim) {
     || (card.diagram.caption != null && typeof card.diagram.caption !== "string"))) {
     return "That file's review questions section holds a question card whose diagram is not readable. Nothing was imported.";
   }
+  if (card.kind === "paper" || card.kind === "battle") return null;
+  if (card.kind === "note" || card.kind === "deepen" || card.kind === "summary") {
+    return "That file's review questions section holds a reading card where a question belongs. Nothing was imported.";
+  }
   if ((card.options == null) !== (card.correct == null)) {
     return "That file's review questions section holds a question card whose answers are not readable. Nothing was imported.";
   }
@@ -494,20 +542,39 @@ function cortexClaimProblem(claim) {
     || !Number.isInteger(card.correct) || card.correct < 0 || card.correct >= card.options.length)) {
     return "That file's review questions section holds a question card whose answers are not readable. Nothing was imported.";
   }
-  if (card.kind === "truefalse" && card.answer != null && (typeof card.answer !== "boolean"
-    || (card.correct != null && card.correct !== (card.answer ? 0 : 1)))) {
+  if ((card.kind === "quiz" || card.kind === "cloze" || card.kind === "visualq" || card.kind === "predict")
+    && card.options == null) {
+    return "That file's review questions section holds a question card whose answers are not readable. Nothing was imported.";
+  }
+  /* True or false consistency, the course rule: the statement,
+     the boolean answer, the two options the Player shuffles, and
+     a correct index that agrees with the answer, or the right
+     answer can never score. */
+  if (card.kind === "truefalse" && (typeof card.statement !== "string" || !card.statement
+    || typeof card.answer !== "boolean"
+    || !Array.isArray(card.options) || card.options.length !== 2
+    || !card.options.every((o) => typeof o === "string" && o)
+    || !Number.isInteger(card.correct) || card.correct !== (card.answer ? 0 : 1))) {
     return "That file's review questions section holds a true or false card with no answer. Nothing was imported.";
   }
-  if (card.kind === "match" && card.pairs != null && (!Array.isArray(card.pairs)
-    || card.pairs.some((p) => !cortexIsPlainObject(p) || typeof p.left !== "string" || typeof p.right !== "string"))) {
+  /* The floors mirror the course rules: a match, order, or build
+     card below its floor, past its ceiling, or with a repeated
+     side or item can never be completed in the Player, because
+     placed and matched entries are stored by value. */
+  if (card.kind === "match" && (!Array.isArray(card.pairs) || card.pairs.length < 3 || card.pairs.length > 6
+    || card.pairs.some((pair) => !cortexIsPlainObject(pair) || typeof pair.left !== "string" || !pair.left || typeof pair.right !== "string" || !pair.right)
+    || new Set(card.pairs.map((pair) => pair.left)).size !== card.pairs.length
+    || new Set(card.pairs.map((pair) => pair.right)).size !== card.pairs.length)) {
     return "That file's review questions section holds a matching card whose pairs are not readable. Nothing was imported.";
   }
-  if ((card.kind === "order" || card.kind === "build") && card.items != null
-    && (!Array.isArray(card.items) || !card.items.every((item) => typeof item === "string"))) {
+  if ((card.kind === "order" || card.kind === "build") && (!Array.isArray(card.items) || card.items.length < 3 || card.items.length > 6
+    || !card.items.every((item) => typeof item === "string" && item)
+    || new Set(card.items).size !== card.items.length)) {
     return "That file's review questions section holds an ordering card whose items are not readable. Nothing was imported.";
   }
-  if (card.kind === "spoterror" && card.parts != null
-    && (!Array.isArray(card.parts) || !card.parts.every((part) => typeof part === "string"))) {
+  if (card.kind === "spoterror" && (!Array.isArray(card.parts) || card.parts.length < 3 || card.parts.length > 6
+    || !card.parts.every((part) => typeof part === "string" && part)
+    || !Number.isInteger(card.wrong) || card.wrong < 0 || card.wrong >= card.parts.length)) {
     return "That file's review questions section holds a spot the error card whose pieces are not readable. Nothing was imported.";
   }
   return null;
@@ -557,8 +624,18 @@ export function cortexLoopProblem(loop) {
    so a malformed or foreign file provably changes nothing. A file
    from a newer Cortex is refused rather than guessed at. */
 export function parseCortexImport(text) {
+  /* The text length cap runs before the parse, so a file past
+     the size the handler would have refused is refused here too
+     when the parser is handed text directly, in the same words
+     the workspace import uses. The count caps below (a thousand
+     courses, ten thousand review questions, ten thousand
+     learned or bridged days) sit far above a real record. */
+  const raw = String(text == null ? "" : text);
+  if (raw.length > 50 * 1024 * 1024) {
+    return cortexImportFailure("That file is too large to import here. Nothing was imported.");
+  }
   let data;
-  try { data = JSON.parse(String(text == null ? "" : text)); }
+  try { data = JSON.parse(raw); }
   catch { return cortexImportFailure("That file could not be read. It is not valid JSON."); }
   if (!cortexIsPlainObject(data) || data.format !== CORTEX_EXPORT_FORMAT) {
     return cortexImportFailure("That file is not a Nova progress file. Nothing was imported.");
@@ -572,6 +649,9 @@ export function parseCortexImport(text) {
   if (!Array.isArray(data.courses)) {
     return cortexImportFailure("That file is missing its courses section. Nothing was imported.");
   }
+  if (data.courses.length > 1000) {
+    return cortexImportFailure("That file holds more Nova progress than this browser can take in one go. Nothing was imported.");
+  }
   for (const course of data.courses) {
     const problem = cortexCourseProblem(course);
     if (problem) return cortexImportFailure(problem);
@@ -579,12 +659,19 @@ export function parseCortexImport(text) {
   if (!cortexIsPlainObject(data.claims)) {
     return cortexImportFailure("That file is missing its review questions section. Nothing was imported.");
   }
+  if (Object.keys(data.claims).length > 10000) {
+    return cortexImportFailure("That file holds more Nova progress than this browser can take in one go. Nothing was imported.");
+  }
   for (const claim of Object.values(data.claims)) {
     const problem = cortexClaimProblem(claim);
     if (problem) return cortexImportFailure(problem);
   }
   if (!cortexIsPlainObject(data.profile)) {
     return cortexImportFailure("That file is missing its profile section. Nothing was imported.");
+  }
+  if ((Array.isArray(data.profile.days) && data.profile.days.length > 10000)
+    || (Array.isArray(data.profile.bridged) && data.profile.bridged.length > 10000)) {
+    return cortexImportFailure("That file holds more Nova progress than this browser can take in one go. Nothing was imported.");
   }
   /* The profile is small and every real export writes all of it,
      so an empty or partial profile is a corrupt one: touchStreak
@@ -630,15 +717,19 @@ export function parseCortexImport(text) {
   profile.xp = Math.max(0, profile.xp);
   profile.days = [...new Set(profile.days)];
   if (profile.bridged != null) profile.bridged = [...new Set(profile.bridged)];
-  if (profile.freezes != null) profile.freezes = Math.min(2, Math.max(0, profile.freezes));
-  if (profile.freezeMilestone != null) profile.freezeMilestone = Math.max(0, profile.freezeMilestone);
-  if (profile.sparks != null) profile.sparks = Math.max(0, profile.sparks);
-  if (profile.streak != null) profile.streak = cortexIsFiniteNumber(profile.streak) ? Math.max(0, profile.streak) : 0;
+  /* Counts floor where they clamp (evening wave Dec 18, lane D
+     item L3): a fractional freeze, Spark, or streak used to
+     import as written and her memory line could speak a
+     fractional streak from such a record. */
+  if (profile.freezes != null) profile.freezes = Math.min(2, Math.max(0, Math.floor(profile.freezes)));
+  if (profile.freezeMilestone != null) profile.freezeMilestone = Math.max(0, Math.floor(profile.freezeMilestone));
+  if (profile.sparks != null) profile.sparks = Math.max(0, Math.floor(profile.sparks));
+  if (profile.streak != null) profile.streak = cortexIsFiniteNumber(profile.streak) ? Math.max(0, Math.floor(profile.streak)) : 0;
   const builtinProgress = { ...data.builtinProgress, lessons: { ...data.builtinProgress.lessons } };
   for (const key of Object.keys(builtinProgress.lessons)) {
     const rec = { ...builtinProgress.lessons[key] };
-    if (rec.best != null) rec.best = Math.min(100, Math.max(0, rec.best));
-    if (rec.completions != null) rec.completions = Math.max(0, rec.completions);
+    if (rec.best != null) rec.best = Math.min(100, Math.max(0, Math.floor(rec.best)));
+    if (rec.completions != null) rec.completions = Math.max(0, Math.floor(rec.completions));
     builtinProgress.lessons[key] = rec;
   }
   return {
@@ -776,6 +867,20 @@ function streakOnRead(profile) {
     }
   }
   return { ...base, freezes, streak };
+}
+
+/* Record today as a learning day from outside the Nova home
+   (evening wave Dec 18, lane D item M4 ruling): a finished
+   Bench sitting counts toward the streak the way a finished
+   review sitting already does, so a Bench only day cannot
+   break a run the reader kept with her daily. The profile is
+   loaded fresh from storage, so no stale tab copy is trusted,
+   and touchStreak does the rest, freeze bridging included,
+   and saves. A corrupt or missing profile heals through
+   loadProfile, so this never throws on stored shape. The
+   saved profile comes back for the caller to show. */
+export function recordNovaLearningDay() {
+  return touchStreak(loadProfile());
 }
 
 /* ── claim scheduling (FSRS lite) ────────────────────────────────── */
@@ -4617,7 +4722,35 @@ export function computeNovaMemory(profile, progress, now = Date.now()) {
     const t0 = Date.parse(days.slice().sort()[0] + "T00:00:00");
     if (!Number.isNaN(t0)) daysKnown = Math.max(0, Math.floor((now - t0) / 86400000));
   }
-  const streak = typeof p.streak === "number" ? p.streak : 0;
+  /* The streak is computed from the days list, never read off
+     the stored profile (evening wave Dec 18, lane D item M3).
+     The stored number is only recomputed when a lesson finishes
+     or the Nova home mounts, so away from the home she used to
+     announce a run that ended days ago, contradicting the
+     streak the home itself shows. The run logic mirrors
+     streakOnRead exactly, against the day this memory is read:
+     the run ending today, or yesterday while today is open, or
+     the day before when yesterday was missed and a freeze is
+     held to bridge it. Anything older reads zero. */
+  const daySet = new Set(days);
+  const freezesHeld = typeof p.freezes === "number" && Number.isFinite(p.freezes)
+    ? Math.min(2, Math.max(0, Math.floor(p.freezes))) : 2;
+  const keyAt = (offset) => {
+    const d = new Date(now);
+    d.setDate(d.getDate() + offset);
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  };
+  let cursor = null;
+  if (daySet.has(keyAt(0))) cursor = 0;
+  else if (daySet.has(keyAt(-1))) cursor = -1;
+  else if (freezesHeld > 0 && daySet.has(keyAt(-2))) cursor = -2;
+  let streak = 0;
+  if (cursor !== null) {
+    for (let i = cursor; ; i--) {
+      if (daySet.has(keyAt(i))) streak++;
+      else break;
+    }
+  }
   let furthest = null;
   const byCategory = {};
   for (const path of [...LEARNING_PATHS, ...TOPIC_COURSES]) {
@@ -5111,9 +5244,9 @@ function loadBuiltinProgress() {
     const kept = { ...rec };
     if (kept.done != null) kept.done = kept.done === true;
     if (kept.best != null) kept.best = cortexIsFiniteNumber(kept.best)
-      ? Math.min(100, Math.max(0, kept.best)) : 0;
+      ? Math.min(100, Math.max(0, Math.floor(kept.best))) : 0;
     if (kept.completions != null) kept.completions = cortexIsFiniteNumber(kept.completions)
-      ? Math.max(0, kept.completions) : 0;
+      ? Math.max(0, Math.floor(kept.completions)) : 0;
     if (kept.mastered != null) kept.mastered = kept.mastered === true;
     if (kept.reviewMastered != null) kept.reviewMastered = kept.reviewMastered === true;
     if (kept.completedAt != null && typeof kept.completedAt !== "string") delete kept.completedAt;
@@ -15364,6 +15497,14 @@ export default function LearnView({ P, accent, at, onNavigate }) {
 
   const importProgressFile = (file) => {
     if (!file) return;
+    /* The same pre read size refusal the workspace import uses
+       (evening wave Dec 18, lane D item M6), cap and words
+       mirrored, so an oversize file is refused before it is
+       read whole into the tab. */
+    if (file.size > CORTEX_IMPORT_MAX_BYTES) {
+      setProgressMsg("That file is too large to import here. Nothing was imported.");
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const parsed = parseCortexImport(String(reader.result || ""));
@@ -15400,6 +15541,28 @@ export default function LearnView({ P, accent, at, onNavigate }) {
        day and spends no freeze; finishing a lesson or a
        review is what touches it. */
     setProfile(streakOnRead(loadProfile()));
+  }, []);
+
+  /* Cross tab guard (evening wave Dec 18, lane D item M2, Nova
+     half): this tab used to hold its mount snapshot whole, so a
+     tab left open while Clear everything ran in another tab
+     wrote the cleared record back on its next save, and two
+     tabs learning at once overwrote each other whole. A storage
+     event only fires in the other tabs, never the writer, so
+     reloading Nova state here when another tab writes or clears
+     one of her keys keeps this tab honest: its next write starts
+     from what storage actually holds. A null key is a whole
+     store clear and reloads everything the same way. */
+  useEffect(() => {
+    const onStorage = (e) => {
+      if (e.key != null && ![COURSES_KEY, CLAIMS_KEY, PROFILE_KEY, BUILTIN_PROGRESS_KEY, SOUND_KEY].includes(e.key)) return;
+      refresh();
+      setProfile(streakOnRead(loadProfile()));
+      setBuiltinProgress(loadBuiltinProgress());
+      setSoundOn(loadJSON(SOUND_KEY, false) === true);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
   /* Mounting this view is a Nova tab visit (2026-10-15):
