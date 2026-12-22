@@ -70,7 +70,7 @@ const region = (src, from, to) => {
 const storage = makeStorage(null);
 const SETTINGS_NAMES = ["WORKSPACE_INBOX_DRAFTS_KEY", "WORKSPACE_INBOX_OUTBOX_KEY", "WORKSPACE_LEARN_KEYS",
   "WORKSPACE_BENCH_KEYS", "WORKSPACE_DERIVE_KEY", "WORKSPACE_AWAY_KEY", "workspaceIsPlainObject",
-  "workspaceReadJSON", "readWorkspaceDeriveState", "readWorkspaceAwayState", "buildWorkspaceDocument",
+  "workspaceReadJSON", "readWorkspaceDeriveState", "workspaceCheckedDois", "readWorkspaceAwayState", "buildWorkspaceDocument",
   "planWorkspacePreferences", "planWorkspaceBenchState", "planWorkspaceDeriveState", "planWorkspaceAwayState",
   "planWorkspaceImport", "applyWorkspaceBenchState", "applyWorkspaceDeriveState", "applyWorkspaceAwayState",
   "applyWorkspaceStorageSections", "clearWorkspaceBenchState", "clearWorkspaceDeriveState",

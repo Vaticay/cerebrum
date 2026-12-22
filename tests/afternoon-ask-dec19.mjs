@@ -166,7 +166,7 @@ test("M3 handleDeskAsk checks busy before switching views and queues", () => {
 });
 test("M3 queued Desk question runs when the search finishes and says so on screen", () => {
   has(app, "queuedDeskQuestion", "no visible queued question state");
-  has(app, "Your Desk question is next", "queued note copy missing");
+  has(app, "Your next question is waiting", "queued note copy missing");
   const effect = sliceFrom("pendingDeskAskRef.current = null", "const handleDeskOpenItem");
   has(effect, "askRef.current", "queued question never runs");
 });

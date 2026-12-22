@@ -24,6 +24,33 @@ import { normalizeDoiBare } from "../doiNormalize.js";
 
 export const AWAY_STORE_KEY = "cerebrum-away-v1";
 const SEEN_CAP = 200;
+const CHECKED_CAP = 5000;
+
+/* The reading position is per DOI, not per visit (evening
+   Dec 22, lane B, hunter item 4). The Desk is the home, so it
+   mounts before the signed in pull merges account saved papers.
+   A visit stamp advanced at mount moved past news for papers
+   that arrived seconds later, and that news was never delivered
+   on this device. checkedDois records when each DOI was last
+   actually checked here. A DOI first seen on this device
+   fetches from when the work was held, its saved stamp, so a
+   late arriving account paper keeps its news. checkedSeeded
+   marks that the per DOI record exists, so a store written
+   before it can seed the DOIs present at the first new check
+   at the old visit boundary instead of flooding old news. */
+function cleanCheckedDois(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [key, value] of Object.entries(raw)) {
+    const doi = normalizeDoiBare(typeof key === "string" ? key : "");
+    const ms = Number(value);
+    if (doi && Number.isFinite(ms) && ms > 0) out[doi] = Math.floor(ms);
+  }
+  const entries = Object.entries(out);
+  if (entries.length <= CHECKED_CAP) return out;
+  entries.sort((a, b) => b[1] - a[1]);
+  return Object.fromEntries(entries.slice(0, CHECKED_CAP));
+}
 
 export function emptyAwayStore() {
   return { lastVisitMs: 0, seenIds: [] };
@@ -38,6 +65,8 @@ export function loadAwayStore() {
     return {
       lastVisitMs: Number(parsed.lastVisitMs) || 0,
       seenIds: Array.isArray(parsed.seenIds) ? parsed.seenIds.filter((n) => Number.isFinite(Number(n))).map(Number) : [],
+      checkedDois: cleanCheckedDois(parsed.checkedDois),
+      checkedSeeded: parsed.checkedSeeded === true,
     };
   } catch {
     return emptyAwayStore();
@@ -46,9 +75,14 @@ export function loadAwayStore() {
 
 export function saveAwayStore(store) {
   try {
+    const checkedDois = cleanCheckedDois(store && store.checkedDois);
+    const seeded = !!(store && store.checkedSeeded);
     localStorage.setItem(AWAY_STORE_KEY, JSON.stringify({
       lastVisitMs: Number(store && store.lastVisitMs) || 0,
       seenIds: (store && Array.isArray(store.seenIds) ? store.seenIds : []).slice(-SEEN_CAP),
+      ...(seeded || Object.keys(checkedDois).length
+        ? { checkedDois, checkedSeeded: seeded }
+        : {}),
     }));
   } catch {
     /* private mode: the news is rebuilt next visit, nothing breaks */
@@ -78,6 +112,102 @@ export function heldDois(doc, saved) {
   for (const s of steps) if (s && s.source) add(s.source.doi);
   for (const s of Array.isArray(saved) ? saved : []) if (s) add(s.doi);
   return out;
+}
+
+/* When each held DOI started being held, as far as the records
+   say: a saved paper carries its saved stamp, in milliseconds
+   or as a date string. A claim step carries no stamp, so its
+   DOI reads 0, unknown, and the check falls back to the visit
+   boundary for it. The earliest stamp wins when both hold it. */
+export function heldDoiSince(doc, saved) {
+  const out = {};
+  const stampOf = (raw) => {
+    const n = Number(raw);
+    if (Number.isFinite(n) && n > 0) return Math.floor(n);
+    const parsed = typeof raw === "string" ? Date.parse(raw) : NaN;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  };
+  const add = (rawDoi, rawStamp) => {
+    const doi = normalizeDoiClient(rawDoi);
+    if (!doi) return;
+    const stamp = stampOf(rawStamp);
+    if (!(doi in out) || (stamp > 0 && (out[doi] === 0 || stamp < out[doi]))) {
+      out[doi] = stamp;
+    }
+  };
+  const steps = doc && Array.isArray(doc.steps) ? doc.steps : [];
+  for (const s of steps) if (s && s.source) add(s.source.doi, 0);
+  for (const s of Array.isArray(saved) ? saved : []) {
+    if (s) add(s.doi, s.savedAt || s.createdAt);
+  }
+  return out;
+}
+
+/* Plan one away check against the reading position. Returns
+   the DOIs to fetch, the boundary each one fetches from, and
+   the single earliest boundary the fetch itself can use, with
+   filterAwayEvents applying each DOI boundary to the answer.
+   A first visit fetches nothing and seeds what is present, the
+   old silent stamp. A store from before per DOI checking
+   fetches what is present from the old visit boundary, so old
+   news does not flood back. After that, a checked DOI fetches
+   from its own last check, and a DOI first seen here fetches
+   from when the work was held. */
+export function planAwayCheck(store, doc, saved, now) {
+  const at = Number(now) || Date.now();
+  const held = heldDoiSince(doc, saved);
+  const dois = Object.keys(held);
+  const lastVisitMs = Number(store && store.lastVisitMs) || 0;
+  const seeded = !!(store && store.checkedSeeded);
+  const checked = cleanCheckedDois(store && store.checkedDois);
+  const sinceByDoi = {};
+  if (!lastVisitMs && !seeded) {
+    for (const doi of dois) sinceByDoi[doi] = at;
+    return { dois: [], heldDois: dois, sinceByDoi, fetchSince: at, firstVisit: true };
+  }
+  for (const doi of dois) {
+    if (!seeded) sinceByDoi[doi] = lastVisitMs;
+    else if (checked[doi]) sinceByDoi[doi] = checked[doi];
+    else sinceByDoi[doi] = held[doi] > 0 ? held[doi] : lastVisitMs;
+  }
+  const fetchSince = dois.length ? Math.min(...dois.map((d) => sinceByDoi[d])) : at;
+  return { dois, heldDois: dois, sinceByDoi, fetchSince, firstVisit: false };
+}
+
+/* Keep only the events past their own DOI boundary. The fetch
+   asks from the earliest boundary in the batch, so an event
+   for a paper held only recently can arrive from before it
+   was held, and an event for a DOI already checked can arrive
+   from before that check. Neither is news. */
+export function filterAwayEvents(events, sinceByDoi) {
+  const since = sinceByDoi && typeof sinceByDoi === "object" ? sinceByDoi : {};
+  return (Array.isArray(events) ? events : []).filter((event) => {
+    if (!event) return false;
+    const doi = normalizeDoiClient(event.doi);
+    if (!doi || !(doi in since)) return false;
+    return (Number(event.changedAt) || 0) > since[doi];
+  });
+}
+
+/* Record a delivered check. Only the DOIs the plan held move,
+   each to now, beside the visit stamp and the shown ids. The
+   caller applies this only after the fetch landed whole, so a
+   failed fetch advances nothing. */
+export function applyAwayCheck(store, plan, lines, now) {
+  const at = Number(now) || Date.now();
+  const checkedDois = cleanCheckedDois(store && store.checkedDois);
+  for (const doi of (plan && Array.isArray(plan.heldDois) ? plan.heldDois : [])) {
+    checkedDois[doi] = at;
+  }
+  return {
+    lastVisitMs: at,
+    seenIds: [
+      ...(store && Array.isArray(store.seenIds) ? store.seenIds : []),
+      ...(Array.isArray(lines) ? lines.map((l) => l && l.id).filter((id) => id != null) : []),
+    ],
+    checkedDois: cleanCheckedDois(checkedDois),
+    checkedSeeded: true,
+  };
 }
 
 /* How many lines in the working rest on one step, counted through

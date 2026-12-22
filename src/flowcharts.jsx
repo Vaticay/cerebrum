@@ -15,7 +15,7 @@ import { Icon, UIButton, UISelect, SHADOW, withAlpha, FONT_SIZES, STATUS, Z, TRA
 import { getCookie, __cbMotionCache, cbMotionCacheSet, download, toast } from "./appUtils.js";
 import { cbDialogLockScroll, cbDialogUnlockScroll } from "./scrollLock.js";
 import { historyNav } from "./historyNav.js";
-import { fcExtractSteps, fcCompressStep, fcLabelFromSentence, fcWrapBounded, fcCoerceStepType, fcStepFromNode, fcStepsFromChart, fcChartSources, fcHasLabelledStep, fcMoveStep, fcChartNeedsConversion, fcSplitSentences, fcBuildChain, FC_LABEL_MAX } from "./fcLabel.js";
+import { fcExtractSteps, fcCompressStep, fcLabelFromSentence, fcWrapBounded, fcCoerceStepType, fcStepFromNode, fcStepsFromChart, fcChartSources, fcHasLabelledStep, fcMoveStep, fcChartNeedsConversion, fcSplitSentences, fcUsedSentenceIndexes, fcBuildChain, FC_LABEL_MAX } from "./fcLabel.js";
 import { safeHref } from "./textUtils.js";
 
 
@@ -845,7 +845,8 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
       bootTitle = docTitle || "";
       bootUsedAnswer = true;
       if (bootSteps.length < 2) {
-        bootNote = { text: answerText, sentences: fcSplitSentences(answerText, propSources.length), kind: "answer", sources: propSources, used: [] };
+        const sentences = fcSplitSentences(answerText, propSources.length);
+        bootNote = { text: answerText, sentences, kind: "answer", sources: propSources, used: fcUsedSentenceIndexes(sentences, bootSteps) };
       }
     }
     bootRef.current = { steps: bootSteps, title: bootTitle, id: bootId, sources: bootSources, direction: bootDirection, storedDirection: bootStoredDirection, usedAnswer: bootUsedAnswer, readOnly: bootReadOnly, note: bootNote };
@@ -951,10 +952,18 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
     : [];
   const exampleBuilt = exampleSteps.length >= 2 ? dsBuild(exampleSteps, "down", [examplePaper]) : null;
 
+  /* Snapshots carry the sentence picker and the saved baseline
+     with the steps (evening Dec 22, lane B, hunter items 6 and
+     7). Without the picker, undoing one added sentence closed
+     it for the rest. Without the baseline, undo after a load
+     restored the old work under the loaded diagram baseline,
+     so clean work read unsaved and the guards armed. */
   const snapNow = () => ({
     steps, title, sources: activeSources, id: currentId, direction, readOnly,
     storedDirection: storedDirectionRef.current,
     directionChosen: directionChosenRef.current,
+    extractNote,
+    baseline: baselineRef.current,
   });
   /* Typing coalesces into one history entry per field visit, so
      Undo takes back a sentence or a deleted step, not one letter
@@ -982,7 +991,8 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
     historyCoalesceRef.current = { key: "", at: 0 };
     setReadOnly(snap.readOnly);
     setSelectedId(snap.steps.length ? snap.steps[0].id : null);
-    setExtractNote(null);
+    setExtractNote(snap.extractNote || null);
+    if (snap.baseline != null) baselineRef.current = snap.baseline;
     setSaveState("idle");
     setSaveNote("");
   };
@@ -1071,7 +1081,8 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
 
   const noteFor = (text, extracted, kind, srcs) => {
     if (extracted.length >= 2) return null;
-    return { text, sentences: fcSplitSentences(text, Array.isArray(srcs) ? srcs.length : 0), kind, sources: srcs, used: [] };
+    const sentences = fcSplitSentences(text, Array.isArray(srcs) ? srcs.length : 0);
+    return { text, sentences, kind, sources: srcs, used: fcUsedSentenceIndexes(sentences, extracted) };
   };
 
   const loadLatest = () => {
@@ -1184,6 +1195,14 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
     const next = [...steps, step];
     applySteps(next);
     setSelectedId(step.id);
+    /* The tap that asked for a step is a tap that wants to type in
+       it. Without this the new empty field sat unfocused and the
+       next tap had to find it first (cold demo hunt, Dec 22 2026). */
+    requestAnimationFrame(() => {
+      const row = document.getElementById(`ds-step-${step.id}`);
+      const field = row && row.querySelector("input");
+      if (field) { field.focus(); field.scrollIntoView({ block: "center" }); }
+    });
   };
 
   const doSave = async () => {
@@ -1415,6 +1434,15 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
     transition: "border-color 200ms var(--cb-ease)",
   };
 
+  /* Empty studio leads with the work (evening Dec 22, lane B,
+     hunter item 5). At phone width the first screen was title,
+     arrange, export and save for a diagram that does not exist,
+     the quota line, and four start choices, with no canvas and
+     no step input visible. While no step exists, arrange, finish,
+     and quota wait, the steps and canvas lead, and the start
+     choices sit below them. */
+  const studioEmpty = steps.length === 0;
+
   const quotaLine = tier === "pro"
     ? "Pro plan: you can save as many new diagrams as you want. There is no limit."
     : tier === "lite"
@@ -1456,6 +1484,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
             disabled={readOnly}
             style={{ ...fieldStyle, flex: "1 1 180px", minWidth: 0, background: P.surface }}
           />
+          {!studioEmpty && (
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <span style={groupLabelStyle}>Arrange</span>
             <div role="group" aria-label="Which way the steps run" style={{ display: "inline-flex", border: `1px solid ${P.line2}`, borderRadius: RADIUS.sm, padding: 3, gap: 2 }}>
@@ -1471,14 +1500,16 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
               </button>
             </div>
           </div>
-          {dialog && (
+          )}
+          {dialog && !studioEmpty && (
             <button type="button" onClick={() => guardLoad("a new diagram", resetStudio)} style={btnStyle}>
               Make a diagram in Diagram Studio
             </button>
           )}
           <div style={{ display: "flex", flexDirection: "column", gap: 4, marginLeft: "auto" }}>
-            <span style={groupLabelStyle}>Finish</span>
+            {!studioEmpty && <span style={groupLabelStyle}>Finish</span>}
             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              {!studioEmpty && (
               <div ref={exportWrapRef} style={{ position: "relative" }}>
                 <button type="button" onClick={() => setExportOpen((v) => !v)} aria-expanded={exportOpen} style={btnStyle}>
                   Export
@@ -1494,19 +1525,24 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
                   </div>
                 )}
               </div>
+              )}
+              {!studioEmpty && (
               <button type="button" onClick={doSave} disabled={saveState === "saving" || readOnly}
                 style={{ ...btnStyle, background: accent, color: at, border: `1px solid ${accent}`, opacity: saveState === "saving" || readOnly ? 0.6 : 1 }}>
                 Save
               </button>
+              )}
               {dialog && onClose && (
                 <button type="button" onClick={requestClose} style={btnStyle}>Close</button>
               )}
             </div>
           </div>
         </div>
+        {!studioEmpty && (
         <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, lineHeight: 1.4 }}>
           {quotaLine}
         </div>
+        )}
         {dirty && saveState !== "saving" && (
           <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, lineHeight: 1.4 }}>You have changes that are not saved yet. Press Save to keep them.</div>
         )}
@@ -1580,12 +1616,14 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
 
       {/* Source choices, the Start group of the toolbar */}
       {!dialog && (
-        <div className={dsPanelD1} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <div className={dsPanelD1} style={{ display: "flex", flexDirection: "column", gap: 10, order: studioEmpty ? 3 : 0 }}>
           <span style={groupLabelStyle}>Start</span>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {!studioEmpty && (
             <button type="button" onClick={() => guardLoad("a new diagram", resetStudio)} style={tabStyle(false)}>
               Make a diagram in Diagram Studio
             </button>
+            )}
             <button type="button" aria-pressed={false} disabled={!latestAnswer}
               onClick={loadLatest}
               style={{ ...tabStyle(false), opacity: latestAnswer ? 1 : 0.5, cursor: latestAnswer ? "pointer" : "not-allowed" }}>
@@ -1661,7 +1699,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
       {/* Extraction found too little: say so, show the source text, and
           let the user pick sentences from it as steps. */}
       {extractNote && (
-        <div className="cb-ds-detail" style={{ background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+        <div className="cb-ds-detail" style={{ background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 14, display: "flex", flexDirection: "column", gap: 10, order: studioEmpty ? 1 : 0 }}>
           <div style={{ fontSize: FONT_SIZES.body, color: P.ink, lineHeight: 1.5 }}>
             {steps.length === 0
               ? "We could not find any steps in this text. It may be written as long sentences with no list. The text is below. Press Use this as a step next to any sentence you want in your diagram."
@@ -1696,14 +1734,16 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
       )}
 
       {/* Main area */}
-      <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", flexWrap: isMobile ? "wrap" : "nowrap", gap: 14, alignItems: "stretch" }}>
+      <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", flexWrap: isMobile ? "wrap" : "nowrap", gap: 14, alignItems: "stretch", order: studioEmpty ? 2 : 0 }}>
         <div className={dsPanelD2} style={{ order: isMobile ? 3 : 1, flex: "1 1 auto", minWidth: 0, maxWidth: isMobile ? "none" : "calc(100% - 374px)", background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 14, boxShadow: P.shadowSm, backgroundImage: `radial-gradient(${P.line2} 1px, transparent 1.2px)`, backgroundSize: "22px 22px" }}>
+          {!studioEmpty && (
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
             <button type="button" onClick={fitZoom} style={smallBtnStyle}>Fit whole diagram</button>
             <button type="button" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.1, Math.round((z - 0.1) * 100) / 100))} style={smallBtnStyle}>Zoom out</button>
             <span style={{ fontSize: FONT_SIZES.caption, color: P.faint, minWidth: 44, textAlign: "center" }}>{`${Math.round(displayScale * 100)}%`}</span>
             <button type="button" aria-label="Zoom in" onClick={() => setZoom((z) => Math.min(2, Math.round((z + 0.1) * 100) / 100))} style={smallBtnStyle}>Zoom in</button>
           </div>
+          )}
           {acrossTooSmall && (
             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
               <span style={{ fontSize: FONT_SIZES.body, color: P.ink2, lineHeight: 1.45 }}>
@@ -1774,15 +1814,17 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
 
         {/* The one step list, always visible. Each row owns its label,
             kind, detail, and source as one unit. */}
-        <div className={dsPanelD2} style={{ order: isMobile ? 1 : 2, width: isMobile ? "auto" : 360, flexShrink: 0, background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 14, boxShadow: P.shadowSm }}>
+        <div className={dsPanelD2} style={{ order: isMobile ? 1 : 2, width: isMobile ? "auto" : 360, flexShrink: 0, minWidth: 0, maxWidth: "100%", boxSizing: "border-box", background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 14, boxShadow: P.shadowSm }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
             <span style={{ ...TYPE.subhead, color: P.ink, flex: "1 1 auto" }}>Steps, in order</span>
             <button type="button" onClick={undo} disabled={!past.length} style={{ ...smallBtnStyle, opacity: past.length ? 1 : 0.5 }}>Undo</button>
             <button type="button" onClick={redo} disabled={!future.length} style={{ ...smallBtnStyle, opacity: future.length ? 1 : 0.5 }}>Redo</button>
           </div>
+          {!studioEmpty && (
           <div style={{ fontSize: FONT_SIZES.label, color: P.faint, lineHeight: 1.55, marginBottom: 10 }}>
             The picture is drawn from this list, in order. Step 1 is at the top, and an arrow joins each step to the next one. Pick Plain step for your own words, or Step backed by a paper when the words come from a paper.
           </div>
+          )}
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             {steps.map((step, i) => {
               const stepSource = typeof step.sourceIdx === "number" && Array.isArray(activeSources) ? activeSources[step.sourceIdx] || null : null;

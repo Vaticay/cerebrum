@@ -98,6 +98,14 @@ await test("the contract names the five remainder blocks and carries no dash cha
     "citation permission protocol",
     "measured versus inferred separation",
     "single weak source flagging",
+    // Pin changed 2026-12-22 evening, lane D: a seventh block,
+    // question fidelity and transfer, sits before the floor.
+    // The stomach probes substituted perception for production
+    // and the houseplant probes transferred a classroom result
+    // to a living room, so the shapes are named in the contract
+    // every leg carries. Its wording is pinned in
+    // tests/answer-quality-evening-dec22.mjs.
+    "question fidelity and transfer",
     "citation depth floor",
   ]);
   assert.ok(!/[-—–]/.test(SYNTHESIS_CONTRACT_TEXT),

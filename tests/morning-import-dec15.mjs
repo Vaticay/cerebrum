@@ -63,7 +63,7 @@ const LEARN_NAMES = ["COURSES_KEY", "CLAIMS_KEY", "PROFILE_KEY", "SOUND_KEY", "B
   "cortexIsPlainObject", "cortexEmptyProfile", "cortexEmptyBuiltinProgress", "cortexImportFailure", "applyCortexImport"];
 const SETTINGS_NAMES = ["WORKSPACE_INBOX_DRAFTS_KEY", "WORKSPACE_INBOX_OUTBOX_KEY", "WORKSPACE_LEARN_KEYS",
   "WORKSPACE_BENCH_KEYS", "WORKSPACE_DERIVE_KEY", "WORKSPACE_AWAY_KEY", "workspaceIsPlainObject",
-  "planWorkspacePreferences", "planWorkspaceBenchState", "planWorkspaceDeriveState", "planWorkspaceAwayState",
+  "planWorkspacePreferences", "planWorkspaceBenchState", "planWorkspaceDeriveState", "workspaceCheckedDois", "planWorkspaceAwayState",
   "planWorkspaceImport", "applyWorkspaceBenchState", "applyWorkspaceDeriveState", "applyWorkspaceAwayState",
   "WORKSPACE_IMPORT_MAX_BYTES", "applyWorkspaceStorageSections", "clearWorkspaceLocalRecords"];
 const ws = runInVm(

@@ -228,7 +228,7 @@ check("the app mounts DeskHome for the desk view",
  * export honesty suite lifts its helpers. */
 function liftSettings() {
   const src = readFileSync(new URL("../src/settings.jsx", import.meta.url), "utf8");
-  const names = ["readWorkspaceAwayState", "planWorkspaceAwayState", "applyWorkspaceAwayState", "clearWorkspaceAwayState"];
+  const names = ["workspaceCheckedDois", "readWorkspaceAwayState", "planWorkspaceAwayState", "applyWorkspaceAwayState", "clearWorkspaceAwayState"];
   let code = "const WORKSPACE_AWAY_KEY = \"cerebrum-away-v1\";\n";
   code += "function workspaceIsPlainObject(v) { return !!v && typeof v === \"object\" && !Array.isArray(v); }\n";
   code += "let __storage = null;\nfunction workspaceReadJSON(key, fallback) { try { const raw = __storage.getItem(key); if (raw == null) return fallback; const v = JSON.parse(raw); return v == null ? fallback : v; } catch { return fallback; } }\n";

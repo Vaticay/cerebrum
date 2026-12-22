@@ -149,10 +149,10 @@ dois45[30] = "10.1234/a,b";
  * built from delivered events. Source pin, JSX has no harness. */
 {
   const src = readFileSync(new URL("../src/desk/DeskHome.jsx", import.meta.url), "utf8");
-  const fetchAt = src.indexOf("fetchAwayEvents(dois");
-  const nullGuardAt = src.indexOf("events === null", fetchAt);
-  const advanceAt = src.indexOf("lastVisitMs: now", fetchAt);
-  check("DeskHome returns on null before advancing the stamp",
+  const fetchAt = src.indexOf("fetchAwayEvents(plan.dois");
+  const nullGuardAt = src.indexOf("fetched !== null", fetchAt);
+  const advanceAt = src.indexOf("saveAwayStore(applyAwayCheck(store, plan, lines, now))", fetchAt);
+  check("DeskHome records the check only after a whole fetch lands",
     fetchAt >= 0 && nullGuardAt > fetchAt && advanceAt > nullGuardAt);
 }
 

@@ -408,7 +408,7 @@ export const Z = {
   drawer: 210,      // drawers and bottom sheets
   dialog: 220,      // dialogs
   dialogBase: 214,  // dialogs that open under a standard dialog (2026-10-19 landing, audit M3: the dialog band named, values unchanged)
-  dialogAuth: 215,  // the sign in modal, between dialogBase and dialogStep
+  dialogAuth: 235,  // the sign in modal: above every dialog it can be opened from, so a guest saving a diagram from inside the studio dialog reaches sign in without throwing the work away first (cold demo hunt, Dec 22 2026; it sat at 215, under the 220 studio dialog)
   dialogStep: 216,  // profile dialogs, one step above dialogBase
   dialogMedia: 217, // media dialogs (video, article), one step above dialogStep
   dialogPlus: 230,  // dialogs that must clear a standard dialog (share, Zotero)

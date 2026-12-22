@@ -274,11 +274,23 @@ function fcStripCites(rawStr, maxCite) {
  * { text, cites } where cites are the 1-based citation indices the step
  * carried (deduped, in order of appearance).
  */
+/* Answer markdown comes off before any step is cut from it. Heading
+   lines drop whole: keeping their words glued the heading onto the
+   first sentence under it, so step one read "Short answer Plants
+   lose water" in the studio (cold demo hunt, Dec 22 2026). Italic
+   stars come off the same way bold stars already did, so a species
+   name never reaches a step wearing its markup. */
+function fcCleanAnswerText(text) {
+  return String(text || "")
+    .replace(/^#{1,4}\s+(.*)$/gm, (m, head) =>
+      /^(references|bibliography|sources cited)\s*:?\s*$/i.test(head.trim()) ? head.trim() : "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\*([^\s*][^*\n]*[^\s*]|[^\s*])\*/g, "$1");
+}
+
 export function fcExtractSteps(text, maxSteps = 7, sourceCount) {
   const maxCite = Number.isInteger(sourceCount) && sourceCount > 0 ? sourceCount : undefined;
-  const clean = String(text || "")
-    .replace(/\*\*([^*]+)\*\*/g, "$1")
-    .replace(/^#{1,4}\s+/gm, "");
+  const clean = fcCleanAnswerText(text);
   const steps = [];
   const seen = new Set();
   const push = (raw) => {
@@ -618,9 +630,7 @@ export function fcSplitSentences(text, sourceCount) {
      the picker offers whole sentences instead of fragments. List
      markers come off first for the same reason (medium 10). */
   const ABBREV_RE = /\b(e\.g|i\.e|fig|figs|dr|mr|mrs|ms|prof|vs|approx|no|vol|pp|al)\./gi;
-  const clean = String(text || "")
-    .replace(/\*\*([^*]+)\*\*/g, "$1")
-    .replace(/^#{1,4}\s+/gm, "")
+  const clean = fcCleanAnswerText(text)
     .replace(/^\s*(?:\d{1,2}[.)]|[-•*])\s+/gm, "")
     .replace(ABBREV_RE, (m) => m.replace(/\./g, "\u0001"))
     .replace(/\n+/g, " ");
@@ -633,6 +643,29 @@ export function fcSplitSentences(text, sourceCount) {
     if (s.length >= 8) out.push({ text: s, cites });
   }
   return out;
+}
+
+/* Which picker sentences the drafted steps already came from
+   (evening Dec 22, lane B, hunter item 6). When extraction
+   found exactly one step, the picker opened with nothing marked
+   used, so the sentence that step came from was offered again
+   and tapping it duplicated the step. A step carries its source
+   sentence as its detail, or as its label when the sentence
+   needed no shortening, so both are read, folded the way the
+   sentence split folds them. One step marks at most one
+   sentence, the first unmarked match. */
+export function fcUsedSentenceIndexes(sentences, steps) {
+  const fold = (v) => String(v || "").replace(/\s+/g, " ").trim().replace(/[.;:]+$/, "").toLowerCase();
+  const list = Array.isArray(sentences) ? sentences : [];
+  const used = [];
+  for (const step of Array.isArray(steps) ? steps : []) {
+    if (!step || typeof step !== "object") continue;
+    const wanted = [fold(step.detail), fold(step.label)].filter(Boolean);
+    if (!wanted.length) continue;
+    const idx = list.findIndex((sent, i) => !used.includes(i) && wanted.includes(fold(sent && sent.text)));
+    if (idx >= 0) used.push(idx);
+  }
+  return used.sort((a, b) => a - b);
 }
 
 /* A label for a sentence a user picked by hand: compressed when that

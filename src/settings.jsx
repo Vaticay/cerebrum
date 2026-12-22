@@ -2055,6 +2055,27 @@ export function readWorkspaceDeriveState() {
   return { doc, ladder };
 }
 
+/* The per DOI away reading position, bounded the way
+   awayChanges.js bounds it: DOI shaped keys with a real stamp,
+   at most 5000 of them, newest first. Anything else is dropped,
+   never guessed at, and awayChanges reads the result through
+   its own DOI rule when the Desk next checks. */
+export function workspaceCheckedDois(raw) {
+  const out = {};
+  if (!workspaceIsPlainObject(raw)) return out;
+  for (const [key, value] of Object.entries(raw)) {
+    const ms = Number(value);
+    if (typeof key === "string" && key.length <= 300 && !/\s/.test(key)
+        && Number.isFinite(ms) && ms > 0) {
+      out[key] = Math.floor(ms);
+    }
+  }
+  const entries = Object.entries(out);
+  if (entries.length <= 5000) return out;
+  entries.sort((a, b) => b[1] - a[1]);
+  return Object.fromEntries(entries.slice(0, 5000));
+}
+
 /* The away news reading position as awayChanges.js keeps it in
    this browser: the last visit stamp and the ids of the evidence
    events already shown on the Desk. Carried in the stored shape
@@ -2066,8 +2087,13 @@ export function readWorkspaceAwayState() {
   if (!workspaceIsPlainObject(raw)) return null;
   const lastVisitMs = Number(raw.lastVisitMs) || 0;
   const seenIds = Array.isArray(raw.seenIds) ? raw.seenIds.filter((n) => Number.isFinite(Number(n))).map(Number) : [];
-  if (!lastVisitMs && !seenIds.length) return null;
-  return { lastVisitMs, seenIds };
+  const checkedDois = workspaceCheckedDois(raw.checkedDois);
+  const checkedSeeded = raw.checkedSeeded === true;
+  if (!lastVisitMs && !seenIds.length && !checkedSeeded && !Object.keys(checkedDois).length) return null;
+  return {
+    lastVisitMs, seenIds,
+    ...(checkedSeeded || Object.keys(checkedDois).length ? { checkedDois, checkedSeeded } : {}),
+  };
 }
 
 /* Assemble the workspace document from its parts. Every store is
@@ -2642,10 +2668,17 @@ export function planWorkspaceAwayState(d) {
      import planner now refuses instead of dropping silently. */
   if (d.seenIds != null && !Array.isArray(d.seenIds)) return null;
   if (Array.isArray(d.seenIds) && d.seenIds.length > 10000) return null;
+  if (d.checkedDois != null && !workspaceIsPlainObject(d.checkedDois)) return null;
+  if (workspaceIsPlainObject(d.checkedDois) && Object.keys(d.checkedDois).length > 10000) return null;
   const hasStamp = d.lastVisitMs != null && d.lastVisitMs !== "";
+  const checkedDois = workspaceCheckedDois(d.checkedDois);
+  const checkedSeeded = d.checkedSeeded === true;
+  const checkedPart = checkedSeeded || Object.keys(checkedDois).length
+    ? { checkedDois, checkedSeeded }
+    : {};
   if (!hasStamp) {
     return (!Array.isArray(d.seenIds) || !d.seenIds.length)
-      ? { lastVisitMs: 0, seenIds: [] }
+      ? { lastVisitMs: 0, seenIds: [], ...checkedPart }
       : null;
   }
   const lastVisitMs = Number(d.lastVisitMs);
@@ -2653,7 +2686,7 @@ export function planWorkspaceAwayState(d) {
   const seenIds = Array.isArray(d.seenIds)
     ? d.seenIds.filter((n) => Number.isFinite(Number(n))).map(Number).slice(-500)
     : [];
-  return { lastVisitMs: Math.floor(lastVisitMs), seenIds };
+  return { lastVisitMs: Math.floor(lastVisitMs), seenIds, ...checkedPart };
 }
 
 /* Write a planned away section to its one store, with the same
@@ -2665,7 +2698,13 @@ export function applyWorkspaceAwayState(away, storage) {
     return { ok: false, error: "This browser would not store the import. Nothing was imported." };
   }
   if (!workspaceIsPlainObject(away)) return { ok: true };
-  const raw = JSON.stringify({ lastVisitMs: Number(away.lastVisitMs) || 0, seenIds: Array.isArray(away.seenIds) ? away.seenIds : [] });
+  const checkedDois = workspaceCheckedDois(away.checkedDois);
+  const checkedSeeded = away.checkedSeeded === true;
+  const raw = JSON.stringify({
+    lastVisitMs: Number(away.lastVisitMs) || 0,
+    seenIds: Array.isArray(away.seenIds) ? away.seenIds : [],
+    ...(checkedSeeded || Object.keys(checkedDois).length ? { checkedDois, checkedSeeded } : {}),
+  });
   let prior;
   try { prior = store.getItem(WORKSPACE_AWAY_KEY); }
   catch { return { ok: false, error: "This browser would not store the import. Nothing was imported." }; }

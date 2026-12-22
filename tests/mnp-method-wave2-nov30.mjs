@@ -125,7 +125,7 @@ await test("a boolean with no AND chain returns null, so the caller keeps the ba
 });
 
 await test("rung 1 Crossref receives the concept query, later rungs keep the bare terms", () => {
-  assert.ok(searchSrc.includes("const crossrefQuery = useBoolean ? crossrefConceptQuery(booleanQuery) : null;"),
+  assert.ok(searchSrc.includes("focusedBridge || crossrefConceptQuery(booleanQuery)"),
     "the fanout derives the concept query only on rung 1");
   assert.ok(searchSrc.includes("crossref(crossrefQuery || bare, 10, ledger"),
     "the Crossref pair fires the concept query with the bare string as fallback");

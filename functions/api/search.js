@@ -6264,6 +6264,60 @@ export function phraseConceptBridgeTerms(query, dynLookup, existing = []) {
   return out;
 }
 
+/* Focused phrase bridge query (2026-12-22, evening moon
+ * diagnosis). The bridge terms above rode the tail of the
+ * plain string, behind every model alternate for every rung
+ * term. On the seem huge live probe that string ran fourteen
+ * words, satellite and luna and telescopic observation among
+ * them, the plain engines answered nothing, and only the
+ * biomedical pair filled the shelf. A bridge the engines
+ * cannot use is a bridge that never reached them. When the
+ * question spells a curated phrase concept, the plain
+ * engines instead get a short query in the field words:
+ * up to two hand group members per phrase concept that
+ * share no word with the asker's phrase, then the question's
+ * single word central terms the bridge does not already
+ * carry, inside eight words. Model phrase groups do not
+ * qualify, so a model alternate can never pollute the
+ * string, and a question with no curated phrase concept
+ * returns null and keeps its plain string exactly. */
+export function focusedPhraseBridgeQuery(query, dynLookup) {
+  let concepts = [];
+  try { concepts = questionCentralConcepts(query, dynLookup) || []; } catch { concepts = []; }
+  const bridge = [];
+  for (const c of concepts) {
+    if (bridge.length >= 4) break;
+    const term = String((c && c.term) || "").toLowerCase();
+    if (!term.includes(" ") || !CONCEPT_LOOKUP.has(term)) continue;
+    const termWords = new Set(term.split(/[^a-z0-9]+/).filter(Boolean));
+    let taken = 0;
+    for (const raw of CONCEPT_LOOKUP.get(term)) {
+      if (taken >= 2 || bridge.length >= 4) break;
+      const member = String(raw || "").toLowerCase().trim();
+      if (!member || member === term) continue;
+      const words = member.split(/[^a-z0-9]+/).filter(Boolean);
+      if (words.some((w) => termWords.has(w))) continue;
+      if (bridge.includes(member)) continue;
+      bridge.push(member);
+      taken++;
+    }
+  }
+  if (!bridge.length) return null;
+  const carried = new Set(bridge.flatMap((b) => b.split(/[^a-z0-9]+/).filter(Boolean)));
+  const parts = [...bridge];
+  let wordCount = parts.join(" ").split(/\s+/).length;
+  for (const c of concepts) {
+    const term = String((c && c.term) || "").toLowerCase();
+    if (!term || term.includes(" ") || carried.has(term)) continue;
+    if (isGateFunctionWord(term)) continue;
+    if (wordCount + 1 > 8) break;
+    parts.push(term);
+    carried.add(term);
+    wordCount++;
+  }
+  return parts.join(" ");
+}
+
 export function keywordPlainTerms(terms, dynLookup, query = null) {
   const out = [];
   for (const raw of Array.isArray(terms) ? terms : []) {
@@ -9197,13 +9251,51 @@ const STOPWORDS = new Set([
 // probes) and into user facing reformulations. Every fetcher
 // query and every user facing string is built from surface
 // terms; stemming stays inside the matchers that consume it.
+// Phrase members short enough to be a concept the asker
+// spelled as a phrase, as opposed to a whole specimen
+// question tabled as a member. Built once, on first use.
+let surfacePhraseMembers = null;
+function shortPhraseMembers() {
+  if (surfacePhraseMembers) return surfacePhraseMembers;
+  const out = [];
+  for (const group of CONCEPT_GROUPS) {
+    for (const member of group) {
+      const words = String(member || "").toLowerCase().split(/\s+/).filter(Boolean);
+      if (words.length >= 2 && words.length <= 5) out.push(words);
+    }
+  }
+  surfacePhraseMembers = out;
+  return out;
+}
+
 export function cleanSurfaceQuery(raw) {
   const sanitized = String(raw || "")
     .replace(/[^\w\s-]/g, " ")
     .toLowerCase();
-  const cleaned = sanitized
-    .split(/\s+/)
-    .filter((w) => w.length > 2 && !STOPWORDS.has(w))
+  const tokens = sanitized.split(/\s+/).filter(Boolean);
+  // A tabled phrase concept keeps its words (2026-12-22,
+  // evening moon diagnosis). Retrieval runs on this surface
+  // form, and every bridge scan keys on the phrase as the
+  // asker spelled it, look bigger, clean the air. The plain
+  // stopword strip deleted look and the, so the phrase
+  // stopped existing before any scan ran and the field words
+  // behind it, moon illusion and phytoremediation, reached
+  // no executed query on those phrasings. Words inside a
+  // short tabled phrase present in the question survive the
+  // strip. Every other word keeps the strip exactly, so a
+  // bare look used as a plain verb still goes.
+  const kept = new Set();
+  for (const words of shortPhraseMembers()) {
+    for (let i = 0; i + words.length <= tokens.length; i++) {
+      let hit = true;
+      for (let j = 0; j < words.length; j++) {
+        if (tokens[i + j] !== words[j]) { hit = false; break; }
+      }
+      if (hit) for (let j = 0; j < words.length; j++) kept.add(i + j);
+    }
+  }
+  const cleaned = tokens
+    .filter((w, i) => kept.has(i) || (w.length > 2 && !STOPWORDS.has(w)))
     .join(" ")
     .trim();
   return cleaned || String(raw || "").trim().slice(0, 500);
@@ -19350,6 +19442,30 @@ function sentenceNamesPaperAuthor(sentence, paper) {
   return false;
 }
 
+/* A citation its own sentence disowns (evening Dec 22 2026,
+ * lane D, stomach probe 1): the shipped answer cited a bat
+ * foraging paper in the sentence "the second paper on bat
+ * foraging provides no information relevant to human stomach
+ * sounds", so the cited count and the confidence line counted
+ * a paper that supports nothing. The binding check below
+ * judges the sentence against whichever paper sits at that
+ * index, and index alignment is exactly what cannot be
+ * trusted in that shape. The sentence itself is the verdict:
+ * a marker on a sentence that says the paper does not address
+ * the question, or provides no relevant information, is not
+ * support and goes, whatever paper the index names. A
+ * contrast sentence ("does not address bedrooms, but rooms
+ * with plants showed...") still reports a finding, so the
+ * presence of "but" hands the sentence back to the binding
+ * check instead of stripping on the admission alone. */
+const DISOWNED_CITATION_RE =
+  /\b(?:provides?|offers?|contributes?|gives?|has|have)\s+no\s+(?:information|data|evidence|relevance)\b|\b(?:does|did|do)\s+not\s+(?:address|cover|inform|contribute)\b|\b(?:not relevant|irrelevant)\s+to\b/i;
+export function sentenceDisownsCitation(sentence) {
+  const s = String(sentence || "");
+  if (/\bbut\b/i.test(s)) return false;
+  return DISOWNED_CITATION_RE.test(s);
+}
+
 export function stripUnsupportedCitations(answer, papers) {
   const text = String(answer || "");
   const list = Array.isArray(papers) ? papers : [];
@@ -19360,6 +19476,15 @@ export function stripUnsupportedCitations(answer, papers) {
     const idx = parseInt(num, 10);
     if (!(idx >= 1 && idx <= n)) return m; // out of range: stripFabricatedCitations owns this
     const sent = sentenceAround(text, offset).replace(/\[\d{1,3}\]/g, " ");
+    if (sentenceDisownsCitation(sent)) {
+      removed.push({
+        claim: sent.replace(/\s+/g, " ").trim().slice(0, 240),
+        idx,
+        binding: "contradicted",
+        reason: "The sentence itself says the paper it cites [" + idx + "] does not address the question, so the citation is not support.",
+      });
+      return "";
+    }
     // A sentence that names this paper's own author is direct evidence
     // for the citation, whatever its vocabulary overlap: "Chiang et al.
     // measured expression of the cysteine protease..." shares almost no
@@ -29084,6 +29209,21 @@ export const SYNTHESIS_CONTRACT_BLOCKS = [
     text: "Single weak source flagging. When only one study supports a claim, flag that where you make the claim, in plain words, and say it has not been independently replicated. When the best evidence for a claim is a single small, in vitro, or case level result, the claim carries that limit with it, not only in the confidence section.",
   },
   {
+    // Evening Dec 22 2026, lane D, from the afternoon probes.
+    // Stomach 1 to 3 asked what produces the sound and taught
+    // what hearing a fake sound does to hunger. Houseplants 7
+    // opened with a plain yes over a null beside a positive,
+    // and 9 turned a classroom at a stated plant density into
+    // a likely living room effect its own text said was never
+    // measured. The older blocks said answer the question and
+    // mark inference, and the model still substituted the
+    // neighbour and transferred the setting, so the shapes are
+    // named here in plain words. No dash characters, like
+    // every contract block.
+    name: "question fidelity and transfer",
+    text: "Question fidelity and transfer. Answer the exact phenomenon the question asks about. Production is not perception, a measured effect is not a thing believed or recommended, and a definition is not a mechanism. When the papers cover only an adjacent question, say in the first sentence of the short answer which part they do not answer, then label the adjacent finding as adjacent. Never cite a paper your own sentence calls irrelevant or says does not address the question. Carry the conditions a result was measured under, such as density, dose, duration, and setting, in the same sentence as the claim. A result measured under conditions the user does not have does not become a likely effect in their room or setting. When one study finds no significant effect and another finds one, name that disagreement where you give the verdict, and let the most direct study cap how strong the verdict reads.",
+  },
+  {
     name: "citation depth floor",
     text: CITATION_DEPTH_FLOOR_TEXT,
   },
@@ -29312,6 +29452,34 @@ export function scoreAnswerQuality(answer, query, opts = {}) {
       score += 10;
     }
   } catch { /* honesty scoring is best effort */ }
+
+  // Question fidelity penalties (evening Dec 22 2026, lane D,
+  // afternoon probes stomach 1 to 3 and houseplants 7 to 9).
+  // The race picks by this score, and the shipped shapes scored
+  // at the ceiling: a short answer presenting an adjacent
+  // phenomenon as the answer, with the admission that the asked
+  // mechanism is unaddressed buried below it, beat the same
+  // answer with the gap leading. Honesty is not penalised. The
+  // penalty lands only when the short answer reads as settled
+  // and the noncoverage admission sits underneath it, or when
+  // the verdict is stronger than the answer's own evidence: a
+  // plain yes whose body holds a null beside a positive with
+  // no null named in the short answer, and a likely effect in
+  // the user setting from studies the answer itself says never
+  // measured that setting.
+  try {
+    const text = String(answer);
+    const shortMatch = text.match(/##\s*The short answer\s*\n+([\s\S]*?)(?=\n##\s|$)/i);
+    const short = shortMatch ? shortMatch[1].trim() : text.split(/\n{2,}/)[0] || "";
+    const admissionRe = /\b(?:unaddressed|not directly measured|does not address (?:this|the) (?:phenomenon|question|mechanism)|do(?:es)? not answer\b|do(?:es)? not (?:provide|report) (?:direct )?measurements|no direct measurements)\b/i;
+    if (admissionRe.test(text) && !admissionRe.test(short)) score -= 18;
+    const nullRe = /\bno statistically significant\b|\bnot statistically significant\b/i;
+    const positiveRe = /\bsignificant (?:reductions?|effects?|differences?|improvements?)\b/i;
+    if (/^yes\b/i.test(short) && nullRe.test(text) && positiveRe.test(text) && !nullRe.test(short)) score -= 14;
+    if (/\blikely\b/i.test(short) &&
+        /\b(?:your|a typical|the)\s+(?:\w+\s+)?(?:room|bedroom|living room|home)\b/i.test(short) &&
+        /\bdo(?:es)? not provide direct measurements\b|\bno direct measurements\b/i.test(text)) score -= 14;
+  } catch { /* fidelity scoring is best effort */ }
 
   return Math.max(0, Math.min(100, score));
 }
@@ -31340,13 +31508,25 @@ async function gatherPapersBody(rawQuery, opts) {
       ? plainTopicBase + " " + plainTopicBridge.join(" ")
       : plainTopicBase;
     const plainTermsStr = keywordPlainTerms(terms, dynLookup, surfaceQuery).join(" ");
+    // Focused bridge string (2026-12-22, evening moon
+    // diagnosis, see focusedPhraseBridgeQuery): on the first
+    // rung, a question spelling a curated phrase concept
+    // sends the plain engines the short field word query
+    // instead of the alternate salad. Loosening rungs keep
+    // the salad, organism questions keep their anchored
+    // strings, and a constraint override keeps its topic.
+    const focusedBridge = (useBoolean && !orgQuoted && !topicOverride)
+      ? focusedPhraseBridgeQuery(surfaceQuery, dynLookup)
+      : null;
 
     // Boolean engines (EPMC, PubMed): organism AND topic using boolean syntax
     const boolQ = useBoolean
       ? (orgQuoted ? orgQuoted + " AND (" + (topicStr || surfaceQuery) + ")" : booleanQuery)
       : (orgQuoted ? orgQuoted + " " + plainTopicStr : plainTermsStr);
     // Plain-keyword engines: combined string (organism + topic together)
-    const bare = orgQuoted ? orgQuoted.replace(/"/g, "") + " " + plainTopicStr : plainTermsStr;
+    const bare = orgQuoted
+      ? orgQuoted.replace(/"/g, "") + " " + plainTopicStr
+      : (focusedBridge || plainTermsStr);
     // 2026-10-10: common-name variant for OpenAlex. The scientific name
     // ("Hermetia illucens") misses papers that only use the common name
     // ("black soldier fly"/"BSFL") in title+abstract, and OpenAlex does not
@@ -31437,7 +31617,11 @@ async function gatherPapersBody(rawQuery, opts) {
     // 22543, "temperature bug" 346, against 0 for every long
     // form). The other engines keep the override exactly as
     // before; this is PubMed's string only.
-    let pubmedTopicStr = plainTopicStr;
+    // The focused bridge string is also PubMed's string on
+    // the first rung: the field words in a short form PubMed
+    // can map, instead of the alternate salad it ANDs into
+    // nothing. A constraint override still wins below.
+    let pubmedTopicStr = focusedBridge || plainTopicStr;
     if (topicOverride) {
       const salad = topicOverride.length >= 2;
       const loneWord = topicOverride.length === 1
@@ -31498,7 +31682,13 @@ async function gatherPapersBody(rawQuery, opts) {
     // rung's bare terms, which are the question's own words
     // (see crossrefConceptQuery). Later rungs keep the bare
     // rung terms, which are the loosening the ladder is for.
-    const crossrefQuery = useBoolean ? crossrefConceptQuery(booleanQuery) : null;
+    // A focused bridge string beats the concept pick here:
+    // on the moon probes the pick read satellite and enlarged
+    // off the model groups, while the field name sat in the
+    // hand group the question spelled.
+    const crossrefQuery = useBoolean
+      ? (focusedBridge || crossrefConceptQuery(booleanQuery))
+      : null;
     const pairs = [
       { name: "europePMC", fetch: () => europePMC(boolQ, 12, ledger, { structuredQuery: booleanQuery, deadlineMs: epmcAsk.deadlineMs }), epmcAsk },
       { name: "pubmed", fetch: () => pubmed(pubmedQ, 12, ncbiKey, ledger, { structuredQuery: booleanQuery }) },

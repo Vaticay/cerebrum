@@ -54,7 +54,7 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
 const NAMES = ["WORKSPACE_INBOX_DRAFTS_KEY", "WORKSPACE_INBOX_OUTBOX_KEY", "WORKSPACE_LEARN_KEYS",
   "WORKSPACE_BENCH_KEYS", "WORKSPACE_DERIVE_KEY", "WORKSPACE_AWAY_KEY", "workspaceIsPlainObject",
   "workspaceReadJSON", "buildWorkspaceDocument", "planWorkspacePreferences", "planWorkspaceBenchState",
-  "planWorkspaceDeriveState", "planWorkspaceAwayState", "planWorkspaceImport",
+  "planWorkspaceDeriveState", "workspaceCheckedDois", "planWorkspaceAwayState", "planWorkspaceImport",
   "clearWorkspaceLocalRecords", "clearEverythingFailureCopy"];
 const ws = runInVm(declChunks(settingsSrc, NAMES), {
   localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },

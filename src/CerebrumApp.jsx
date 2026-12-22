@@ -12635,7 +12635,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
         <AnswerSection eyebrow="Next steps" P={P} accent={accent}>
           {t.suggestions && t.suggestions.length > 0 && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
-          {t.suggestions.map((s, i) => (
+          {t.suggestions.map((s) => (typeof s === "string" ? { label: s, query: s } : s)).filter((s) => s && s.label).map((s, i) => (
             <UIButton P={P} variant="ghost" key={i} onClick={() => s.query && onRelated && onRelated(s.query)} disabled={!s.query}
               style={{ minHeight: 44, padding: "7px 16px", fontSize: FONT_SIZES.label, fontWeight: 500, background: s.query ? withAlpha(accent, 0.08) : "transparent", color: s.query ? accentInk(P, accent) : P.faint, border: `1px solid ${s.query ? withAlpha(accent, 0.25) : P.line}`, borderRadius: RADIUS.md, cursor: s.query ? "pointer" : "default", fontFamily: "inherit" }}>
               {s.label} {s.query && <span style={{ opacity: 0.5, marginLeft: 4 }}>→</span>}
@@ -23440,7 +23440,7 @@ function ConsentGate({ P, accent, at, user, hasAcceptedBefore, onAccepted }) {
   );
 
   const point = (title, body) => (
-    <li style={{ padding: "11px 0", borderTop: `1px solid ${P.line}`, listStyle: "none" }}>
+    <li style={{ padding: isMobile ? "8px 0" : "11px 0", borderTop: `1px solid ${P.line}`, listStyle: "none" }}>
       <div style={{ fontSize: FONT_SIZES.label, fontWeight: 500, color: P.ink, marginBottom: 3 }}>{title}</div>
       <div style={{ fontSize: FONT_SIZES.label, color: P.ink2, lineHeight: 1.55 }}>{body}</div>
     </li>
@@ -23454,7 +23454,7 @@ function ConsentGate({ P, accent, at, user, hasAcceptedBefore, onAccepted }) {
         background: P.bg, color: P.ink, position: "relative",
         border: `1px solid ${P.line2}`, borderRadius: RADIUS.viewport, outline: "none",
         boxShadow: SHADOW.xl(P),
-        padding: isMobile ? "26px 20px 22px" : "32px 34px 26px",
+        padding: isMobile ? "20px 20px 18px" : "32px 34px 26px",
         fontFamily: "var(--cb-font)", maxHeight: "94dvh", overflowY: "auto",
       }}
     >
@@ -23467,7 +23467,7 @@ function ConsentGate({ P, accent, at, user, hasAcceptedBefore, onAccepted }) {
             fontSize: FONT_SIZES.caption, lineHeight: 1, color: P.faint, pointerEvents: "none",
           }}>+</span>
         ))}
-        <div style={{ display: "flex", alignItems: "center", gap: 11, marginBottom: 18 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 11, marginBottom: isMobile ? 12 : 18 }}>
           <span className="cb-consent-mark"><Mark size={26} accent={accent} glow={false} /></span>
           <span style={{ fontSize: FONT_SIZES.subhead, fontWeight: 500, fontFamily: "var(--cb-font)", letterSpacing: TYPE.heading.letterSpacing }}>Cerebrum</span>
           <span style={{ flex: 1 }} />
@@ -23512,7 +23512,7 @@ function ConsentGate({ P, accent, at, user, hasAcceptedBefore, onAccepted }) {
               <label style={{ display: "flex", alignItems: "flex-start", gap: 11, cursor: "pointer" }}>
                 <input
                   type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)}
-                  style={{ width: 18, height: 18, minHeight: 18, marginTop: 2, accentColor: accent, cursor: "pointer", flexShrink: 0 }}
+                  style={{ width: 18, height: 18, minHeight: 18, marginTop: 2, accentColor: accent, colorScheme: P.dark ? "dark" : "light", cursor: "pointer", flexShrink: 0 }}
                 />
                 <span style={{ fontSize: FONT_SIZES.label, color: P.ink, lineHeight: 1.6 }}>
                   I have read and agree to the {link("/terms", "Terms of Service")}, the {link("/privacy", "Privacy Policy")}, and the {link("/disclosures", "Disclosures")}, and I understand that Cerebrum's answers are written by AI and are not professional advice.
@@ -23520,7 +23520,15 @@ function ConsentGate({ P, accent, at, user, hasAcceptedBefore, onAccepted }) {
               </label>
             </div>
 
-            <div style={{ alignItems: "center", display: "flex", gap: 10, marginTop: 20, flexWrap: "wrap" }}>
+            {/* The version and age line sits with the buttons it
+                belongs to, above them, so a phone sheet that
+                scrolls cannot hide it below the fold while the
+                agree row shows (evening Dec 22, lane B, item 9). */}
+            <div style={{ fontSize: FONT_SIZES.caption, color: P.ink2, fontFamily: "var(--cb-mono)", marginTop: 14, textAlign: "center" }}>
+              Version {LEGAL_VERSION_LABEL} · You must be 13 or older (16 in the EEA and UK)
+            </div>
+
+            <div style={{ alignItems: "center", display: "flex", gap: 10, marginTop: 14, flexWrap: "wrap" }}>
               <button
                 onClick={accept} disabled={!checked || busy}
                 className="cb-press"
@@ -23542,9 +23550,6 @@ function ConsentGate({ P, accent, at, user, hasAcceptedBefore, onAccepted }) {
               }}>Decline</button>
             </div>
 
-            <div style={{ fontSize: FONT_SIZES.caption, color: P.ink2, fontFamily: "var(--cb-mono)", marginTop: 14, textAlign: "center" }}>
-              Version {LEGAL_VERSION_LABEL} · You must be 13 or older (16 in the EEA and UK)
-            </div>
           </>
         )}
     </Dialog>
@@ -26534,9 +26539,12 @@ function App({ profileHandle = null, initialView = null } = {}) {
     if (ar.timer) { clearTimeout(ar.timer); ar.timer = null; }
     if (ar.slowTimer) { clearInterval(ar.slowTimer); ar.slowTimer = null; }
   };
-  /* A Desk question asked while a search runs waits here as the
+  /* A question asked while a search runs waits here as the
      next ask, named on screen, instead of being silently lost
-     at the busy guard. One waiting question at a time. */
+     at the busy guard. Every caller shares this one queue: the
+     Desk, related and suggestion chips, SelectionAsk, Trending,
+     the follow up box. One waiting question at a time, with the
+     options it was asked with. */
   const pendingDeskAskRef = useRef(null);
   const [queuedDeskQuestion, setQueuedDeskQuestion] = useState("");
   const ask = useCallback(async (q, opts = {}) => {
@@ -26565,7 +26573,31 @@ function App({ profileHandle = null, initialView = null } = {}) {
       }
       return;
     }
-    if (busy) return;
+    if (busy) {
+      /* A tap must never vanish in silence (evening Dec 22, lane
+         B, hunter item 3). The running search keeps its thread,
+         this question waits as the next ask and is named on the
+         search view, and a second tap while one already waits
+         is refused in plain words. An automatic retry is not a
+         tap: a newer search superseded it, so it stands down.
+         A picture with no words cannot queue, because the words
+         are what the waiting note names, so it says so plainly
+         and the picture stays attached. */
+      if (opts.fromAutoRetry) return;
+      if (!question) {
+        toast("Wait for this search to finish, then send the picture again. It is still attached.");
+        return;
+      }
+      if (pendingDeskAskRef.current) {
+        toast("One question is already waiting for this search to finish. Yours was not sent, so tap it again after the waiting one runs.", { tone: "error" });
+        return;
+      }
+      pendingDeskAskRef.current = { q: question, opts };
+      setQueuedDeskQuestion(question);
+      if (q == null || q === input) setInput("");
+      setView("search");
+      return;
+    }
     /* A question handed in whole, from a deep link, a chip, or the
        follow up box, never ran the composer prediction while typing.
        Resolve its mode here, from explain, and keep the visible mode
@@ -27665,6 +27697,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
        version already moved, so the aborted ask lands nowhere and
        cannot hand its question back into the fresh composer. */
     clearAutoRetry();
+    pendingDeskAskRef.current = null; setQueuedDeskQuestion("");
     try { askAbortRef.current?.abort("cancelled"); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx newSession abort:", cbErr); }
     /* 2026-10-19 (audit H20): abandoning the session abandons a pending
        template plan with it, so the plan can never land on a later,
@@ -27709,6 +27742,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
        or in flight ask append its question to this thread, with
        this thread history as its context. */
     clearAutoRetry();
+    pendingDeskAskRef.current = null; setQueuedDeskQuestion("");
     try { askAbortRef.current?.abort("cancelled"); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx openHistoryItem abort:", cbErr); }
     setBusy(false); setAskedThisSession(false); setInput(""); setAttachedImage(null);
     setView("search");
@@ -27787,7 +27821,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
      row asks its question cold. The intake routes the same way:
      a typed question goes to search, Open the library goes to the
      Library, and Paste worked steps starts a blank derivation. */
-  /* The queued Desk question runs as soon as the running search
+  /* The queued question runs as soon as the running search
      finishes, however it finishes. The note clears with it, and
      the reader lands on the search view where it runs. */
   useEffect(() => {
@@ -27796,7 +27830,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
     pendingDeskAskRef.current = null;
     setQueuedDeskQuestion("");
     setView("search");
-    askRef.current?.(queued);
+    askRef.current?.(queued.q ?? queued, queued.opts || {});
   }, [busy, queuedDeskQuestion]);
   /* Host contract for the Desk panel, synchronous: exactly
      false means refused, and the Desk keeps the typed text and
@@ -27812,12 +27846,10 @@ function App({ profileHandle = null, initialView = null } = {}) {
     if (!question) return false;
     if (busy) {
       if (pendingDeskAskRef.current) {
-        toast("One Desk question is already waiting for this search to finish. Yours is still in the box, so you can send it after that one runs.", { tone: "error" });
+        toast("One question is already waiting for this search to finish. Yours is still in the box, so you can send it after that one runs.", { tone: "error" });
         return false;
       }
-      pendingDeskAskRef.current = question;
-      setQueuedDeskQuestion(question);
-      setView("search");
+      ask(question);
       return { accepted: true, queued: true, reason: "busy" };
     }
     setView("search");
@@ -27857,6 +27889,26 @@ function App({ profileHandle = null, initialView = null } = {}) {
   const handleSidebarNavigateRef = useRef(handleSidebarNavigate);
   useEffect(() => { handleSidebarNavigateRef.current = handleSidebarNavigate; });
   const stableSidebarNavigate = useCallback((key) => handleSidebarNavigateRef.current(key), []);
+  /* A hash view link works in an open tab too (evening Dec 22,
+     lane B, hunter item 8). viewFromHash was read only at boot,
+     so a copied link pasted into a running tab, or a hash edited
+     by hand, did nothing until reload. The change routes through
+     the same sidebar dispatch, so the studio unsaved work guard
+     and the signed in gates hold exactly as a sidebar press.
+     The address writer above uses replaceState, which fires no
+     hashchange, so this never loops with it. A story hash keeps
+     its own listener in the news view and lands here as the
+     news view, which is where it already stands. */
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  useEffect(() => {
+    const onHashView = () => {
+      const next = viewFromHash(window.location.hash);
+      if (next && next !== viewRef.current) handleSidebarNavigateRef.current(next);
+    };
+    window.addEventListener("hashchange", onHashView);
+    return () => window.removeEventListener("hashchange", onHashView);
+  }, []);
 
   /* History backed views (2026 10 23, mobile audit): each view
      change after entry pushes one layer with src/historyNav.js,
@@ -28765,7 +28817,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
         <div style={view === "search" ? { ...S.container, maxWidth: 1760 } : S.container}>
           {queuedDeskQuestion && (
             <div role="status" style={{ width: "100%", minWidth: 0, maxWidth: LAYOUT.answer, margin: "18px auto 0", padding: isMobile ? "0 18px" : "0 24px", boxSizing: "border-box", fontSize: FONT_SIZES.caption, color: P.ink2, lineHeight: 1.55, fontFamily: "var(--cb-font)" }}>
-              Your Desk question is next. It runs as soon as this search finishes. <span style={{ color: P.ink }}>{queuedDeskQuestion}</span>
+              Your next question is waiting. It runs as soon as this search finishes. <span style={{ color: P.ink }}>{queuedDeskQuestion}</span>
             </div>
           )}
           {!started ? (
@@ -29108,7 +29160,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                       placeholder. The first person product placeholder
                       ("I remember the whole thread") is gone. */}
                   <div style={{ ...S.followShell, ...(hover === "f" ? S.searchShellActive : {}) }} onMouseEnter={() => setHover("f")} onMouseLeave={() => setHover("")}>
-                    <input style={S.searchInput} value={input} data-cb-followup="true" aria-label={followUpTopicQ(turns) ? `Follow up question on ${followUpTopicQ(turns).slice(0, 80)}` : "Follow up question"} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.isComposing || (e.nativeEvent && e.nativeEvent.isComposing) || e.keyCode === 229) return; if (e.key === "Enter" && (e.metaKey || e.ctrlKey || !e.shiftKey)) ask(input, { predictMode: true }); }} placeholder={followUpTopicQ(turns) ? `Follow up on ${shortSubject(followUpTopicQ(turns))}` : "Ask a follow up"} />
+                    <input style={S.searchInput} value={input} data-cb-followup="true" aria-label={followUpTopicQ(turns) ? `Follow up question on ${followUpTopicQ(turns).slice(0, 80)}` : "Follow up question"} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.isComposing || (e.nativeEvent && e.nativeEvent.isComposing) || e.keyCode === 229) return; if (e.key === "Enter" && (e.metaKey || e.ctrlKey || !e.shiftKey)) ask(input, { predictMode: true }); }} placeholder="Ask a follow up" />
                     <button onClick={() => imageInputRef.current?.click()} title="Attach an image" aria-label="Attach an image" style={{ background: "none", border: "none", cursor: "pointer", color: attachedImage ? accent : P.faint, display: "flex", alignItems: "center", padding: 4, flexShrink: 0 }}><Icon name="image" size={17} /></button>
                     <MicButton onTranscript={(t) => setInput(t)} getInput={() => input} accent={accent} P={P} />
                     <button style={S.searchBtn} onClick={() => ask(input, { predictMode: true })}>Ask</button>
@@ -33007,7 +33059,10 @@ body {
    stretch checkboxes/radios into giant squares and wrap range tracks
    in dead space.) */
 @media (max-width: 900px) {
-  button, a, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select {
+  /* The inline citation mark is a link, and this floor stretched it
+     into a 44px tall box inside the prose line on phones. Its hit
+     area already lives on its pseudo element, so it stays out. */
+  button, a:not(.cb-cite):not(.cb-anchor), input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select {
     min-height: 44px;
   }
   .cb-hbtn {
