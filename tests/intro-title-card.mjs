@@ -901,7 +901,7 @@ await test("the stage is the quiet column: her bust and serif greeting, the plai
      the Last time line that reopens the most recent question. */
   assert.ok(stage.includes("cb-homeb-column"), "the Home B column is missing from the stage");
   assert.ok(stage.includes('className="cb-stage-textbtn"'), "the top line's quiet History word is missing");
-  assert.ok(stage.includes('<NovaLive size={isMobile ? 66 : 84} surface="search-home" bubbleVariant="flow" />'), "her bust does not stand small beside the greeting in the flow mount");
+  assert.ok(stage.includes('<NovaLive size={isMobile ? 52 : 84} surface="search-home" bubbleVariant="flow" />'), "her bust does not stand small beside the greeting in the flow mount");
   assert.ok(stage.includes("stageGreeting"), "her greeting is not composed on the stage");
   assert.ok(appSrc.includes("NOVA_HOME_GREETINGS"), "her home greeting bank is missing");
   assert.ok(stage.includes(">Last time<"), "the Last time line is missing from the stage");

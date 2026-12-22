@@ -165,11 +165,28 @@ button.lrPanel:focus-visible{outline:2px solid var(--lrAccent);outline-offset:2p
   .lrAsk{padding:16px 14px 12px}
 }
 @media (max-width:380px){
-  /* Cold demo late Dec 22: at 320 the one line row shrank both
-     chips below their own words and the labels overlapped. The
-     row wraps instead, and a chip never shrinks under its text. */
-  .lrAskRow{flex-wrap:wrap}
-  .lrChip{flex:0 0 auto}
+  /* Cold demo next5 Dec 22: at 320 the example hint sat at
+     y 771, below the fold. The head steps down, the stack
+     tightens, and the ask chips hold one line at 11px, a
+     size their words fit without shrinking under the text
+     the way the old 12px row did. The example buttons end
+     above the tab bar. */
+  .lrWrap{padding:58px 18px 120px}
+  .lrLead{margin-top:0}
+  .lrHead{font-size:31px;line-height:1.08}
+  .lrSub{font-size:15px;line-height:1.45;margin-top:8px}
+  .lrAsk{margin-top:14px;padding:13px 12px 10px}
+  .lrAskRow{flex-wrap:nowrap;gap:5px;margin-top:9px}
+  .lrChip{flex:0 0 auto;font-size:10.5px;padding:8px 5px}
+  .lrSubmit{width:38px;height:38px;min-width:38px;min-height:38px}
+  .lrNova{margin-top:11px;padding:11px 2px 0;gap:11px}
+  .lrNovaMark{width:38px;height:38px}
+  .lrNovaName{margin-bottom:4px}
+  .lrNovaText{font-size:15px;line-height:1.45}
+  .lrExample{margin-top:14px;padding-top:11px}
+  .lrStep{padding:3px 0}
+  .blGap{padding:4px 0}
+  .lrHelp{margin-top:9px}
 }
 @media (prefers-reduced-motion: reduce){
   .lrRoot *{transition:none !important;animation:none !important}

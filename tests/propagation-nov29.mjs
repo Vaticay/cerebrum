@@ -346,7 +346,7 @@ if (settings) {
   check("the Library offers Import papers in its empty state actions",
     (appSrc.match(/Import papers<\/UIButton>/g) || []).length >= 2);
   check("the Bench shell starts below the phone bar at phone width",
-    benchSrc.includes("useIsMobile()") && benchSrc.includes('"76px"'));
+    benchSrc.includes("useIsMobile()") && benchSrc.includes('"64px"'));
   check("the checker renders the problem statement in algebra mode",
     surfaceSrc.includes('mode === "algebra" && problem.prompt'));
   /* PIN UPDATED 2026-11-29 (checker words wave): the in flight

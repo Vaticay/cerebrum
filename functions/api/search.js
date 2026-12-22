@@ -634,13 +634,39 @@ export const FACT_CHECK_TIER_CAP_MS = 4000;
  * stops at the deadline instead of at the sum of four
  * independent timeouts, which at 3,000 + 3,500 + 4,000 + 4,000
  * came to roughly 14,500 ms against an 8,000 ms reserve. */
+/* REAL CAPS, NOT FRACTIONS (2026-12-22, next5 lane D, fact
+ * check live verification on 983a3b4): the fraction rule above
+ * guaranteed every later tier a shot by starving the tier in
+ * front of it. Live traces on the shipped build: gemini cut
+ * to 1,500 ms of the 6,000 ms stage (the divisor counted the
+ * unconfigured second key as a tier) and timed out, workers
+ * ai cut to about 2,000 ms and timed out, both OpenRouter
+ * validate models answered 429, stage total about 2,050 ms
+ * with most of its window unspent. The same gemini model won
+ * synthesis legs at 3,240 ms on those probes, so a 1,500 ms
+ * checker cap was never a real chance. Tiers now run in
+ * measured order of success chance and each gets its own
+ * documented cap, bounded only by what remains of the one
+ * stage deadline. Fast failures (429, 503) pass their time
+ * down the cascade; a slow timeout spends it on the best
+ * chance first instead of reserving slices for weaker tiers.
+ * The tiersRemaining argument stays for call site stability
+ * and no longer divides anything. */
 export function factCheckTierBudgetMs(remainingMs, tiersRemaining, ownCapMs) {
   const own = typeof ownCapMs === "number" ? ownCapMs : FACT_CHECK_TIER_CAP_MS;
   if (remainingMs == null || !Number.isFinite(remainingMs)) return own;
   const left = Math.max(0, remainingMs);
-  const tiers = Math.max(1, Math.floor(tiersRemaining) || 1);
-  return Math.max(0, Math.min(own, FACT_CHECK_TIER_CAP_MS, Math.ceil(left / tiers)));
+  return Math.max(0, Math.min(own, FACT_CHECK_TIER_CAP_MS, left));
 }
+/* Claims verdicted per check (same lane): the prompt asked
+ * for a verdict, a verbatim quote, and a justification on
+ * every cited claim in the answer, so generation length
+ * grew with answer length and tiers timed out mid JSON.
+ * Six cited claims is a real check of the answer's spine;
+ * coverage still ships as checked over the full inventory,
+ * so a capped check reads as partial on every surface and
+ * never certifies the whole answer. */
+export const FACT_CHECK_MAX_CLAIMS = 6;
 
 /* synthesisDeadlineFor(nowMs, requestDeadlineMs, factCheckOn):
  * the synthesis stage's deadline — the request deadline less
@@ -3605,7 +3631,12 @@ export function isNonLiterature(p) {
 // its own window change cited sets and stored panels, so
 // warm rows from before this wave stop serving. Old rows
 // orphaned, never deleted, answer key only as in v57.
-const CACHE_SCHEMA_VERSION = "v58";
+// v59 (2026-12-22, next5): mirror title classification and
+// validator restore, bridge mechanism shelf ordering, and
+// claim check tier caps change cited sets and stored
+// panels, so warm rows from before this wave stop serving.
+// Old rows orphaned, never deleted, answer key only.
+const CACHE_SCHEMA_VERSION = "v59";
 
 // The canonical scholarly source list's display names, comma
 // joined, derived from functions/lib/product.js (2026-10-14,
@@ -6651,6 +6682,16 @@ export function phraseConceptBridgeTerms(query, dynLookup, existing = []) {
       taken++;
     }
   }
+  // Next5 Lane A: the shape can fire on words no phrase
+  // member spells contiguously, get all foggy, all steamed
+  // up, mists over, go cloudy. The lane still needs its
+  // field words, and the shape test already proved the
+  // mirror pair, so the bridge names them directly instead
+  // of returning empty and leaving retrieval on the
+  // asker's surface words alone.
+  if (isMirrorFogShapeQuery(query) && !out.includes("condensation")) {
+    return ["condensation", "fogging", ...out].slice(0, 4);
+  }
   return out;
 }
 
@@ -6693,6 +6734,13 @@ export function focusedPhraseBridgeQuery(query, dynLookup) {
       taken++;
     }
   }
+  // Next5 Lane A: same shape fallback as the bridge terms
+  // above. A foggy, steamed up, misted over, or cloudy
+  // mirror phrasing spells no contiguous phrase member, so
+  // the focused string names the field words itself.
+  if (!bridge.length && isMirrorFogShapeQuery(query)) {
+    bridge.push("condensation", "fogging");
+  }
   if (!bridge.length) return null;
   const carried = new Set(bridge.flatMap((b) => b.split(/[^a-z0-9]+/).filter(Boolean)));
   const parts = [...bridge];
@@ -6730,7 +6778,9 @@ export function focusedPhraseBridgeQuery(query, dynLookup) {
     // the process. Retrieval only, same as above.
     if ((term === "dry" || term === "towel" || term === "seconds" || term === "clear"
         || term === "hot" || term === "bathroom" || term === "shower"
-        || term === "fog" || term === "wiping")
+        || term === "fog" || term === "wiping" || term === "foggy"
+        || term === "steamed" || term === "cloudy" || term === "mist"
+        || term === "mists")
         && isMirrorFogShapeQuery(query)) continue;
     if (wordCount + 1 > 8) break;
     parts.push(term);
@@ -11219,6 +11269,14 @@ export function isMirrorFogShapeQuery(query) {
   // Next4 Lane A: the plain phrasings people use include
   // steam up and foggy beside steamed up. A mirror size or
   // photo question still spells no pair and does not fire.
+  // Next5 Lane A: mists over and go cloudy are the same
+  // everyday words for the same mirror. Cloudy needs the
+  // shower or steam beside it, so a tarnished mirror
+  // question stays out, and mist needs the over or up that
+  // makes it a surface covering, not valley weather.
+  if (/\b(mist|mists|misted|misting)\s+(over|up)\b/.test(lc)) return true;
+  if (/\bcloudy\b/.test(lc)
+      && /\b(shower|bath|steam|steamy|hot water)\b/.test(lc)) return true;
   return /\b(fog|fogs|fogging|fogged|foggy|condensation|condenses|condensing|steam up|steams up|steamed up|steaming up)\b/.test(lc);
 }
 
@@ -11269,10 +11327,10 @@ export function isMirrorFogProductQuery(query) {
 }
 
 const MIRROR_FOG_FACETS = [
-  /\b(water vapou?r|humid air|humidity|moist air|vapou?r)\b/,
-  /\b(dew point|cold surface|cooler surface|cool surface|cold glass|cooler glass|cold mirror|surface temperature|below the dew)\b/,
-  /\b(condens\w*[^.]{0,80}\b(droplets?|drops?)\b|(droplets?|drops?)\b[^.]{0,80}\bcondens\w*|dropwise condensation|droplet condensation)\b/,
-  /\b(scatter\w* light|light scattering|reduces light|light transmitting|light transmission|blur\w* vision|optical clarity)\b/,
+  /\b(water vapou?r|humid air|humidity|moist air|vapou?r|saturated air)\b/,
+  /\b(dew point|cold surface|cooler surface|cool surface|cold glass|cooler glass|cold mirror|chilled mirror|chilled surface|cooled surface|surface temperature|below the dew)\b/,
+  /\b(condens\w*[^.]{0,80}\b(droplets?|drops?)\b|(droplets?|drops?)\b[^.]{0,80}\bcondens\w*|dropwise condensation|droplet condensation|droplet formation|droplets form)\b/,
+  /\b(scatter\w* light|light scattering|droplets scatter|reduces light|light transmitting|light transmission|blur\w* vision|optical clarity)\b/,
   /\b(wip\w+[^.]{0,60}\b(remov\w*|clear\w*|briefly)\b|recondens\w*|condensation reforms|fogs again|within seconds|condensation returns)\b/,
 ];
 
@@ -11282,18 +11340,88 @@ export function mirrorFogMechanismFacets(paper) {
   return MIRROR_FOG_FACETS.filter((re) => re.test(hay)).length;
 }
 
+// Next5 Lane A, title first classification. Live on 983a3b4
+// the q03 slice led with the junk that actually arrives on
+// this shape and none of it was a named off class: Namib fog
+// collection geometrization, anti fogging tapes, fog
+// harvesting, and a fog generation facility. Their abstracts
+// earn mechanism facets, humidity and droplet words, so facet
+// counting alone seats them. Their titles name the
+// literature plainly, so the title decides the class. The
+// mechanism papers in further reading also name themselves
+// in the title, jumping droplet condensation, chilled mirror
+// dew point, dropwise condensation, condensation droplet,
+// and each scored one facet on a thin abstract, below the
+// two facet bar, while dropwise read as coating through its
+// wettability patterning words. A title that names droplet
+// condensation on a surface is mechanism evidence by itself.
+function mirrorFogTitleText(paper) {
+  return String((paper && paper.title) || "").toLowerCase()
+    .replace(/[\u2010-\u2015]/g, "-");
+}
+
+export function mirrorFogTitleMechanism(paper) {
+  const title = mirrorFogTitleText(paper);
+  if (!title) return false;
+  if (/\b(droplet condensation|dropwise condensation|condensation droplets?|jumping[- ]droplet|droplet fogging)\b/.test(title)) return true;
+  if (/\bchilled[- ]mirror\b/.test(title)) return true;
+  if (/\bdew point\b/.test(title) && /\b(condens\w*|mirror|glass|surface)\b/.test(title)) return true;
+  if (/\bsurface condensation\b/.test(title)) return true;
+  if (/\bcondensation on (a |the )?(surface|glass|mirror|glazing)\b/.test(title)) return true;
+  if (/\bhumid\b/.test(title) && /\bcondens\w*\b/.test(title) && /\bfogging\b/.test(title)) return true;
+  if (/\bcondens\w*\b[^.]{0,60}\bvapou?rs?\b/.test(title)
+      || /\bvapou?rs?\b[^.]{0,60}\bcondens\w*\b/.test(title)) return true;
+  if (/\bwater drop[- ]surface interactions\b/.test(title)) return true;
+  if (/\bcondensation performance\b/.test(title)
+      && /\b(surface|glass|mirror|windshield|glazing)\b/.test(title)) return true;
+  return false;
+}
+
 export function mirrorFogOffClass(paper) {
   const p = paper || {};
-  const title = String(p.title || "").toLowerCase();
+  const title = mirrorFogTitleText(p);
   const hay = title + " " + (usableAbstract(p) || p.abstract || "").toLowerCase();
   if (/\b(laparoscop\w*|intraocular|endoscop\w*|lens fogging|medical goggles)\b/.test(hay)) return "lens";
   if (/\b(semantic|object recognition|recognizing structure|fog detection|driving images|traffic camera|computer vision)\b/.test(hay)) return "recognition";
   if (/\b(nickel alloy|waspaloy|metallurg\w*|alloy microstructure|recrystallization)\b/.test(hay)) return "metallurgy";
   if (/\b(insect fogging|insecticide|pesticide)\b/.test(hay)) return "insect";
+  // The classes live on 983a3b4, named by title. Harvesting
+  // and collection gather water from fog. Geometrization is
+  // manifold mathematics wearing a fog application. A fog
+  // generation facility studies chamber fog and condensation
+  // nuclei. Desalination and solar stills make water. None
+  // of them teaches vapor condensing on a cold household
+  // surface, whatever facet words the abstract carries.
+  if (/\b(geometrization|manifolds?|namib)\b/.test(title)) return "geometrization";
+  if (/\b(fog harvesting|fog collection|fog collectors?|water harvesting|atmospheric water (capture|harvesting|collection))\b/.test(title)) return "harvesting";
+  if (/\b(desalination|solar stills?|water production)\b/.test(title)) return "harvesting";
+  if (/\b(fog generation|generation facility|fog chamber|condensation nuclei)\b/.test(title)) return "facility";
+  // Product literatures by title: coatings, tapes, films,
+  // hydrogels, solutions for masks and shields, and
+  // metasurfaces that counteract fogging. A review of anti
+  // fogging surfaces that teaches droplet behaviour keeps
+  // its mechanism reading below, because no product noun
+  // names it.
   if (/\bcoatings?\b/.test(title)) return "coating";
+  if (/\b(anti[- ]?fogging|antifog)\b/.test(title)
+      && /\b(tapes?|films?|hydrogels?|solutions?|masks?|face shields?|goggles|sprays?|polymers?)\b/.test(title)) return "coating";
+  if (/\bmetasurfaces?\b/.test(title) && /\bfogging\b/.test(title)) return "coating";
+  if (/\bfogging control\b/.test(title) && /\bfilms?\b/.test(title)) return "coating";
+  // Surface engineering vocabulary in the abstract reads as
+  // coating only when the paper does not teach the
+  // mechanism. A title naming droplet condensation, or two
+  // mechanism facets in title and abstract, is the teaching
+  // itself, so dropwise and jumping droplet papers stay.
   if (/\b(anti fogging technology|antifogging technology|fabrication strategies|surface and material design|superhydrophobic|superhydrophilic|wettability patterning|hydrogels?)\b/.test(hay)
-      && mirrorFogMechanismFacets(p) < 3) return "coating";
+      && !mirrorFogTitleMechanism(p)
+      && mirrorFogMechanismFacets(p) < 2) return "coating";
   return null;
+}
+
+export function mirrorFogIsMechanism(paper) {
+  if (!paper || mirrorFogOffClass(paper)) return false;
+  return mirrorFogTitleMechanism(paper)
+    || mirrorFogMechanismFacets(paper) >= 2;
 }
 
 // The cited shelf for a plain mirror fog question:
@@ -11310,8 +11438,14 @@ export function orderShelfForMirrorFog(shelf, gatedPool, query) {
   const list = Array.isArray(shelf) ? shelf.slice() : [];
   if (list.length === 0) return list;
   if (isMirrorFogProductQuery(query)) return list;
-  const score = (p) => mirrorFogMechanismFacets(p) - (mirrorFogOffClass(p) ? 10 : 0);
-  const isMech = (p) => !mirrorFogOffClass(p) && mirrorFogMechanismFacets(p) >= 2;
+  // Next5 Lane A: mechanism class seats ahead of facet
+  // count, so a mechanism title on a thin abstract leads a
+  // junk abstract rich in facet words, and an off class
+  // title sinks whatever its abstract says.
+  const score = (p) => (mirrorFogIsMechanism(p) ? 100 : 0)
+    + mirrorFogMechanismFacets(p)
+    - (mirrorFogOffClass(p) ? 100 : 0);
+  const isMech = (p) => mirrorFogIsMechanism(p);
   if (Array.isArray(gatedPool)) {
     const inShelf = new Set(list);
     const extras = gatedPool.filter((p) => p && !inShelf.has(p) && isMech(p));
@@ -11331,6 +11465,176 @@ export function orderShelfForMirrorFog(shelf, gatedPool, query) {
   const ordered = decorated.map((x) => x.p);
   if (ordered.filter(isMech).length >= 2) {
     return ordered.filter((p) => !mirrorFogOffClass(p));
+  }
+  return ordered;
+}
+
+// Bridge mechanism shelf quality (2026-12-22, next5
+// Lane B): the five next3 bridge topics reach their field
+// words in retrieval, and the cited shelf then ranks by
+// surface and comparison engagement. Live on 983a3b4
+// cheese cited milk blend and cooking comparison papers
+// at relevance 51 to 58 with the casein papers in further
+// reading at 41 to 49, foot fresh cited post covid
+// guidance at 66, balloon fresh a catheter paper, birds
+// fresh an oil pollution paper, and shower original
+// speaker localization beside reverberation. Every one
+// of those papers touches the topic words. None of them
+// teaches the mechanism the plain why question asks.
+// The facets below count that teaching in title and
+// abstract per topic, and the off classes name the
+// literatures that share the topic words without the
+// mechanism. A paper that teaches the mechanism and
+// also touches an off word in its abstract keeps its
+// place: the off reading is title level, where the
+// other literature names itself outright. Ordering
+// only, in the mirror structure below. The gate, the floors, and retrieval are
+// untouched, so a thin draw stays thin and honest.
+const BRIDGE_MECHANISM_TOPICS = [
+  {
+    name: "cheese stretchy",
+    phrases: ["cheese get stretchy", "cheese gets stretchy",
+      "melted cheese so stretchy", "stretchy melted cheese",
+      "cheese is stretchy", "cheese stretch when"],
+    facets: [
+      /\b(casein network|protein network|casein strands?|casein matrix|protein matrix)\b/,
+      /\b(calcium (crosslinks?|mediated|concentration)|crosslinks? between casein)\b/,
+      /\b(fat melts|melted fat|fat melting|heating (softens|loosens)|heat softens)\b/,
+      /\b(strands? (stretch|align|extend|break)|stretch(es|ing)? into (long )?strands|stringy extension)\b/,
+      /\b(casein micelle|micelle disaggregation|protein strands)\b/,
+    ],
+    off: /\b(sensory|blends of|different milk types|stored at different temperatures|microwave and conventional|plant protein)\b/,
+  },
+  {
+    name: "shower voice",
+    phrases: ["voice sound better in the shower",
+      "voice sounds better in the shower", "singing in the shower",
+      "sound better singing in the shower",
+      "singing sound better in the bathroom"],
+    facets: [
+      /\b(room reverberation|reverberation time)\b/,
+      /\b(bathroom acoustics|tiled (walls|enclosures)|hard (tiled |reflective )?walls|hard surfaces)\b/,
+      /\b(early reflections|reflections reinforce|reflect\w* (back|sound))\b/,
+      /\b(voice|singing|vocal)\b/,
+      /\b(small (enclosed|reflective|tiled)|enclosed spaces|fuller sound|fullness ratings)\b/,
+    ],
+    off: /\b(speaker localization|sound field reproduction|musicians and non musicians|speech perception|hearing aids?|sound event)\b/,
+  },
+  {
+    name: "birds puff up",
+    phrases: ["birds puff up", "birds fluff up", "bird puff up",
+      "feathers puff up", "fluff up their feathers"],
+    facets: [
+      /\b(feather erection|ptiloerection|feather fluffing|fluff\w* (their )?feathers|raise[sd]? (their )?feathers|erected plumage)\b/,
+      /\b(plumage insulation|trapped air|layer of (still )?air|thermal insulation)\b/,
+      /\b(cold|freezing|low temperature|ambient temperature falls)\b/,
+      /\b(heat loss|thermal conductance|metabolic heat)\b/,
+      /\b(plumage|feathers)\b/,
+    ],
+    off: /\b(oil pollution|immune|feeders|morning chorus|euthanasia)\b/,
+  },
+  {
+    name: "foot fall asleep",
+    phrases: ["foot fall asleep", "foot falls asleep",
+      "leg fall asleep", "leg falls asleep", "limb fall asleep"],
+    facets: [
+      /\b(nerve compression|compressed nerve|compress\w* (a |the )?(peripheral )?nerve|limb compression)\b/,
+      /\b(transient paresthesia|pins and needles)\b/,
+      /\b(sitting|cross\w* (the )?legs|prolonged sitting|pressure)\b/,
+      /\b(blocks signals|nerve conduction|ectopic firing|sensory axons)\b/,
+      /\b(sensation returns|after release|tingling)\b/,
+    ],
+    off: /\b(post acute sequelae|sars cov|diabetic peripheral neuropathy|pain location|sit to stand|fall risk)\b/,
+  },
+  {
+    name: "balloon stick hair",
+    phrases: ["balloon stick to your hair", "balloon sticks to your hair",
+      "hair stick to a balloon", "balloon stick to the wall",
+      "stick to your hair"],
+    facets: [
+      /\b(triboelectric charging|contact electrification|triboelectric effect)\b/,
+      /\b(electrostatic attraction|static charge|static electricity|surface charge)\b/,
+      /\b(rubbing|friction|contact (and|then) separat\w*|charge transfer|transfers charge)\b/,
+      /\b(hair strands|charged balloon|balloon sticks|attracted hair|hair (is |was )?drawn)\b/,
+      /\b(charge leaks|charge decayed|electrons)\b/,
+    ],
+    off: /\b(catheters?|antithrombotic|nanogenerators?|hair dye|valvotomy|hair loss)\b/,
+  },
+];
+
+export function bridgeMechanismTopic(query) {
+  const lc = String(query || "").toLowerCase().replace(/\s+/g, " ").trim();
+  if (!lc) return null;
+  for (const t of BRIDGE_MECHANISM_TOPICS) {
+    if (t.phrases.some((p) => lc.includes(p))) return t.name;
+  }
+  return null;
+}
+
+function bridgeMechanismEntry(query) {
+  const name = bridgeMechanismTopic(query);
+  return name ? BRIDGE_MECHANISM_TOPICS.find((t) => t.name === name) : null;
+}
+
+export function bridgeMechanismFacets(paper, query) {
+  const entry = bridgeMechanismEntry(query);
+  if (!entry) return 0;
+  const p = paper || {};
+  const hay = (String(p.title || "") + " " + (usableAbstract(p) || p.abstract || "")).toLowerCase();
+  return entry.facets.filter((re) => re.test(hay)).length;
+}
+
+export function bridgeMechanismOffClass(paper, query) {
+  const entry = bridgeMechanismEntry(query);
+  if (!entry) return null;
+  const p = paper || {};
+  // The off reading is title level and always stands:
+  // an oil pollution paper can print plumage insulation
+  // and trapped air in its abstract and a catheter
+  // paper triboelectric charging and rubbing, so facet
+  // counts alone would seat both as mechanism papers.
+  // Their titles name the other literature outright.
+  if (!entry.off.test(String(p.title || "").toLowerCase())) return null;
+  return entry.name;
+}
+
+// The cited shelf for a bridge mechanism question:
+// mechanism papers lead, off class papers leave the
+// slice when at least two mechanism papers stand.
+// Mirrors orderShelfForMirrorFog in structure:
+// mechanism papers the gated pool holds beyond the
+// slice pull in ahead of the off class tail, the shelf
+// never grows, and nothing outside the pool is pulled.
+// With fewer than two mechanism papers nothing is
+// trimmed, so a thin draw stays honest instead of
+// empty. A question outside the five topics returns
+// the shelf untouched.
+export function orderShelfForBridgeMechanism(shelf, gatedPool, query) {
+  const list = Array.isArray(shelf) ? shelf.slice() : [];
+  if (list.length === 0 || !bridgeMechanismTopic(query)) return list;
+  const score = (p) => bridgeMechanismFacets(p, query)
+    - (bridgeMechanismOffClass(p, query) ? 10 : 0);
+  const isMech = (p) => !bridgeMechanismOffClass(p, query)
+    && bridgeMechanismFacets(p, query) >= 2;
+  if (Array.isArray(gatedPool)) {
+    const inShelf = new Set(list);
+    const extras = gatedPool.filter((p) => p && !inShelf.has(p) && isMech(p));
+    extras.sort((a, b) => score(b) - score(a));
+    for (const extra of extras) {
+      let idx = -1;
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (bridgeMechanismOffClass(list[i], query)) { idx = i; break; }
+      }
+      if (idx < 0) break;
+      list.splice(idx, 1);
+      list.push(extra);
+    }
+  }
+  const decorated = list.map((p, i) => ({ p, i, s: score(p) }));
+  decorated.sort((a, b) => (b.s - a.s) || (a.i - b.i));
+  const ordered = decorated.map((x) => x.p);
+  if (ordered.filter(isMech).length >= 2) {
+    return ordered.filter((p) => !bridgeMechanismOffClass(p, query));
   }
   return ordered;
 }
@@ -15351,6 +15655,23 @@ export async function llmValidatePapers(rawQuery, papers, token, dynLookup, env,
   // deciding sentence sat past the slice (a methods paper whose
   // abstract opens with background) was judged on its
   // background alone. The whole usable abstract is the input.
+  // Next5 Lane A, mirror fog validator standard. Live on
+  // 983a3b4 the q04 validator judged the towel search form
+  // as a direct address test no condensation paper can pass,
+  // because none of them studies wiping a bathroom mirror,
+  // and left one wax anti fogging coating as the whole
+  // evidence slice. On a plain mirror fog question the
+  // mechanism literature is the relevant literature, and
+  // the product and harvesting literatures are the
+  // tangential ones. A coating or antifog product question
+  // keeps the plain validator exactly as before.
+  const mirrorClause = (isMirrorFogShapeQuery(rawQuery)
+      && !isMirrorFogProductQuery(rawQuery))
+    ? "\n\nMIRROR FOG STANDARD: The question asks why a mirror fogs or why wiping clears it only briefly. " +
+      "A paper about water vapor or humid air condensing as droplets on a cold surface, dew point on a mirror or glass, droplet or dropwise condensation, or condensation and fogging on a surface is RELEVANT even when it never mentions a bathroom, a shower, a towel, or wiping. " +
+      "A paper about fog harvesting or fog collection, geometrization, anti fogging tapes, coatings, films, hydrogels or solutions, a fog generation facility or condensation nuclei chamber, lenses, or recognition through fog is TANGENTIAL or IRRELEVANT on this question."
+    : "";
+
   const paperList = survivors.map((p, i) =>
       `[${i + 1}] "${p.title}" (${p.journal || "unknown"}, ${p.year || "n/a"})\nAbstract: ${usableAbstract(p) || ""}`
     ).join("\n\n");
@@ -15364,7 +15685,7 @@ export async function llmValidatePapers(rawQuery, papers, token, dynLookup, env,
             "DEFAULT TO REJECTION. A paper must EARN its RELEVANT score . don't be generous.\n" +
             "A paper that studies organism A and only MENTIONS organism B in passing is NOT relevant to a query about organism B.\n" +
             "A paper about organism A's gut microbiome is NOT evidence for organism B's gut microbiome, even if A and B are both insects." +
-            organismClause +
+            organismClause + mirrorClause +
             "\n\nOutput ONLY a JSON array of objects: [{\"id\": 1, \"verdict\": \"RELEVANT\"}, {\"id\": 2, \"verdict\": \"TANGENTIAL\"}, ...]. No markdown fences, no explanation."
         }, {
           role: "user",
@@ -15544,7 +15865,7 @@ const DEEP_FACT_CHECK_SYSTEM_PROMPT =
   '4. Assign a status: "supported" (the source quote directly backs the claim), "thin" (the source is related/adjacent ' +
   "but doesn't directly state this specific claim . a reasonable inference, not a stated finding), or " +
   '"unsupported" (the source doesn\'t contain anything resembling this claim).\n' +
-  "5. Write a short methodological justification, two sentences at most: WHY that status . " +
+  "5. Write a short methodological justification, one short sentence: WHY that status . " +
   "what exactly the quote does or doesn't establish, what specific gap exists between the claim's wording and the " +
   "source's actual finding if it's thin, or precisely what would need to be true in the source for this to count " +
   "as supported if it's unsupported. A one-line restatement of the status word is not acceptable . write like a " +
@@ -15831,15 +16152,23 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
     note("stage", "nothing-to-verify", "the answer carries no cited claim the check can verdict");
     return null;
   }
-  const citedIndices = inventory.flatMap((e) => Array.isArray(e.citations) ? e.citations : []);
+  // Verdict at most FACT_CHECK_MAX_CLAIMS cited claims (2026-12-22,
+  // next5 lane D): the inventory order puts the central claim
+  // first, so the capped list is the answer spine. The full
+  // inventory length still rides finishClaims as inventoryTotal,
+  // keeping checked over total honest on every surface.
+  const promptInventory = inventory
+    .filter((e) => e && Array.isArray(e.citations) && e.citations.length > 0)
+    .slice(0, FACT_CHECK_MAX_CLAIMS);
+  const citedIndices = promptInventory.flatMap((e) => e.citations);
   const sourceBlock = buildFactCheckSourceBlock(papers, citedIndices);
   // The fixed inventory rides in the prompt (2026-10-23, L5-5):
   // claims past the answer slice below are still available for
   // verdicts because the inventory lists every one of them.
-  const inventoryBlock = inventory.length > 0
+  const inventoryBlock = promptInventory.length > 0
     ? "\n\nCLAIM INVENTORY (built by code from the answer; verdict every entry, " +
       "returning its number as sentence_index):\n" +
-      inventory.map((e) => "[" + e.index + "] " + e.sentence).join("\n")
+      promptInventory.map((e) => "[" + e.index + "] " + e.sentence).join("\n")
     : "";
   const userContent =
     "ANSWER TO FACT-CHECK:\n" + answer.slice(0, 4000) +
@@ -15888,7 +16217,7 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
         const rg = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: "Bearer " + geminiKey },
-          body: JSON.stringify({ model: GEMINI_CHECK_MODEL, temperature: 0, max_tokens: 1400, messages }),
+          body: JSON.stringify({ model: GEMINI_CHECK_MODEL, temperature: 0, max_tokens: 900, messages }),
           signal: cg.signal,
         });
         if (rg.ok) {
@@ -15957,7 +16286,7 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
         const rg2 = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: "Bearer " + gemini2Key },
-          body: JSON.stringify({ model: GEMINI_CHECK_MODEL, temperature: 0, max_tokens: 1400, messages }),
+          body: JSON.stringify({ model: GEMINI_CHECK_MODEL, temperature: 0, max_tokens: 900, messages }),
           signal: cg2.signal,
         });
         if (rg2.ok) {
@@ -15977,6 +16306,60 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
         if (tg2) clearTimeout(tg2);
       }
     }
+  }
+
+  // Tier 1c (2026-12-22, next5 lane D): Groq gpt-oss-20b, the
+  // small fast model the validation and expansion legs already
+  // trust, on its own per model pool. Live traces on 983a3b4
+  // showed the shape this fills: gemini wrote the answer so
+  // its family is excluded from checking it, workers ai timed
+  // out, and both OpenRouter validate models answered 429, so
+  // no independent pool was left. Groq limits are per model,
+  // so the synthesis 120b pool answering 429 says nothing
+  // about the 20b pool. Winner family exclusion applies as
+  // for every tier: a groq written answer is never checked
+  // by groq. Same prompt, same verdict contract, one ledger
+  // unit, 3,000 ms cap inside the stage deadline.
+  const groqCheckKey = env ? (env.GROQ_KEY || env.GROQ_API_KEY || "") : "";
+  const GROQ_CHECK_MODEL = "openai/gpt-oss-20b";
+  if (factCheckTierExcluded(GROQ_CHECK_MODEL, synthesisModel)) {
+    note("groq", "excluded", "this tier is the synthesis winner or its family, so it may not check its own answer (2026-10-23, L5-6)");
+  } else if (groqCheckKey) {
+    if (ledger && ledger.remaining() <= 0) {
+      note("groq", "budget", "the subrequest ledger was spent before this tier");
+    } else if (stageExpired("groq")) {
+      // Skipped: the stage deadline passed (noted in the trace).
+    } else {
+      const cq = new AbortController();
+      let tq = null;
+      try {
+        tq = setTimeout(() => cq.abort(), tierCapMs(3000, 3));
+        if (ledger) ledger.spend();
+        const rq = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + groqCheckKey },
+          body: JSON.stringify({ model: GROQ_CHECK_MODEL, temperature: 0, max_tokens: 900, reasoning_effort: "low", messages }),
+          signal: cq.signal,
+        });
+        if (rq.ok) {
+          const jq = await rq.json();
+          const claimsQ = parseDeepFactCheckJSON(jq?.choices?.[0]?.message?.content || "");
+          if (claimsQ) return finishClaims(claimsQ, "groq", GROQ_CHECK_MODEL);
+          note("groq", "unparseable", "the response did not yield a usable claim");
+        } else {
+          note("groq", "http-" + rq.status, "the Groq validate model answered HTTP " + rq.status);
+          await rq.text().catch(() => {});
+        }
+      } catch (tierErr) {
+        const abortedQ = tierErr && (tierErr.name === "AbortError" || /abort/i.test(String(tierErr.message || "")));
+        note("groq", abortedQ ? "timeout" : "error", String((tierErr && tierErr.message) || tierErr || ""));
+        // Fall through to tier 2.
+      } finally {
+        if (tq) clearTimeout(tq);
+      }
+    }
+  } else {
+    note("groq", "no-key", "no Groq key is configured");
   }
 
   // Tier 2: Workers AI . no external network egress.
@@ -16004,7 +16387,7 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
       // call; the first version of the ledger left this one free.
       if (ledger) ledger.spendBinding("factcheck", 1);
       const out = await Promise.race([
-        env.AI.run(WORKERS_CHECK_MODEL, { messages, max_tokens: 1400 }),
+        env.AI.run(WORKERS_CHECK_MODEL, { messages, max_tokens: 900 }),
         new Promise((_, reject) => setTimeout(() => reject(new Error("timed out")), tierCapMs(3500, 3))),
       ]);
       const claims = parseDeepFactCheckJSON((out && out.response) || "");
@@ -16062,7 +16445,7 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
       const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + openRouterKey(env), "HTTP-Referer": "https://askcerebrum.org", "X-Title": "Cerebrum" },
-        body: JSON.stringify({ model: OR_VALIDATE, temperature: 0, max_tokens: 1400, messages }),
+        body: JSON.stringify({ model: OR_VALIDATE, temperature: 0, max_tokens: 900, messages }),
         signal: c.signal,
       });
       // No early clearTimeout: the abort stays armed through r.json(), so a
@@ -16130,7 +16513,7 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
       const r3 = await fetch("https://openrouter.ai/api/v1/chat/completions", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + openRouterKey(env), "HTTP-Referer": "https://askcerebrum.org", "X-Title": "Cerebrum" },
-        body: JSON.stringify({ model: OR_VALIDATE_FALLBACK, temperature: 0, max_tokens: 1400, messages }),
+        body: JSON.stringify({ model: OR_VALIDATE_FALLBACK, temperature: 0, max_tokens: 900, messages }),
         signal: c3.signal,
       });
       if (r3.ok) {
@@ -23372,7 +23755,22 @@ export function subjectEngagingRescue(paper, gateCtx) {
   // (the topical component, L3-3), so quality signals can
   // neither push a paper into the band nor keep one out of it.
   const rel = paperGateScore(p) ?? -1;
-  if (rel < RELEVANCE_RESCUE_BAND_FLOOR || rel >= TOPICAL_GATE_FLOOR) return false;
+  // Bridge mechanism depth band (2026-12-22, next5
+  // Lane B): the foot mechanism paper in the drill
+  // reads topical 14, one point under the band, with
+  // five mechanism facets and the subject in title and
+  // abstract, while the post covid paper reads
+  // relevance 66 on frame word engagement. The band
+  // floor drops to 10 for a paper carrying three
+  // mechanism facets and no off class title on a
+  // bridge topic. The gate standard and the subject
+  // engagement test below still judge it in full.
+  const bridgeDepth = !!(gateCtx && gateCtx.query
+    && bridgeMechanismTopic(gateCtx.query)
+    && !bridgeMechanismOffClass(p, gateCtx.query)
+    && bridgeMechanismFacets(p, gateCtx.query) >= 3);
+  const bandFloor = bridgeDepth ? 10 : RELEVANCE_RESCUE_BAND_FLOOR;
+  if (rel < bandFloor || rel >= TOPICAL_GATE_FLOOR) return false;
   if (p.unverifiableAbstract || p.roleInverted) return false;
   const ctx = gateCtx || {};
   const groups = ctx.groups || [];
@@ -23403,7 +23801,25 @@ export function subjectEngagingRescue(paper, gateCtx) {
     // abstracts are judged exactly as before.
     const hasAbstract = String(usableAbstract(p) || "").trim().length > 0;
     if (!hasAbstract) return hits.inTitle >= 1;
-    return hits.total >= 2 && hits.inAbstract >= 1;
+    if (hits.total >= 2 && hits.inAbstract >= 1) return true;
+    // Bridge mechanism depth (2026-12-22, next5 Lane B):
+    // on the five bridge topics the judged concepts are
+    // the asker phrase plus frame words, asleep and
+    // cross on the foot question, so a mechanism paper
+    // engaging the subject in title and abstract with
+    // four mechanism facets still counts one judged
+    // concept and the rescue refused it on the count
+    // alone. Live on 983a3b4 foot fresh cited one post
+    // covid paper while the nerve compression shelf
+    // stayed out. Depth on the subject itself is the
+    // engagement this rescue exists to credit: three
+    // mechanism facets, no off class title, subject hit
+    // with abstract engagement. The band is unchanged.
+    if (ctx.query && bridgeMechanismTopic(ctx.query)
+        && !bridgeMechanismOffClass(p, ctx.query)
+        && bridgeMechanismFacets(p, ctx.query) >= 3
+        && hits.subjectHit && hits.inAbstract >= 1) return true;
+    return false;
   } catch { return false; }
 }
 
@@ -23508,7 +23924,7 @@ export function conceptGateContext(papers, query, dynLookup) {
       if (support && support.idx) existenceIdx = support.idx;
     } catch { /* best effort, mirroring the gate */ }
   }
-  return { groups, centralTerms: standard.centralTerms, subjectGroup: standard.subjectGroup || null, centralConcepts: standard.centralConcepts || [], mechanismShape: standard.mechanismShape, measurementIntent: standard.measurementIntent, anchorNeedles, existenceIdx };
+  return { groups, centralTerms: standard.centralTerms, subjectGroup: standard.subjectGroup || null, centralConcepts: standard.centralConcepts || [], mechanismShape: standard.mechanismShape, measurementIntent: standard.measurementIntent, anchorNeedles, existenceIdx, query: String(query || "") };
 }
 
 /* The citable floor every retrieval continuation decision now
@@ -39936,6 +40352,14 @@ async function runSearchPipeline(pctx) {
       if (isMirrorFogShapeQuery(query)) {
         evidencePapers = orderShelfForMirrorFog(evidencePapers, citedPool, query);
       }
+      // Next5 Lane B: the five bridge topics rank the
+      // mechanism papers ahead of the comparison and
+      // collision shelf, so synthesis and the extractive
+      // head read the papers that teach the mechanism
+      // first. Ordering only, the mirror structure.
+      if (bridgeMechanismTopic(query)) {
+        evidencePapers = orderShelfForBridgeMechanism(evidencePapers, citedPool, query);
+      }
     } else {
       evidencePapers = [];
     }
@@ -40084,7 +40508,25 @@ async function runSearchPipeline(pctx) {
             if (!primaryPath && restoreCtx && !p._filteredReason && !hasRetractedTitleMarker(p.title)) {
               try { gatePath = paperIsCitable(p, i + 1, restoreCtx); } catch { gatePath = false; }
             }
-            const restorable = primaryPath || gatePath;
+            // Next5 Lane A, mirror mechanism restore. On the
+            // q04 follow up the citation gate cleared nothing,
+            // because the search form spells hot, shower,
+            // towel, and seconds beside the mirror pair, so
+            // the gate path above restored nothing and the
+            // validator stood as sole gate over the slice. It
+            // left one wax coating from an eight paper slice.
+            // A mechanism paper the slice seated on a plain
+            // mirror fog question is advisory protected the
+            // same way a gate cleared paper is. Off class
+            // papers gain nothing here, and a coating product
+            // question is untouched.
+            const mirrorEffectiveQuery = isFollowupMode ? searchQuery : query;
+            const mirrorPath = isMirrorFogShapeQuery(mirrorEffectiveQuery)
+              && !isMirrorFogProductQuery(mirrorEffectiveQuery)
+              && mirrorFogIsMechanism(p)
+              && !p._filteredReason
+              && !hasRetractedTitleMarker(p.title);
+            const restorable = primaryPath || gatePath || mirrorPath;
             if (restorable) { restoredCount++; if (gatePath && !primaryPath) restoredGateCount++; }
             return restorable;
           });

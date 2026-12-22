@@ -223,10 +223,15 @@ await test("a slow first deep tier cannot burn the whole stage: the light tiers 
     // sequence is now derived from the reserve itself instead
     // of the old hardcoded 8,000 start; the guarded property
     // is unchanged.
+    // PIN UPDATED (2026-12-22, next5 lane D): fractions starved
+    // the best tier on live traces, so caps are real now and the
+    // guarded property is that no cap outlives the remainder;
+    // the stage deadline above still bounds the cascade whole,
+    // as the elapsed assertion in this test proves.
     const slice = (rem, tiers) => factCheckTierBudgetMs(rem, tiers, FACT_CHECK_TIER_CAP_MS);
     const R = FACT_CHECK_RESERVE_MS;
-    assert.ok(slice(R, 4) + slice(R * 0.75, 3) + slice(R * 0.5, 2) + slice(R * 0.25, 1) <= R,
-      "successive tier slices stack past the stage budget");
+    assert.ok(slice(R, 4) <= R && slice(R * 0.25, 1) === R * 0.25,
+      "a tier cap outlives the stage remainder");
   } finally {
     globalThis.fetch = realFetch;
   }

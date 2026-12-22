@@ -26,14 +26,17 @@ await test("answer head carries no Nova figure", () => {
 /* Checker first screen at 390 was a wall before the work:
    title, two explainer lines, the garden story, an example
    note, two start buttons, mode tabs. Step 1 at y 494.
-   The capability line goes, the example fact joins the
-   purpose line, the starts wait below the steps. */
-await test("checker steps lead, starts wait below", () => {
+   The capability line goes and the example fact joins the
+   purpose line. Next5 moved the starts from below the steps
+   to under the mode tabs, after the below steps door proved
+   unreachable on the first screen. */
+await test("checker wall stays cut, starts under the modes", () => {
   const src = read("src/derive/DerivationSurface.jsx");
   assert.ok(!src.includes("It reads simple equations in one variable"), "capability explainer still stands before step 1");
-  const stepsAt = src.indexOf('className="dv-steps"', src.indexOf("dv-modes"));
-  const startsAt = src.indexOf('className="dv-startrow"');
-  assert.ok(stepsAt > 0 && startsAt > stepsAt, "start buttons still stand before the steps");
+  const modesAt = src.indexOf('className="dv-modes"');
+  const startsAt = src.indexOf('className="dv-startrow"', modesAt);
+  const stepsAt = src.indexOf('className="dv-steps"', modesAt);
+  assert.ok(startsAt > modesAt && stepsAt > startsAt, "starts do not stand between the modes and the steps");
 });
 
 /* Desk first screen at 390 held three primaries and the
@@ -62,10 +65,11 @@ await test("settings phone does not repeat its titles", () => {
 
 /* Ask at 320: the greeting wrapped six lines beside her bust
    and the example chips fell below the fold. The greeting
-   type scales with the phone width. */
+   type scales with the phone width. Next5 stepped the clamp
+   down again after the night greeting wrapped six lines. */
 await test("ask greeting scales down on a narrow phone", () => {
   const src = read("src/CerebrumApp.jsx");
-  assert.ok(/fontSize: isMobile \? "clamp\(24px/.test(src), "greeting still fixed at 30px on a 320 phone");
+  assert.ok(/fontSize: isMobile \? "clamp\(21px/.test(src), "greeting still fixed at 30px on a 320 phone");
 });
 
 console.log(`\nhandovers-next4-dec22-laneC: ${passed} passed, ${failures.length} failed`);

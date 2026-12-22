@@ -341,7 +341,7 @@ export default function FieldNotesView({ P, accent, at, onNavigate, initialEntry
   /* The page ground is the register ground under every palette,
      and the reading column stays centred inside it. */
   const shell = { background: "#0a0908", backgroundImage: "radial-gradient(640px 420px at 50% -160px, rgba(243,231,205,.14), transparent 70%)", color: "#f3efe7", minHeight: "100vh" };
-  const col = { maxWidth: 980, margin: "0 auto", padding: (phoneTop ? "76px" : "28px") + " 20px 140px" };
+  const col = { maxWidth: 980, margin: "0 auto", padding: (phoneTop ? "64px" : "28px") + " 20px 140px" };
   const goldBtn = {
     ...REGISTER_EDGE, borderRadius: 16, border: "1px solid #2e2820", padding: "10px 18px",
     fontSize: 14, fontWeight: 500, cursor: "pointer", fontFamily: "var(--cb-font)", color: REGISTER_GOLD,
@@ -456,16 +456,16 @@ export default function FieldNotesView({ P, accent, at, onNavigate, initialEntry
           over the heading. Desktop keeps the shipped header
           bubble beside the title. */}
       <div style={phoneTop
-        ? { display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gridTemplateAreas: "\"bust\" \"text\" \"bubble\"", rowGap: 10 }
+        ? { display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gridTemplateAreas: "\"bust\" \"text\" \"bubble\"", rowGap: 6 }
         : { display: "flex", gap: 28, alignItems: "center", flexWrap: "wrap" }}>
         <span style={phoneTop ? { display: "contents" } : { flexShrink: 0 }}>
           <NovaLive state="greeting" size={phoneTop ? 184 : 264} framing="full" surface="nova-home" reviewDue={due.length} bubbleVariant={phoneTop ? "flow" : undefined} />
         </span>
         <div style={phoneTop ? { gridArea: "text", minWidth: 0 } : { flex: "1 1 320px", minWidth: 0 }}>
-          <h1 style={{ ...serif, fontSize: phoneTop ? 34 : 42, fontWeight: 500, margin: 0, lineHeight: 1.1 }}>The Bench</h1>
+          <h1 style={{ ...serif, fontSize: phoneTop ? 30 : 42, fontWeight: 500, margin: 0, lineHeight: 1.1 }}>The Bench</h1>
           <p style={{ fontSize: 16, color: REGISTER_GOLD, margin: "6px 0 0" }}>{BENCH_TAGLINE}</p>
           {opening.map((line, i) => (
-            <p key={i} style={{ ...serif, fontSize: 17, lineHeight: 1.6, color: i === 0 ? REGISTER_INK.ink : REGISTER_INK.ink72, margin: "12px 0 0" }}>{line}</p>
+            <p key={i} style={{ ...serif, fontSize: phoneTop ? 16 : 17, lineHeight: phoneTop ? 1.5 : 1.6, color: i === 0 ? REGISTER_INK.ink : REGISTER_INK.ink72, margin: (phoneTop ? "9px" : "12px") + " 0 0" }}>{line}</p>
           ))}
         </div>
       </div>
@@ -477,17 +477,18 @@ export default function FieldNotesView({ P, accent, at, onNavigate, initialEntry
       )}
 
       {onBench && (
-        <div style={{ marginTop: 34, borderTop: "1px solid " + REGISTER_LINE, paddingTop: 24 }}>
-          <p style={eyebrow}>{onBenchStale ? "FROM THE ARCHIVE" : "ON THE BENCH"}</p>
-          <div style={{ display: "flex", gap: 22, flexWrap: "wrap", alignItems: "flex-start" }}>
-            <div style={{ flex: "1 1 340px", minWidth: 0 }}>
-              <p style={{ fontSize: 14, color: REGISTER_GOLD, margin: "0 0 6px" }}>{onBench.dateLabel} · {onBench.threadTitle}</p>
-              <h2 style={{ ...serif, fontSize: 26, fontWeight: 500, lineHeight: 1.25, margin: "0 0 10px" }}>{onBench.title}</h2>
-              <p style={{ ...serif, fontSize: 16, lineHeight: 1.6, color: REGISTER_INK.ink72, margin: 0 }}>{onBench.body.split(". ")[0]}.</p>
-            </div>
-            <div style={{ display: "grid", gap: 10 }}>
-              <button onClick={() => (facts.onBenchWhy === "review" ? openReview(onBench.id) : openEntry(onBench.id))} style={goldBtn}>Examine it together</button>
-            </div>
+        /* Cold demo next5 Dec 22: at 320 Examine sat at y 735,
+           below the fold, under the teaser sentence. Her figure
+           stays 184. The phone stack tightens and the one
+           action stands right under the specimen title, before
+           the teaser, on every width. */
+        <div style={{ marginTop: phoneTop ? 20 : 34, borderTop: "1px solid " + REGISTER_LINE, paddingTop: phoneTop ? 16 : 24 }}>
+          <p style={{ ...eyebrow, marginBottom: phoneTop ? 8 : 12 }}>{onBenchStale ? "FROM THE ARCHIVE" : "ON THE BENCH"}</p>
+          <div style={{ flex: "1 1 340px", minWidth: 0 }}>
+            <p style={{ fontSize: 14, color: REGISTER_GOLD, margin: "0 0 6px" }}>{onBench.dateLabel} · {onBench.threadTitle}</p>
+            <h2 style={{ ...serif, fontSize: phoneTop ? 23 : 26, fontWeight: 500, lineHeight: 1.25, margin: "0 0 10px" }}>{onBench.title}</h2>
+            <button onClick={() => (facts.onBenchWhy === "review" ? openReview(onBench.id) : openEntry(onBench.id))} style={{ ...goldBtn, marginBottom: 12 }}>Examine it together</button>
+            <p style={{ ...serif, fontSize: 16, lineHeight: 1.6, color: REGISTER_INK.ink72, margin: 0 }}>{onBench.body.split(". ")[0]}.</p>
           </div>
         </div>
       )}

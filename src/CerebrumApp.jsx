@@ -26457,6 +26457,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
   // persist anything — genuinely just for whoever finds it.
   const dpEggRef = useRef({ longPressed: false, timer: null });
   const threadRef = useRef(null);
+  const prevTurnCountRef = useRef(0);
   const mainRef = useRef(null);
   // Skip the focus move on first mount — moving focus on load would yank
   // screen-reader users away from the page title. Only nav changes move it.
@@ -27217,6 +27218,23 @@ function App({ profileHandle = null, initialView = null } = {}) {
        lives only there. */
     if (!turns.length) return;
     const doc = document.documentElement;
+    /* Cold demo next5 Dec 22: a follow up landed the reader at
+       Compare and Next steps, the foot of the new answer,
+       because this effect sticks to the document bottom. A
+       turn that just arrived lands at its own head, clear of
+       the shell bar. A busy toggle alone keeps the old stick
+       to bottom behaviour for a reader following along. */
+    const prevCount = prevTurnCountRef.current;
+    prevTurnCountRef.current = turns.length;
+    if (turns.length > prevCount && prevCount > 0) {
+      const heads = document.querySelectorAll("[data-cb-turn]");
+      const head = heads[heads.length - 1];
+      if (head) {
+        const top = head.getBoundingClientRect().top + window.scrollY - 110;
+        window.scrollTo({ top: Math.max(0, top), left: 0, behavior: "instant" });
+        return;
+      }
+    }
     const distanceFromBottom = doc.scrollHeight - (window.scrollY + doc.clientHeight);
     const wasNearBottom = distanceFromBottom < 300;
     // v6.5: `window.scrollTo(x, y)` (the two-number form) resolves its
@@ -29041,11 +29059,11 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   columnGap: isMobile ? SP.md : SP.lg, rowGap: SP.md,
                   marginTop: isMobile ? SP.sm : 44,
                 }}>
-                  <NovaLive size={isMobile ? 66 : 84} surface="search-home" bubbleVariant="flow" />
+                  <NovaLive size={isMobile ? 52 : 84} surface="search-home" bubbleVariant="flow" />
                   <div style={{
                     gridArea: "greeting", minWidth: 0,
                     fontFamily: "var(--cb-serif)", fontWeight: 400,
-                    fontSize: isMobile ? "clamp(24px, 7.5vw, 30px)" : 44,
+                    fontSize: isMobile ? "clamp(21px, 6.2vw, 28px)" : 44,
                     lineHeight: 1.15, color: homeSurface.ink.ink,
                   }}>
                     {stageGreeting}
@@ -29171,7 +29189,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                      end. Reduced motion never gets the class. */
                   const diveAscend = t.id != null && t.id === diveAscendId && !cbMotionOff();
                   return (
-                    <div key={t.id ?? ti} className={diveAscend ? "cb-turn-ascend" : undefined}
+                    <div key={t.id ?? ti} data-cb-turn={ti} className={diveAscend ? "cb-turn-ascend" : undefined}
                       onAnimationEnd={diveAscend ? (e) => { if (e.target === e.currentTarget) setDiveAscendId(null); } : undefined}>
                       <TurnRow t={t} askRef={askRef} P={P} accent={accent} at={at} S={S} typewriter={typewriter} busyNow={busy} last={ti === turns.length - 1} user={user} autoRead={autoplay && askedThisSession} onWatchChanged={stableOnWatchChanged} hoverCite={hoverCite} setHoverCite={setHoverCite} onRelated={stableOnRelated} citationStyle={citationStyle} setCitationStyle={setCitationStyle} onShowAutopsy={setAutopsyTurn} onShowFlowchart={stableOnShowFlowchart} onRequireAuth={stableOnRequireAuth} onSharePaper={handleSharePaper} onOpenPaper={handleOpenPaper} saveState={saveState} retrySave={retrySave} onSaveInvestigation={pinInvestigationForTurn} onOpenDocumentMode={() => setView("document")} onShowLearn={(entryId) => { setPendingLearnEntryId(entryId || null); setView("learn"); }} onFollowUp={() => { const el = document.querySelector('input[data-cb-followup="true"]'); if (!el) return; if (isMobile) { try { el.focus({ preventScroll: true }); } catch { el.focus(); } return; } el.scrollIntoView({ behavior: scrollBehavior(), block: "center" }); setTimeout(() => { try { el.focus({ preventScroll: true }); } catch { el.focus(); } }, 350); }} evidenceFilter={evidenceFilter} onClearFilterAndRetry={(q) => { setEvidenceFilter("all"); askRef.current?.(q, { evidenceFilter: "all" }); }} />
                     </div>
@@ -29422,10 +29440,10 @@ function App({ profileHandle = null, initialView = null } = {}) {
                       flex: "1 1 130px", minWidth: 0, border: "none",
                       borderLeft: i ? `1px solid ${P.line}` : "none",
                       background: on ? withAlpha(accent, 0.08) : "none",
-                      padding: "12px 16px", textAlign: "left", cursor: "pointer", fontFamily: "var(--cb-font)",
+                      padding: isMobile ? "10px 8px" : "12px 16px", textAlign: "left", cursor: "pointer", fontFamily: "var(--cb-font)",
                       minHeight: 48,
                     }}>
-                    <div style={{ fontSize: FONT_SIZES.label, color: on ? P.ink : P.faint }}>{c.label} · {c.count}</div>
+                    <div style={{ fontSize: isMobile ? 13 : FONT_SIZES.label, lineHeight: 1.35, color: on ? P.ink : P.faint }}>{c.label} · {c.count}</div>
                   </button>
                 );
               })}

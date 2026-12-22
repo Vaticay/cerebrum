@@ -215,7 +215,13 @@ await test("the support record carries counts and ratio from one computation", (
 // ═══════════════════════════════════════════════════════════
 group("L5-9 — one deadline, per tier fractions of what remains");
 
-await test("tier budgets are fractions of the remainder under the one reserve", () => {
+await test("tier budgets are real caps bounded by the one reserve", () => {
+  // PIN UPDATED (2026-12-22, next5 lane D): fraction slices
+  // starved the best tier first on live 983a3b4 (gemini cut to
+  // 1,500 ms and timed out, workers ai about 2,000 ms and timed
+  // out, OpenRouter 429 on both models, stage spent about
+  // 2,050 of its 6,000 ms). Each tier now gets its own cap,
+  // bounded only by the stage remainder.
   // PIN UPDATED (2026-11-05, synthesis failure wave): the reserve
   // was recalibrated 8,000 to 6,000 on the Nov 5 live batch's
   // measurements (the check's full run spent 4,337 ms while the
@@ -223,16 +229,18 @@ await test("tier budgets are fractions of the remainder under the one reserve", 
   // a written answer landed on 1 of 30 searches). The fraction
   // arithmetic below is unchanged.
   assert.equal(FACT_CHECK_RESERVE_MS, 6000);
-  assert.equal(factCheckTierBudgetMs(8000, 4, 3000), 2000);
+  assert.equal(factCheckTierBudgetMs(8000, 4, 3000), 3000);
   // PIN UPDATED (2026-11-02, Wave 1A, F1): the global tier
   // cap rose 2,500 to 4,000, so this slice is the raw
   // fraction 3,000, no longer clipped to the old cap.
-  assert.equal(factCheckTierBudgetMs(6000, 2, 4000), 3000);
+  assert.equal(factCheckTierBudgetMs(6000, 2, 4000), 4000);
+  assert.equal(factCheckTierBudgetMs(2000, 3, 3500), 2000,
+    "a tier may not outlive the stage remainder");
   assert.equal(factCheckTierBudgetMs(100, 1, 4000), 100);
   assert.equal(factCheckTierBudgetMs(null, 4, 3000), 3000);
-  assert.ok(factCheckTierBudgetMs(8000, 4, 3000) + factCheckTierBudgetMs(6000, 3, 3500) +
-    factCheckTierBudgetMs(4000, 2, 4000) + factCheckTierBudgetMs(2000, 1, 4000) <= 8000 + 2500,
-    "the tier fractions can still stack far past the reserve");
+  assert.ok(factCheckTierBudgetMs(6000, 4, 3000) <= 6000 &&
+    factCheckTierBudgetMs(100, 4, 3000) === 100,
+    "a tier cap can outlive the stage remainder");
 });
 
 // ═══════════════════════════════════════════════════════════

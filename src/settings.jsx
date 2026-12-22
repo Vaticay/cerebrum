@@ -3141,6 +3141,18 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
   // it for the scrollable case.
   const tabBtnRefs = useRef({});
   const [tabUnderline, setTabUnderline] = useState({ left: 0, width: 0 });
+  /* Cold demo next5 Dec 22: the phone tab strip ran off the
+     right edge with nothing saying Privacy and data and About
+     sit past it. A solid chevron at the edge says so and
+     scrolls the strip. It stands down once the strip reaches
+     its end, and when the strip fits whole. */
+  const tabStripRef = useRef(null);
+  const [tabStripMore, setTabStripMore] = useState(true);
+  const measureTabStrip = () => {
+    const el = tabStripRef.current;
+    if (el) setTabStripMore(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  };
+  useEffect(() => { measureTabStrip(); }, [tab, isMobile]);
   useEffect(() => {
     const el = tabBtnRefs.current[tab];
     if (el) {
@@ -3529,12 +3541,19 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
           </div>
 
           {isMobile && (
-            <div className="cb-scroll-x" style={{ position: "relative", display: "flex", borderBottom: `1px solid ${P.line}`, marginBottom: 18, overflowX: "auto", WebkitOverflowScrolling: "touch" }}>
-              {TABS.map(([id, label]) => (
-                <button key={id} ref={(el) => { tabBtnRefs.current[id] = el; }} onClick={() => { sfx(); setTab(id); }}
-                  style={{ minHeight: 48, flexShrink: 0, padding: "8px 12px 12px", fontSize: FONT_SIZES.caption, fontWeight: 500, background: "transparent", color: tab === id ? P.ink : P.faint, border: "none", cursor: "pointer", fontFamily: "var(--cb-font)", letterSpacing: TYPE.heading.letterSpacing, whiteSpace: "nowrap", transition: "color 200ms var(--cb-ease)" }}>{label}</button>
-              ))}
-              <div aria-hidden="true" style={{ position: "absolute", bottom: -1, left: 0, width: 1, height: 2, background: accent, borderRadius: RADIUS.md, transformOrigin: "0 50%", transform: "translateX(" + tabUnderline.left + "px) scaleX(" + tabUnderline.width + ")", transition: "transform 280ms var(--cb-ease)" }} />
+            <div style={{ position: "relative", marginBottom: 18 }}>
+              <div ref={tabStripRef} onScroll={measureTabStrip} className="cb-scroll-x" style={{ position: "relative", display: "flex", borderBottom: `1px solid ${P.line}`, overflowX: "auto", WebkitOverflowScrolling: "touch", paddingRight: tabStripMore ? 40 : 0 }}>
+                {TABS.map(([id, label]) => (
+                  <button key={id} ref={(el) => { tabBtnRefs.current[id] = el; }} onClick={() => { sfx(); setTab(id); }}
+                    style={{ minHeight: 48, flexShrink: 0, padding: "8px 12px 12px", fontSize: FONT_SIZES.caption, fontWeight: 500, background: "transparent", color: tab === id ? P.ink : P.faint, border: "none", cursor: "pointer", fontFamily: "var(--cb-font)", letterSpacing: TYPE.heading.letterSpacing, whiteSpace: "nowrap", transition: "color 200ms var(--cb-ease)" }}>{label}</button>
+                ))}
+                <div aria-hidden="true" style={{ position: "absolute", bottom: -1, left: 0, width: 1, height: 2, background: accent, borderRadius: RADIUS.md, transformOrigin: "0 50%", transform: "translateX(" + tabUnderline.left + "px) scaleX(" + tabUnderline.width + ")", transition: "transform 280ms var(--cb-ease)" }} />
+              </div>
+              {tabStripMore && (
+                <button type="button" aria-label="More settings sections"
+                  onClick={() => { const el = tabStripRef.current; if (el) el.scrollBy({ left: 160, behavior: "smooth" }); }}
+                  style={{ position: "absolute", right: 0, top: 0, width: 40, height: 48, display: "flex", alignItems: "center", justifyContent: "center", background: P.bg, color: P.ink, border: "none", borderLeft: `1px solid ${P.line}`, borderBottom: `1px solid ${P.line}`, cursor: "pointer", fontSize: 20, fontFamily: "var(--cb-font)" }}>›</button>
+              )}
             </div>
           )}
         </div>

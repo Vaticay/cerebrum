@@ -942,9 +942,15 @@ await test("a Gemini 429 falls through to the shared quota tiers in their establ
   // unchanged.
   assert.equal(trace[1].tier, "gemini2");
   assert.equal(trace[1].outcome, "no-key");
-  assert.equal(trace[2].tier, "workers-ai", "the trace order is not quota diverse first: " + JSON.stringify(trace));
-  assert.equal(trace[3].tier, "openrouter");
-  assert.equal(trace[3].outcome, "ok");
+  // PIN UPDATED (2026-12-22, next5 lane D): the groq checker
+  // tier sits between the gemini tiers and workers ai; with no
+  // groq key in this env it leaves its no-key note there. The
+  // attempted tiers keep their established order.
+  assert.equal(trace[2].tier, "groq");
+  assert.equal(trace[2].outcome, "no-key");
+  assert.equal(trace[3].tier, "workers-ai", "the trace order is not quota diverse first: " + JSON.stringify(trace));
+  assert.equal(trace[4].tier, "openrouter");
+  assert.equal(trace[4].outcome, "ok");
   assert.ok(calls[0].includes("generativelanguage.googleapis.com") && calls[1].includes("openrouter.ai"));
 });
 
@@ -1085,7 +1091,7 @@ await test("the trace summary and stage wiring name the new tier (source pins)",
   // entry above stays as history.
   // PIN UPDATED (2026-10-22, logic audit repair wave 1): v53,
   // the gate one standard wave.
-  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v58";'), "CACHE_SCHEMA_VERSION is not v58");
+  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v59";'), "CACHE_SCHEMA_VERSION is not v59");
 });
 
 console.log(`\nsearch-wave-sixteen: ${passed} passed, ${failures.length} failed`);

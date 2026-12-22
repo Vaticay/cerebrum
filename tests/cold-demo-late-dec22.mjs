@@ -8,24 +8,28 @@ let passed = 0; const failures = [];
 async function test(name, fn) { try { await fn(); passed++; console.log(`  ok ${name}`); } catch (e) { failures.push(name); console.log(`  FAIL ${name} ${e.message}`); } }
 
 /* Cold demo, late Dec 22. At 320 wide the Desk ask row forced its
-   two chips and the send button onto one line. The chips shrank
-   below their own words, so the labels spilled out of their pills
-   and overlapped each other on the first screen a stranger sees. */
-await test("desk ask chips wrap instead of overlapping on a narrow phone", () => {
+   two chips and the send button onto one line at 12px. The chips
+   shrank below their own words and overlapped. Next5 measured
+   the row at 10.5px with a 38px send button: the words fit one
+   line whole, and the example hint reaches the first screen.
+   Chips still never shrink below their text. */
+await test("desk ask chips fit one line whole on a narrow phone", () => {
   const src = read("src/desk/TutorDesk.jsx");
   const narrow = src.slice(src.indexOf("@media (max-width:380px)"));
   assert.ok(src.includes("@media (max-width:380px)"), "no narrow phone rule for the desk ask row");
-  assert.ok(/\.lrAskRow\{[^}]*flex-wrap:wrap/.test(narrow), "ask row still forced onto one line at 320");
+  assert.ok(/\.lrAskRow\{[^}]*flex-wrap:nowrap/.test(narrow), "ask row wraps and pushes the example off screen at 320");
   assert.ok(/\.lrChip\{[^}]*flex:0 0 auto/.test(narrow), "chips can still shrink below their words");
+  assert.ok(/\.lrChip\{[^}]*font-size:10\.5px/.test(narrow), "chip words do not fit one line at 320");
 });
 
 /* The empty Diagram Studio was reordered so steps and canvas lead
-   and the start choices sit below them. The empty canvas copy
-   still sent the reader to the choices above, where nothing is. */
-await test("empty diagram copy points at the start choices where they sit", () => {
+   and the start choices sit below them. Next5 cut the sentence
+   naming those choices: they stand labelled right below, and
+   repeating them pushed the last choice to the tab bar at 320. */
+await test("empty diagram copy does not repeat the start choices", () => {
   const src = read("src/flowcharts.jsx");
   assert.ok(!src.includes("using the choices above"), "copy still points above the canvas");
-  assert.ok(src.includes("using the start choices below"), "copy does not name the start choices below");
+  assert.ok(!src.includes("using the start choices below"), "copy repeats the labelled choices below");
 });
 
 /* Claim mode opens filled with the example. The claim, the DOI,

@@ -207,6 +207,8 @@ const CSS = `
   .dv .dv-mode-name{font-size:14.5px}
   .dv .dv-mode-no{margin:0 8px 0 0}
   .dv .dv-mode-sub{font-size:13px}
+  .dv .dv-startrow{flex-wrap:nowrap;gap:8px;margin-top:10px}
+  .dv .dv-load{font-size:13px;padding:9px 11px;white-space:nowrap}
   .dv .dv-steps{padding:6px 14px;border-radius:16px;margin-top:14px}
   .dv .dv-main{padding-left:12px}
   .dv .dv-evmain{padding-left:12px}
@@ -1808,8 +1810,8 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
             explainer lines, the story, an example note, two
             start buttons, mode tabs. One purpose line now
             carries the example fact, the story stays because
-            the steps rest on it, and the starts wait below
-            the steps where an escape belongs. */}
+            the steps rest on it, and the starts stand under
+            the mode tabs. */}
         <p className="dv-purpose">
           {mode === "algebra"
             ? problem.starter
@@ -1836,6 +1838,26 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
             <span className="dv-mode-name"><span className="dv-mode-no">02</span>Check a claim</span>
                       </button>
         </div>
+
+        {/* Cold demo next5 Dec 22: the starts waited below four
+            steps at y 1519, so a stranger who wanted their own
+            steps scrolled past the whole example to find the
+            door. They stand under the mode tabs now, one phone
+            line, and step 1 still lands on the first screen. */}
+        {mode === "algebra" && problem.starter && (onStartBlank || onStartChain) ? (
+          <div className="dv-startrow">
+            {onStartBlank ? (
+              <button type="button" className="dv-load" onClick={onStartBlank}>
+                Start blank steps
+              </button>
+            ) : null}
+            {onStartChain ? (
+              <button type="button" className="dv-load" onClick={onStartChain}>
+                Start from a claim
+              </button>
+            ) : null}
+          </div>
+        ) : null}
 
         {mode === "algebra" && (
           <>
@@ -1973,21 +1995,6 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
             )}
           </>
         )}
-
-        {mode === "algebra" && problem.starter && (onStartBlank || onStartChain) ? (
-          <div className="dv-startrow">
-            {onStartBlank ? (
-              <button type="button" className="dv-load" onClick={onStartBlank}>
-                Start blank steps
-              </button>
-            ) : null}
-            {onStartChain ? (
-              <button type="button" className="dv-load" onClick={onStartChain}>
-                Start from a claim
-              </button>
-            ) : null}
-          </div>
-        ) : null}
 
         {mode === "claim" && (
           <>
