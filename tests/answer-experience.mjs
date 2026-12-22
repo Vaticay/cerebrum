@@ -294,9 +294,9 @@ await test("sections follow the reading order: evidence, fact-check, disagreemen
   assert.ok(order.every((v, i, a) => i === 0 || v > a[i - 1]), "sections are out of reading order");
 });
 
-await test("compare section owns an honest shell instead of returning null", () => {
-  assert.match(appSrc, /kicker="Nothing to compare"/, "compare empty shell missing");
-  assert.ok(!/if \(!sources\.length\) return null/.test(appSrc), "EvidenceSection still returns null");
+await test("compare section stands down when there is nothing to compare", () => {
+  assert.ok(!appSrc.includes('kicker="Nothing to compare"'), "compare empty shell is back");
+  assert.match(appSrc, /if \(!sources\.length\) return null;/, "EvidenceSection empty shell remains");
 });
 
 // ══════════════════════════════════════════════════════════════════════════

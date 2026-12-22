@@ -228,7 +228,7 @@ test("broadening prefers the scientific name via synonym expansion", () => {
   // organism_only strategy was removed: expansionsFor maps a common
   // name (BSFL) to the scientific name plus topic words as plain
   // keywords, without dropping the topic constraint.
-  const idx = src.indexOf('_pushCand("synonym_expanded"');
+  const idx = src.indexOf('push("synonym_expanded"');
   assert.ok(idx > 0, "synonym_expanded candidate missing");
   const window = src.slice(idx - 700, idx + 200);
   assert.ok(/scientific name/.test(window),

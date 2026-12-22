@@ -133,14 +133,17 @@ const CSS = `
 .dv .dv-supported .dv-no{color:var(--sage)}
 .dv .dv-broken-no{color:var(--rust) !important}
 .dv input.dv-stmt{flex:1;min-width:0;font-family:var(--mono);font-size:18px;color:var(--ink);
-  background:transparent;border:none;outline:none;padding:4px 0;min-height:36px}
+  background:transparent;border:none;outline:none;padding:4px 0;min-height:36px;
+  box-shadow:inset 0 -1px 0 var(--edge)}
 .dv textarea.dv-stmt{flex:1;min-width:0;font-family:var(--mono);font-size:18px;color:var(--ink);
-  background:transparent;border:none;outline:none;padding:4px 0;resize:none;overflow:hidden;field-sizing:content}
+  background:transparent;border:none;outline:none;padding:4px 0;resize:none;overflow:hidden;field-sizing:content;
+  box-shadow:inset 0 -1px 0 var(--edge)}
 .dv input.dv-stmt:focus,.dv textarea.dv-stmt:focus{box-shadow:inset 0 -2px 0 var(--gold)}
 .dv input.dv-stmt::placeholder,.dv textarea.dv-stmt::placeholder{color:var(--ink-faint)}
 .dv .dv-stmt-static{flex:1;font-family:var(--mono);font-size:18px;padding:2px 0}
 .dv input.dv-just,.dv textarea.dv-just{width:100%;font-family:var(--font);font-size:14.5px;color:var(--ink-soft);
-  background:transparent;border:none;outline:none;padding:2px 0 0}
+  background:transparent;border:none;outline:none;padding:2px 0 0;min-height:36px;
+  box-shadow:inset 0 -1px 0 var(--edge)}
 .dv textarea.dv-just{resize:none;overflow:hidden;field-sizing:content;line-height:1.5}
 .dv input.dv-just::placeholder,.dv textarea.dv-just::placeholder{color:var(--ink-faint)}
 .dv .dv-note{font-size:15px;color:var(--ink-soft);margin-top:8px;max-width:64ch;line-height:1.55}

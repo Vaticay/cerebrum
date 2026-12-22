@@ -39,8 +39,8 @@ await test("bibliography kinds are exclusive and Other exists", () => {
   assert.ok(app.includes('{ key: "other", label: "Other", count: bibCounts.other }'), "Other filter missing");
 });
 
-await test("cited rows are labeled and grouped before further reading", () => {
-  assert.ok(app.includes("Cited in this answer"), "cited label missing");
+await test("cited rows are grouped before further reading, further rows labeled", () => {
+  assert.ok(!app.includes("cb-cited-pill"), "cited pill is back on every row");
   assert.ok(app.includes("Further reading, not cited by the answer"), "rail further label missing");
   assert.ok(app.includes("filteredRows.filter((i) => !(sources[i] && sources[i].uncited))"), "grouping missing");
 });

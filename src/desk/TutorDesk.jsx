@@ -157,6 +157,13 @@ button.lrPanel:focus-visible{outline:2px solid var(--lrAccent);outline-offset:2p
   .lrAskRow{gap:6px;flex-wrap:nowrap}
   .lrAsk{padding:16px 14px 12px}
 }
+@media (max-width:380px){
+  /* Cold demo late Dec 22: at 320 the one line row shrank both
+     chips below their own words and the labels overlapped. The
+     row wraps instead, and a chip never shrinks under its text. */
+  .lrAskRow{flex-wrap:wrap}
+  .lrChip{flex:0 0 auto}
+}
 @media (prefers-reduced-motion: reduce){
   .lrRoot *{transition:none !important;animation:none !important}
 }

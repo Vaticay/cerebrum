@@ -1757,7 +1757,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
               <div style={{ display: "flex", flexDirection: "column", gap: 10, alignItems: "flex-start", padding: 12 }}>
                 <div style={{ fontSize: FONT_SIZES.body, fontWeight: 500, color: P.ink, lineHeight: 1.4 }}>No steps yet</div>
                 <div style={{ fontSize: FONT_SIZES.body, color: P.faint, lineHeight: 1.55 }}>
-                  A diagram here is a list of steps in order. Add a step and write what happens first.{dialog ? " Then add more steps for what happens next." : " Or start from your last answer or from a saved paper, using the choices above."}
+                  A diagram here is a list of steps in order. Add a step and write what happens first.{dialog ? " Then add more steps for what happens next." : " Or start from your last answer or from a saved paper, using the start choices below."}
                 </div>
                 <button type="button" onClick={addStep} disabled={readOnly}
                   style={{ ...btnStyle, background: accent, color: at, border: `1px solid ${accent}`, opacity: readOnly ? 0.5 : 1 }}>

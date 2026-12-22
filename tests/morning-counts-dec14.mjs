@@ -184,9 +184,8 @@ test("item 4 divided over fewer than two cited rebuilds, no index pairs claim no
 });
 
 // Item 5: compare line verb at one study.
-test("item 5 compare line underpins at one study", () => {
-  assert.ok(app.includes('underpin{compareParts.cited.length === 1 ? "s" : ""} this answer'),
-    "compare verb still plural at one study");
+test("item 5 compare explainer line is gone", () => {
+  assert.ok(!app.includes("underpin"), "compare explainer line is back");
 });
 
 // Item 6: extractive uncited gap at one and two.
@@ -240,9 +239,8 @@ test("item 9 withheld line it at one, they at two, none at zero", () => {
 });
 
 // Item 10: bibliography hidden noun at one source.
-test("item 10 hidden bibliography line source at one", () => {
-  assert.ok(app.includes('{sources.length} source{sources.length === 1 ? "" : "s"} · {citedIdx.size} cited in this answer.'),
-    "hidden bibliography noun still plural at one");
+test("item 10 hidden bibliography line is gone", () => {
+  assert.ok(!app.includes("cited in this answer. Copy lists"), "hidden bibliography line is back");
 });
 
 // Item 11: answer ready status noun at one cited source.

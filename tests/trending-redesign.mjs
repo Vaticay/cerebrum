@@ -113,9 +113,9 @@ await test("the modal starts each story clean", () => {
   assert.ok(appSrc.includes("bodyRef.current.scrollTop = 0"), "modal scroll is not reset on story change");
 });
 
-await test("the bibliography starts at cited sources and folds away", () => {
+await test("the bibliography starts at cited sources and stays open", () => {
   assert.ok(appSrc.includes("Show all ${sources.length} sources"), "no show all sources control");
-  assert.ok(appSrc.includes("Hide bibliography"), "no bibliography fold control");
+  assert.ok(!appSrc.includes("Hide bibliography"), "bibliography hide row is back");
   assert.ok(appSrc.includes("Ask a follow up"), "jump rail has no follow up action");
 });
 

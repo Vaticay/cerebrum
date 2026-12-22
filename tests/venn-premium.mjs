@@ -110,11 +110,10 @@ await test("classification logic entry point untouched", () => {
   assert.ok(/if \(classifiable < 2\) return null;/.test(src), "render guard changed");
 });
 
-await test("unclear row copy preserved: placement is honest, never guessed", () => {
+await test("unclear row stays honest, explainer line cut in the clutter pass", () => {
   assert.ok(/No clear signal/.test(ledger), "no-clear-signal row missing");
-  assert.ok(/Placed from the fact-check and the disagreement section/.test(ledger),
-    "honest placement copy missing");
-  assert.ok(/never guessed/.test(ledger), "never-guessed copy missing");
+  assert.ok(!/Placed from the fact-check and the disagreement section/.test(ledger),
+    "deleted explainer line came back");
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

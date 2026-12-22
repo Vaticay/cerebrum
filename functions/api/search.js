@@ -4823,8 +4823,25 @@ const CONCEPT_GROUPS = [
   // The phrase forms carry the sense, and the plain engines
   // receive the field word through the phrase concept bridge
   // in keywordPlainTerms.
-  ["borborygmus", "stomach growl", "stomach growling",
-   "stomach rumble", "abdominal rumbling", "belly rumbling",
+  // 2026-12-22 (late Lane B, stomach motility): borborygmus
+  // alone was the wrong bridge. The evening probe still cited
+  // one perception paper, because the papers that teach
+  // production write migrating motor complex and
+  // gastrointestinal motility and almost never write
+  // borborygmus, so they engaged the gut concept only and
+  // died at the two concept gate. The motility phrases ride
+  // directly behind the field word, inside every cap that
+  // renders this group, the moon ordering above. The tail
+  // phrases are gate vocabulary for the same literature
+  // under its other names. Bare motility, peristalsis, and
+  // contraction are deliberately not members: a sperm
+  // motility question must not resolve this group, and the
+  // gut phrases carry the sense without them.
+  ["borborygmus", "migrating motor complex",
+   "gastrointestinal motility", "stomach growl",
+   "stomach growling", "stomach rumble", "abdominal rumbling",
+   "belly rumbling", "gut motility", "gastric motility",
+   "intestinal motility", "hunger contractions",
    "borborygmi"],
   // The state half of the same questions: papers write hunger
   // and fasting where the asker writes hungry.
@@ -6310,12 +6327,88 @@ export function focusedPhraseBridgeQuery(query, dynLookup) {
     const term = String((c && c.term) || "").toLowerCase();
     if (!term || term.includes(" ") || carried.has(term)) continue;
     if (isGateFunctionWord(term)) continue;
+    // Late Lane B, stomach motility: eat and eaten state the
+    // fasting condition in the words the motility papers do
+    // not use. Carrying them in the focused string asks the
+    // plain engines for the opposite state. Retrieval only:
+    // the gate still judges the same concepts, and the bat
+    // paper still fails it on stomach alone.
+    if ((term === "eat" || term === "eaten") && isStomachSoundMechanismQuery(query)) continue;
     if (wordCount + 1 > 8) break;
     parts.push(term);
     carried.add(term);
     wordCount++;
   }
   return parts.join(" ");
+}
+
+/* Focused bridge admission at the fanout (2026-12-22, late
+ * moon diagnosis). The evening wiring withheld the focused
+ * string whenever a topic override existed, on the reasoning
+ * that a constraint override keeps its topic. But the
+ * override is derived by analyzing the surface form, and that
+ * analysis yields constraint phrases on ordinary plain
+ * questions, all three moon phrasings among them, so the
+ * focused string reached no plain engine on exactly the
+ * shapes it was built for. A derived key phrase is not a
+ * stated constraint. The focused string stands down only
+ * where standing down protects something real: an organism
+ * anchor, a stated quantity or duration or population slot
+ * the focused string would drop, or a loosening rung. */
+export function focusedBridgeForFanout(opts) {
+  const o = opts || {};
+  if (!o.useBoolean || o.orgQuoted || o.constraintSlots) return null;
+  return focusedPhraseBridgeQuery(o.surfaceQuery, o.dynLookup);
+}
+
+/* Minimum results guarantee candidates (2026-12-22, late moon
+ * diagnosis). The guarantee re gathers when the first ladder
+ * returns fewer than three real papers, and adopts a retry
+ * with strictly more. Its bare terms candidate used to be
+ * the first four raw tokens longer than two letters, framing
+ * words included. On why does the moon seem huge when it
+ * first comes up that candidate was why does the moon, whose
+ * surface form is the single word moon, so the retry searched
+ * the Moon in general, shelved ten geology and management
+ * papers, beat the thin first pool on raw count, and replaced
+ * the question. The record then read structured query moon,
+ * central moon alone, gated out 10, cited 0, while the gate
+ * was correctly refusing papers about the wrong subject. The
+ * houseplant probe survived the same candidate only because
+ * its first four tokens happened to be the topic. Candidates
+ * are now built from the surface form, the form retrieval
+ * actually speaks, so framing words never eat the slots and
+ * a phrase concept the question spells survives into the
+ * retry with its bridge. The synonym candidate keeps the
+ * whole surface beside its expansions for the same reason:
+ * slicing the surface can split the phrase the bridge keys
+ * on, and a common name still expands toward the
+ * scientific name through expansionsFor. Adoption, budget,
+ * and the gate are unchanged. */
+export function minimumResultsCandidates(baseQ) {
+  const surface = canonicalQueryForms(baseQ).surface;
+  const tokens = surface.split(/\s+/).filter(Boolean);
+  const out = [];
+  const seen = new Set();
+  const push = (name, q) => {
+    const qq = String(q || "").trim().replace(/\s+/g, " ");
+    if (qq.length >= 2 && !seen.has(qq.toLowerCase())) {
+      seen.add(qq.toLowerCase());
+      out.push({ name, q: qq });
+    }
+  };
+  if (tokens.length >= 2) push("bare_terms", tokens.join(" "));
+  // Synonym expansion prefers the scientific name for a
+  // common name, beside the whole surface form.
+  try {
+    const toks = tokens.filter((t) => t.length > 2);
+    const exp = expansionsFor(toks);
+    if (exp && exp.length > 0) {
+      push("synonym_expanded",
+        [...new Set([...tokens, ...exp.slice(0, 3)])].join(" "));
+    }
+  } catch { /* the bare candidate stands alone */ }
+  return out;
 }
 
 export function keywordPlainTerms(terms, dynLookup, query = null) {
@@ -9076,6 +9169,15 @@ export function buildStructuredQuery(query, dynLookup) {
 
   const tokenAnchors = anchors
     .filter((t) => !coveredWords.has(t) && !hasNegationLead(t))
+    // Late Lane B, stomach motility: eat and eaten state the
+    // fasting condition in the words the motility papers do
+    // not use, and ANDing either one asks the boolean engines
+    // for the opposite state, the structured form of the
+    // evening probe's starved shelf. The phrase rung and, on
+    // the hungry phrasing, the hunger rung carry the topic.
+    // Retrieval only, scoped to this shape: the gate judges
+    // the same concepts it judged before.
+    .filter((t) => !((t === "eat" || t === "eaten") && isStomachSoundMechanismQuery(query)))
     .slice(0, Math.max(0, 4 - usablePhraseAnchors.length));
   const groups = [...usablePhraseAnchors, ...tokenAnchors].map((t) => {
     let set = conceptSetFor(t, dynLookup);
@@ -9141,6 +9243,18 @@ export function buildStructuredQuery(query, dynLookup) {
       ...others.filter((m) => m.indexOf(" ") === -1),
     ];
     const members = [t, ...ordered].slice(0, 7);
+    // Late Lane B, stomach motility: the motility phrases
+    // joined this group behind borborygmus, and phrase first
+    // rendering under the cap of seven then pushed the single
+    // field word itself out of the executed query, the moon
+    // defect in reverse. On this shape only, the last slot
+    // is reserved for borborygmus when the phrase run would
+    // crowd it out, including under a merged model group.
+    // Every other rung renders exactly as before.
+    if (members.length === 7 && !members.includes("borborygmus")
+        && set.has("borborygmus") && isStomachSoundMechanismQuery(query)) {
+      members[6] = "borborygmus";
+    }
     return "(" + members.map((m) => (m.includes(" ") ? '"' + m + '"' : m)).join(" OR ") + ")";
   });
   // WAVE 5 (concept pairings, retrieval only): when the
@@ -10434,6 +10548,14 @@ export const MECHANISM_ENGAGEMENT_WORDS = [
   "phosphorylation", "assembly", "folding", "secretion", "transport",
   "channel", "receptor", "enzyme", "reaction", "separation", "melting",
   "hybridization", "probe", "fragment", "step", "process",
+  // 2026-12-22 (late Lane B, stomach motility): the gut
+  // process words. A motility review and a fasting motor
+  // complex paper carried tier 0 because contractions and
+  // peristalsis named no listed process, so the mechanism
+  // shelf could not lead with them and the foundational
+  // primary test read them as no engagement.
+  "motility", "peristalsis", "contraction", "contractile",
+  "motor complex",
 ];
 
 // One regex over the vocabulary: word boundary, any listed
@@ -10537,6 +10659,32 @@ const WHY_MECHANISM_PROCESS_WORDS = new Set([
   "temperature", "shiver", "shivers", "shivering", "shivered",
 ]);
 
+// Stomach sound production (2026-12-22, late Lane B): a why
+// question naming a stomach, belly, or abdominal sound asks
+// what produces the sound, a mechanism question in plain
+// words. The shipped why form read clinical words only, and
+// stomach and belly sit in no clinical set, so all three
+// plain phrasings ran with no mechanism prompt, no
+// foundational lane, and no mechanism shelf order, and the
+// answers taught perception instead. The shape is tight by
+// construction: the sound word must sit beside the body
+// word, so thunder rumble and a bigger belly do not fire,
+// and a perception frame, hearing or a recorded sound named
+// as the thing that changes hunger or feeling, stays
+// perception and does not fire either. Hearing your own
+// stomach is not that frame: the guard reads hearing and
+// recorded forms, never a bare hear beside my stomach.
+export function isStomachSoundMechanismQuery(query) {
+  const lc = String(query || "").toLowerCase().replace(/\s+/g, " ").trim();
+  if (!/^why\b/.test(lc)) return false;
+  if (/\b(hearing|listening|recorded|playback|played|playing)\b[^?]*\b(hungry|hunger|appetite|feel|feeling|desirable|want)\b/.test(lc)) return false;
+  if (/\b(borborygmus|borborygmi)\b/.test(lc)) return true;
+  const body = "(?:stomach|belly|abdomen|abdominal)";
+  const sound = "(?:growls?|growling|rumbles?|rumbling|noises?|sounds?)";
+  return new RegExp("\\b" + body + "\\b[^?]*\\b" + sound + "\\b").test(lc)
+    || new RegExp("\\b" + sound + "\\b[^?]*\\b" + body + "\\b").test(lc);
+}
+
 export function isMechanismShapeQuery(query) {
   const lc = String(query || "").toLowerCase().replace(/\s+/g, " ").trim();
   if (!lc) return false;
@@ -10569,6 +10717,7 @@ export function isMechanismShapeQuery(query) {
   // a why question naming no clinical or process word ("why is
   // the sky blue", "why did the council decide") does not fire.
   if (/^why\b/.test(lc)) {
+    if (isStomachSoundMechanismQuery(lc)) return true;
     const toks = lc.split(/[^a-z0-9]+/).filter(Boolean);
     let clinical = false;
     try { clinical = toks.some((t) => CLINICAL_SHAPE_WORDS.has(t)); } catch { clinical = false; }
@@ -10765,6 +10914,13 @@ export function paperIsFoundationalPrimary(paper, stats) {
 // founding paper second under this form, citation sorted.
 export function foundationalFormQuery(rawQuery, dynLookup) {
   try {
+    // Late Lane B, stomach motility: the asker's subject
+    // words, stomach growl, name the sound, not the system
+    // that makes it, and a citation sorted leg on them
+    // returns the perception literature. The system name in
+    // print is the migrating motor complex, so that is the
+    // founding form on this shape.
+    if (isStomachSoundMechanismQuery(rawQuery)) return "migrating motor complex";
     const concepts = questionCentralConcepts(rawQuery, dynLookup);
     if (!Array.isArray(concepts) || concepts.length === 0) return null;
     const subject = concepts.find((c) => c && c.subject && c.term)
@@ -31513,11 +31669,17 @@ async function gatherPapersBody(rawQuery, opts) {
     // rung, a question spelling a curated phrase concept
     // sends the plain engines the short field word query
     // instead of the alternate salad. Loosening rungs keep
-    // the salad, organism questions keep their anchored
-    // strings, and a constraint override keeps its topic.
-    const focusedBridge = (useBoolean && !orgQuoted && !topicOverride)
-      ? focusedPhraseBridgeQuery(surfaceQuery, dynLookup)
-      : null;
+    // the salad and organism questions keep their anchored
+    // strings. A derived topic override no longer withholds
+    // it (late moon diagnosis, see focusedBridgeForFanout):
+    // analyzing the surface form yields constraint phrases on
+    // ordinary plain questions, so that condition kept the
+    // focused string off every engine on the moon shapes.
+    // Stated constraint slots still stand it down.
+    const focusedBridge = focusedBridgeForFanout({
+      surfaceQuery, dynLookup, useBoolean, orgQuoted,
+      topicOverride, constraintSlots,
+    });
 
     // Boolean engines (EPMC, PubMed): organism AND topic using boolean syntax
     const boolQ = useBoolean
@@ -31622,7 +31784,12 @@ async function gatherPapersBody(rawQuery, opts) {
     // can map, instead of the alternate salad it ANDs into
     // nothing. A constraint override still wins below.
     let pubmedTopicStr = focusedBridge || plainTopicStr;
-    if (topicOverride) {
+    // A focused bridge string is already the short mappable
+    // form the composer below exists to build, so the override
+    // branch never replaces it (late moon diagnosis: the two
+    // phrase override on look bigger and look larger read as a
+    // salad and the composer took the focused string back).
+    if (topicOverride && !focusedBridge) {
       const salad = topicOverride.length >= 2;
       const loneWord = topicOverride.length === 1
         && topicOverride[0].trim().split(/\s+/).length < 2;
@@ -32395,7 +32562,16 @@ async function gatherPapersBody(rawQuery, opts) {
       // identical.
       if (!comparisonPair) {
         const topThree = ranked.slice(0, 3);
-        if (methodShape && methodLaneUsesExpandedCore(topThree)) {
+        // Late Lane B, stomach motility: the ranked fill on
+        // this shape is stomach, eaten, and growl, words the
+        // motility papers do not carry, so a lane opened by
+        // the widened mechanism shape would spend its legs
+        // on the perception literature and the bat collision.
+        // The lane core is the field names instead.
+        if (isStomachSoundMechanismQuery(rawQuery)) {
+          lanePush("borborygmus");
+          lanePush("migrating motor complex");
+        } else if (methodShape && methodLaneUsesExpandedCore(topThree)) {
           for (const t of methodLaneCoreTerms(rawQuery, dynLookup)) lanePush(t);
         } else {
           for (const t of topThree) lanePush(t);
@@ -32411,7 +32587,14 @@ async function gatherPapersBody(rawQuery, opts) {
       const laneVocabulary = methodShape
         ? ["assay", "determination", "measurement", "method"]
         : mechanismShape
-          ? ["mechanism", "cleavage", "structure", "guide"]
+          // Late Lane B, stomach motility: cleavage and guide
+          // are the molecular mechanism words. On this shape
+          // they starve the lane exactly as the mechanism
+          // vocabulary starved the method literature above,
+          // so the lane carries the motility words instead.
+          ? (isStomachSoundMechanismQuery(rawQuery)
+            ? ["gastrointestinal motility", "fasting"]
+            : ["mechanism", "cleavage", "structure", "guide"])
           : healthShape
             ? ["systematic review", "meta-analysis", "cohort"]
             : comparisonShape
@@ -37582,21 +37765,17 @@ async function runSearchPipeline(pctx) {
               _candidates.push({ name, q: _qq });
             }
           };
-          // Strategy 1: bare significant terms, no boolean operators.
-          const _sq = _baseQ.toLowerCase()
-            .replace(/[^a-z0-9\s-]/g, " ").split(/\s+/)
-            .filter((t) => t.length > 2);
-          if (_sq.length >= 2) _pushCand("bare_terms", _sq.slice(0, 4).join(" "));
-          // Strategy 2: synonym-expanded keywords (e.g. BSFL -> the
-          // scientific name plus topic words as plain keywords).
-          try {
-            const _toks = _baseQ.toLowerCase().split(/\s+/).filter((t) => t.length > 2);
-            const _exp = expansionsFor(_toks);
-            if (_exp && _exp.length > 0) {
-              _pushCand("synonym_expanded",
-                [...new Set([..._toks.slice(0, 3), ..._exp.slice(0, 3)])].join(" "));
-            }
-          } catch (cbErr) { console.error("[Cerebrum] search.js mrg synonym:", cbErr); }
+          // Strategy 1: bare significant terms, no boolean
+          // operators. Strategy 2: synonym-expanded keywords
+          // (e.g. BSFL -> the scientific name plus topic words
+          // as plain keywords). Both are built from the surface
+          // form by minimumResultsCandidates (late moon
+          // diagnosis): the old first four raw tokens let
+          // framing words eat the slots and collapsed the seem
+          // huge question to the single word moon.
+          for (const _c of minimumResultsCandidates(_baseQ)) {
+            _pushCand(_c.name, _c.q);
+          }
           // Strategy 3 (REMOVED 2026-10-09, score #13): organism alone was
           // the broadest possible net — for "BSFL waste oil substrates" it
           // became just "Hermetia illucens", dropping the 'waste oil'

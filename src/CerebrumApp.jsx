@@ -2292,7 +2292,7 @@ function EvidenceFilter({ value, onChange, P, accent, isMobile, hideBlurb = fals
           control now: the pill names the tier in force, and the
           blurb stays on the pills' titles. The thread's filter
           keeps the visible line; hideBlurb is the stage's alone. */}
-      {!hideBlurb && (
+      {(!hideBlurb && (open || !isDefault)) && (
       <div role="status" style={{
         fontSize: FONT_SIZES.caption, lineHeight: 1.55, color: P.faint,
         fontFamily: "var(--cb-font)", textAlign: isMobile ? "left" : "center",
@@ -6176,7 +6176,7 @@ function ConsensusMeter({ t, P }) {
   if (contestN > 0) legendParts.push({ key: "con", color: clay, opacity: 1, text: `${contestN} contest${contestN === 1 ? "s" : ""} it` });
   if (unclearN > 0) legendParts.push({ key: "unc", color: gray, opacity: 0.25, text: `${unclearN} no clear signal` });
   return (
-    <div style={{ maxWidth: 720, margin: "0 0 24px 0", padding: 0 }} aria-label="How the studies lean">
+    <div style={{ maxWidth: 720, margin: "10px 0 4px 0", padding: 0 }} aria-label="How the studies lean">
       <div style={{ fontSize: FONT_SIZES.label, color: P.ink2, marginBottom: 8 }}>How the studies lean</div>
       <div style={{ display: "flex", height: 4, borderRadius: RADIUS.viewport, overflow: "hidden", background: P.line }} role="img"
         aria-label={legendParts.map((p) => p.text).join(", ")}>
@@ -6189,9 +6189,6 @@ function ConsensusMeter({ t, P }) {
         {legendParts.map((p) => (
           <span key={p.key}><span style={{ display: "inline-block", width: 7, height: 7, borderRadius: RADIUS.viewport, background: p.color, opacity: p.opacity, marginRight: 5 }} />{p.text}</span>
         ))}
-      </div>
-      <div style={{ ...label, marginTop: 6, lineHeight: 1.5 }}>
-        The bar is weighted by study type, so a systematic review counts more than a case report. The numbers are plain paper counts.
       </div>
     </div>
   );
@@ -7336,9 +7333,9 @@ function Bibliography({ sources, answer = "", query = "", P, accent, citationSty
   };
   // The full ledger is long, and it sits between the answer and the
   // follow up box. Default to the sources the answer actually cites,
-  // with the rest one tap away, and let the whole ledger fold away.
+  // with the rest one tap away. The ledger itself stays open: the
+  // sources are the evidence, not a panel to hide (Dec 22 2026).
   const [showAllBib, setShowAllBib] = useState(false);
-  const [bibHidden, setBibHidden] = useState(false);
   /* Kind filter and year sort (2026-10-15). The filter runs over the
      full presented set and bypasses the cited only fold while active:
      filtering to reviews and then hiding most of them behind the fold
@@ -7447,7 +7444,6 @@ function Bibliography({ sources, answer = "", query = "", P, accent, citationSty
   };
   // Jump bar: first letters of the author field, for long lists.
   const jumpLetters = useMemo(() => {
-    if (bibHidden) return null;
     if (!sources || sources.length <= 12) return null;
     const seen = [];
     for (const s of sources) {
@@ -7612,6 +7608,7 @@ function Bibliography({ sources, answer = "", query = "", P, accent, citationSty
           Kind filter and year sort (2026-10-15): quiet text buttons with
           the count each lens holds. Kinds come from bibKindOf; a paper
           whose type cannot be told appears under All only. */}
+      {sources.length > 8 && (
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "2px 8px", paddingTop: 6, paddingBottom: 2 }}>
         <span style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>Show</span>
         {bibFilterOptions.map((o) => (
@@ -7629,6 +7626,7 @@ function Bibliography({ sources, answer = "", query = "", P, accent, citationSty
           </button>
         ))}
       </div>
+      )}
       {jumpLetters && (
         <div role="group" style={{ display: "flex", flexWrap: "wrap", gap: 2, marginBottom: 6, paddingTop: 8 }} aria-label="Jump to author">
           {jumpLetters.map((L) => (
@@ -7659,7 +7657,7 @@ function Bibliography({ sources, answer = "", query = "", P, accent, citationSty
       {/* Hanging-indent typography lives inside each row's content column —
          the numeral sits in the contract's number gutter, wrapped lines
          align under the text. */}
-      <ol className="cb-stagger" style={{ margin: 0, padding: 0, listStyle: "none", display: bibHidden ? "none" : "flex", flexDirection: "column" }}>
+      <ol className="cb-stagger" style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column" }}>
         {(() => {
           const seen = new Set();
           /* Row order (2026-10-15): the presented order, or by year when
@@ -7706,16 +7704,11 @@ function Bibliography({ sources, answer = "", query = "", P, accent, citationSty
           });
         })()}
       </ol>
-      {!bibHidden && bibFilter === "all" && bibHiddenCount > 0 && (
+      {bibFilter === "all" && bibHiddenCount > 0 && (
         <button type="button" onClick={() => setShowAllBib((v) => !v)} aria-expanded={showAllBib}
           style={{ minHeight: 44, marginTop: 10, padding: "8px 4px", background: "none", border: "none", cursor: "pointer", fontFamily: "var(--cb-font)", fontSize: FONT_SIZES.caption, fontWeight: 500, color: accentInk(P, accent) }}>
           {showAllBib ? "Show cited sources only" : `Show all ${sources.length} sources (${bibHiddenCount} more in further reading)`}
         </button>
-      )}
-      {bibHidden && (
-        <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)", padding: "6px 2px 2px" }}>
-          {sources.length} source{sources.length === 1 ? "" : "s"} · {citedIdx.size} cited in this answer. Copy lists further reading under its own heading; downloads cover the cited papers.
-        </div>
       )}
     </div>
   );
@@ -7742,11 +7735,7 @@ function Bibliography({ sources, answer = "", query = "", P, accent, citationSty
   if (bare) {
     return (
       <div>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
-          <button type="button" onClick={() => setBibHidden((v) => !v)} aria-expanded={!bibHidden}
-            style={{ minHeight: 44, padding: "8px 4px", background: "none", border: "none", cursor: "pointer", fontFamily: "var(--cb-font)", fontSize: FONT_SIZES.caption, fontWeight: 500, color: P.ink2 }}>
-            {bibHidden ? "Show bibliography" : "Hide bibliography"}
-          </button>
+        <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
           <span>{controls}</span>
         </div>
       {ledger}
@@ -8207,7 +8196,8 @@ function BibEntry({ source, index, P, accent, style, last, onOpen, alphaAnchor, 
   /* The on-screen string drops the leading Vancouver number — the gutter
      numeral is already doing that job. Export keeps it. */
   const formatted = formatCitation(source, style, index).replace(/^\s*\d+\.\s+/, "");
-  const domain = source.url ? source.url.replace(/^https?:\/\//, "").replace(/^www\./, "").slice(0, 42) : "";
+  const rawDomain = source.url ? source.url.replace(/^https?:\/\//, "").replace(/^www\./, "").slice(0, 42) : "";
+  const domain = rawDomain.startsWith("doi.org/") ? "" : rawDomain;
   /* The DOI is the paper's permanent address (§9.1: every displayed
      citation carries a working DOI that reaches the paper). Normalized
      the same way sourceKey() does, so doi.org URLs and bare DOIs both
@@ -8240,12 +8230,7 @@ function BibEntry({ source, index, P, accent, style, last, onOpen, alphaAnchor, 
             style={{ fontSize: FONT_SIZES.caption, fontWeight: 500, color: P.faint, marginBottom: 4, fontFamily: "var(--cb-font)" }}>
             Further reading: not cited above
           </div>
-        ) : (
-          <div className="cb-cited-pill"
-            style={{ fontSize: FONT_SIZES.caption, fontWeight: 500, color: P.faint, marginBottom: 4, fontFamily: "var(--cb-font)" }}>
-            Cited in this answer
-          </div>
-        )}
+        ) : null}
         {style === "bibtex" ? (
           <pre style={{ fontSize: FONT_SIZES.label, fontFamily: "var(--cb-mono)", color: P.ink2, margin: "6px 0 0", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{formatted}</pre>
         ) : (
@@ -9188,9 +9173,6 @@ function StanceLedger({ turn, P, accent, onOpenPaper = () => {} }) {
                   [{n}]
                 </button>
               ))}
-              <div style={{ fontSize: FONT_SIZES.caption, marginTop: 4 }}>
-                Placed from the fact-check and the disagreement section, never guessed.
-              </div>
             </div>
           </div>
         )}
@@ -10093,6 +10075,22 @@ function claimRowsFromAnswer(answer, sources) {
   out.sort((a, b) => b.cites.length - a.cites.length || b.text.length - a.text.length);
   return out.slice(0, 8);
 }
+/* One fold row for the secondary honesty surfaces under an answer
+   (Dec 22 2026): the summary names the surface and its state or count,
+   so nothing honest hides, and the detail opens in place. Rows over
+   cards, the same details grammar Answer diagnostics already speaks. */
+function AnswerFold({ label, P, children }) {
+  return (
+    <details className="cb-diag" style={{ marginTop: 18, borderTop: `1px solid ${P.line}` }}>
+      <summary>
+        <span className="cb-kicker">{label}</span>
+        <span aria-hidden="true" style={{ marginLeft: "auto", color: P.faint, fontSize: FONT_SIZES.caption }}>▾</span>
+      </summary>
+      <div style={{ padding: "4px 0 2px" }}>{children}</div>
+    </details>
+  );
+}
+
 function EvidenceMap({ t, P, accent, onOpenPaper }) {
   const rows = useMemo(() => claimRowsFromAnswer(t.answer, t.sources), [t.answer, t.sources]);
   const [expanded, setExpanded] = useState(null);
@@ -10105,7 +10103,7 @@ function EvidenceMap({ t, P, accent, onOpenPaper }) {
     return (lastSpace > max * 0.6 ? cut.slice(0, lastSpace) : cut).trimEnd() + "…";
   };
   return (
-    <AnswerSection quiet eyebrow={`Evidence map · ${rows.length} key claim${rows.length === 1 ? "" : "s"}`} P={P} accent={accent}>
+    <AnswerFold label={`Evidence map · ${rows.length} key claim${rows.length === 1 ? "" : "s"}`} P={P}>
       {/* Pass 2 (instrument): rows are ruled directly, no enclosing box. */}
       <div style={{ borderTop: `1px solid ${P.line}` }}>
         {rows.map((r, i) => {
@@ -10140,10 +10138,7 @@ function EvidenceMap({ t, P, accent, onOpenPaper }) {
           );
         })}
       </div>
-      <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, marginTop: 8, lineHeight: 1.6, fontFamily: "var(--cb-font)" }}>
-        Read from the answer's own citations, the claims it leans on hardest, and the papers under each one.
-      </div>
-    </AnswerSection>
+    </AnswerFold>
   );
 }
 
@@ -10168,7 +10163,7 @@ function EvidenceBand({ t, P, accent, tab, setTab, citationStyle, setCitationSty
       /* Pass 6: the evidence header is a quiet instrument kicker, not the
          letterspaced caps eyebrow. */
       quiet
-      eyebrow={`Evidence · ${sourceCountsLabel(sources)} · ${videos.length} video${videos.length === 1 ? "" : "s"}`}
+      eyebrow="Evidence"
       P={P} accent={accent}
       right={(
         /* Pass 2: underlined editorial tabs, not the segmented pill
@@ -10181,11 +10176,13 @@ function EvidenceBand({ t, P, accent, tab, setTab, citationStyle, setCitationSty
             aria-selected={tab === "biblio"} onClick={() => setTab("biblio")}>
             Bibliography · {partitionSources(sources).cited.length} cited{partitionSources(sources).further.length > 0 ? ` · ${partitionSources(sources).further.length} further reading` : ""}
           </button>
+          {(videos.length > 0 || videosPending || busyNow) && (
           <button type="button" role="tab" className="cb-tab" data-active={tab === "videos" ? "true" : undefined}
             id={tabUid + "-tab-videos"} aria-controls={tabUid + "-panel"} tabIndex={tab === "videos" ? 0 : -1}
             aria-selected={tab === "videos"} onClick={() => setTab("videos")}>
             Videos · {videos.length}
           </button>
+          )}
         </div>
       )}>
       <div role="tabpanel" className="cb-ar-panel" id={tabUid + "-panel"} aria-labelledby={tabUid + "-tab-" + tab}>
@@ -10847,7 +10844,7 @@ function SearchRecordPanel({ t, P }) {
   ) : null;
   return (
     <div style={{ marginTop: 6, borderTop: `1px solid ${P.line}`, paddingTop: 8 }}>
-      {sentence && (
+      {(record ? null : sentence) && (
         <p style={{ fontSize: FONT_SIZES.label, color: P.ink2, lineHeight: 1.55, fontFamily: "var(--cb-font)", margin: "0 0 4px" }}>{sentence}</p>
       )}
       {record && (
@@ -10856,6 +10853,7 @@ function SearchRecordPanel({ t, P }) {
             <span className="cb-kicker">Search record</span>
           </summary>
           <div style={{ padding: "2px 0 6px", display: "grid", gap: 10 }}>
+            {sentence && <p style={{ fontSize: FONT_SIZES.label, color: P.ink2, lineHeight: 1.55, fontFamily: "var(--cb-font)", margin: 0 }}>{sentence}</p>}
             {sectionRow("Question", record.question || null)}
             {sectionRow("When", whenLabel)}
             {sectionRow("How it searched", record.structuredQuery || (Array.isArray(record.conceptQueries) && record.conceptQueries.length ? record.conceptQueries.join("; ") : null))}
@@ -11732,6 +11730,8 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
     else if (id === "evidence") { setEvidenceOpen(true); return; }
     const refs = { answer: answerTopRef, evidence: bandSectionRef, videos: bandSectionRef, factcheck: fcSectionRef, disagreements: vennSectionRef, compare: compareSectionRef, openquestions: oqSectionRef };
     if (id === "openquestions" && openQuestions.length > 0) setShowOQ(true);
+    const fold = refs[id] && refs[id].current ? refs[id].current.querySelector("details") : null;
+    if (fold) fold.setAttribute("open", "");
     scrollToRef(refs[id]);
   };
   const scrollCompare = (tab) => {
@@ -12374,15 +12374,6 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
       {/* Open questions — the gap finder. The button above only exists when
           gaps surfaced; the panel itself still renders its honest empty
           state if opened with nothing, rather than a blank card. */}
-      {/* The evidence map: which claims stand on which papers, read from the
-          answer's own citations. Sits between the answer and the evidence
-          band — the bridge from reading to verifying. Only when the answer
-          is settled; a streaming map would strobe. */}
-      {done && t.answer && (
-        <div ref={evMapRef} style={{ scrollMarginTop: 130 }}>
-          <EvidenceMap t={t} P={P} accent={accent} onOpenPaper={(n) => onOpenPaper(t, n)} />
-        </div>
-      )}
       {/* Jump rail — sticky under the answer card, mono labels with live
           ready/empty/failed status from the turn's real data. Buttons, so
           touch works; nothing here depends on hover. */}
@@ -12398,6 +12389,14 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
             onRetry={retrySearch} onAdjustQuery={adjustQuery} busyNow={busyNow} done={done}
             activeCite={activeCite} onActivateCite={onActivateCite} onSharePaper={onSharePaper}
             onHoverRow={(n) => setFanN(n)} onLeaveRow={() => setFanN(0)} />
+        </div>
+      )}
+      {/* The evidence map folds below the sources (Dec 22 2026): it
+          repeats the answer claims, so the papers lead and the map is
+          one tap under them. Only when the answer is settled. */}
+      {done && t.answer && (
+        <div ref={evMapRef} style={{ scrollMarginTop: 130 }}>
+          <EvidenceMap t={t} P={P} accent={accent} onOpenPaper={(n) => onOpenPaper(t, n)} />
         </div>
       )}
       {/* Fact-check — always a section, never a silent gap. The states
@@ -12420,11 +12419,11 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
                in every state. The composition wave's addendum claimed
                this before it was true; the panel caught it, and this
                is the fix in shipped code. */
-            <AnswerSection eyebrow="Fact check" P={P} accent={accent} tray>
+            <AnswerSection eyebrow="Fact check" P={P} accent={accent} style={{ marginTop: 22 }}>
               <FactCheck fc={t.factCheck} P={P} accent={accent} inTray />
             </AnswerSection>
           ) : (
-            <AnswerSection eyebrow="Fact check" P={P} accent={accent} tray>
+            <>
               {(() => {
                 const fcError = !!(t.factCheck && t.factCheck.error);
                 const fcRanEmpty = !!t.factCheck && !t.factCheck.error;
@@ -12449,6 +12448,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
                   : fcOutcome === "ran-no-countable" || fcRanEmpty || noClaimsPossible ? "empty"
                   : "notrun";
                 return (
+                  <AnswerFold label={state === "failed" ? "Fact check · check failed" : state === "empty" ? "Fact check · ran and found nothing countable" : "Fact check · check did not run"} P={P}>
                   <AnswerStateCard
                     kicker={state === "failed" ? "Check failed" : state === "empty" ? "Ran and found nothing countable" : "Check did not run"}
                     tone={state === "failed" ? "bad" : "neutral"}
@@ -12466,9 +12466,10 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
                         : "This answer was served without the verification pass, so no claim in it carries a checked verdict. The citations still point at the papers they came from, and a fresh search runs the check."}
                     actions={[{ label: "Retry search", onClick: retrySearch }]}
                     P={P} accent={accent} />
+                  </AnswerFold>
                 );
               })()}
-            </AnswerSection>
+            </>
           )}
         </div>
       )}
@@ -12481,11 +12482,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
           {vennReady ? (
             <StanceLedger turn={t} P={P} accent={accent} onOpenPaper={(n) => onOpenPaper(t, n)} />
           ) : (
-            <AnswerSection eyebrow="Where the literature disagrees" P={P} accent={accent}>
-              {/* NEXT-GEN: the backend computes a real verdict (divided /
-                  settled / thin) from the sources' own claims. When the
-                  Venn can't form two camps, say what the verdict actually
-                  is instead of defaulting to "no clear divide". */}
+            <>
               {(() => {
                 const v = t.disagreementVerdict;
                 // L7-9 (2026-10-23): the kicker is the status word the
@@ -12504,25 +12501,39 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
                   conflict && conflict.claimB ? `The claim it disagrees with: ${conflict.claimB}` : "",
                   v && v.summary ? v.summary : "",
                 ].filter(Boolean).join(" ");
+                const title = v && v.status === "divided"
+                  ? shortDisputeTitle
+                    ? `${shortDisputeTitle} disagrees with other cited papers.`
+                    : "The sources genuinely split. See the flashpoints below."
+                  : v && v.status === "settled"
+                    ? "No opposing findings were detected."
+                    : v && v.status === "thin"
+                      ? "Too little evidence to tell whether the sources disagree."
+                      : "No disagreement verdict was shipped for this answer.";
                 const body = v && v.status === "divided" && dividedBody
                   ? dividedBody
-                  : (v && v.summary) || "No disagreement verdict was shipped for this answer.";
-                return (
+                  : (v && v.summary && v.summary !== title) ? v.summary : "";
+                const card = (
                   <AnswerStateCard kicker={kicker}
-                    title={v && v.status === "divided"
-                      ? shortDisputeTitle
-                        ? `${shortDisputeTitle} disagrees with other cited papers.`
-                        : "The sources genuinely split. See the flashpoints below."
-                      : v && v.status === "settled"
-                        ? "No opposing findings were detected."
-                        : v && v.status === "thin"
-                          ? "Too little evidence to tell whether the sources disagree."
-                          : "No disagreement verdict was shipped for this answer."}
+                    title={title}
                     body={body}
                     P={P} accent={accent} />
                 );
+                if (v && v.status === "divided") {
+                  return (
+                    <AnswerSection eyebrow="Where the literature disagrees" P={P} accent={accent} style={{ marginTop: 22 }}>
+                      {card}
+                    </AnswerSection>
+                  );
+                }
+                const foldLabel = v && v.status === "settled"
+                  ? "Where the literature disagrees · no opposing findings"
+                  : v && v.status === "thin"
+                    ? "Where the literature disagrees · too little evidence to tell"
+                    : "Where the literature disagrees · no verdict shipped";
+                return <AnswerFold label={foldLabel} P={P}>{card}</AnswerFold>;
               })()}
-            </AnswerSection>
+            </>
           )}
         </div>
       )}
@@ -13761,7 +13772,6 @@ function EvidenceTableInline({ sources, P, accent, onOpenPaper }) {
 function EvidenceSection({ t, P, accent, evOpen, setEvOpen, onOpenPaper }) {
   const tabUid = useId().replace(/:/g, "");
   const sources = t.sources || [];
-  const compareParts = partitionSources(sources);
   const tabs = [
     ["table", "Table", sourceCountsLabel(sources)],
     ["network", "Network", "cocitation"],
@@ -13769,20 +13779,12 @@ function EvidenceSection({ t, P, accent, evOpen, setEvOpen, onOpenPaper }) {
   ];
   /* The Evidence band (bibliography + videos) owns the "Evidence" name now,
      so this section is "Compare": the same tools, never a silent gap. */
-  if (!sources.length) {
-    return (
-      <AnswerSection quiet eyebrow="Compare" title="The receipts, in one place" P={P} accent={accent}>
-        <AnswerStateCard kicker="Nothing to compare" title="No studies to compare."
-          body="The comparison tools need cited studies to work with. This answer cites none."
-          P={P} accent={accent} />
-      </AnswerSection>
-    );
-  }
+  if (!sources.length) return null;
   /* Pass 6: the compare views are quiet underlined text tabs — the same
      cb-tabrow pattern as the evidence band and the sources sort — not
      letterspaced caps buttons with slash separators. */
   return (
-    <AnswerSection quiet eyebrow="Compare" title="The receipts, in one place" P={P} accent={accent}
+    <AnswerSection quiet eyebrow="Compare" P={P} accent={accent} style={{ marginTop: 22 }}
       right={(
         <div className="cb-tabrow" role="tablist" aria-label="Compare views"
           onKeyDown={tabListKeyDown}
@@ -13801,11 +13803,6 @@ function EvidenceSection({ t, P, accent, evOpen, setEvOpen, onOpenPaper }) {
       {/* One panel element for the whole switch: its content (including
           the closed state copy) is labelled by whichever tab is open. */}
       <div role="tabpanel" id={tabUid + "-panel"} aria-labelledby={evOpen ? tabUid + "-tab-" + evOpen : undefined}>
-        {!evOpen && (
-          <div style={{ fontSize: FONT_SIZES.label, color: P.ink2, lineHeight: 1.7 }}>
-            {compareParts.cited.length} cited {compareParts.cited.length === 1 ? "study" : "studies"} underpin{compareParts.cited.length === 1 ? "s" : ""} this answer{compareParts.further.length > 0 ? `, with ${compareParts.further.length} more found as further reading` : ""}. Compare them as a table, a cocitation network, or the arc of the literature over time.
-          </div>
-        )}
         {evOpen === "table" && <EvidenceTableInline sources={sources} P={P} accent={accent} onOpenPaper={onOpenPaper} />}
         {evOpen === "network" && <NetworkGraphBody P={P} accent={accent} sources={sources} threadsData={t.evidenceStructure} onOpenPaper={onOpenPaper} compact />}
         {evOpen === "arc" && <AnswerArc turn={t} P={P} accent={accent} />}
