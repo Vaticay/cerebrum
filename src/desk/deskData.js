@@ -271,10 +271,10 @@ export function buildDeskData({ saved = [], history = [], collections = [], away
   return {
     away: awayLines,
     heading: "What are we figuring out?",
-    purpose: "Ask anything. Get a real answer, with the papers under it.",
+    purpose: "Ask a question and get an answer built from published papers.",
     ask: {
       inputPlaceholder: "Why do axolotls regrow their hearts?",
-      inputLabel: "Question, or the step you are stuck on",
+      inputLabel: "Ask a question",
       receivedNote: "Received. It joins today's desk.",
     },
     queue,

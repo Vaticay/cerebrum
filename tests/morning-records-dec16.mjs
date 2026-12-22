@@ -261,8 +261,8 @@ t("a clean stored working loads with its records intact", () => {
 /* Items 12 and 13, surface parts. A verdict is tagged with the
    claim it belongs to, and the inherited reason clears on edit. */
 t("both claim surfaces tag the verdict with its key", () => {
-  assert.equal(count("setClaimData({ key, result: result || null, evidence, failed: !result })"), 2);
-  assert.equal(count("setClaimData({ key, result: null, evidence: null, failed: true })"), 2);
+  assert.equal(count("setClaimData({ key, result: result || null, evidence, failed, failureKind })"), 2);
+  assert.equal(count("setClaimData({ key, result: null, evidence: null, failed: true, failureKind })"), 2);
   assert.equal(count("const claimData = claimDataStored && claimDataStored.key === claimKey ? claimDataStored : null"), 2);
 });
 t("the claim key carries statement, paper, and justification", () => {
@@ -275,9 +275,9 @@ t("editing a claim clears the old verdict at once", () => {
   assert.ok(surf.includes('if (field === "statement" || field === "doi" || field === "justification") setClaimData(null)'));
 });
 t("editing the claim or its paper clears the inherited reason", () => {
-  assert.ok(surf.includes('if (isClaim && statementChanged) return { ...s, statement: capped, justification: "" }'));
-  assert.ok(surf.includes('...(doiChanged ? { justification: "" } : {})'));
-  assert.ok(surf.includes('...((field === "statement" || field === "doi") && changed ? { justification: "" } : {})'));
+  assert.ok(surf.includes("shouldClearJustification(s.justification, exampleJustificationRef.current)"));
+  assert.ok(surf.includes("doiChanged && shouldClearJustification(s.justification, exampleJustificationRef.current)"));
+  assert.ok(surf.includes('...((field === "statement" || field === "doi") && changed &&'));
 });
 t("both claim surfaces offer an editable justification field", () => {
   assert.equal(count('aria-label="Claim justification"'), 2);

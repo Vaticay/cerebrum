@@ -49,6 +49,12 @@
 export const DOCMODE_STORE_KEY = "cb_docmode_docs_v1";
 export const DOCMODE_MAX_DOCS = 8;
 export const DOCMODE_MAX_TEXT = 200000;
+/* A working byte budget for the whole shelf, under the common
+   localStorage quota. The count cap alone lets eight full documents
+   plus eight full second documents pass while the write fails whole,
+   so evictDocsOverByteBudget gives the surface a size based way back
+   under quota. The estimate counts two bytes per stored character. */
+export const DOCMODE_MAX_STORE_BYTES = 4000000;
 
 /* Deterministic fingerprint for a document's text — FNV-1a, hex.
    The same text always maps to the same key, so highlights and notes
@@ -80,7 +86,16 @@ export function extractHtmlText(html) {
   // to leak everything after it as reading text.
   s = s.replace(/<!--[\s\S]*?(?:-->|$)/g, " ");
   for (const tag of ["script", "style", "noscript", "nav", "header", "footer", "aside"]) {
+    /* A self closing chrome tag is empty. Without this pass the
+       paired removal below read <nav/> as an opening tag and ate
+       every word up to the next closing nav, body included. */
+    s = s.replace(new RegExp(`<${tag}\\b${ATTRS}/>`, "gi"), " ");
     s = s.replace(new RegExp(`<${tag}\\b${ATTRS}>[\\s\\S]*?</${tag}\\s*>`, "gi"), " ");
+    /* An unclosed chrome element in a truncated file owns the rest
+       of the file, the way a browser would read it. Dropping only
+       paired elements leaked script code into the reading text,
+       where it was analyzed and quoted as document content. */
+    s = s.replace(new RegExp(`<${tag}\\b${ATTRS}>[\\s\\S]*$`, "i"), " ");
   }
   s = s.replace(/<\/(p|div|section|article|h[1-6]|li|tr|blockquote|dd|dt)\s*>/gi, "\n\n");
   s = s.replace(new RegExp(`<br\\b${ATTRS}>`, "gi"), "\n");
@@ -93,12 +108,56 @@ export function extractHtmlText(html) {
   // its own output, so double encoded text stays encoded once.
   // Hex entities (&#x2019; and kin) are what saved web pages carry.
   const NAMED = { nbsp: " ", lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" };
-  s = s.replace(/&(nbsp|lt|gt|quot|apos|amp|#\d+|#[xX][0-9a-fA-F]+);/gi, (whole, body) => {
-    const key = body.toLowerCase();
-    if (Object.prototype.hasOwnProperty.call(NAMED, key)) return NAMED[key];
-    const c = key.startsWith("#x") ? parseInt(key.slice(2), 16) : Number(key.slice(1));
-    if (!(c > 0 && c < 0x110000) || (c >= 0xd800 && c <= 0xdfff)) return "";
-    return String.fromCodePoint(c);
+  /* The common named entities a saved page actually carries, as
+     name and code point pairs. Only six decoded before, so copy
+     signs, dashes, quotes, Greek letters, and units printed as
+     literal entity text in the reading view. Unknown names stay
+     as written rather than being mangled or dropped. */
+  const NAMED_POINTS = {};
+  for (const pair of (
+    "copy:169 reg:174 trade:8482 hellip:8230 mdash:8212 ndash:8211 lsquo:8216 rsquo:8217 " +
+    "ldquo:8220 rdquo:8221 laquo:171 raquo:187 deg:176 plusmn:177 times:215 divide:247 " +
+    "frac12:189 frac14:188 frac34:190 micro:181 para:182 sect:167 middot:183 bull:8226 " +
+    "dagger:8224 Dagger:8225 permil:8240 prime:8242 Prime:8243 oline:8254 frasl:8260 " +
+    "euro:8364 pound:163 yen:165 cent:162 curren:164 brvbar:166 uml:168 ordf:170 ordm:186 " +
+    "iexcl:161 iquest:191 szlig:223 agrave:224 aacute:225 acirc:226 atilde:227 auml:228 " +
+    "aring:229 aelig:230 ccedil:231 egrave:232 eacute:233 ecirc:234 euml:235 igrave:236 " +
+    "iacute:237 icirc:238 iuml:239 ntilde:241 ograve:242 oacute:243 ocirc:244 otilde:245 " +
+    "ouml:246 oslash:248 ugrave:249 uacute:250 ucirc:251 uuml:252 yacute:253 yuml:255 " +
+    "Agrave:192 Aacute:193 Acirc:194 Atilde:195 Auml:196 Aring:197 AElig:198 Ccedil:199 " +
+    "Egrave:200 Eacute:201 Ecirc:202 Euml:203 Igrave:204 Iacute:205 Icirc:206 Iuml:207 " +
+    "Ntilde:209 Ograve:210 Oacute:211 Ocirc:212 Otilde:213 Ouml:214 Oslash:216 Ugrave:217 " +
+    "Uacute:218 Ucirc:219 Uuml:220 Yacute:221 alpha:945 beta:946 gamma:947 delta:948 " +
+    "epsilon:949 zeta:950 eta:951 theta:952 iota:953 kappa:954 lambda:955 mu:956 nu:957 " +
+    "xi:958 pi:960 rho:961 sigma:963 tau:964 upsilon:965 phi:966 chi:967 psi:968 omega:969 " +
+    "Alpha:913 Beta:914 Gamma:915 Delta:916 Epsilon:917 Zeta:918 Eta:919 Theta:920 Iota:921 " +
+    "Kappa:922 Lambda:923 Mu:924 Nu:925 Xi:926 Pi:928 Rho:929 Sigma:931 Tau:932 Upsilon:933 " +
+    "Phi:934 Chi:935 Psi:936 Omega:937 minus:8722 infin:8734 ne:8800 le:8804 ge:8805 " +
+    "approx:8776 equiv:8801 sum:8721 prod:8719 radic:8730 prop:8733 part:8706 int:8747 " +
+    "sim:8764 cong:8773 perp:8869 sdot:8901 larr:8592 uarr:8593 rarr:8594 darr:8595 " +
+    "harr:8596 spades:9824 clubs:9827 hearts:9829 diams:9830 check:10003 cross:10007 " +
+    "star:9733 circ:710 tilde:732 ensp:8194 emsp:8195 thinsp:8201 zwnj:8204 zwj:8205 " +
+    "lrm:8206 rlm:8207 shy:173 macr:175 acute:180 cedil:184 sup1:185 sup2:178 sup3:179"
+  ).split(" ")) {
+    const at = pair.lastIndexOf(":");
+    NAMED_POINTS[pair.slice(0, at)] = Number(pair.slice(at + 1));
+  }
+  s = s.replace(/&([A-Za-z][A-Za-z0-9]+|#\d+|#[xX][0-9a-fA-F]+);/g, (whole, body) => {
+    if (body.startsWith("#")) {
+      const key = body.toLowerCase();
+      const c = key.startsWith("#x") ? parseInt(key.slice(2), 16) : Number(key.slice(1));
+      if (!(c > 0 && c < 0x110000) || (c >= 0xd800 && c <= 0xdfff)) return "";
+      return String.fromCodePoint(c);
+    }
+    const lower = body.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(NAMED, lower)) return NAMED[lower];
+    if (Object.prototype.hasOwnProperty.call(NAMED_POINTS, body)) {
+      return String.fromCodePoint(NAMED_POINTS[body]);
+    }
+    if (Object.prototype.hasOwnProperty.call(NAMED_POINTS, lower)) {
+      return String.fromCodePoint(NAMED_POINTS[lower]);
+    }
+    return whole;
   });
   s = s.replace(/[ \t\f\v\u00a0]+/g, " ");
   s = s.replace(/ ?\n ?/g, "\n");
@@ -209,8 +268,26 @@ export async function streamDocumentApi(body, opts = {}) {
     throw networkError();
   }
   if (!res.ok) {
+    /* The error body is read while the idle timer and the caller
+       abort are still armed, and the read races the abort signal.
+       Settling first disarmed both, so an error response that
+       stalled its body hung the Reader past its timeout with a
+       dead cancel button. */
+    let data = {};
+    try {
+      data = await Promise.race([
+        Promise.resolve().then(() => res.json()).catch(() => ({})),
+        new Promise((resolve, reject) => {
+          if (ctrl.signal.aborted) reject(abortError());
+          else ctrl.signal.addEventListener("abort", () => reject(abortError()), { once: true });
+        }),
+      ]);
+    } catch (e) {
+      settled();
+      if (ctrl.signal.aborted) throw abortError();
+      throw e;
+    }
     settled();
-    const data = await res.json().catch(() => ({}));
     const err = new Error(
       (data && data.error) || "The document service didn't respond. Please try again."
     );
@@ -296,6 +373,22 @@ export async function streamDocumentApi(body, opts = {}) {
     settled();
   }
   if (!donePayload) throw incompleteError();
+  /* An empty done answer is an error, not a success. It used to
+     resolve, the question entry kept an empty answer with no error
+     words, and the surface rendered Working on the answer for it
+     forever, including after reload. A summary done carries its
+     content in the section fields instead of an answer, so only a
+     question run, or a payload that claims an answer and sends
+     none, fails here. */
+  const answerText = typeof donePayload.answer === "string" ? donePayload.answer.trim() : "";
+  const summaryText = ["executiveSummary", "methodology", "keyFindings", "limitations", "raw"]
+    .some((field) => typeof donePayload[field] === "string" && donePayload[field].trim());
+  const askedQuestion = !!(body && typeof body.query === "string" && body.query.trim());
+  if (!answerText && (askedQuestion || ("answer" in donePayload && !summaryText))) {
+    const e = new Error("The document service sent back an empty answer. Please try again.");
+    e.code = "empty_answer";
+    throw e;
+  }
   return donePayload;
 }
 
@@ -404,19 +497,50 @@ function groupPdfLines(items) {
   return lines.filter((line) => line.text);
 }
 
+/* Compound halves that keep their hyphen across a line break. A
+   typeset break inside a syllable ("atten-" / "tion") mends into
+   one word, but a break at a compound joint ("well-" / "known")
+   mended the same way prints a nonword and defeats Find for the
+   real term. Both halves being known compound parts is the signal
+   to keep the hyphen the author wrote. */
+const PDF_COMPOUND_FIRST = new Set((
+  "well follow cross long short high low full part self first second third " +
+  "single double multi state peer open closed free hard soft large small " +
+  "early late mid pre post non anti pro over under up down out in on off " +
+  "two three four five six seven eight nine ten one"
+).split(" "));
+const PDF_COMPOUND_SECOND = new Set((
+  "known up term time level quality based related specific dependent " +
+  "independent resistant sensitive blind label source access reviewed " +
+  "reported administered matched controlled sectional centered centred " +
+  "standing going coming made built grown led driven run cut off on in " +
+  "out over under back forth forward art class rate grade scale risk " +
+  "income cost speed dose effect size wide spread"
+).split(" "));
+
 function pdfLinesToText(lines) {
   /* Dehyphenation (2026-11-06 fix): typeset text breaks words across
      lines with a trailing hyphen ("atten-" / "tion"), and the split
      token then defeats Find and reads as two fragments. Join such a
      pair back into one line, dropping the hyphen, when the next line
      starts with a lowercase letter. A hyphen anywhere else, and a
-     break before a capital, is the author's own and stays as printed. */
+     break before a capital, is the author's own and stays as printed.
+     A break at a compound joint keeps its hyphen, per the sets
+     above, so well known stays readable and findable. */
   const joined = [];
   for (const line of lines || []) {
     if (!line.text) continue;
     const prev = joined[joined.length - 1];
     if (prev && /[-\u00AD]$/.test(prev.text) && /^\p{Ll}/u.test(line.text)) {
-      prev.text = prev.text.slice(0, -1) + line.text;
+      const soft = prev.text.endsWith("\u00AD");
+      const leftWord = (prev.text.slice(0, -1).match(/[\p{L}]+$/u) || [""])[0].toLowerCase();
+      const rightWord = (line.text.match(/^[\p{L}]+/u) || [""])[0].toLowerCase();
+      const compound = !soft
+        && PDF_COMPOUND_FIRST.has(leftWord)
+        && PDF_COMPOUND_SECOND.has(rightWord);
+      prev.text = compound
+        ? prev.text + line.text
+        : prev.text.slice(0, -1) + line.text;
       continue;
     }
     joined.push({ ...line });
@@ -506,8 +630,13 @@ export function pdfItemsToText(items) {
   } else {
     const split = splitInfo.split;
     const spanning = positioned.filter((item) => item.x < split - 0.75 && item.endX > split + 0.75);
-    const left = positioned.filter((item) => item.endX <= split + 0.75 && !(item.x < split - 0.75 && item.endX > split + 0.75));
-    const right = positioned.filter((item) => item.x >= split - 0.75 && !(item.x < split - 0.75 && item.endX > split + 0.75));
+    /* Every other item belongs to exactly one column, decided by
+       its center. The old edge tests let a narrow item centered on
+       the gutter pass both sides, so it printed in each column. */
+    const centerOf = (item) => (item.x + item.endX) / 2;
+    const spanningSet = new Set(spanning);
+    const left = positioned.filter((item) => !spanningSet.has(item) && centerOf(item) <= split);
+    const right = positioned.filter((item) => !spanningSet.has(item) && centerOf(item) > split);
     const spanningLines = groupPdfLines(spanning).sort((a, b) => b.y - a.y);
     // Full width lines divide the columns into bands. Each column
     // item is assigned to exactly one band, so a title or footnote
@@ -600,6 +729,11 @@ export function rebaseQaHistoryOffsets(qaHistory, leadTrim, textLength) {
    isFrontMatterSentence), in the line shapes a title hunt meets. */
 function isFrontMatterLine(l) {
   if (/^(copyright|©|all rights reserved|doi\s*:|https?:\/\/doi\.org\/|issn\b|keywords?\b)/i.test(l)) return true;
+  /* A bare Abstract heading and a bare DOI are front matter, not
+     titles. Documents starting with either used to shelve under
+     the word Abstract or under the identifier itself. */
+  if (/^abstract\.?$/i.test(l)) return true;
+  if (/^(?:doi\.org\/)?10\.\d{4,9}\/\S+$/i.test(l)) return true;
   if (/^(received|revised|accepted|available online|published online|first published)\s*:/i.test(l)) return true;
   const labels = l.match(/\b(received|revised|accepted)\b/gi);
   if (labels && labels.length >= 2 && /\d{4}/.test(l)) return true;
@@ -639,8 +773,10 @@ export function docTitleOf(text) {
      starting lowercase, join the lines before display. The front
      matter screen above still decides which line may headline at
      all, and a metadata line is never joined in. A joined title is
-     shown whole rather than capped, since capping it would cut the
-     very title the join recovered. */
+     capped wider than a single line, since capping it at the
+     single line width would cut the very title the join recovered,
+     but it is capped: a title line ending in a colon followed by
+     a whole paragraph used to shelve under a 644 character title. */
   let joined = false;
   for (let i = idx + 1; i < lines.length && i <= idx + 2; i++) {
     const next = lines[i];
@@ -650,7 +786,7 @@ export function docTitleOf(text) {
     title = `${title} ${next}`;
     joined = true;
   }
-  if (joined) return title;
+  if (joined) return title.length > 120 ? title.slice(0, 117) + "…" : title;
   return title.length > 80 ? title.slice(0, 77) + "…" : title;
 }
 
@@ -678,7 +814,9 @@ export function detectDocHeadings(text) {
     let title = null;
     const md = line.match(/^#{1,4}\s+(.+)$/);
     if (md) title = md[1].trim();
-    else if (/^\d+(\.\d+){0,3}\s+[A-Z]/.test(line)) title = line;
+    /* Numbered sections print as 1 Methods, 1. Methods, and 1.1.
+       Methods alike. The dot shapes used to miss the outline. */
+    else if (/^\d+(?:\.\d+){0,3}\.?\s+[A-Z]/.test(line) && line.split(/\s+/).length <= 10) title = line;
     else if (/^[A-Z0-9][A-Z0-9 ,&'’\-:()]{2,}$/.test(line) && /[A-Z]{3,}/.test(line)) title = line;
     else {
       const words = line.split(/\s+/).filter(Boolean);
@@ -727,15 +865,185 @@ export function buildDocSegments(text, headings) {
  * missing one as empty. Streaming (unfinished) payloads are never
  * persisted — callers strip them before saving, so a reload can never
  * resurrect a partial answer as if it were final. */
+const DOC_RIGHT_TABS = new Set(["summary", "methodology", "findings", "qa", "compare"]);
+const DOC_UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+/* How far ahead of now a document stamp may sit before it reads as
+   clock skew or a hostile store rather than a fresh write. */
+const DOC_STAMP_SKEW_MS = 60000;
+
+function isPlainDocObject(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function docStringOr(value, fallback) {
+  return typeof value === "string" ? value : fallback;
+}
+
+function sanitizeDocSummary(summary) {
+  if (!isPlainDocObject(summary)) return null;
+  const out = { ...summary };
+  for (const field of ["raw", "executiveSummary", "methodology", "keyFindings", "limitations", "model", "mode"]) {
+    if (field in out && typeof out[field] !== "string") delete out[field];
+  }
+  if ("missingSections" in out) {
+    out.missingSections = Array.isArray(out.missingSections)
+      ? out.missingSections.filter((x) => typeof x === "string")
+      : [];
+  }
+  if ("sections" in out) {
+    out.sections = Array.isArray(out.sections) ? out.sections.filter(isPlainDocObject) : [];
+  }
+  if ("media" in out && !isPlainDocObject(out.media)) out.media = null;
+  for (const field of ["streaming", "partial", "truncated", "budgetExhausted", "answerTruncated"]) {
+    if (field in out) out[field] = out[field] === true;
+  }
+  return out;
+}
+
+function sanitizeDocQaHistory(qaHistory) {
+  if (!Array.isArray(qaHistory)) return [];
+  const out = [];
+  for (const entry of qaHistory) {
+    if (!isPlainDocObject(entry)) continue;
+    const clean = { ...entry };
+    clean.query = docStringOr(entry.query, "");
+    clean.answer = docStringOr(entry.answer, "");
+    clean.errorMsg = docStringOr(entry.errorMsg, "");
+    clean.model = typeof entry.model === "string" ? entry.model : null;
+    clean.streaming = entry.streaming === true;
+    clean.evidence = Array.isArray(entry.evidence)
+      ? entry.evidence.filter(isPlainDocObject).map((e) => ({
+          ...e,
+          quote: docStringOr(e.quote, ""),
+          verified: e.verified === true,
+          start: Number.isFinite(e.start) ? e.start : -1,
+          end: Number.isFinite(e.end) ? e.end : -1,
+        }))
+      : [];
+    if ("stageHealth" in clean) {
+      clean.stageHealth = Array.isArray(entry.stageHealth)
+        ? entry.stageHealth.filter(isPlainDocObject)
+        : [];
+    }
+    if ("promptTruncation" in clean && !isPlainDocObject(entry.promptTruncation)) {
+      clean.promptTruncation = null;
+    }
+    /* A finished question with no answer and no error words renders
+       as Working on the answer forever. Name the empty result. */
+    if (!clean.streaming && !clean.answer.trim() && !clean.errorMsg) {
+      clean.errorMsg = "That answer came back empty. Ask again.";
+    }
+    out.push(clean);
+  }
+  return out;
+}
+
+function sanitizeDocHighlights(highlights, text) {
+  if (!Array.isArray(highlights)) return [];
+  const out = [];
+  highlights.forEach((entry, index) => {
+    if (!isPlainDocObject(entry)) return;
+    if (!Number.isFinite(entry.start) || !Number.isFinite(entry.end)) return;
+    const start = Math.max(0, Math.min(entry.start, text.length));
+    const end = Math.max(0, Math.min(entry.end, text.length));
+    if (end <= start) return;
+    out.push({
+      ...entry,
+      id: typeof entry.id === "string" && entry.id ? entry.id : `mark-${index}`,
+      start,
+      end,
+      quote: typeof entry.quote === "string" && entry.quote
+        ? entry.quote
+        : text.slice(start, end).slice(0, 160),
+      note: docStringOr(entry.note, ""),
+      createdAt: Number.isFinite(entry.createdAt) && entry.createdAt > 0 ? entry.createdAt : 0,
+    });
+  });
+  return out;
+}
+
+function sanitizeDocCompareResult(result) {
+  if (!isPlainDocObject(result)) return null;
+  const out = { ...result };
+  out.text = docStringOr(result.text, "");
+  out.model = typeof result.model === "string" ? result.model : null;
+  out.streaming = result.streaming === true;
+  if ("stageHealth" in out) {
+    out.stageHealth = Array.isArray(result.stageHealth)
+      ? result.stageHealth.filter(isPlainDocObject)
+      : [];
+  }
+  if ("promptTruncation" in out && !isPlainDocObject(result.promptTruncation)) {
+    out.promptTruncation = null;
+  }
+  return out;
+}
+
+/* One shelf entry, made safe for every surface that reads it. Only
+   an entry with string text survives; bad fields are coerced or
+   dropped, question and mark arrays keep only well formed entries,
+   and rightTab must name a known tab. Unknown fields ride along,
+   so a newer writer adding a field does not lose it here. A null
+   entry, a numeric text, or a mark without a quote used to crash
+   the shelf listing, the word count, or the marks list, and one
+   bad entry took the whole app down on opening Documents. */
+function sanitizeDocEntry(entry, now) {
+  if (!isPlainDocObject(entry)) return null;
+  if (typeof entry.text !== "string" || !entry.text.trim()) return null;
+  const text = entry.text;
+  const stamp = Number.isFinite(entry.updatedAt) && entry.updatedAt > 0 ? entry.updatedAt : 0;
+  return {
+    ...entry,
+    title: typeof entry.title === "string" && entry.title.trim() ? entry.title : docTitleOf(text),
+    text,
+    summary: sanitizeDocSummary(entry.summary),
+    qaHistory: sanitizeDocQaHistory(entry.qaHistory),
+    rightTab: DOC_RIGHT_TABS.has(entry.rightTab) ? entry.rightTab : "summary",
+    highlights: sanitizeDocHighlights(entry.highlights, text),
+    docB: docStringOr(entry.docB, ""),
+    compareResult: sanitizeDocCompareResult(entry.compareResult),
+    scrollY: Number.isFinite(entry.scrollY) && entry.scrollY > 0 ? entry.scrollY : 0,
+    storedShortened: entry.storedShortened === true,
+    updatedAt: Math.min(stamp, now + DOC_STAMP_SKEW_MS),
+  };
+}
+
+function sanitizeDocStore(store, now = Date.now()) {
+  const docs = {};
+  if (isPlainDocObject(store) && isPlainDocObject(store.docs)) {
+    for (const [fp, entry] of Object.entries(store.docs)) {
+      if (!fp || DOC_UNSAFE_KEYS.has(fp)) continue;
+      const clean = sanitizeDocEntry(entry, now);
+      if (clean) docs[fp] = clean;
+    }
+  }
+  const lastOpened = isPlainDocObject(store)
+    && typeof store.lastOpened === "string"
+    && docs[store.lastOpened]
+    ? store.lastOpened
+    : null;
+  return { docs, lastOpened };
+}
+
 export function loadDocStore() {
   try {
     const raw = localStorage.getItem(DOCMODE_STORE_KEY);
     if (!raw) return { docs: {}, lastOpened: null };
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || !parsed.docs || typeof parsed.docs !== "object") {
+    if (!isPlainDocObject(parsed) || !isPlainDocObject(parsed.docs)) {
       return { docs: {}, lastOpened: null };
     }
-    return parsed;
+    const now = Date.now();
+    const store = sanitizeDocStore(parsed, now);
+    const deleted = {};
+    for (const [fp, at] of Object.entries(docTombstones(parsed))) {
+      /* A tombstone stamped years ahead, from clock skew or a
+         hostile store, must not refuse a genuine re add until that
+         date. Stored tombstones cap at now on the way in. */
+      deleted[fp] = Math.min(at, now);
+    }
+    if (Object.keys(deleted).length) store.deleted = deleted;
+    return store;
   } catch {
     return { docs: {}, lastOpened: null };
   }
@@ -744,14 +1052,37 @@ export function loadDocStore() {
 /* The deleted map of a store, tolerating stores written before
    tombstones existed and malformed values alike. */
 function docTombstones(store) {
-  const d = store && typeof store === "object" ? store.deleted : null;
-  if (!d || typeof d !== "object") return {};
+  const d = isPlainDocObject(store) ? store.deleted : null;
+  if (!isPlainDocObject(d)) return {};
   const out = {};
   for (const [fp, at] of Object.entries(d)) {
     const n = Number(at);
-    if (fp && Number.isFinite(n) && n > 0) out[fp] = n;
+    if (fp && !DOC_UNSAFE_KEYS.has(fp) && Number.isFinite(n) && n > 0) out[fp] = n;
   }
   return out;
+}
+
+/* Tombstones cannot grow for the life of the browser. One that is
+   both older than the oldest surviving document and more than
+   thirty days old has done its work against stale tabs, and the
+   map keeps at most the newest 128. Pruning runs after a merge
+   decision, never before one, so a deletion is never forgotten
+   in the same save that needed it. */
+function pruneDocTombstones(deleted, docs, now) {
+  const stamps = Object.values(docs || {})
+    .map((entry) => (entry && Number.isFinite(entry.updatedAt) ? entry.updatedAt : 0))
+    .filter((stamp) => stamp > 0);
+  const oldest = stamps.length ? Math.min(...stamps) : 0;
+  const ageFloor = now - 30 * 24 * 3600 * 1000;
+  let entries = Object.entries(deleted || {}).filter(([, at]) => {
+    if (oldest && at < oldest && at < ageFloor) return false;
+    if (!oldest && at < now - 180 * 24 * 3600 * 1000) return false;
+    return true;
+  });
+  if (entries.length > 128) {
+    entries = entries.sort((a, b) => b[1] - a[1]).slice(0, 128);
+  }
+  return Object.fromEntries(entries);
 }
 
 /* Pure merge of two store snapshots, document by document. Two tabs
@@ -761,37 +1092,71 @@ function docTombstones(store) {
    each document the version with the newer updatedAt wins, whichever
    snapshot it came from, so a stale tab cannot erase a document it
    never saw. A tombstone wins over any copy of the document stamped
-   at or before the deletion, so a stale save cannot resurrect a
-   deleted document either; a copy stamped after the deletion is a
-   later write and wins, and its tombstone is dropped. lastOpened
+   before the deletion, so a stale save cannot resurrect a deleted
+   document either; a copy stamped after the deletion is a later
+   write and wins, and its tombstone is dropped. At an exact stamp
+   tie an incoming copy is the later user action and wins, while a
+   stored only copy facing an incoming deletion loses. lastOpened
    follows the saving tab when that document survives the merge, and
    otherwise keeps whichever side names a surviving document. */
 export function mergeDocStores(stored, incoming) {
-  const s = stored && typeof stored === "object" && stored.docs && typeof stored.docs === "object" ? stored : { docs: {} };
-  const i = incoming && typeof incoming === "object" && incoming.docs && typeof incoming.docs === "object" ? incoming : { docs: {} };
-  const deleted = docTombstones(s);
-  for (const [fp, at] of Object.entries(docTombstones(i))) {
-    if (!(fp in deleted) || at > deleted[fp]) deleted[fp] = at;
+  const now = Date.now();
+  const s = sanitizeDocStore(stored, now);
+  const i = sanitizeDocStore(incoming, now);
+  /* Tombstone decisions read the raw stamps, so deleting a future
+     stamped document beats its stored copy in this merge, while
+     the tombstone that gets written caps at now, so re adding the
+     document a moment later is not refused for years. */
+  const rawDeleted = docTombstones(stored);
+  for (const [fp, at] of Object.entries(docTombstones(incoming))) {
+    if (!(fp in rawDeleted) || at > rawDeleted[fp]) rawDeleted[fp] = at;
   }
+  const deleted = {};
   const docs = {};
-  const fps = new Set([...Object.keys(s.docs || {}), ...Object.keys(i.docs || {})]);
+  const fps = new Set([
+    ...Object.keys(s.docs),
+    ...Object.keys(i.docs),
+    ...Object.keys(rawDeleted),
+  ]);
   for (const fp of fps) {
-    const a = s.docs ? s.docs[fp] : null;
-    const b = i.docs ? i.docs[fp] : null;
+    const a = s.docs[fp] || null;
+    const b = i.docs[fp] || null;
     let winner = null;
-    if (a && b) winner = (b.updatedAt || 0) >= (a.updatedAt || 0) ? b : a;
-    else winner = b || a || null;
-    if (!winner) continue;
-    const goneAt = deleted[fp] || 0;
-    if (goneAt && goneAt >= (winner.updatedAt || 0)) continue;
-    if (goneAt) delete deleted[fp];
+    let winnerFromIncoming = false;
+    if (a && b) {
+      winnerFromIncoming = (b.updatedAt || 0) >= (a.updatedAt || 0);
+      winner = winnerFromIncoming ? b : a;
+    } else if (b) {
+      winner = b;
+      winnerFromIncoming = true;
+    } else {
+      winner = a;
+    }
+    const goneAt = rawDeleted[fp] || 0;
+    if (!winner) {
+      if (goneAt) deleted[fp] = Math.min(goneAt, now);
+      continue;
+    }
+    const stamp = winner.updatedAt || 0;
+    /* A tombstone strictly after the copy wins. At an exact tie
+       the side matters: a copy arriving in the incoming snapshot
+       is the later user action, a re add in the same millisecond
+       as the delete, and it wins; a copy that only sits in storage
+       while the incoming snapshot carries the deletion loses. */
+    const tombstoneWins = goneAt > stamp
+      || (goneAt > 0 && goneAt === stamp && !winnerFromIncoming);
+    if (tombstoneWins) {
+      deleted[fp] = Math.min(goneAt, now);
+      continue;
+    }
     docs[fp] = winner;
   }
   let lastOpened = null;
   if (i.lastOpened && docs[i.lastOpened]) lastOpened = i.lastOpened;
   else if (s.lastOpened && docs[s.lastOpened]) lastOpened = s.lastOpened;
   const out = { docs, lastOpened };
-  if (Object.keys(deleted).length) out.deleted = deleted;
+  const pruned = pruneDocTombstones(deleted, docs, now);
+  if (Object.keys(pruned).length) out.deleted = pruned;
   return out;
 }
 
@@ -805,6 +1170,13 @@ export function mergeDocStores(stored, incoming) {
 export function saveDocStore(store) {
   try {
     const merged = mergeDocStores(loadDocStore(), store);
+    /* The cap holds after the merge, not only before it. Two tabs
+       holding eight different documents each used to merge into
+       sixteen, with the shelf showing eight and the rest
+       unreachable and undeletable until a later save. Eviction
+       here tombstones what it removes, so the next merge cannot
+       pull it straight back. */
+    evictOldestDocs(merged);
     localStorage.setItem(DOCMODE_STORE_KEY, JSON.stringify(merged));
     return true;
   } catch {
@@ -832,7 +1204,8 @@ export function clearDocStore() {
       if (goneAt > (deleted[fp] || 0)) deleted[fp] = goneAt;
     }
     const cleared = { docs: {}, lastOpened: null };
-    if (Object.keys(deleted).length) cleared.deleted = deleted;
+    const pruned = pruneDocTombstones(deleted, cleared.docs, now);
+    if (Object.keys(pruned).length) cleared.deleted = pruned;
     localStorage.setItem(DOCMODE_STORE_KEY, JSON.stringify(cleared));
     return true;
   } catch {
@@ -844,25 +1217,79 @@ export function clearDocStore() {
    report what was removed as [{ fp, title }] so the caller can name
    the eviction to the reader. A document must never disappear from
    the shelf without a word. Mutates the store it is given. */
-export function evictOldestDocs(store, maxDocs = DOCMODE_MAX_DOCS) {
-  if (!store || typeof store !== "object" || !store.docs || typeof store.docs !== "object") return [];
+function evictOneDoc(store, fp, evicted) {
+  const entry = store.docs[fp];
+  evicted.push({
+    fp,
+    title: entry && typeof entry.title === "string" && entry.title ? entry.title : "Untitled document",
+  });
+  delete store.docs[fp];
+  if (store.lastOpened === fp) store.lastOpened = null;
+  /* Tombstone every eviction at max(now, stamp), even when the
+     entry carries no stamp at all. A legacy entry with no
+     updatedAt used to evict with no tombstone, so the save merge
+     pulled it straight back and the cap never held. A genuinely
+     newer copy of the same document still wins over the
+     tombstone, as with a deletion. */
+  if (!isPlainDocObject(store.deleted)) store.deleted = {};
+  const stamp = entry && Number.isFinite(entry.updatedAt) ? entry.updatedAt : 0;
+  const goneAt = Math.max(Date.now(), stamp);
+  if (goneAt > (Number(store.deleted[fp]) || 0)) store.deleted[fp] = goneAt;
+}
+
+function docEvictionOrder(store) {
   const stampOf = (fp) => {
     const entry = store.docs[fp];
     return entry && Number.isFinite(entry.updatedAt) ? entry.updatedAt : 0;
   };
-  const fps = Object.keys(store.docs).sort((a, b) => stampOf(a) - stampOf(b));
+  /* Oldest first, with the open document last. Evicting the
+     document a person is reading while other shelf entries can
+     go instead is the one eviction nobody would choose. */
+  return Object.keys(store.docs).sort((a, b) => {
+    const aOpen = a === store.lastOpened ? 1 : 0;
+    const bOpen = b === store.lastOpened ? 1 : 0;
+    if (aOpen !== bOpen) return aOpen - bOpen;
+    return stampOf(a) - stampOf(b);
+  });
+}
+
+export function evictOldestDocs(store, maxDocs = DOCMODE_MAX_DOCS) {
+  if (!isPlainDocObject(store) || !isPlainDocObject(store.docs)) return [];
+  const cap = Number.isFinite(maxDocs) && maxDocs >= 0 ? Math.floor(maxDocs) : DOCMODE_MAX_DOCS;
+  const fps = docEvictionOrder(store);
   const evicted = [];
-  while (fps.length > maxDocs) {
-    const fp = fps.shift();
-    const entry = store.docs[fp];
-    evicted.push({ fp, title: entry && typeof entry.title === "string" && entry.title ? entry.title : "Untitled document" });
-    delete store.docs[fp];
-    // Tombstone the eviction at the entry's own stamp, so the save
-    // merge cannot pull the evicted copy back in from storage while
-    // a genuinely newer copy of the same document still wins.
-    if (!store.deleted || typeof store.deleted !== "object") store.deleted = {};
-    const goneAt = entry && entry.updatedAt ? entry.updatedAt : 0;
-    if (goneAt > (store.deleted[fp] || 0)) store.deleted[fp] = goneAt;
+  while (fps.length > cap) {
+    evictOneDoc(store, fps.shift(), evicted);
+  }
+  return evicted;
+}
+
+/* Estimated stored size of a shelf snapshot, two bytes per
+   character of its JSON form. The count cap cannot see that eight
+   full documents plus eight full second documents pass it while
+   the write fails whole against the localStorage quota. */
+export function docStoreByteSize(store) {
+  try {
+    return JSON.stringify(store || {}).length * 2;
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
+}
+
+/* Evict oldest first until the snapshot fits a byte budget,
+   tombstoning each eviction the way the count cap does, and
+   report what went as [{ fp, title }] so the caller can name it.
+   The open document is never evicted by size while others can
+   go; if it alone busts the budget it stays, and the caller owns
+   saying the save may still fail. Mutates the store it is given. */
+export function evictDocsOverByteBudget(store, maxBytes = DOCMODE_MAX_STORE_BYTES) {
+  if (!isPlainDocObject(store) || !isPlainDocObject(store.docs)) return [];
+  const budget = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : DOCMODE_MAX_STORE_BYTES;
+  const evicted = [];
+  while (docStoreByteSize(store) > budget) {
+    const candidates = docEvictionOrder(store).filter((fp) => fp !== store.lastOpened);
+    if (!candidates.length) break;
+    evictOneDoc(store, candidates[0], evicted);
   }
   return evicted;
 }

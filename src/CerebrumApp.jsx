@@ -121,7 +121,7 @@ import {
    contract, HTML text extraction, highlight guards, durable reading state. */
 import {
   docFingerprint, extractHtmlText, streamDocumentApi, canAddHighlight, rebaseQaHistoryOffsets,
-  docTitleOf, detectDocHeadings, buildDocSegments, loadDocStore, saveDocStore, deleteDocFromStore, evictOldestDocs, docEvictionNote, DOCMODE_MAX_TEXT, DOCMODE_STORE_KEY,
+  docTitleOf, detectDocHeadings, buildDocSegments, loadDocStore, saveDocStore, clearDocStore, deleteDocFromStore, evictOldestDocs, docEvictionNote, DOCMODE_MAX_TEXT, DOCMODE_STORE_KEY,
   pdfPagesToText, readBodyContainerProps,
 } from "./docReader.js";
 import { fcCompressStep, fcExtractSteps } from "./fcLabel.js";
@@ -148,7 +148,7 @@ import { toRIS, toBibTeX, toCSV, zoteroItemOf } from "./citationExport.js";
 /* Flowchart/diagram components (extracted 2026-10-07, monolith split). */
 import {DiagramStudio, Dialog, cbMotionOff, ChromeHeader, ModalChrome, fcSvgString, fcPaletteColors } from "./flowcharts.jsx";
 import { InboxView, ReportConductModal, PaperSharePicker, paperAttachmentFromSource } from "./inbox.jsx";
-import { SettingsView } from "./settings.jsx";
+import { SettingsView, clearWorkspaceDeriveState } from "./settings.jsx";
 import LearnView from "./LearnView.jsx";
 import FieldNotesView from "./FieldNotesView.jsx";
 import { notebookLineFor, paperHasNote } from "./fieldNotes.js";
@@ -181,7 +181,7 @@ import {
   FILM_CREDITS, FILM_MODIFICATIONS, FilmCreditsDialog, FILM_SCENES,
   FILM_POSTER_CLIP, DOC_FILM_SRC, FILM_OPT_IN_KEY, filmForcedOn,
   setFilmForcedOn, filmBlocked, filmPoster, __filmVp9OK, __filmIosH264,
-  filmBestFile, SourcesDialog,
+  filmBestFile,
   Intro, Mark, MarkBreathe,
   plateHead,
 } from "./intro.jsx";
@@ -2587,6 +2587,9 @@ function SignalComposer({
      single word Constraints, so its open state lives here and
      the filter below renders its panel only. */
   const [constraintsOpen, setConstraintsOpen] = useState(false);
+  /* One plain line when Ask is pressed with nothing to ask. It
+     clears as soon as real words land in the field. */
+  const [emptyAskNote, setEmptyAskNote] = useState("");
   const constraintsTier = EVIDENCE_TIERS.find((t) => t[0] === evidenceFilter) || EVIDENCE_TIERS[0];
   /* ── Command deck: recent-questions dropdown ──
      Opens when the visitor themselves engages the field (a click or
@@ -2628,9 +2631,19 @@ function SignalComposer({
   const showRecents = recentOpen && !String(input || "").trim() && recents.length > 0;
   const doAsk = () => {
     setRecentOpen(false); setRecentActive(-1);
-    markHintSeen();
     const t = String(input || "").trim();
     const chip = paperChipRef.current;
+    /* An empty press is not an ask. It says so in one plain line,
+       puts focus back in the field, and does not spend the first
+       use hint. A paper chip or an attached photo is a real ask
+       even with no typed words. */
+    if (!t && !chip && !attachedImage) {
+      setEmptyAskNote("Type a question first, then press Ask.");
+      inputRef.current?.focus();
+      return;
+    }
+    setEmptyAskNote("");
+    markHintSeen();
     if (chip && chip.status === "ready" && chip.meta) {
       const m = chip.meta;
       const ref = m.title ? m.title + (m.year ? " (" + m.year + ")" : "") : chip.value;
@@ -2754,6 +2767,7 @@ function SignalComposer({
      the flag rides one change and is spent there. */
   const pasteRef = useRef(false);
   const handleComposerChange = (v, opts = {}) => {
+    if (String(v || "").trim()) setEmptyAskNote("");
     const settled = !!opts.settled || pasteRef.current;
     pasteRef.current = false;
     if (!paperChipRef.current) {
@@ -2962,6 +2976,11 @@ function SignalComposer({
           </button>
         </div>
       )}
+      {emptyAskNote && (
+        <div role="status" style={{ fontSize: FONT_SIZES.caption, color: P.ink2, marginTop: 6, lineHeight: 1.55, fontFamily: "var(--cb-font)" }}>
+          {emptyAskNote}
+        </div>
+      )}
       {String(input || "").trim().length > MAX_QUESTION_CHARS && (
         <div role="status" style={{ fontSize: FONT_SIZES.caption, color: P.ink2, marginTop: 6, lineHeight: 1.55, fontFamily: "var(--cb-font)" }}>
           Only the first 2000 characters will be searched. The rest will not be sent.
@@ -3051,6 +3070,139 @@ class StreamFallback extends Error {
    panel's diagnostic caption. */
 class PlatformDeath extends Error {
   constructor(status, requestId = "") { super("platform death: HTTP " + status); this.name = "PlatformDeath"; this.status = status; this.requestId = requestId; }
+}
+
+/* Named request fault from the stream path (Dec 19 2026, Lane D
+   M2 and H2): the server refused this exact request, a rate limit
+   or a permanent client fault such as a body too large. Falling
+   back to a second POST would spend the rate limit again or
+   resend the same refused body, so this fault surfaces in the
+   named failure funnel instead. Genuine stream transport
+   failures still throw StreamFallback and fall back silently. */
+class StreamRequestFault extends Error {
+  constructor(status, retryAfterMs = 0, requestId = "", message = "") {
+    super("stream request fault: HTTP " + status);
+    this.name = "StreamRequestFault";
+    this.status = status;
+    this.retryAfterMs = retryAfterMs;
+    this.requestId = requestId;
+    this.message = message;
+  }
+}
+
+/* A permanent client fault will get the same answer every time
+   the same request is resent, so the retry loop must stop and
+   hand the question back. A timeout, a rate limit, and a too
+   early answer are transient and keep the always answers retry. */
+function isPermanentSearchStatus(status) {
+  const s = Number(status) || 0;
+  return s >= 400 && s < 500 && s !== 408 && s !== 425 && s !== 429;
+}
+
+/* The Retry After header, in seconds or as an HTTP date, as
+   milliseconds from now. Anything unreadable is zero, and the
+   normal backoff stands. */
+function parseRetryAfterMs(value, now = Date.now()) {
+  if (value == null || value === "") return 0;
+  const secs = Number(value);
+  if (Number.isFinite(secs)) return Math.max(0, Math.round(secs * 1000));
+  const at = Date.parse(String(value));
+  if (Number.isFinite(at)) return Math.max(0, at - now);
+  return 0;
+}
+
+/* The retry clock: quick backoff first, and never inside a
+   Retry After window the server named. */
+function searchRetryDelayMs(count, retryAfterMs = 0) {
+  const delays = [5000, 15000, 30000, 60000];
+  const base = delays[Math.min(Math.max(count, 1), delays.length) - 1];
+  return Math.max(base, Number(retryAfterMs) || 0);
+}
+
+/* The search endpoint caps the whole JSON body at 4 MiB. An
+   attached image rides in that body as a data URL, so the data
+   URL gets a cap with real headroom for the question, the
+   history, and the settings beside it. A normal phone photo is
+   shrunk to fit before it ever attaches. */
+const IMAGE_DATA_URL_MAX_CHARS = 2_800_000;
+const IMAGE_PICK_MAX_BYTES = 25_000_000;
+
+function scaledImageSize(width, height, maxDim) {
+  const w = Math.max(1, Math.round(Number(width) || 1));
+  const h = Math.max(1, Math.round(Number(height) || 1));
+  const longSide = Math.max(w, h);
+  if (longSide <= maxDim) return { width: w, height: h };
+  const scale = maxDim / longSide;
+  return { width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(h * scale)) };
+}
+
+/* Shrink a picked image on a canvas until its data URL fits the
+   cap above. Returns the data URL, which the caller still checks
+   against the cap, or an empty string when the file cannot be
+   decoded here. The white ground keeps a transparent image from
+   turning black when it is written as a JPEG. */
+async function downscaleImageFile(file) {
+  let bitmap = null;
+  let objectUrl = "";
+  if (typeof window !== "undefined" && typeof window.createImageBitmap === "function") {
+    try { bitmap = await window.createImageBitmap(file, { imageOrientation: "from-image" }); }
+    catch { try { bitmap = await window.createImageBitmap(file); } catch { bitmap = null; } }
+  }
+  let source = bitmap;
+  let width = bitmap ? bitmap.width : 0;
+  let height = bitmap ? bitmap.height : 0;
+  if (!source) {
+    objectUrl = URL.createObjectURL(file);
+    source = await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("image decode failed"));
+      img.src = objectUrl;
+    });
+    width = source.naturalWidth || source.width || 0;
+    height = source.naturalHeight || source.height || 0;
+  }
+  try {
+    if (!width || !height) return "";
+    let maxDim = 1600;
+    let quality = 0.82;
+    let url = "";
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const size = scaledImageSize(width, height, maxDim);
+      const canvas = document.createElement("canvas");
+      canvas.width = size.width;
+      canvas.height = size.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return "";
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, size.width, size.height);
+      ctx.drawImage(source, 0, 0, size.width, size.height);
+      url = canvas.toDataURL("image/jpeg", quality);
+      if (url.length <= IMAGE_DATA_URL_MAX_CHARS) return url;
+      if (quality > 0.5) quality -= 0.14;
+      else maxDim = Math.max(480, Math.floor(maxDim * 0.7));
+    }
+    return url;
+  } finally {
+    if (bitmap && bitmap.close) bitmap.close();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+}
+
+/* The guest shape of the quota sentence (Dec 19 2026, Lane D
+   M5): the same honesty as the free and Lite branches, with the
+   count, the period, and what keeps working. A gated guest who
+   has used less than the cap was not refused for spending it.
+   The allowance could not be read on this connection, and the
+   sentence says that instead of implying the cap was spent. */
+function guestQuotaReason(quota, refillSentence) {
+  const cap = quota && quota.cap != null ? quota.cap : 50;
+  const used = quota && typeof quota.used === "number" ? quota.used : 0;
+  if (used < cap) {
+    return `Your guest allowance could not be read on this connection, so this answer was built from the papers alone. Guests get ${cap} AI answers every 5 days. Searching and reading papers keep working. Sign in to use your own allowance.`;
+  }
+  const refill = refillSentence ? " " + refillSentence : "";
+  return `AI answers are used up for guests on this connection. Guests get ${cap} AI answers every 5 days, and you have used ${used} of ${cap} in this period.${refill} Searching and reading papers keep working. Sign in to use your own allowance.`;
 }
 
 /* The platform's own death notice is a tiny plain text body,
@@ -3148,6 +3300,23 @@ async function runStreamedSearch({ body, signal, onStageEvent, onConnect, resume
     throw (e && e.name === "AbortError") ? e : new StreamFallback("connect");
   }
   const ctype = res.headers.get("content-type") || "";
+  if (!res.ok && (res.status === 429 || [400, 401, 403, 413, 422].includes(res.status))) {
+    /* The server refused this exact request. A second POST would
+       spend the rate limit again or resend the same refused body,
+       so the fault surfaces by name, with the Retry After value
+       the server sent, and the funnel owns the wait. */
+    let message = "";
+    try {
+      const errText = await res.text();
+      try { message = (JSON.parse(errText) || {}).error || ""; } catch { message = ""; }
+    } catch { message = ""; }
+    throw new StreamRequestFault(
+      res.status,
+      parseRetryAfterMs(res.headers.get("Retry-After")),
+      res.headers.get("X-Request-ID") || "",
+      message
+    );
+  }
   if (!res.ok || !ctype.includes("text/event-stream")) {
     /* Platform death check (H2): a worker killed by the platform
        answers with the tiny plain text death notice, not with app
@@ -3238,9 +3407,13 @@ const SEARCH_ERROR_RECOVERY = {
   http5xx: ["retry", "document"],
   http: ["retry", "simplify"],
   badbody: ["retry"],
+  /* A permanent fault gets no Run it again button. Sending the
+     same thing again would get the same answer. The question is
+     back in the box and the visitor changes it there. */
+  permanent: [],
 };
 
-function searchErrorInfo(kind, { status = 0, message = "", requestId = "", elapsed = "", when = "" } = {}) {
+function searchErrorInfo(kind, { status = 0, message = "", requestId = "", elapsed = "", when = "", retryAfterMs = 0 } = {}) {
   const req = requestId ? " · req " + String(requestId).slice(0, 8) : "";
   const detail = [status ? "HTTP " + status : null, elapsed ? elapsed + "s" : null, when || null]
     .filter(Boolean).join(" · ") + req;
@@ -3255,8 +3428,16 @@ function searchErrorInfo(kind, { status = 0, message = "", requestId = "", elaps
       return { headline: "Still working on your question.", body: "Two minutes in and no answer yet. The literature databases are slow on this one, not your question. The search keeps running on its own and your question stays open.", detail: ("timeout · " + detail).replace(/^timeout · $/, "timeout") };
     case "network":
       return { headline: "Still working on your question.", body: "The connection dropped before the search finished. Nothing about your question is lost. The search picks it back up on its own.", detail: ("network · " + detail).replace(/^network · $/, "network") };
-    case "http429":
-      return { headline: "Still working on your question.", body: "A lot of searches are landing at once, so this one is waiting its turn in line. It starts on its own. You do not need to do anything.", detail };
+    case "http429": {
+      const waitSecs = Math.round((Number(retryAfterMs) || 0) / 1000);
+      const wait = waitSecs > 0 ? ` It starts on its own in about ${waitSecs} second${waitSecs === 1 ? "" : "s"}.` : " It starts on its own.";
+      return { headline: "Still working on your question.", body: "A lot of searches are landing at once, so this one is waiting its turn in line." + wait + " You do not need to do anything.", detail };
+    }
+    case "permanent":
+      if (status === 413) {
+        return { headline: "That photo was too large to send.", body: "The search did not run, and it will not keep retrying the same photo. Your question and photo are back in the box. Remove the photo or pick a smaller one, then ask again.", detail };
+      }
+      return { headline: "That question could not be sent as it stands.", body: "The search did not run, and sending the same thing again would get the same answer. Your question is back in the box. Change it, then ask again.", detail };
     case "http5xx":
       return { headline: "Still working on your question.", body: clean || "Something on our end stumbled. Nothing about your question caused it. The search keeps working it.", detail };
     case "badbody":
@@ -6210,6 +6391,10 @@ function SearchNovaStage() {
    a server log. */
 function SearchErrorPanel({ P, accent, errorKind, errorTitle, error, errorDetail, onRetry, onSimplify, onDocumentMode, canSimplify }) {
   const actions = SEARCH_ERROR_RECOVERY[errorKind] || ["retry"];
+  /* A terminal fault is not work in progress. The flowing light
+     and the Still working kicker stand down, so the panel never
+     promises a retry that is not coming. */
+  const terminal = errorKind === "permanent";
   const ghostBtn = {
     minHeight: 44, padding: "0 24px", fontSize: FONT_SIZES.label, fontWeight: 500,
     background: "transparent", color: P.ink2, border: `1px solid ${P.line2}`,
@@ -6222,7 +6407,7 @@ function SearchErrorPanel({ P, accent, errorKind, errorTitle, error, errorDetail
           retries), so the panel carries the same flowing light as the
           working room, run along its top edge. One working state
           language everywhere work is happening. */}
-      <div className="cb-panel-light" aria-hidden="true"><div className="cb-panel-light-beam" /></div>
+      {!terminal && <div className="cb-panel-light" aria-hidden="true"><div className="cb-panel-light-beam" /></div>}
       {/* Nova lands her deadpan face beside a failed search (2026-10-15):
           the lifecycle's failed emit reaches her through the search
           store. The panel renders a slot, not an instance: the one
@@ -6231,7 +6416,7 @@ function SearchErrorPanel({ P, accent, errorKind, errorTitle, error, errorDetail
       <div style={{ display: "flex", gap: 14, alignItems: "flex-start" }}>
         <SearchNovaSlot kind="error" size={72} />
         <div>
-          <div style={{ fontSize: FONT_SIZES.caption, fontWeight: 500, letterSpacing: "normal", textTransform: "none", color: P.faint, marginBottom: 10, fontFamily: "var(--cb-font)" }}>Still working</div>
+          <div style={{ fontSize: FONT_SIZES.caption, fontWeight: 500, letterSpacing: "normal", textTransform: "none", color: P.faint, marginBottom: 10, fontFamily: "var(--cb-font)" }}>{terminal ? "Needs a change" : "Still working"}</div>
           <div style={{ fontSize: FONT_SIZES.body, fontWeight: 500, color: P.ink, marginBottom: 6, letterSpacing: TYPE.heading.letterSpacing, fontFamily: "var(--cb-font)" }}>{errorTitle || "Still working on your question."}</div>
           <div style={{ fontSize: FONT_SIZES.body, color: P.ink2, lineHeight: 1.6, maxWidth: 600 }}>{error}</div>
           {errorDetail && <div style={{ marginTop: 8, fontSize: FONT_SIZES.caption, color: P.faint, fontVariantNumeric: "tabular-nums" }}>{errorDetail}</div>}
@@ -11783,6 +11968,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
   const liteQuotaReason = t.aiQuota && t.aiQuota.cap != null
     ? `AI answers are used up on your Lite plan. You have used ${t.aiQuota.used} of ${t.aiQuota.cap} AI answers in this period. ${quotaRefillSentence()} Searching and reading papers keep working.`
     : `AI answers are used up on your Lite plan. ${quotaRefillSentence()} Searching and reading papers keep working.`;
+  const guestReason = guestQuotaReason(t.aiQuota, quotaRefillSentence());
   const onActivateCite = (n) => { setActiveCite(n); setEvidenceOpen(true); };
   return (
     <div style={S.turn} className="cb-rise cb-turn">
@@ -12182,10 +12368,13 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
               </span>
             )}
             {t.aiQuota && t.aiQuota.gated === "signin-required" && (
-              <UIButton P={P} variant="ghost" onClick={() => window.dispatchEvent(new CustomEvent("cb:open-auth"))}
-                style={{ minHeight: 44, display: "inline-flex", alignItems: "center", gap: 6, fontSize: FONT_SIZES.caption, fontWeight: 500, fontFamily: "var(--cb-font)", letterSpacing: "normal", textTransform: "none", color: P.ink2, background: "transparent", border: `1px solid ${P.line2}`, borderRadius: 2, padding: "3px 12px", cursor: "pointer" }}>
-                Sign in for AI answers
-              </UIButton>
+              <span style={{ flexBasis: "100%", display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <span style={{ fontSize: FONT_SIZES.caption, color: P.ink2, fontFamily: "var(--cb-font)", lineHeight: 1.55 }}>{guestReason}</span>
+                <UIButton P={P} variant="ghost" onClick={() => window.dispatchEvent(new CustomEvent("cb:open-auth"))}
+                  style={{ minHeight: 44, display: "inline-flex", alignItems: "center", gap: 6, fontSize: FONT_SIZES.caption, fontWeight: 500, fontFamily: "var(--cb-font)", letterSpacing: "normal", textTransform: "none", color: P.ink2, background: "transparent", border: `1px solid ${P.line2}`, borderRadius: 2, padding: "3px 12px", cursor: "pointer" }}>
+                  Sign in for AI answers
+                </UIButton>
+              </span>
             )}
           </div>
         )}
@@ -18830,21 +19019,27 @@ function loadPdfJs() {
 // Page-by-page text extraction via getTextContent() — the standard pdf.js
 // approach for a text-layer PDF (anything produced by Word/LaTeX/a real
 // export pipeline, which covers the overwhelming majority of papers and
-// reports someone would drop in here). A scanned/image-only PDF has no text
+// reports someone would drop in here). A scanned/image only PDF has no text
 // layer at all, so every page comes back with zero items and the joined
 // result is empty or whitespace-only; that's detected by the caller rather
 // than here; this doesn't fail for that case, it just legitimately returns
 // nothing. Actual OCR (reading text out of a raster image) is real, separate
 // work this doesn't attempt.
+const DOC_EXTRACT_MAX_TEXT = 1000000;
 async function extractPdfText(file) {
   const pdfjsLib = await loadPdfJs();
   const data = await file.arrayBuffer();
   const pdf = await pdfjsLib.getDocument({ data }).promise;
   try {
     const pages = [];
+    let extractedChars = 0;
     for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
       const page = await pdf.getPage(pageNum);
       const content = await page.getTextContent();
+      for (const item of content.items || []) extractedChars += String((item && item.str) || "").length + 1;
+      if (extractedChars > DOC_EXTRACT_MAX_TEXT) {
+        throw new Error("That document is too long to open here. It runs past about 1,000,000 characters. Try a shorter excerpt, or paste the part you need instead.");
+      }
       pages.push(content.items);
     }
     return pdfPagesToText(pages).trim();
@@ -19112,6 +19307,54 @@ function DocStageHealth({ stageHealth, P }) {
     </div>
   );
 }
+/* One length gate for every run that sends document text: analyze,
+   ask, and compare all refuse past the same cap with the same plain
+   words, before anything is sent or cleared. Empty string means the
+   text may go. */
+function docLengthGate(text, what, label = "That document") {
+  if (String(text || "").length > DOCMODE_MAX_TEXT) {
+    return `${label} is too long to ${what}. Try one under about 200,000 characters.`;
+  }
+  return "";
+}
+
+/* Find matches with offsets into the original text. Lowercasing the
+   whole document first shifts every later offset where a character
+   lowercases to a longer string, so the walk compares slices of the
+   original instead and never builds a lowered copy. */
+function findDocMatches(text, query, cap = 500) {
+  const hay = String(text || "");
+  const q = String(query || "").trim();
+  const matches = [];
+  if (!q) return { matches, capped: false };
+  const qLower = q.toLowerCase();
+  let i = 0;
+  while (i <= hay.length - q.length) {
+    if (hay[i].toLowerCase()[0] === qLower[0]
+      && hay.slice(i, i + q.length).toLowerCase() === qLower) {
+      if (matches.length >= cap) return { matches, capped: true };
+      matches.push(i);
+      i += Math.max(1, q.length);
+    } else {
+      i += 1;
+    }
+  }
+  return { matches, capped: false };
+}
+
+/* The first lines a title guess reads. A rename survives edits below
+   them and clears only when these lines themselves change. */
+function docFirstLines(text) {
+  return String(text || "").split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 2).join("\n");
+}
+
+/* A markdown heading in the Read view without its hashes. The hashes
+   become spaces of the same length, so selection offsets across the
+   rendered segments still match offsets in the original text. */
+function headingDisplayText(segText) {
+  return String(segText || "").replace(/^(\s*)#{1,4}(\s+)/, (m) => " ".repeat(m.length));
+}
+
 function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, onOpenAuth, onOpenPro, onUsageChanged, filmOK = true, fontSize = "medium", dyslexicFont = false, lineSpacing = "normal" }) {
   // Escape closes the overlay form. As a page it must NOT: Escape inside a
   // destination that is not covering anything is a keystroke that throws
@@ -19130,14 +19373,20 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
   const keyboardInset = useKeyboardInset();
   const [rightTab, setRightTab] = useState("summary");
   const [documentText, setDocumentText] = useState("");
+  const documentTextRef = useRef("");
+  useEffect(() => { documentTextRef.current = documentText; }, [documentText]);
+  const docBRef = useRef("");
   /* Identifier resolver: paste a DOI/PMID/arXiv ID, resolve it against the
      registry, and optionally load the abstract as the document. Cleared
      whenever the input changes. */
   const [identMeta, setIdentMeta] = useState(null);
   const [identResolving, setIdentResolving] = useState(false);
   const [identError, setIdentError] = useState("");
+  const identGenRef = useRef(0);
   const resolveIdentifier = async (ident) => {
     if (!ident || identResolving) return;
+    const token = ++identGenRef.current;
+    const identTextAtStart = documentTextRef.current.trim();
     setIdentResolving(true);
     setIdentError("");
     setIdentMeta(null);
@@ -19149,21 +19398,27 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) throw new Error(data.error || "resolve failed");
+      // A slow resolve must not land over text the person has since
+      // changed: the token moves on every edit and every new resolve.
+      if (token !== identGenRef.current || documentTextRef.current.trim() !== identTextAtStart) return;
       setIdentMeta(data);
     } catch {
+      if (token !== identGenRef.current) return;
       setIdentError("Couldn't resolve that identifier. Check it and try again.");
     } finally {
-      setIdentResolving(false);
+      if (token === identGenRef.current) setIdentResolving(false);
     }
   };
   const useIdentAsDocument = () => {
     if (!identMeta || !identMeta.abstract) return;
     const cite = [identMeta.title, identMeta.authors && identMeta.authors.slice(0, 8).join(", "),
       identMeta.journal, identMeta.year].filter(Boolean).join(". ");
-    setDocumentText(`${identMeta.title}\n${cite}\n\nAbstract: ${identMeta.abstract}`);
-    setCustomTitle(null);
+    const text = `${identMeta.title}\n${cite}\n\nAbstract: ${identMeta.abstract}`;
     setIdentMeta(null);
     setIdentError("");
+    // Through openDocument, so the old summary, marks, comparison, and
+    // streams reset or restore exactly as any other open does.
+    openDocument(text);
   };
   useEffect(() => { setIdentMeta(null); setIdentError(""); }, [documentText]);
   const [dragActive, setDragActive] = useState(false);
@@ -19186,6 +19441,7 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
   const [highlights, setHighlights] = useState([]); // [{id,start,end,quote,note,createdAt}]
   const [pendingHL, setPendingHL] = useState(null); // {start,end,quote,x,y}
   const [docB, setDocB] = useState(""); // second document, for comparison
+  useEffect(() => { docBRef.current = docB; }, [docB]);
   const [docBError, setDocBError] = useState("");
   const [showDocB, setShowDocB] = useState(false);
   const [compareResult, setCompareResult] = useState(null); // {streaming, text, model, budgetExhausted, promptTruncation, answerTruncated, stageHealth}
@@ -19227,6 +19483,7 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
      eviction's wording until the component unmounts. */
   const [saveFailed, setSaveFailed] = useState(false);
   const [storedShortened, setStoredShortened] = useState(false);
+  const [docBShortened, setDocBShortened] = useState(false);
   const [evictedNote, setEvictedNote] = useState("");
   const [storeReady, setStoreReady] = useState(false);
   const saveTimer = useRef(null);
@@ -19251,6 +19508,29 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
   // and must not commit state once it has moved on — otherwise the old
   // document's result (or its abort error) lands on the new document.
   const docGen = useRef(0);
+  /* Shelf identity of the open document: the fingerprint its entry
+     was loaded or last saved under. Editing moves that one entry
+     instead of minting a new one per version, and a stored cut text
+     keeps its original key instead of duplicating on reopen. */
+  const shelfFpRef = useRef(null);
+  const cutLoadedTextRef = useRef(null);
+  /* The content signature and stamp of the last save this tab made
+     or loaded. A save whose signature is unchanged is scroll only
+     and must not restamp the entry over newer work from another tab. */
+  const lastContentSigRef = useRef(null);
+  const baseStampRef = useRef(0);
+  /* Extraction generations, apart from docGen: editing the text must
+     stop a slow file landing on it, but must not kill a running
+     analysis, whose stale label already covers the edit. */
+  const fileGenRef = useRef(0);
+  const docBGenRef = useRef(0);
+  const mountedRef = useRef(true);
+  const activeRunsRef = useRef(0);
+  const suppressedParkRef = useRef(null);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   // 2026-10-19 landing: the spread comes first so the written caption
   // size (12) is the rendered one; the old order let TYPE.label
   // silently override it to 13.
@@ -19270,7 +19550,7 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
   // File ingestion: a .pdf goes through pdf.js (extractPdfText, above) and
   // an .html file through extractHtmlText — both entirely in the browser,
   // nothing sent anywhere just to get text out of the file. Plain text and
-  // Markdown are read directly. A scanned/image-only PDF has no extractable
+  // Markdown are read directly. A scanned or image only PDF has no extractable
   // text layer at all rather than failing outright, so that's called out
   // explicitly; a genuinely corrupt file gets its own distinct message
   // rather than both collapsing into one generic "couldn't read this."
@@ -19295,13 +19575,14 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
       try {
         text = await extractPdfText(file);
       } catch (e) {
+        if (e && /too long to open here/.test(e.message || "")) throw e;
         console.error("PDF extraction failed:", e);
-        throw new Error("Couldn't read that PDF. It may be corrupted or password-protected. Try a different file, or paste the text directly instead.");
+        throw new Error("Couldn't read that PDF. It may be corrupted or password protected. Try a different file, or paste the text directly instead.");
       }
       if (!text || text.length < 20) {
-        throw new Error("Couldn't find any text in that PDF. It may be a scanned or image-only document. Try a different file, or paste the text directly if you have it.");
+        throw new Error("Couldn't find any text in that PDF. It may be a scanned or image only document. Try a different file, or paste the text directly if you have it.");
       }
-      return text;
+      return checkExtractedLength(text);
     }
     const isHtml = file.type === "text/html" || /\.html?$/i.test(name);
     const raw = await file.text();
@@ -19310,7 +19591,7 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
       if (!text || text.length < 20) {
         throw new Error("Couldn't find readable text in that HTML file. Try a different file, or paste the text directly instead.");
       }
-      return text;
+      return checkExtractedLength(text);
     }
     /* Type gate (2026-11-06 fix): the plain branch used to return the
        raw text of ANY other file, so a dropped PNG, spreadsheet, or
@@ -19331,30 +19612,106 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
     if (raw.trim().length < 20) {
       throw new Error("Couldn't find readable text in that file. Try a different file, or paste the text directly instead.");
     }
+    if (raw.length > DOC_EXTRACT_MAX_TEXT) {
+      throw new Error("That document is too long to open here. It runs past about 1,000,000 characters. Try a shorter excerpt, or paste the part you need instead.");
+    }
     return raw;
   };
+  const checkExtractedLength = (text) => {
+    if (String(text || "").length > DOC_EXTRACT_MAX_TEXT) {
+      throw new Error("That document is too long to open here. It runs past about 1,000,000 characters. Try a shorter excerpt, or paste the part you need instead.");
+    }
+    return text;
+  };
+  const shelfListOf = (store) => Object.entries(store.docs || {})
+    .filter(([, d]) => d && typeof d === "object")
+    .map(([fp, d]) => ({ fp, title: d.title || "Untitled document", words: typeof d.text === "string" && d.text ? d.text.split(/\s+/).length : 0, updatedAt: d.updatedAt || 0 }))
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+
+  /* Park finished work in the shelf store under the fingerprint of
+     the text it was computed from. This is where a result lands when
+     the person left Documents mid run, switched documents, or edited
+     the text while it ran, so a spent read is never thrown away.
+     The stamp beats any tombstone for that fingerprint, because this
+     finished work is a later write than the deletion it follows. */
+  const parkDocResult = (srcText, patch, opts = {}) => {
+    try {
+      const trimmed = String(srcText || "").trim();
+      if (!trimmed) return false;
+      const store = loadDocStore();
+      const fp = docFingerprint(trimmed);
+      if (suppressedParkRef.current && suppressedParkRef.current.fp === fp) return false;
+      const existing = store.docs[fp] && typeof store.docs[fp] === "object" ? store.docs[fp] : null;
+      const cleanPatch = { ...patch };
+      if (cleanPatch.qaAppend) {
+        const prior = existing && Array.isArray(existing.qaHistory)
+          ? existing.qaHistory.filter((h) => h && !h.streaming)
+          : [];
+        cleanPatch.qaHistory = [...prior, cleanPatch.qaAppend].slice(-30);
+        delete cleanPatch.qaAppend;
+      }
+      const tomb = store.deleted && store.deleted[fp] ? store.deleted[fp] : 0;
+      const parkedEntry = {
+        title: docTitleOf(trimmed),
+        text: trimmed.slice(0, DOCMODE_MAX_TEXT),
+        storedShortened: trimmed.length > DOCMODE_MAX_TEXT,
+        summary: null, qaHistory: [], rightTab: "summary", highlights: [],
+        docB: "", docBShortened: false, compareResult: null, scrollY: 0,
+        ...(existing || {}),
+        ...cleanPatch,
+        shelfFp: fp,
+        updatedAt: Math.max(Date.now(), tomb + 1),
+      };
+      store.docs[fp] = parkedEntry;
+      if (opts.lastOpened) store.lastOpened = fp;
+      const evicted = evictOldestDocs(store);
+      if (evicted.length && mountedRef.current) setEvictedNote(docEvictionNote(evicted));
+      const ok = saveDocStore(store);
+      if (ok && mountedRef.current) setRecentDocs(shelfListOf(loadDocStore()));
+      return ok;
+    } catch (e) { console.error("[Cerebrum] CerebrumApp.jsx parkDocResult:", e); return false; }
+  };
+  const parkExtractedDoc = (text) => parkDocResult(text, {}, { lastOpened: true });
+
   const readFile = (file) => {
     if (!file) return;
     setError("");
     const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name || "");
     if (isPdf) setExtractingPdf(true);
-    // Generation guard: a slow extraction must not land on a document the
-    // user has since replaced (drop PDF, then paste text before the PDF
-    // finishes). openDocument bumps docGen, so a stale completion bails.
-    const gen = docGen.current;
+    // Generation guard: a slow extraction must not land on text the
+    // person has since replaced by hand, by another file, or by
+    // opening a different document. Each of those bumps fileGenRef.
+    const gen = ++fileGenRef.current;
     extractFileText(file)
-      .then((text) => { if (gen === docGen.current) openDocument(text); })
-      .catch((e) => { if (gen === docGen.current) setError(e.message || "Couldn't read that file. Try pasting the text directly instead."); })
-      .finally(() => { if (gen === docGen.current) setExtractingPdf(false); });
+      .then((text) => {
+        if (gen !== fileGenRef.current) return;
+        if (!mountedRef.current) { parkExtractedDoc(text); return; }
+        openDocument(text);
+      })
+      .catch((e) => { if (gen === fileGenRef.current && mountedRef.current) setError(e.message || "Couldn't read that file. Try pasting the text directly instead."); })
+      .finally(() => { if (gen === fileGenRef.current && mountedRef.current) setExtractingPdf(false); });
   };
-  // Second document for comparison: same ingestion, separate slot.
+  // Second document for comparison: same ingestion, separate slot and
+  // separate generation, so hand edits to B stop a slow B extraction.
   const readFileB = (file) => {
     if (!file) return;
     setDocBError("");
-    const gen = docGen.current;
+    const gen = ++docBGenRef.current;
     extractFileText(file)
-      .then((text) => { if (gen === docGen.current) setDocB(text); })
-      .catch((e) => { if (gen === docGen.current) setDocBError(e.message || "Couldn't read that file."); });
+      .then((text) => {
+        if (gen !== docBGenRef.current) return;
+        if (!mountedRef.current) {
+          if (documentTextRef.current.trim()) {
+            parkDocResult(documentTextRef.current, {
+              docB: text.slice(0, DOCMODE_MAX_TEXT),
+              docBShortened: text.length > DOCMODE_MAX_TEXT,
+            });
+          }
+          return;
+        }
+        setDocB(text);
+      })
+      .catch((e) => { if (gen === docBGenRef.current && mountedRef.current) setDocBError(e.message || "Couldn't read that file."); });
   };
 
   /* Staleness, derived fresh on every render: a piece of reading
@@ -19371,47 +19728,109 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
      back (analysis, Q&A, marks, scroll); otherwise everything resets.
      A streaming (unfinished) payload is never restored — a half-written
      answer must not come back from a reload looking final. */
-  const openDocument = (text, saved) => {
-    // A different document is taking over: stop any in-flight analysis,
-    // Q&A, or compare streams for the previous document, and mark this
-    // generation so their late results/errors are ignored instead of
-    // landing on the new document.
+  /* Shelf lookup for a document opened without its saved entry, by
+     upload, sample, identifier, or a whole paste. Without this the
+     reset state autosaves over the shelf entry under the same
+     fingerprint and the analysis, questions, and marks are gone.
+     A stored cut entry is found by its stored text too, since the
+     cut text fingerprints differently from the full text it came
+     from. */
+  const lookupSavedDoc = (text) => {
+    try {
+      const trimmed = String(text || "").trim();
+      if (!trimmed) return null;
+      const store = loadDocStore();
+      const fp = docFingerprint(trimmed);
+      const direct = store.docs[fp];
+      if (direct && typeof direct.text === "string") return { entry: direct, fp };
+      for (const [entryFp, d] of Object.entries(store.docs || {})) {
+        if (d && d.storedShortened && d.text === trimmed) return { entry: d, fp: entryFp };
+      }
+      return null;
+    } catch (e) { console.error("[Cerebrum] CerebrumApp.jsx lookupSavedDoc:", e); return null; }
+  };
+  const openDocument = (text, saved, savedFp) => {
+    // A different document is taking over. Running streams are not
+    // aborted: the read was already spent, so a finished result
+    // parks in the shelf store under its own fingerprint instead of
+    // landing here. The generation bump keeps late results and
+    // errors off the new document, and pending extractions and
+    // identifier resolves for the old text bail the same way.
     docGen.current += 1;
-    if (analyzeAbort.current) analyzeAbort.current.abort();
-    if (qaAbort.current) qaAbort.current.abort();
-    if (compareAbort.current) compareAbort.current.abort();
+    fileGenRef.current += 1;
+    docBGenRef.current += 1;
+    identGenRef.current += 1;
+    setAnalyzing(false);
+    setAnalyzeProgress(null);
+    setQaBusy(false);
+    setCompareBusy(false);
     // The bundled sample is an array of paragraphs; everything else is a string.
     const t = Array.isArray(text) ? text.join("\n\n") : String(text || "");
+    if (!saved && t.trim()) {
+      const found = lookupSavedDoc(t);
+      if (found) { saved = found.entry; savedFp = found.fp; }
+    }
+    if (t.trim() && suppressedParkRef.current
+      && suppressedParkRef.current.fp === docFingerprint(t.trim())) {
+      suppressedParkRef.current = null;
+    }
+    shelfFpRef.current = saved && t.trim()
+      ? (savedFp || saved.shelfFp || docFingerprint(t.trim()))
+      : null;
+    if (saved && shelfFpRef.current) {
+      try {
+        const store = loadDocStore();
+        if (store.docs[shelfFpRef.current] && store.lastOpened !== shelfFpRef.current) {
+          store.lastOpened = shelfFpRef.current;
+          saveDocStore(store);
+        }
+      } catch (e) { console.error("[Cerebrum] CerebrumApp.jsx openDocument lastOpened:", e); }
+    }
+    cutLoadedTextRef.current = saved && saved.storedShortened ? t.trim() : null;
+    setAnalysisText(saved && (saved.summary || (Array.isArray(saved.qaHistory) && saved.qaHistory.some((h) => h && !h.streaming))) ? t : null);
+    setMarksText(saved && Array.isArray(saved.highlights) && saved.highlights.length ? t : null);
+    setComparePair(saved && saved.compareResult && !saved.compareResult.streaming ? compareKeyOf(t.trim(), String(saved.docB || "").trim()) : null);
+    baseStampRef.current = saved && Number.isFinite(saved.updatedAt) ? saved.updatedAt : 0;
+    lastContentSigRef.current = null;
+    documentTextRef.current = t;
     setDocumentText(t);
     setError("");
+    setQaQuery("");
+    setPendingHL(null);
     // A reopened document whose stored copy was cut to the text cap
     // carries that fact on its entry; it must still say so here.
     setStoredShortened(!!(saved && saved.storedShortened));
-    setSourceView("source");
-    setCustomTitle(saved && saved.title ? saved.title : null);
+    setDocBShortened(!!(saved && saved.docBShortened));
+    setSourceView(saved && saved.sourceView === "read" ? "read" : "source");
+    setCustomTitle(saved
+      ? (saved.customTitle !== undefined ? saved.customTitle : (saved.title || null))
+      : null);
     setRenaming(false);
     setRerunArmed(false);
     setFindQuery("");
     setFindState(null);
     if (saved) {
       setSummary(saved.summary && !saved.summary.streaming ? saved.summary : null);
-      setQaHistory(Array.isArray(saved.qaHistory) ? saved.qaHistory.filter((h) => !h.streaming) : []);
+      setQaHistory(Array.isArray(saved.qaHistory) ? saved.qaHistory.filter((h) => h && !h.streaming) : []);
       setRightTab(saved.rightTab || "summary");
       setHighlights(Array.isArray(saved.highlights) ? saved.highlights : []);
-      setDocB(saved.docB || "");
+      setDocB(typeof saved.docB === "string" ? saved.docB : "");
       setDocBError("");
-      setShowDocB(!!(saved.docB && saved.docB.trim()));
+      setShowDocB(!!(typeof saved.docB === "string" && saved.docB.trim()));
       setCompareResult(saved.compareResult && !saved.compareResult.streaming ? saved.compareResult : null);
       setCompareError("");
       if (typeof saved.scrollY === "number" && saved.scrollY > 0) {
-        setTimeout(() => { try { window.scrollTo(0, saved.scrollY); } catch (e) { console.error("[Cerebrum] CerebrumApp.jsx if: window.scrollTo(0, saved.scrollY); }:", e); } }, 80);
+        const scrollGen = docGen.current;
+        setTimeout(() => {
+          if (scrollGen !== docGen.current) return;
+          try { window.scrollTo(0, saved.scrollY); } catch (e) { console.error("[Cerebrum] CerebrumApp.jsx scroll restore:", e); }
+        }, 80);
       }
     } else {
       setSummary(null);
       setQaHistory([]);
       setRightTab("summary");
       setHighlights([]);
-      setPendingHL(null);
       setDocB("");
       setDocBError("");
       setShowDocB(false);
@@ -19422,15 +19841,33 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
     // text, because the store only ever saves state under the
     // fingerprint of the text it was computed from (see the save
     // effect's guard). A fresh document has no state to track.
-    setAnalysisText(saved && (saved.summary || (Array.isArray(saved.qaHistory) && saved.qaHistory.some((h) => !h.streaming))) ? t : null);
-    setMarksText(saved && Array.isArray(saved.highlights) && saved.highlights.length ? t : null);
-    setComparePair(saved && saved.compareResult && !saved.compareResult.streaming ? compareKeyOf(t.trim(), String(saved.docB || "").trim()) : null);
+  };
+  /* Hand edits: a slow extraction or identifier resolve for the old
+     text must not land on the new one, and a rename survives edits
+     below the first lines. A whole paste that matches a shelf entry
+     restores that entry, the same as reopening the file. */
+  const handleDocumentEdit = (next) => {
+    fileGenRef.current += 1;
+    identGenRef.current += 1;
+    const prev = documentTextRef.current;
+    if (Math.abs(next.length - prev.length) > 200 && next.trim()) {
+      const found = lookupSavedDoc(next);
+      if (found && (found.entry.text === next.trim()
+        || found.fp === docFingerprint(next.trim()))) { openDocument(next); return; }
+    }
+    if (docFirstLines(next) !== docFirstLines(prev)) setCustomTitle(null);
+    documentTextRef.current = next;
+    setDocumentText(next);
+  };
+  const handleDocBEdit = (next) => {
+    docBGenRef.current += 1;
+    setDocB(next);
   };
   const openRecent = (fp) => {
     try {
       const store = loadDocStore();
       const d = store.docs[fp];
-      if (d && d.text) openDocument(d.text, d);
+      if (d && d.text) openDocument(d.text, d, fp);
     } catch (e) { console.error("[Cerebrum] CerebrumApp.jsx openRecent: const store = loadDocStore();:", e); }
   };
   // Delete a document from the shelf and from durable storage. The
@@ -19439,10 +19876,12 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
   const deleteRecent = (fp, title) => {
     setConfirmDeleteFp(null);
     if (deleteDocFromStore(fp)) {
+      suppressedParkRef.current = { fp };
       setRecentDocs((prev) => prev.filter((d) => d.fp !== fp));
       try {
-        if (documentText.trim() && docFingerprint(documentText.trim()) === fp) openDocument("");
-      } catch (e) { console.error("[Cerebrum] CerebrumApp.jsx deleteRecent: if (documentText.trim() && docFingerprint(documentText.trim()) === fp):", e); }
+        if (shelfFpRef.current === fp
+          || (documentText.trim() && docFingerprint(documentText.trim()) === fp)) openDocument("");
+      } catch (e) { console.error("[Cerebrum] CerebrumApp.jsx deleteRecent:", e); }
     } else {
       /* The store said no, so the document is still saved. Say so
          plainly instead of letting the shelf row sit there with
@@ -19455,47 +19894,95 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
   useEffect(() => {
     try {
       const store = loadDocStore();
-      setRecentDocs(
-        Object.entries(store.docs || {})
-          .map(([fp, d]) => ({ fp, title: d.title || "Untitled document", words: d.text ? d.text.split(/\s+/).length : 0, updatedAt: d.updatedAt || 0 }))
-          .sort((a, b) => b.updatedAt - a.updatedAt)
-      );
+      setRecentDocs(shelfListOf(store));
       const d = store.lastOpened && store.docs[store.lastOpened];
-      if (d && d.text) openDocument(d.text, d);
+      if (d && d.text) openDocument(d.text, d, store.lastOpened);
     } catch (e) { console.error("[Cerebrum] CerebrumApp.jsx catch: const store = loadDocStore();:", e); }
     setStoreReady(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /* Content signature of a shelf entry: everything but scroll
+     position, view choices, and the stamp itself. Two entries with
+     one signature differ only in where the reader was looking. */
+  const entrySig = (e) => JSON.stringify([
+    e.title || null, e.customTitle || null, e.text || null,
+    !!e.storedShortened, e.summary || null, e.qaHistory || [],
+    e.highlights || [], e.docB || "", !!e.docBShortened,
+    e.compareResult || null, e.shelfFp || null,
+  ]);
+
   /* Cross tab shelf sync: when another tab saves the document store,
-     refresh this tab's shelf listing from what is actually stored, so
-     the shelf never shows a document another tab deleted or hides one
-     it added. The save merge in docReader.js is what protects the
-     data itself; this only keeps the visible shelf honest. */
+     refresh this tab's shelf listing from what is actually stored.
+     The open document follows too: deleted or cleared elsewhere, it
+     closes here instead of resurrecting on the next scroll save;
+     saved newer elsewhere with no unsaved local change, it refreshes
+     from the stored copy so marks and answers stay in step. */
   useEffect(() => {
+    const refreshFromStore = (entry, fp) => {
+      documentTextRef.current = entry.text;
+      setDocumentText(entry.text);
+      setSummary(entry.summary && !entry.summary.streaming ? entry.summary : null);
+      setQaHistory(Array.isArray(entry.qaHistory) ? entry.qaHistory.filter((h) => h && !h.streaming) : []);
+      setHighlights(Array.isArray(entry.highlights) ? entry.highlights : []);
+      setDocB(typeof entry.docB === "string" ? entry.docB : "");
+      setDocBShortened(!!entry.docBShortened);
+      setStoredShortened(!!entry.storedShortened);
+      setCompareResult(entry.compareResult && !entry.compareResult.streaming ? entry.compareResult : null);
+      setCustomTitle(entry.customTitle !== undefined ? entry.customTitle : (entry.title || null));
+      setAnalysisText(entry.summary || (Array.isArray(entry.qaHistory) && entry.qaHistory.length) ? entry.text : null);
+      setMarksText(Array.isArray(entry.highlights) && entry.highlights.length ? entry.text : null);
+      setComparePair(entry.compareResult && !entry.compareResult.streaming
+        ? compareKeyOf(entry.text.trim(), String(entry.docB || "").trim()) : null);
+      shelfFpRef.current = fp;
+      cutLoadedTextRef.current = entry.storedShortened ? entry.text.trim() : null;
+      baseStampRef.current = entry.updatedAt || 0;
+      lastContentSigRef.current = null;
+    };
     const onStorage = (ev) => {
       if (!ev || (ev.key !== DOCMODE_STORE_KEY && ev.key !== null)) return;
       try {
         const store = loadDocStore();
-        setRecentDocs(
-          Object.entries(store.docs || {})
-            .map(([fp, d]) => ({ fp, title: d.title || "Untitled document", words: d.text ? d.text.split(/\s+/).length : 0, updatedAt: d.updatedAt || 0 }))
-            .sort((a, b) => b.updatedAt - a.updatedAt)
-        );
+        setRecentDocs(shelfListOf(store));
+        const openFp = shelfFpRef.current;
+        if (!openFp || !documentTextRef.current.trim()) return;
+        const entry = store.docs[openFp];
+        if (!entry) {
+          const goneAt = store.deleted && store.deleted[openFp];
+          if (goneAt) {
+            suppressedParkRef.current = { fp: openFp };
+            openDocument("");
+            setError("This document was removed elsewhere, so it was closed here. Nothing from this tab will bring it back.");
+          }
+          return;
+        }
+        if (entry.updatedAt && entry.updatedAt > baseStampRef.current
+          && !docSavePendingRef.current && activeRunsRef.current === 0
+          && typeof entry.text === "string") {
+          refreshFromStore(entry, openFp);
+        }
       } catch (e) { console.error("[Cerebrum] CerebrumApp.jsx doc store storage sync:", e); }
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /* Durable reading state: debounced save of the open document keyed by
      its fingerprint. Unfinished (streaming) payloads are stripped before
      saving, so a reload can never resurrect a partial answer as final;
-     the store is LRU-capped so it can never grow without bound. Reading
+     the store is LRU capped so it can never grow without bound. Reading
      state is saved only while the text it was computed from is still
      the open text: state whose tracker no longer matches is dropped,
      never written under the edited text's fingerprint, so a reopened
-     document can never show a read of its earlier version as its own. */
+     document can never show a read of its earlier version as its own.
+     Editing moves the one shelf entry this document was loaded or
+     last saved under, unless that entry holds finished work the
+     edited entry would drop, in which case it stays as its own
+     shelf document. A save that changed nothing but scroll position
+     or view keeps the stored content and stamp, so a stale tab
+     scrolling cannot overwrite newer work or resurrect a document
+     deleted or cleared elsewhere. */
   useEffect(() => {
     if (!storeReady) return;
     const runSave = () => {
@@ -19503,67 +19990,111 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
       try {
         const text = documentText.trim();
         const store = loadDocStore();
-        let saveWasCut = false;
-        if (text) {
-          const fp = docFingerprint(text);
-          // Highlights are measured against the document as displayed,
-          // but the stored text is trimmed. Re anchor every mark by
-          // the trimmed lead so a reopened document does not show
-          // every highlight shifted by the paste's leading whitespace.
-          const leadTrim = documentText.length - documentText.trimStart().length;
-          const storedHighlights = (highlights || [])
-            .map((h) => ({ ...h, start: Math.max(0, h.start - leadTrim), end: Math.max(0, Math.min(h.end - leadTrim, text.length)) }))
-            .filter((h) => h.end > h.start);
-          // The Q&A history rides the same basis change: its
-          // evidence entries carry offsets into the text as pasted,
-          // so they are rebased by the same lead before saving, or a
-          // reopened trail prints numbers that index the untrimmed
-          // original while the reader shows the trimmed text.
-          const storedQaHistory = rebaseQaHistoryOffsets((qaHistory || []).filter((h) => !h.streaming).slice(-30), leadTrim, text.length);
-          // The stored copy is cut when this text runs past the cap,
-          // and the cut stays true while the open text is the stored
-          // cut text itself: a reopened shortened document must not
-          // lose the fact on its first autosave.
-          const wasCut = text.length > DOCMODE_MAX_TEXT
-            || !!(store.docs[fp] && store.docs[fp].storedShortened && store.docs[fp].text === text);
-          saveWasCut = wasCut;
-          store.docs[fp] = {
-            title: customTitle || docTitleOf(text),
-            text: text.slice(0, DOCMODE_MAX_TEXT),
-            storedShortened: wasCut,
-            summary: summary && !summary.streaming && analysisText === documentText ? summary : null,
-            qaHistory: analysisText === documentText ? storedQaHistory : [],
-            rightTab,
-            highlights: marksText === documentText ? storedHighlights : [],
-            docB: docB.slice(0, DOCMODE_MAX_TEXT),
-            compareResult: compareResult && !compareResult.streaming && comparePair === compareKeyOf(text, docB.trim()) ? compareResult : null,
-            scrollY: typeof window !== "undefined" ? window.scrollY : 0,
-            updatedAt: Date.now(),
-          };
-          store.lastOpened = fp;
-          const evicted = evictOldestDocs(store);
-          if (evicted.length) setEvictedNote(docEvictionNote(evicted));
-        } else {
-          // Cleared: don't auto-reopen it on the next visit. The entry
-          // stays on the recent shelf until LRU evicts it.
+        if (!text) {
+          // Cleared: don't auto reopen it on the next visit. The entry
+          // stays on the recent shelf until the cap evicts it. The
+          // merge keeps another tab's lastOpened over this null.
           store.lastOpened = null;
+          const savedOk = saveDocStore(store);
+          setSaveFailed(!savedOk);
+          setRecentDocs(shelfListOf(loadDocStore()));
+          return;
         }
+        // An unchanged stored cut text keeps the key it was loaded
+        // under. Fingerprinting the cut text would mint a second
+        // entry with the same title beside the first.
+        const unchangedCut = !!(cutLoadedTextRef.current
+          && cutLoadedTextRef.current === text && shelfFpRef.current);
+        const fp = unchangedCut ? shelfFpRef.current : docFingerprint(text);
+        const leadTrim = documentText.length - documentText.trimStart().length;
+        const storedHighlights = (highlights || [])
+          .map((h) => ({ ...h, start: Math.max(0, h.start - leadTrim), end: Math.max(0, Math.min(h.end - leadTrim, text.length)) }))
+          .filter((h) => h.end > h.start);
+        const storedQaHistory = rebaseQaHistoryOffsets((qaHistory || []).filter((h) => !h.streaming).slice(-30), leadTrim, text.length);
+        const storedEntry = store.docs[fp] && typeof store.docs[fp] === "object" ? store.docs[fp] : null;
+        const docBCut = docB.length > DOCMODE_MAX_TEXT
+          || !!(storedEntry && storedEntry.docBShortened && storedEntry.docB === docB);
+        const wasCut = text.length > DOCMODE_MAX_TEXT
+          || !!(store.docs[fp] && store.docs[fp].storedShortened && store.docs[fp].text === text);
+        store.docs[fp] = {
+          title: customTitle || docTitleOf(text),
+          customTitle: customTitle || null,
+          text: text.slice(0, DOCMODE_MAX_TEXT),
+          storedShortened: wasCut,
+          summary: summary && !summary.streaming && analysisText === documentText ? summary : null,
+          qaHistory: analysisText === documentText ? storedQaHistory : [],
+          rightTab,
+          sourceView,
+          highlights: marksText === documentText ? storedHighlights : [],
+          docB: docB.slice(0, DOCMODE_MAX_TEXT),
+          docBShortened: docBCut,
+          compareResult: compareResult && !compareResult.streaming && comparePair === compareKeyOf(text, docB.trim()) ? compareResult : null,
+          shelfFp: fp,
+          scrollY: typeof window !== "undefined" ? window.scrollY : 0,
+          updatedAt: Date.now(),
+        };
+        const candidate = store.docs[fp];
+        const sig = entrySig(candidate);
+        const scrollOnly = !!storedEntry
+          && (sig === lastContentSigRef.current || sig === entrySig(storedEntry));
+        if (scrollOnly) {
+          store.docs[fp] = { ...storedEntry, scrollY: candidate.scrollY, sourceView, rightTab };
+          const savedOk = saveDocStore(store);
+          setSaveFailed(!savedOk);
+          if (savedOk) {
+            shelfFpRef.current = fp;
+            baseStampRef.current = storedEntry.updatedAt || baseStampRef.current;
+            lastContentSigRef.current = entrySig(store.docs[fp]);
+          }
+          setRecentDocs(shelfListOf(loadDocStore()));
+          return;
+        }
+        const tomb = store.deleted && store.deleted[fp] ? store.deleted[fp] : 0;
+        if (tomb && tomb > baseStampRef.current && shelfFpRef.current === fp
+          && sig === lastContentSigRef.current) {
+          // Deleted or cleared elsewhere and nothing here changed
+          // since: close instead of writing the stale copy back.
+          openDocument("");
+          setError("This document was removed elsewhere, so it was closed here. Nothing from this tab will bring it back.");
+          return;
+        }
+        const oldFp = shelfFpRef.current;
+        if (oldFp && oldFp !== fp && store.docs[oldFp]) {
+          const old = store.docs[oldFp];
+          const workLost = (old.summary && !candidate.summary)
+            || ((old.qaHistory || []).length > 0 && candidate.qaHistory.length === 0)
+            || ((old.highlights || []).length > 0 && candidate.highlights.length === 0)
+            || (old.compareResult && !candidate.compareResult);
+          if (!workLost) {
+            delete store.docs[oldFp];
+            if (!store.deleted || typeof store.deleted !== "object") store.deleted = {};
+            const goneAt = Math.max(Date.now(), old.updatedAt || 0);
+            if (goneAt > (store.deleted[oldFp] || 0)) store.deleted[oldFp] = goneAt;
+          }
+        }
+        candidate.updatedAt = Math.max(Date.now(), tomb ? tomb + 1 : 0);
+        store.lastOpened = fp;
+        const evicted = evictOldestDocs(store);
+        if (evicted.length) setEvictedNote(docEvictionNote(evicted));
         const savedOk = saveDocStore(store);
         setSaveFailed(!savedOk);
-        if (text) setStoredShortened(saveWasCut);
-        setRecentDocs(
-          Object.entries(store.docs || {})
-            .map(([fp2, d]) => ({ fp: fp2, title: d.title || "Untitled document", words: d.text ? d.text.split(/\s+/).length : 0, updatedAt: d.updatedAt || 0 }))
-            .sort((a, b) => b.updatedAt - a.updatedAt)
-        );
-      } catch (e) { console.error("[Cerebrum] CerebrumApp.jsx:", e); }
+        setStoredShortened(wasCut);
+        setDocBShortened(docBCut);
+        if (savedOk) {
+          shelfFpRef.current = fp;
+          baseStampRef.current = candidate.updatedAt;
+          lastContentSigRef.current = sig;
+          cutLoadedTextRef.current = wasCut ? text.slice(0, DOCMODE_MAX_TEXT) : null;
+        }
+        setRecentDocs(shelfListOf(loadDocStore()));
+      } catch (e) { console.error("[Cerebrum] CerebrumApp.jsx doc save:", e); }
     };
     docSaveFnRef.current = runSave;
     docSavePendingRef.current = true;
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(runSave, 800);
     return () => { if (saveTimer.current) clearTimeout(saveTimer.current); };
-  }, [storeReady, documentText, summary, qaHistory, rightTab, highlights, docB, compareResult, customTitle, analysisText, marksText, comparePair, scrollSaveTick]);
+  }, [storeReady, documentText, summary, qaHistory, rightTab, sourceView, highlights, docB, compareResult, customTitle, analysisText, marksText, comparePair, scrollSaveTick]);
 
   /* 2026-10-16 (audit finding 21): flush the pending save on unmount.
      The debounced effect above clears its timer in its cleanup, which
@@ -19659,7 +20190,8 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
     // The backend digests long documents section by section now, so the
     // cap is the paste cap itself — no more telling the person to go cut
     // their own paper down.
-    if (text.length > DOCMODE_MAX_TEXT) { setError("That document is too long to analyze. Try one under about 200,000 characters."); return; }
+    const gateMsg = docLengthGate(text, "analyze");
+    if (gateMsg) { setError(gateMsg); return; }
     setAnalyzing(true);
     setAnalyzeProgress(null);
     setError("");
@@ -19670,13 +20202,16 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
     // button shows it); the second press runs it. No window.confirm.
     if (qaHistory.length > 0 && !rerunArmed) { setRerunArmed(true); setAnalyzing(false); return; }
     setRerunArmed(false);
-    setQaHistory([]);
+    // A question still streaming keeps its entry through the clear,
+    // so its answer lands instead of mapping onto a list without it.
+    setQaHistory((h) => h.filter((h) => h.streaming));
     setRightTab("summary");
     /* Her context in the reader: the analysis is this tab's
        work, announced in the same nova-activity vocabulary the
        ask lifecycle uses, so the toolbar Nova thinks while the
        document is read and lands with the outcome. */
     emitNovaActivity("search", "start");
+    activeRunsRef.current += 1;
     const ctrl = new AbortController();
     analyzeAbort.current = ctrl;
     const gen = docGen.current;
@@ -19706,12 +20241,19 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
           onQuota: onUsageChanged ? () => onUsageChanged() : undefined,
         }
       );
+      if (gen !== docGen.current || !mountedRef.current) {
+        parkDocResult(srcText, { summary: result, rightTab: "summary" });
+        return;
+      }
       setSummary(result);
       setAnalysisText(srcText);
+      if (documentTextRef.current !== srcText) {
+        parkDocResult(srcText, { summary: result, rightTab: "summary" });
+      }
       emitNovaActivity("search", "success");
     } catch (e) {
-      // Superseded by a document switch: leave the new document's state alone.
-      if (gen !== docGen.current) return;
+      // Superseded by a document switch or leaving: leave state alone.
+      if (gen !== docGen.current || !mountedRef.current) return;
       emitNovaActivity("search", "failed");
       const code = e && e.code;
       if (code === "auth_required") { openDocAuth(); }
@@ -19729,9 +20271,11 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
       else if (code === "incomplete_stream") setError("The analysis was interrupted before it finished. Nothing was saved. Try again.");
       else setError(e.message || "Something went wrong. Try again in a moment.");
     } finally {
-      if (analyzeAbort.current === ctrl) analyzeAbort.current = null;
-      setAnalyzing(false);
-      setAnalyzeProgress(null);
+      activeRunsRef.current = Math.max(0, activeRunsRef.current - 1);
+      if (analyzeAbort.current === ctrl) {
+        analyzeAbort.current = null;
+        if (mountedRef.current) { setAnalyzing(false); setAnalyzeProgress(null); }
+      }
     }
   };
   const cancelAnalyze = () => { if (analyzeAbort.current) analyzeAbort.current.abort(); };
@@ -19750,6 +20294,8 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
     // here; docGate() with its cap check would shut the ask box after
     // a couple of questions and call it a Pro feature.
     if (!user) { openDocAuth(); return; }
+    const gateMsg = docLengthGate(documentText, "ask about");
+    if (gateMsg) { setError(gateMsg); return; }
     // Prior turns ride along for context; the backend bounds and formats
     // them, and is instructed to verify every fact against the document.
     // Turns from before an edit describe the earlier text: they are not
@@ -19769,6 +20315,7 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
     // the answer only when it's complete. The placeholder is stripped from
     // durable storage, so a reload never shows it as a finished answer.
     setQaHistory((h) => [...h, { query: q, answer: "", streaming: true }]);
+    activeRunsRef.current += 1;
     const ctrl = new AbortController();
     qaAbort.current = ctrl;
     const qaGen = docGen.current;
@@ -19783,19 +20330,36 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
           onToken: (t) => {
             if (!t) return;
             if (qaGen !== docGen.current) return;
-            setQaHistory((h) => h.map((x, i) => (i === h.length - 1 ? { ...x, answer: x.answer + t } : x)));
+            setQaHistory((h) => h.map((x) => (x.streaming ? { ...x, answer: x.answer + t } : x)));
           },
           onQuota: onUsageChanged ? () => onUsageChanged() : undefined,
         }
       );
-      if (qaGen !== docGen.current) return;
       const finalText = result && result.answer ? result.answer : "";
-      const entry = { query: q, answer: finalText, model: (result && result.model) || null, promptTruncation: (result && result.promptTruncation) || null, budgetExhausted: !!(result && result.budgetExhausted), answerTruncated: !!(result && result.answerTruncated), evidence: (result && Array.isArray(result.evidence)) ? result.evidence : [], stageHealth: (result && Array.isArray(result.stageHealth)) ? result.stageHealth : [] };
-      setQaHistory((h) => (retireStaleQa ? [entry] : h.map((x, i) => (i === h.length - 1 ? entry : x))));
+      const entry = finalText.trim()
+        ? { query: q, answer: finalText, model: (result && result.model) || null, promptTruncation: (result && result.promptTruncation) || null, budgetExhausted: !!(result && result.budgetExhausted), answerTruncated: !!(result && result.answerTruncated), evidence: (result && Array.isArray(result.evidence)) ? result.evidence : [], stageHealth: (result && Array.isArray(result.stageHealth)) ? result.stageHealth : [] }
+        : { query: q, answer: "", streaming: false, errorMsg: "The answer came back empty. Try asking again." };
+      if (qaGen !== docGen.current || !mountedRef.current) {
+        parkDocResult(srcText, { qaAppend: entry, rightTab: "qa" });
+        return;
+      }
+      setQaHistory((h) => (retireStaleQa ? [entry] : h.map((x) => (x.streaming ? entry : x))));
       if (retireStaleQa) setAnalysisText(srcText);
+      if (documentTextRef.current !== srcText) {
+        parkDocResult(srcText, { qaAppend: entry, rightTab: "qa" });
+      }
     } catch (e) {
-      // Superseded by a document switch: leave the new document's state alone.
-      if (qaGen !== docGen.current) return;
+      // Superseded or left behind: park a plain failure, leave state alone.
+      if (qaGen !== docGen.current || !mountedRef.current) {
+        const code0 = e && e.code;
+        if (code0 !== "auth_required" && code0 !== "doc_quota_exhausted" && code0 !== "aborted") {
+          parkDocResult(srcText, {
+            qaAppend: { query: q, answer: "", streaming: false, errorMsg: "The answer did not finish. Try asking again." },
+            rightTab: "qa",
+          });
+        }
+        return;
+      }
       const code = e && e.code;
       if (code === "auth_required") {
         setQaHistory((h) => h.slice(0, -1));
@@ -19812,11 +20376,18 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
         // streaming entries, so a failed question must not keep the flag or
         // it vanishes on reload — untraceable and unrecoverable.
         const errEntry = { query: q, answer: "", streaming: false, errorMsg: msg };
-        setQaHistory((h) => (retireStaleQa ? [errEntry] : h.map((x, i) => (i === h.length - 1 ? errEntry : x))));
+        setQaHistory((h) => (retireStaleQa
+          ? [errEntry]
+          : h.some((x) => x.streaming)
+            ? h.map((x) => (x.streaming ? errEntry : x))
+            : [...h, errEntry]));
       }
     } finally {
-      if (qaAbort.current === ctrl) qaAbort.current = null;
-      setQaBusy(false);
+      activeRunsRef.current = Math.max(0, activeRunsRef.current - 1);
+      if (qaAbort.current === ctrl) {
+        qaAbort.current = null;
+        if (mountedRef.current) setQaBusy(false);
+      }
     }
   };
   const cancelQa = () => { if (qaAbort.current) qaAbort.current.abort(); };
@@ -19839,7 +20410,8 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
     // are). The trimmed a and b still serve the guards above and the
     // pair key below, whose basis the staleness and storage contracts
     // are written against.
-    if (documentText.length > DOCMODE_MAX_TEXT || docB.length > DOCMODE_MAX_TEXT) { setCompareError("Those documents are too long to compare. Try shorter excerpts under about 200,000 characters each."); return; }
+    const gateMsg = docLengthGate(documentText, "compare") || docLengthGate(docB, "compare", "Document B");
+    if (gateMsg) { setCompareError(gateMsg); return; }
     // The backend caps the combined payload, not each document: two
     // individually legal documents could silently lose the second
     // one's tail server side. Refuse up front instead.
@@ -19848,9 +20420,12 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
     setCompareError("");
     setCompareResult({ streaming: true, text: "" });
     setRightTab("compare");
+    activeRunsRef.current += 1;
     const ctrl = new AbortController();
     compareAbort.current = ctrl;
     const cmpGen = docGen.current;
+    const srcA = documentText;
+    const srcB = docB;
     const combined =
       "DOCUMENT A:\n" + documentText +
       "\n\n========================================\nDOCUMENT B:\n" + docB;
@@ -19872,7 +20447,24 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
           onQuota: onUsageChanged ? () => onUsageChanged() : undefined,
         }
       );
-      if (cmpGen !== docGen.current) return;
+      const cmpText = result && result.answer ? result.answer : "";
+      if (!cmpText.trim()) {
+        if (cmpGen === docGen.current && mountedRef.current) {
+          setCompareResult(null);
+          setCompareError("The comparison came back empty. Try again.");
+        }
+        return;
+      }
+      const finishedCompare = { streaming: false, text: cmpText, model: result?.model || null, budgetExhausted: !!result?.budgetExhausted, promptTruncation: result?.promptTruncation || null, answerTruncated: !!result?.answerTruncated, stageHealth: Array.isArray(result?.stageHealth) ? result.stageHealth : [] };
+      if (cmpGen !== docGen.current || !mountedRef.current) {
+        parkDocResult(srcA, {
+          compareResult: finishedCompare,
+          docB: srcB.slice(0, DOCMODE_MAX_TEXT),
+          docBShortened: srcB.length > DOCMODE_MAX_TEXT,
+          rightTab: "compare",
+        });
+        return;
+      }
       // The comparison keeps the same fields the Q&A answers keep
       // (model, budget state, truncation, stage health), so a degraded
       // comparison is labeled the same way a degraded answer is. The
@@ -19881,9 +20473,17 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
       // so the surface says its quotes were not checked instead.
       setCompareResult({ streaming: false, text: result && result.answer ? result.answer : "", model: (result && result.model) || null, budgetExhausted: !!(result && result.budgetExhausted), promptTruncation: (result && result.promptTruncation) || null, answerTruncated: !!(result && result.answerTruncated), stageHealth: (result && Array.isArray(result.stageHealth)) ? result.stageHealth : [] });
       setComparePair(compareKeyOf(a, b));
+      if (documentTextRef.current !== srcA || docBRef.current !== srcB) {
+        parkDocResult(srcA, {
+          compareResult: finishedCompare,
+          docB: srcB.slice(0, DOCMODE_MAX_TEXT),
+          docBShortened: srcB.length > DOCMODE_MAX_TEXT,
+          rightTab: "compare",
+        });
+      }
     } catch (e) {
-      // Superseded by a document switch: leave the new document's state alone.
-      if (cmpGen !== docGen.current) return;
+      // Superseded by a document switch or leaving: leave state alone.
+      if (cmpGen !== docGen.current || !mountedRef.current) return;
       const code = e && e.code;
       setCompareResult(null);
       if (code === "auth_required") { openDocAuth(); }
@@ -19893,8 +20493,11 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
       else if (code === "incomplete_stream") setCompareError("The comparison was interrupted before it finished. Nothing was saved.");
       else setCompareError(e.message || "Something went wrong. Try again in a moment.");
     } finally {
-      if (compareAbort.current === ctrl) compareAbort.current = null;
-      setCompareBusy(false);
+      activeRunsRef.current = Math.max(0, activeRunsRef.current - 1);
+      if (compareAbort.current === ctrl) {
+        compareAbort.current = null;
+        if (mountedRef.current) setCompareBusy(false);
+      }
     }
   };
   const cancelCompare = () => { if (compareAbort.current) compareAbort.current.abort(); };
@@ -20097,21 +20700,19 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
     }, 80);
   };
   const runFind = (dir) => {
-    const q = findQuery.trim().toLowerCase();
+    const qRaw = findQuery.trim();
+    const q = qRaw.toLowerCase();
     if (!q) { setFindState(null); return; }
-    const hay = documentText.toLowerCase();
-    const matches = [];
-    let idx = hay.indexOf(q);
-    while (idx >= 0 && matches.length < 500) { matches.push(idx); idx = hay.indexOf(q, idx + Math.max(1, q.length)); }
-    /* The 500 match navigation bound stays, but it is no longer
-       presented as the total (2026-11-06 fix): when the loop stopped
-       at the bound with a further match waiting, the counter says so
-       and renders "500+" instead of a false exact count. */
-    const capped = matches.length >= 500 && idx >= 0;
+    /* Offsets index the original text. Lowercasing the whole document
+       first shifts them where a character lowercases to a longer
+       string, so the helper walks the original instead. The 500
+       match navigation bound stays, and the counter renders "500+"
+       instead of a false exact total when it stops at the bound. */
+    const { matches, capped } = findDocMatches(documentText, qRaw, 500);
     if (!matches.length) { setFindState({ query: q, count: 0, current: 0, capped: false }); return; }
     const cur = findState && findState.query === q ? (findState.current + dir + matches.length) % matches.length : 0;
     setFindState({ query: q, count: matches.length, current: cur, capped });
-    jumpToTextOffset(matches[cur], q.length);
+    jumpToTextOffset(matches[cur], qRaw.length);
   };
   const scrollToHighlight = (h) => {
     const body = readBodyRef.current;
@@ -20190,7 +20791,7 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
                 <input autoFocus defaultValue={docDisplayTitle} id="cb-doc-rename" aria-label="Document title"
                   style={{ minHeight: 44, padding: "6px 9px", borderRadius: RADIUS.md, border: `1px solid ${P.line}`, background: inputBg, color: P.ink, fontFamily: "var(--cb-font)", fontSize: 16, minWidth: 180 }} />
                 <button type="button"
-                  onClick={() => { const v = (document.getElementById("cb-doc-rename") || {}).value; if (v && v.trim()) setCustomTitle(v.trim().slice(0, 120)); setRenaming(false); }}
+                  onClick={() => { const v = (document.getElementById("cb-doc-rename") || {}).value; setCustomTitle(v && v.trim() ? v.trim().slice(0, 120) : null); setRenaming(false); }}
                   style={{ minHeight: 44, padding: "6px 12px", borderRadius: RADIUS.md, border: "none", background: accent, color: at, fontWeight: 500, fontSize: FONT_SIZES.caption, fontFamily: "var(--cb-font)", cursor: "pointer" }}>
                   Save title
                 </button>
@@ -20220,23 +20821,36 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
             What is stored on this device is shortened to the first {DOCMODE_MAX_TEXT.toLocaleString()} characters of this document.
           </div>
         )}
-        {/* Recent documents: the durable shelf. Only when nothing is open. */}
-        {!hasDoc && recentDocs.length > 0 && (
+        {/* Recent documents: the durable shelf. While a document is
+            open it stays as one compact row with a close control, so
+            switching or deleting never means hunting for Clear first.
+            Every stored entry renders, past eight included. */}
+        {recentDocs.length > 0 && (
           <div style={{ marginBottom: 16 }}>
-            <div style={{ ...docEyebrow, marginBottom: 8 }}>Recent documents</div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              {recentDocs.slice(0, 8).map((d) => (
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 8 }}>
+              <div style={docEyebrow}>Recent documents</div>
+              {hasDoc && (
+                <button type="button" onClick={() => openDocument("")}
+                  style={{ minHeight: 44, background: "none", border: "none", cursor: "pointer", padding: "8px 4px", fontSize: FONT_SIZES.caption, fontWeight: 500, color: P.faint, fontFamily: "var(--cb-font)" }}>
+                  Close document
+                </button>
+              )}
+            </div>
+            <div style={hasDoc
+              ? { display: "flex", flexDirection: "row", gap: 6, overflowX: "auto", paddingBottom: 4 }
+              : { display: "flex", flexDirection: "column", gap: 6 }}>
+              {recentDocs.map((d) => (
                 <div key={d.fp}
                   onMouseEnter={(e) => { e.currentTarget.style.borderColor = P.line2; e.currentTarget.style.background = withAlpha(accent, 0.05); }}
                   onMouseLeave={(e) => { e.currentTarget.style.borderColor = P.line; e.currentTarget.style.background = "transparent"; }}
-                  style={{ minHeight: 44, display: "flex", alignItems: "center", gap: SP.sm, textAlign: "left", background: "transparent", border: `1px solid ${P.line}`, borderRadius: RADIUS.md, padding: "6px 6px 6px 12px", width: "100%", transition: "border-color 150ms var(--cb-ease), background 150ms var(--cb-ease)" }}>
+                  style={{ minHeight: 44, display: "flex", alignItems: "center", gap: SP.sm, textAlign: "left", background: "transparent", border: `1px solid ${P.line}`, borderRadius: RADIUS.md, padding: "6px 6px 6px 12px", width: hasDoc ? "auto" : "100%", maxWidth: hasDoc ? 280 : undefined, flexShrink: hasDoc ? 0 : undefined, transition: "border-color 150ms var(--cb-ease), background 150ms var(--cb-ease)" }}>
                   <button onClick={() => openRecent(d.fp)}
                     style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 10, background: "transparent", border: "none", cursor: "pointer", padding: 0, textAlign: "left" }}
                     aria-label={`Open ${d.title}`}>
                     <Icon name="document" size={15} style={{ color: P.faint, flexShrink: 0 }} />
                     <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: FONT_SIZES.label, fontWeight: 500, color: P.ink, fontFamily: "var(--cb-font)" }}>{d.title}</span>
-                    {d.words > 0 && <span style={{ flexShrink: 0, ...TYPE.mono, fontSize: FONT_SIZES.caption, color: P.faint, fontVariantNumeric: "tabular-nums" }}>{d.words.toLocaleString()} words</span>}
-                    {d.updatedAt ? <span style={{ flexShrink: 0, fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>{new Date(d.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span> : null}
+                    {!hasDoc && d.words > 0 && <span style={{ flexShrink: 0, ...TYPE.mono, fontSize: FONT_SIZES.caption, color: P.faint, fontVariantNumeric: "tabular-nums" }}>{d.words.toLocaleString()} words</span>}
+                    {!hasDoc && d.updatedAt ? <span style={{ flexShrink: 0, fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>{new Date(d.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span> : null}
                   </button>
                   {confirmDeleteFp === d.fp ? (
                     <button type="button" onClick={() => deleteRecent(d.fp, d.title)} onBlur={() => setConfirmDeleteFp(null)}
@@ -20254,13 +20868,13 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
                 </div>
               ))}
             </div>
-            {/* An eviction is named on the shelf it shrank, so a
-                document never just vanishes from the list. */}
-            {evictedNote && (
-              <div role="note" style={{ fontSize: FONT_SIZES.label, color: P.ink2, marginTop: 8, lineHeight: 1.55 }}>
-                {evictedNote}
-              </div>
-            )}
+          </div>
+        )}
+        {/* An eviction is named beside the open document too, not only
+            on the closed shelf, so a document never just vanishes. */}
+        {evictedNote && (
+          <div role="note" style={{ fontSize: FONT_SIZES.label, color: P.ink2, marginBottom: 12, lineHeight: 1.55 }}>
+            {evictedNote}
           </div>
         )}
         <div style={{ marginBottom: 14, }}>
@@ -20355,7 +20969,7 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
                  offsets. onKeyUp raises Highlight for keyboard selections. */
               style={{ ...TYPE.reading, ...readBody.style, color: P.ink, whiteSpace: "pre-wrap", minWidth: 0, width: "100%", overflowWrap: "break-word" }}>
               {docSegments.map((seg, i) => (seg.heading ? (
-                <div key={i} data-seg={i} style={{ fontWeight: 500, fontSize: FONT_SIZES.section, lineHeight: 1.3, color: P.ink, margin: "20px 0 4px", whiteSpace: "pre-wrap" }}>{renderMarkedRange(seg.text, seg.start)}</div>
+                <div key={i} data-seg={i} style={{ fontWeight: 500, fontSize: FONT_SIZES.section, lineHeight: 1.3, color: P.ink, margin: "20px 0 4px", whiteSpace: "pre-wrap" }}>{renderMarkedRange(headingDisplayText(seg.text), seg.start)}</div>
               ) : (
                 <div key={i} data-seg={i} style={{ whiteSpace: "pre-wrap" }}>{renderMarkedRange(seg.text, seg.start)}</div>
               )))}
@@ -20443,7 +21057,7 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
               onDrop={onDrop}
               style={dragActive ? { outline: `2px dashed ${accent}`, outlineOffset: 4, borderRadius: RADIUS.md } : undefined}
             >
-              <input ref={fileInputRef} type="file" accept=".txt,.md,.pdf,.html,.htm,text/plain,text/markdown,application/pdf,text/html" style={{ display: "none" }} onChange={(e) => readFile(e.target.files && e.target.files[0])} />
+              <input ref={fileInputRef} type="file" accept=".txt,.md,.pdf,.html,.htm,text/plain,text/markdown,application/pdf,text/html" style={{ display: "none" }} onChange={(e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; readFile(f); }} />
               {/* Premium pass: the field's border lives on this wrapper so
                   :focus-within can light it (see .cb-doc-intake in the CSS);
                   the textarea itself is borderless inside it. */}
@@ -20453,7 +21067,7 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
                  the textarea itself is borderless inside it. */}
               <textarea
                 value={documentText}
-                onChange={(e) => { setDocumentText(e.target.value); setCustomTitle(null); }}
+                onChange={(e) => handleDocumentEdit(e.target.value)}
                 aria-label="Document: DOI, PMID, arXiv ID, or the full text of a paper, report, or document"
                 placeholder="DOI, PMID, or arXiv ID. Or paste the full text"
                 rows={docIdentMode ? 2 : 8}
@@ -20601,13 +21215,13 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
                   <div style={{ ...docEyebrow, marginBottom: 8 }}>Document B: the comparison</div>
                   <textarea
                     value={docB}
-                    onChange={(e) => setDocB(e.target.value)}
+                    onChange={(e) => handleDocBEdit(e.target.value)}
                     placeholder="Paste the second document here…"
                     aria-label="Second document for comparison"
                     style={{ width: "100%", minHeight: 120, resize: "vertical", padding: 12, fontSize: 16, borderRadius: RADIUS.lg, border: `1px solid ${P.line}`, background: inputBg, color: P.ink, fontFamily: "var(--cb-font)", lineHeight: 1.6 }}
                   />
                   <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
-                    <input ref={docBFileRef} type="file" accept=".txt,.md,.pdf,.html,.htm,text/plain,text/markdown,application/pdf,text/html" style={{ display: "none" }} onChange={(e) => readFileB(e.target.files && e.target.files[0])} />
+                    <input ref={docBFileRef} type="file" accept=".txt,.md,.pdf,.html,.htm,text/plain,text/markdown,application/pdf,text/html" style={{ display: "none" }} onChange={(e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; readFileB(f); }} />
                     <UIButton P={P} variant="ghost" onClick={() => docBFileRef.current?.click()}
                       style={{ minHeight: 44, padding: "12px 16px", borderRadius: RADIUS.sm, border: `1px solid ${P.line}`, background: "transparent", color: P.ink2, fontWeight: 500, fontSize: FONT_SIZES.label, fontFamily: "var(--cb-font)", cursor: "pointer" }}>
                       Upload file
@@ -20617,6 +21231,11 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
                       Remove
                     </button>
                   </div>
+                  {(docBShortened || docB.length > DOCMODE_MAX_TEXT) && (
+                    <div role="note" style={{ marginTop: 8, fontSize: FONT_SIZES.caption, color: P.ink2, lineHeight: 1.55 }}>
+                      What is stored on this device is shortened to the first {DOCMODE_MAX_TEXT.toLocaleString()} characters of document B.
+                    </div>
+                  )}
                   {docBError && <div role="alert" style={{ marginTop: 8, fontSize: FONT_SIZES.caption, color: statusBad(P) }}>{docBError}</div>}
                 </>
               )}
@@ -20696,6 +21315,11 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
                     These answers describe the earlier version of this document. The text has been edited since they were written.
                   </div>
                 )}
+                {qaHistory.length >= 25 && (
+                  <div role="note" style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)", lineHeight: 1.6, marginBottom: 14 }}>
+                    Only the most recent 30 questions are kept on this device.
+                  </div>
+                )}
                 {qaHistory.map((h, i) => (
                   <div key={i} style={{ marginTop: i === 0 ? 0 : 22, paddingTop: i === 0 ? 0 : 18, borderTop: i === 0 ? "none" : `1px solid ${P.line}` }}>
                     <div style={{ fontSize: FONT_SIZES.label, fontWeight: 500, color: P.ink, marginBottom: 10, fontFamily: "var(--cb-font)" }}>{h.query}</div>
@@ -20706,7 +21330,7 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
                           : "Basic extract · the AI service was unreachable, so this answer is passages from the document."}
                       </div>
                     )}
-                    {h.answer ? renderAnswer(h.answer, [], P, accent, hoverCite, setHoverCite) : h.errorMsg ? <div style={{ fontSize: FONT_SIZES.caption, color: statusBad(P) }}>{h.errorMsg}</div> : <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>Working on the answer…</div>}
+                    {h.answer ? renderAnswer(h.answer, [], P, accent, hoverCite, setHoverCite) : h.errorMsg ? <div style={{ fontSize: FONT_SIZES.caption, color: statusBad(P) }}>{h.errorMsg}</div> : h.streaming ? <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>Working on the answer…</div> : <div style={{ fontSize: FONT_SIZES.caption, color: statusBad(P) }}>No answer was saved for this question. Ask it again.</div>}
                     {h.answer && h.promptTruncation && h.promptTruncation.documentShortened ? (
                       <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)", marginTop: 8 }}>{promptTruncationNote(h.promptTruncation, "answer")}</div>
                     ) : null}
@@ -20989,6 +21613,11 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
                       These answers describe the earlier version of this document. The text has been edited since they were written.
                     </div>
                   )}
+                  {qaHistory.length >= 25 && (
+                    <div role="note" style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)", lineHeight: 1.6, marginBottom: 14 }}>
+                      Only the most recent 30 questions are kept on this device.
+                    </div>
+                  )}
                   {qaHistory.map((h, i) => (
                     <div key={i} style={{ marginTop: i === 0 ? 0 : 28, paddingTop: i === 0 ? 0 : 24, borderTop: i === 0 ? "none" : `1px solid ${P.line}` }}>
                       <div style={{ fontSize: FONT_SIZES.label, fontWeight: 500, color: P.ink, marginBottom: 12, fontFamily: "var(--cb-font)" }}>{h.query}</div>
@@ -20999,7 +21628,7 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
                             : "Basic extract · the AI service was unreachable, so this answer is passages from the document."}
                         </div>
                       )}
-                      {h.answer ? renderAnswer(h.answer, [], P, accent, hoverCite, setHoverCite) : h.errorMsg ? <div style={{ fontSize: FONT_SIZES.caption, color: statusBad(P) }}>{h.errorMsg}</div> : <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>Working on the answer…</div>}
+                      {h.answer ? renderAnswer(h.answer, [], P, accent, hoverCite, setHoverCite) : h.errorMsg ? <div style={{ fontSize: FONT_SIZES.caption, color: statusBad(P) }}>{h.errorMsg}</div> : h.streaming ? <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>Working on the answer…</div> : <div style={{ fontSize: FONT_SIZES.caption, color: statusBad(P) }}>No answer was saved for this question. Ask it again.</div>}
                       {h.answer && h.promptTruncation && h.promptTruncation.documentShortened ? (
                         <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)", marginTop: 8 }}>{promptTruncationNote(h.promptTruncation, "answer")}</div>
                       ) : null}
@@ -22828,7 +23457,7 @@ function ConsentGate({ P, accent, at, user, hasAcceptedBefore, onAccepted }) {
               That's completely fine
             </h2>
             <p style={{ fontSize: FONT_SIZES.label, color: P.ink2, lineHeight: 1.65, margin: "0 0 20px" }}>
-              Cerebrum can't be used without agreeing to these terms. That isn't a pressure tactic, it's just what the agreement is for. Nothing has been stored, and you can come back any time. If something in the documents is the reason you said no, {link("mailto:dusty@askcerebrum.org", "tell us which part")}. That's genuinely useful feedback.
+              Cerebrum can't be used without agreeing to these terms. That isn't a pressure tactic, it's just what the agreement is for. Your agreement has not been stored, because you did not give it. You can come back any time. If something in the documents is the reason you said no, {link("mailto:dusty@askcerebrum.org", "tell us which part")}. That's genuinely useful feedback.
             </p>
             <button onClick={() => setDeclined(false)} className="cb-press" style={{
               width: "100%", padding: "12px 16px", borderRadius: RADIUS.viewport, cursor: "pointer",
@@ -24167,7 +24796,18 @@ function App({ profileHandle = null, initialView = null } = {}) {
        this browser with no sync to restore it from, so clearing
        it here would destroy it for good. The sign out row in
        Settings says so in plain words (2026-12-18, lane D item
-       M5), which is the honest half of this rule. */
+       M5), which is the honest half of this rule. Documents
+       follow the library rule, not the Nova rule (2026-12-19,
+       Reader hunt H1): the shelf carries no owner, so the whole
+       shelf goes, including documents first opened as a guest
+       before signing in. There is no honest way to keep the
+       guest ones and drop the account ones from one unowned
+       store, and leaving the shelf handed the next person the
+       last document reopened. Documents opened as a guest and
+       never followed by a sign in are untouched, because this
+       function is the only trigger and a guest has no session
+       to end. The clear itself runs below, after landing on
+       search. */
     resetLibrarySync();
     setUser(null); setCollections([]); setSaved([]); setHistory([]); setFlowcharts([]);
     setImportPrompt(null);
@@ -24183,6 +24823,37 @@ function App({ profileHandle = null, initialView = null } = {}) {
     setView("search");
     sfx();
     if (!pushUnbound) toast("You are signed out. Background notifications could not be turned off on this device.", { tone: "error" });
+    /* The document shelf clears last, on purpose. Signing out
+       from Documents unmounts the Reader, and its unmount flush
+       saves the open document one final time with a fresh stamp.
+       Clearing before that flush would let the flush write the
+       document back over the tombstones. One tick lets the
+       unmount land first, then clearDocStore tombstones every
+       document, the open one included, so a stale tab saving an
+       older snapshot cannot bring the shelf back either. A
+       refused clear is named the way Clear everything names it,
+       never passed over as a clean exit. */
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (!clearDocStore()) toast("You are signed out. This browser would not remove your documents, and they are still here. Clear them in Settings before anyone else uses this browser.", { tone: "error" });
+    /* The step checker working follows the documents rule, not
+       the Nova rule (2026-12-19, checker hunt L4). A working is
+       user writing, steps and claims and the record of where
+       they broke, and it lives only in this browser under one
+       unowned store. Leaving it handed the next person on a
+       shared device the last account holder steps. So the
+       whole store goes, guest workings from before sign in
+       included, the same whole shelf call the documents make,
+       and the sign out row in Settings names it before it
+       happens, including that no server copy can bring it
+       back. Clearing here, after landing on search and past
+       the tick, means a work report from the still mounted
+       checker during the sign out waits cannot write the
+       working back after the clear. The helper is the one
+       Clear everything uses, so the desk example dispute flag
+       goes with the working, and a refused clear is named
+       instead of passing as a clean exit. Nova and Bench
+       progress is untouched, exactly as before. */
+    if (clearWorkspaceDeriveState().length) toast("You are signed out. This browser would not remove your step checker steps, and they are still here. Clear them in Settings before anyone else uses this browser.", { tone: "error" });
   }
 
   // Deletion is real and immediate server-side (see functions/api/auth.js's
@@ -24212,6 +24883,30 @@ function App({ profileHandle = null, initialView = null } = {}) {
     try {
       for (const key of ["cb_saved", "cb_history", "cb_flowcharts", "cb_collections", "cb_inbox_drafts_v1", "cb_inbox_outbox_v1", "cb_composer_draft_v1"]) localStorage.removeItem(key);
     } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx onAccountDeleted: clear library keys:", cbErr); }
+    /* The document shelf goes too (2026-12-19, Reader hunt H1),
+       whole and unowned, guest opened documents included, the
+       same rule sign out follows. Deletion is only reached from
+       Settings, where the Reader is already unmounted and its
+       final save has landed, so clearing here is final with no
+       flush left to write a document back. clearDocStore
+       tombstones every document against stale tab saves, and a
+       refused clear is named instead of passing as done. */
+    if (!clearDocStore()) toast("Your account is deleted. This browser would not remove your documents, and they are still here. Clear them in Settings before anyone else uses this browser.", { tone: "error" });
+    /* The step checker working goes too (2026-12-19, checker
+       hunt L4), the same rule sign out follows. A working is
+       user writing held only in this browser, so deletion
+       that left it standing would leave the deleted account
+       steps readable by whoever opens the checker next. The
+       deletion dialog names the removal, and that no copy
+       exists to bring back, before the reader confirms.
+       Deletion is only reached from Settings, where the
+       checker is already unmounted, so clearing here is
+       final. The helper is the one Clear everything uses,
+       the desk example dispute flag goes with the working,
+       and a refused clear is named instead of passing as
+       done. Nova and Bench progress stays, as the dialog
+       says. */
+    if (clearWorkspaceDeriveState().length) toast("Your account is deleted. This browser would not remove your step checker steps, and they are still here. Clear them in Settings before anyone else uses this browser.", { tone: "error" });
     setProfile({}); setProfileMeta({ followers: 0, followingCount: 0, badges: [] }); setThreads([]);
     /* Site debug A1, 2026-11-06: same landing as sign out. A deleted
        account must not be left standing on a signed in only view. */
@@ -24318,16 +25013,49 @@ function App({ profileHandle = null, initialView = null } = {}) {
   const [attachedImage, setAttachedImage] = useState(null); // data: URL
   const [attachedImageName, setAttachedImageName] = useState("");
   const imageInputRef = useRef(null);
-  function onImagePicked(e) {
+  const imagePickRef = useRef(0);
+  async function onImagePicked(e) {
     const file = e.target.files && e.target.files[0];
     e.target.value = "";
     if (!file) return;
-    if (!file.type.startsWith("image/")) { setError("That file isn't an image."); return; }
-    if (file.size > 8_000_000) { setError("That image is too large: try one under 8MB."); return; }
-    const reader = new FileReader();
-    reader.onload = () => { setAttachedImage(reader.result); setAttachedImageName(file.name); };
-    reader.onerror = () => setError("Couldn't read that image: try another file.");
-    reader.readAsDataURL(file);
+    const pick = ++imagePickRef.current;
+    /* Pick errors are composer news, not a search failure. They
+       toast by the composer and never wear the search panel with
+       its Run it again button. */
+    if (!file.type.startsWith("image/")) { toast("That file is not an image. Pick a photo or a screenshot.", { tone: "error" }); return; }
+    if (file.size > IMAGE_PICK_MAX_BYTES) { toast("That image is over 25 MB. Pick a smaller photo.", { tone: "error" }); return; }
+    try {
+      /* A small image attaches exactly as picked. A normal phone
+         photo is shrunk on a canvas first, so its data URL fits
+         the body cap the search endpoint enforces. Phone photo
+         formats a browser may not send as they stand are
+         converted the same way. */
+      const needsConvert = /heic|heif/i.test(file.type);
+      if (!needsConvert && file.size <= 2_100_000) {
+        const url = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(new Error("image read failed"));
+          reader.readAsDataURL(file);
+        });
+        if (pick !== imagePickRef.current) return;
+        if (url && url.length <= IMAGE_DATA_URL_MAX_CHARS) {
+          setAttachedImage(url);
+          setAttachedImageName(file.name);
+          return;
+        }
+      }
+      const shrunk = await downscaleImageFile(file);
+      if (pick !== imagePickRef.current) return;
+      if (!shrunk || shrunk.length > IMAGE_DATA_URL_MAX_CHARS) {
+        toast("That photo could not be shrunk enough to send. Pick a smaller photo. One under about 2 MB works as it is.", { tone: "error" });
+        return;
+      }
+      setAttachedImage(shrunk);
+      setAttachedImageName(file.name);
+    } catch {
+      toast("That image could not be read. Try another file.", { tone: "error" });
+    }
   }
   const [turns, setTurns] = useState([]);
   const investigationRequest = useRef(0);
@@ -25306,9 +26034,6 @@ function App({ profileHandle = null, initialView = null } = {}) {
   }, []);
   const [focusedSourceIdx, setFocusedSourceIdx] = useState(-1);
   const [evidenceFilter, setEvidenceFilter] = useState("all");
-  /* Pass 3 (2026-09-17): the provenance line's dialog — the full wired
-     source list. */
-  const [provenanceOpen, setProvenanceOpen] = useState(false);
   /* Commit 83 — the instrument's operations.
      `askMode` is the verb the person picked on the welcome screen. It is
      sent with the query and changes the SHAPE of the answer server-side
@@ -25518,7 +26243,17 @@ function App({ profileHandle = null, initialView = null } = {}) {
          as it did before. */
       let deepMode = null;
       try { deepMode = validAskMode(new URLSearchParams(window.location.search).get("mode")); } catch { deepMode = null; }
-      deepLinkQRef.current = { q: deepQ, askMode: deepMode };
+      /* The link question is capped before it ever reaches the
+         composer, so a huge shared link cannot land as a huge
+         text area. The raw length is read here for the shortened
+         note, which waits until the ask actually runs, after
+         consent. The parser cap in deepLink.js keeps the same
+         string shape, so this host check stays correct either
+         way. */
+      const cappedDeep = capQuestion(deepQ);
+      let rawTooLong = false;
+      try { rawTooLong = (new URLSearchParams(window.location.search).get("q") || "").trim().length > MAX_QUESTION_CHARS; } catch { rawTooLong = false; }
+      deepLinkQRef.current = { q: cappedDeep.question, askMode: deepMode, shortened: cappedDeep.shortened || rawTooLong };
       try {
         const url = new URL(window.location.href);
         url.searchParams.delete("q");
@@ -25526,7 +26261,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
         const rest = url.searchParams.toString();
         window.history.replaceState(window.history.state, "", url.pathname + (rest ? "?" + rest : "") + url.hash);
       } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: const url = new URL(window.location.href);:", cbErr); }
-      setInput(deepQ);
+      setInput(cappedDeep.question);
       setView("search");
     }
     // The consent gate is the price of admission: a deep link may prefill
@@ -25540,7 +26275,9 @@ function App({ profileHandle = null, initialView = null } = {}) {
     const held = deepLinkQRef.current;
     const q = held && held.q;
     const heldMode = held && held.askMode;
+    const heldShortened = !!(held && held.shortened);
     deepLinkQRef.current = null;
+    if (heldShortened) toast("Your question was shortened to the first 2000 characters before searching. The rest was not sent.");
     setView("search");
     const t = setTimeout(() => { try { askRef.current?.(q, { askMode: heldMode }); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: askRef.current?.(deepQ); }:", cbErr); } }, 60);
     return () => clearTimeout(t);
@@ -25736,13 +26473,19 @@ function App({ profileHandle = null, initialView = null } = {}) {
      slow background retry while the working panel stands. A fresh
      manual ask resets the count and clears the timers, and so
      does a landed answer. */
-  const autoRetryRef = useRef({ count: 0, timer: null, slowTimer: null });
+  const autoRetryRef = useRef({ count: 0, timer: null, slowTimer: null, slowMs: 0 });
   const clearAutoRetry = () => {
     const ar = autoRetryRef.current;
     ar.count = 0;
+    ar.slowMs = 0;
     if (ar.timer) { clearTimeout(ar.timer); ar.timer = null; }
     if (ar.slowTimer) { clearInterval(ar.slowTimer); ar.slowTimer = null; }
   };
+  /* A Desk question asked while a search runs waits here as the
+     next ask, named on screen, instead of being silently lost
+     at the busy guard. One waiting question at a time. */
+  const pendingDeskAskRef = useRef(null);
+  const [queuedDeskQuestion, setQueuedDeskQuestion] = useState("");
   const ask = useCallback(async (q, opts = {}) => {
     /* Screen and server agree on long questions (Dec 15 2026).
        The endpoint reads the first 2000 characters and drops
@@ -25758,7 +26501,18 @@ function App({ profileHandle = null, initialView = null } = {}) {
     }
     const imageToSend = attachedImage;
     const imageNameToSend = attachedImageName;
-    if ((!question && !imageToSend) || busy) return;
+    if (!question && !imageToSend) {
+      /* The stage composer says this inline before it ever calls
+         here. The thread follow up box and any other caller get
+         the same plain line as a toast, with focus back in the
+         follow up field when it is on screen. */
+      if (!opts.fromAutoRetry) {
+        toast("Type a question first, then press Ask.");
+        try { document.querySelector('input[data-cb-followup="true"]')?.focus(); } catch { /* focus is a nicety */ }
+      }
+      return;
+    }
+    if (busy) return;
     /* A question handed in whole, from a deep link, a chip, or the
        follow up box, never ran the composer prediction while typing.
        Resolve its mode here, from explain, and keep the visible mode
@@ -25809,8 +26563,8 @@ function App({ profileHandle = null, initialView = null } = {}) {
        body, machine kind (drives the recovery actions), and diagnostic
        caption — and hands the typed question back to the input so it
        survives the failure and can be edited and retried. */
-    const failSearch = (kind, { status = 0, message = "", requestId = "", elapsed = elapsedS(), when = stamp(), keepDetail = false } = {}) => {
-      const info = searchErrorInfo(kind, { status, message, requestId, elapsed, when });
+    const failSearch = (kind, { status = 0, message = "", requestId = "", elapsed = elapsedS(), when = stamp(), keepDetail = false, retryAfterMs = 0 } = {}) => {
+      const info = searchErrorInfo(kind, { status, message, requestId, elapsed, when, retryAfterMs });
       /* Every named failure funnels through here, so Nova's failed face
          lands beside the error panel from this one emit (2026-10-15).
          A user cancel never reaches failSearch and gets no face. */
@@ -25836,19 +26590,29 @@ function App({ profileHandle = null, initialView = null } = {}) {
          sees while that happens; it never tells them to come back
          later, and the question is never handed back as a dead
          end. */
+      /* A permanent fault ends here. The same request resent
+         would get the same answer, so no timer is set, any timer
+         already standing is cleared, and the panel above names
+         the fault with the question and image handed back. */
+      const terminal = kind === "permanent" || isPermanentSearchStatus(status);
+      if (terminal) { clearAutoRetry(); return; }
       const ar = autoRetryRef.current;
       if (ar.count < 4) {
         ar.count += 1;
-        const delays = [5000, 15000, 30000, 60000];
         if (ar.timer) clearTimeout(ar.timer);
         ar.timer = setTimeout(() => {
           ar.timer = null;
           try { askRef.current?.(question, { ...opts, fromAutoRetry: true }); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: auto retry ask:", cbErr); }
-        }, delays[ar.count - 1] || 60000);
-      } else if (!ar.slowTimer) {
-        ar.slowTimer = setInterval(() => {
-          try { askRef.current?.(question, { ...opts, fromAutoRetry: true }); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: slow retry ask:", cbErr); }
-        }, 45000);
+        }, searchRetryDelayMs(ar.count, retryAfterMs));
+      } else {
+        const slowMs = Math.max(45000, Number(retryAfterMs) || 0);
+        if (!ar.slowTimer || ar.slowMs !== slowMs) {
+          if (ar.slowTimer) clearInterval(ar.slowTimer);
+          ar.slowMs = slowMs;
+          ar.slowTimer = setInterval(() => {
+            try { askRef.current?.(question, { ...opts, fromAutoRetry: true }); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: slow retry ask:", cbErr); }
+          }, slowMs);
+        }
       }
     };
     /* Offline guard (2026-10-20, design audit M6): a search started
@@ -25915,6 +26679,17 @@ function App({ profileHandle = null, initialView = null } = {}) {
           failSearch("http5xx", { status: se.status || 503, requestId: se.requestId || "", keepDetail: true });
           return;
         }
+        if (se && se.name === "StreamRequestFault") {
+          /* The server refused this exact request on the stream.
+             No second POST spends the rate limit again or resends
+             a refused body. The named funnel owns the wait, and
+             a permanent fault ends there with no retry timers. */
+          setStreamActive(false); setStreamStage(null);
+          noteRequestId(se.requestId || "");
+          setErrorDetail(`HTTP ${se.status} · ${elapsedS()}s · ${stamp()}${se.requestId ? " · req " + String(se.requestId).slice(0, 8) : ""}`);
+          failSearch(se.status === 429 ? "http429" : "permanent", { status: se.status, message: se.message || "", requestId: se.requestId || "", retryAfterMs: se.retryAfterMs || 0, keepDetail: true });
+          return;
+        }
         /* Silent fallback: the single-fetch path, unchanged in shape. */
         setStreamActive(false); setStreamStage(null);
         // Reset: the SSE stream's request id must not be quoted on
@@ -25934,8 +26709,9 @@ function App({ profileHandle = null, initialView = null } = {}) {
              X-Request-ID so a user report can be matched to a server log.
              The plain-words headline/body come from failSearch below. */
           setErrorDetail(`HTTP ${res.status} · ${elapsedS()}s · ${stamp()}${rid ? " · req " + String(rid).slice(0, 8) : ""}`);
-          const kind = res.status === 429 ? "http429" : res.status >= 500 ? "http5xx" : "http";
-          failSearch(kind, { status: res.status, message: errData.error, requestId: rid, keepDetail: true });
+          const retryAfterMs = parseRetryAfterMs(res.headers.get("Retry-After"));
+          const kind = res.status === 429 ? "http429" : res.status >= 500 ? "http5xx" : isPermanentSearchStatus(res.status) ? "permanent" : "http";
+          failSearch(kind, { status: res.status, message: errData.error, requestId: rid, retryAfterMs, keepDetail: true });
           return;
         }
         // Single-fetch body, streamed in as it arrives.
@@ -26377,7 +27153,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
     // Background scroll bled through these modals on iOS (body never
     // locked): flowchart studio, Pro modal, profile viewer, provenance
     // panel, and film credits.
-    || flowchartOpen || proModalOpen || !!viewingProfileId || provenanceOpen || filmCreditsOpen
+    || flowchartOpen || proModalOpen || !!viewingProfileId || filmCreditsOpen
     || beta2Open;
   // Body scroll lock: one call, one system. useScrollLock is the unified
   // ref-counted lock from src/scrollLock.js — it pins the body at the exact
@@ -26927,14 +27703,50 @@ function App({ profileHandle = null, initialView = null } = {}) {
      row asks its question cold. The intake routes the same way:
      a typed question goes to search, Open the library goes to the
      Library, and Paste worked steps starts a blank derivation. */
+  /* The queued Desk question runs as soon as the running search
+     finishes, however it finishes. The note clears with it, and
+     the reader lands on the search view where it runs. */
+  useEffect(() => {
+    if (busy || !pendingDeskAskRef.current) return;
+    const queued = pendingDeskAskRef.current;
+    pendingDeskAskRef.current = null;
+    setQueuedDeskQuestion("");
+    setView("search");
+    askRef.current?.(queued);
+  }, [busy, queuedDeskQuestion]);
+  /* Host contract for the Desk panel, synchronous: exactly
+     false means refused, and the Desk keeps the typed text and
+     shows no received note. Any other return means accepted,
+     and only then may the Desk clear the box. While a search
+     runs, one question queues as the next ask, returns an
+     accepted object naming the queue, and the reader sees it
+     named on the search view until it runs. A second question
+     while one already waits is refused with exactly false, a
+     toast naming why, and no view switch. */
+  const handleDeskAsk = (q) => {
+    const question = String(q || "").trim();
+    if (!question) return false;
+    if (busy) {
+      if (pendingDeskAskRef.current) {
+        toast("One Desk question is already waiting for this search to finish. Yours is still in the box, so you can send it after that one runs.", { tone: "error" });
+        return false;
+      }
+      pendingDeskAskRef.current = question;
+      setQueuedDeskQuestion(question);
+      setView("search");
+      return { accepted: true, queued: true, reason: "busy" };
+    }
+    setView("search");
+    ask(question);
+    return { accepted: true, queued: false };
+  };
   const handleDeskOpenItem = (item) => {
     if (!item) return;
     if (item.kind === "derivation") setView("derive");
     else if (item.kind === "review") { setPendingLearnEntryId(null); setView("learn"); }
     else if (item.kind === "reading") setView("library");
-    else if (item.kind === "exam") { setView("search"); ask(item.title); }
+    else if (item.kind === "exam") handleDeskAsk(item.title);
   };
-  const handleDeskAsk = (q) => { setView("search"); ask(q); };
   const handleDeskIntakeAction = (a) => {
     if (!a) return;
     if (a.id === "paper") setView("library");
@@ -27855,6 +28667,11 @@ function App({ profileHandle = null, initialView = null } = {}) {
       <div style={{ ...S.scroll, background: P.dark ? LIT_POOL_CSS : P.bg }} ref={threadRef} className="cb-shell-view-in">
         <SelectionAsk onAsk={(q) => ask(q)} P={P} accent={accent} containerRef={threadRef} />
         <div style={view === "search" ? { ...S.container, maxWidth: 1760 } : S.container}>
+          {queuedDeskQuestion && (
+            <div role="status" style={{ width: "100%", minWidth: 0, maxWidth: LAYOUT.answer, margin: "18px auto 0", padding: isMobile ? "0 18px" : "0 24px", boxSizing: "border-box", fontSize: FONT_SIZES.caption, color: P.ink2, lineHeight: 1.55, fontFamily: "var(--cb-font)" }}>
+              Your Desk question is next. It runs as soon as this search finishes. <span style={{ color: P.ink }}>{queuedDeskQuestion}</span>
+            </div>
+          )}
           {!started ? (
             /* ══════════════════════════════════════════════════════
                The home stage: the empty search home. Since
@@ -28009,13 +28826,17 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   </div>
                 </div>
 
-                {/* 3. The one plain line (restored 2026-11-29,
-                    the search redesign): what the product does,
-                    in the words the pre Home B stage carried and
-                    the panel held up, with the databases proof
-                    under it as the quiet text button that opens
-                    the sources dialog. A first time user should
-                    not have to guess what the field is for. */}
+                {/* 3. The one plain line: what the product does,
+                    in plain words under the greeting. A first
+                    time user should not have to guess what the
+                    field is for. The sources dialog wiring that
+                    used to sit here was removed in the Dec 12
+                    cleanup and stays removed. */}
+                <div style={{ marginTop: SP.md }}>
+                  <p style={{ margin: 0, maxWidth: 640, fontSize: FONT_SIZES.body, lineHeight: 1.55, color: homeSurface.ink.ink72, fontFamily: "var(--cb-font)" }}>
+                    Ask a question and get a written answer built from published papers, with the papers under it.
+                  </p>
+                </div>
 
                 {/* 4. The composer, directly under the plain
                     line (2026-11-29): the greeting, the line,
@@ -28110,7 +28931,6 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   </div>
                 )}
               </div>
-              {provenanceOpen && <SourcesDialog P={P} accent={accent} onClose={() => setProvenanceOpen(false)} />}
             </Reveal>
           ) : (
             <div style={{ ...S.workspace, ...(isMobile ? S.workspaceMobile : S.workspaceWithSidebar) }} className="cb-page-enter">

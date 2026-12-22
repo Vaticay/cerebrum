@@ -17,7 +17,9 @@
  *   effect; it never conflicts with a query param.
  *
  * @param {string} search window.location.search (with or without leading ?)
- * @returns {string|null} the trimmed query, or null when there is none
+ * @returns {string|null} the trimmed query capped at 2000 characters,
+ *   or null when there is none. getDeepLinkQueryInfo returns the same
+ *   capped query with a shortened flag beside it.
  */
 /* The search endpoint reads at most this many characters of a
    question and quietly drops the rest (MAX_QUERY_LEN in
@@ -47,7 +49,15 @@ export function capQuestion(raw) {
   return { question: capped, shortened: true };
 }
 
-export function getDeepLinkQuery(search) {
+/* The deep link question is capped at parse (afternoon Dec 19,
+   L8) at the same 2000 character bound the ask path uses, so a
+   huge shared link never lands whole in the composer. The info
+   shape surfaces whether the cap shortened the question, so the
+   consuming effect can tell the reader with the same plain note
+   the ask path uses. getDeepLinkQuery keeps its old string or
+   null return for existing callers and returns the same capped
+   question. */
+export function getDeepLinkQueryInfo(search) {
   let params;
   try {
     params = new URLSearchParams(search || "");
@@ -58,5 +68,11 @@ export function getDeepLinkQuery(search) {
   // 2026-10-20): the session effect normally strips it before this runs.
   if (params.get("magic")) return null;
   const q = (params.get("q") || "").trim();
-  return q ? q : null;
+  if (!q) return null;
+  return capQuestion(q);
+}
+
+export function getDeepLinkQuery(search) {
+  const info = getDeepLinkQueryInfo(search);
+  return info ? info.question : null;
 }

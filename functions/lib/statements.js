@@ -53,25 +53,32 @@ const S2_BASE = "https://api.semanticscholar.org/graph/v1";
 const S2_FIELDS = "contexts,intents,isInfluential,citingPaper.paperId,citingPaper.title,citingPaper.year,citingPaper.externalIds";
 
 /* The canonical DOI rule, shared word for word across every copy
- * that normalizes a DOI (evening wave Dec 16, item 8). Trim outer
- * whitespace. Strip a leading doi: prefix or a doi.org link prefix.
- * A link form loses its query string and fragment. Percent encoded
- * characters decode once, with a bad escape falling back to the raw
- * text. Any whitespace left anywhere rejects, so a pasted reference
- * line can never become an anchor. The registrant shape must hold
- * and the suffix must still be nonempty after trailing citation
- * punctuation trims, so a bare registrant with a dot rejects. A
- * balanced closing parenthesis at the end is part of the DOI and
- * stays; an unbalanced one is citation wrapping and trims. */
+ * that normalizes a DOI. The claim copy is normalizeClaimDoi in
+ * functions/lib/stepcheck.mjs and the two read the same. Text
+ * only. Outer whitespace trims. One wrapping parenthesis pair
+ * comes off, and only one, so a double wrapped paste still
+ * rejects while a balanced pair inside the DOI itself stays. A
+ * leading doi label comes off. A doi.org link prefix comes off
+ * with or without a scheme, with or without www, with or
+ * without dx, and a link form loses its query string and
+ * fragment. Percent encoded characters decode once, with a bad
+ * escape falling back to the raw text. Any whitespace left
+ * anywhere rejects, so a pasted reference line can never become
+ * an anchor. Trailing citation punctuation trims, with a
+ * balanced closing parenthesis kept as part of the DOI and an
+ * unbalanced one trimmed as wrapping. The registrant shape must
+ * hold and the suffix must stay nonempty after trims. The result
+ * is lower case, or null. Evening wave Dec 19, item L3. */
 export function normalizeDoi(raw) {
-  let d = String(raw || "").trim();
-  const link = /^https?:\/\/(www\.)?(dx\.)?doi\.org\//i;
+  let d = typeof raw === "string" ? raw.trim() : "";
+  d = d.replace(/^doi:\s*/i, "");
+  if (d.startsWith("(") && d.includes(")")) d = d.slice(1).trim();
+  d = d.replace(/^doi:\s*/i, "");
+  const link = /^(?:https?:\/\/)?(?:www\.)?(?:dx\.)?doi\.org\//i;
   if (link.test(d)) {
     d = d.replace(link, "");
     const cut = d.search(/[?#]/);
     if (cut >= 0) d = d.slice(0, cut);
-  } else {
-    d = d.replace(/^doi:\s*/i, "");
   }
   try { d = decodeURIComponent(d); } catch { /* keep the raw text */ }
   if (/\s/.test(d)) return null;

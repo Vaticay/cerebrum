@@ -11,7 +11,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { App, InfoPage, CSS } from "./CerebrumApp.jsx";
-import { classifyRoute, INFO_SLUGS } from "./routeClassify.js";
+import { classifyRoute, INFO_SLUGS, APP_VIEWS } from "./routeClassify.js";
 import { PALETTES, isProPalette, ACCENTS } from "./palettes.js";
 
 /**
@@ -179,7 +179,12 @@ function levenshtein(a, b) {
 function bestRouteMatch(path) {
   if (!path) return null;
   let best = null, bestD = Infinity;
-  for (const r of INFO_SLUGS) {
+  /* The app slugs belong in the suggestion set too (afternoon
+     Dec 19, L4): a mistyped ask or desk path should point at the
+     real door. The empty slug and the index document are not
+     doors worth suggesting. */
+  const appSlugs = Object.keys(APP_VIEWS).filter((s) => s && s !== "index");
+  for (const r of [...INFO_SLUGS, ...appSlugs]) {
     const d = levenshtein(path.toLowerCase(), r);
     if (d < bestD) { bestD = d; best = r; }
   }

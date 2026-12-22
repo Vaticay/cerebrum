@@ -3641,7 +3641,7 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
               )}
 
               <Section title="Session">
-                <Row label="Sign out" desc="Switches this browser back to guest mode. Your Nova progress stays on this browser." onClick={() => { onSignOut(); close(); }} last />
+                <Row label="Sign out" desc="Switches this browser back to guest mode. Your documents on this browser are removed. Your steps in the step checker on this browser are removed too, and there is no copy on our servers to bring them back. Your Nova progress stays on this browser." onClick={() => { onSignOut(); close(); }} last />
               </Section>
               <Section title="Danger zone" tone="danger" footer="Deletes your email, password, library and history from our servers. Immediately, and for good.">
                 {/* Wave 3 — the old inline Delete/Cancel expander shifted
@@ -4271,7 +4271,7 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
       {deleteOpen && (
         <Dialog label="Delete account" onClose={() => setDeleteOpen(false)} zIndex={240}>
           <p style={{ fontSize: FONT_SIZES.body, fontWeight: 400, color: P.ink, lineHeight: 1.6, margin: "0 0 8px", fontFamily: "var(--cb-font)" }}>
-            Permanently delete your account and all its data: email, library, history, everything on our servers. Nova progress lives in this browser, not on our servers, so it stays in this browser after deletion. Clear all data in Settings removes it too.
+            Permanently delete your account and all its data: email, library, history, everything on our servers. The documents you opened in this browser are removed from this browser too. Your steps in the step checker are removed from this browser too. They live only in this browser, so there is no copy to bring back. Nova progress lives in this browser, not on our servers, so it stays in this browser after deletion. Clear all data in Settings removes it too.
           </p>
           <p style={{ fontSize: FONT_SIZES.label, fontWeight: 400, color: P.ink2, lineHeight: 1.6, margin: 0, fontFamily: "var(--cb-font)" }}>
             Immediately, and for good. If you have an active subscription,{" "}

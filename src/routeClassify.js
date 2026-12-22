@@ -168,12 +168,22 @@ export function classifyRoute(rawPath) {
     const slug = segments[0];
     if (slug.endsWith(".html")) {
       const base = slug.slice(0, -".html".length);
-      if (base === "index") return { kind: "app", view: APP_VIEWS.index };
+      /* The index document folds case like the other app slugs
+         (afternoon Dec 19, L4). Info slugs and the app slugs with
+         no document behind them keep their exact shape here, so a
+         capitalized info path and an ask or desk document path
+         stay notfound. */
+      if (base.toLowerCase() === "index") return { kind: "app", view: APP_VIEWS.index };
       if (INFO_SLUGS.includes(base)) return { kind: "info", slug: base };
       return { kind: "notfound" };
     }
     if (INFO_SLUGS.includes(slug)) return { kind: "info", slug };
-    if (Object.prototype.hasOwnProperty.call(APP_VIEWS, slug)) return { kind: "app", view: APP_VIEWS[slug] };
+    /* App slugs fold case: a capitalized desk or ask path is the
+       same door a phone keyboard or a copied link meant. The fold
+       runs after decoding, so malformed escapes and dot segments
+       were already rejected above and stay rejected. */
+    const folded = slug.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(APP_VIEWS, folded)) return { kind: "app", view: APP_VIEWS[folded] };
     return { kind: "notfound" };
   }
   const handle = profileHandleFromPath(rawPath);

@@ -52,10 +52,14 @@ async function test(name, fn) {
 }
 
 /* The stage's column JSX exactly: from the column's opening tag to
-   the sources dialog mount that closes the stage. */
+   the thread workspace that follows the stage. Pin updated
+   afternoon Dec 19: the dead sources dialog mount that used to
+   close the stage was removed under laneD M4, so the slice now
+   ends at the workspace marker instead. */
+const homeStart = appSrc.indexOf('className="cb-homeb-column"');
 const homeBlock = appSrc.slice(
-  appSrc.indexOf('className="cb-homeb-column"'),
-  appSrc.indexOf("{provenanceOpen && <SourcesDialog")
+  homeStart,
+  appSrc.indexOf('className="cb-page-enter"', homeStart)
 );
 
 await test("the home stage carries no explainer lines under the greeting", () => {

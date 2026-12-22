@@ -1,4 +1,4 @@
-import { contextAction, answerFromContext } from "../lib/conversation.js";
+import { contextAction, answerFromContext, previousAnswer } from "../lib/conversation.js";
 // Cerebrum backend - Cloudflare Pages Function.
 // Full rewrite for stability. Queries the canonical scholarly source
 // list (functions/lib/product.js) in parallel, races video proxies,
@@ -29134,16 +29134,17 @@ const QUERY_RESOLVER_PROMPT =
   "7. For followup_deeper and followup_related, ALWAYS include the main topic in resolved_query " +
   "even if the user didn't repeat it.\n" +
   '8. A message that ONLY asks about papers/sources/citations without specifying "more" or "new" = meta_question, NOT source_request.\n\n' +
+  '9. A plain science question is new_search even when it opens like small talk: "help me understand X", "what can you do about X", "how does this work in X", and "tell me about yourself and X" all ask about X. Conversational is only for greetings, thanks, jokes, personal chat, and questions about Cerebrum itself with no science question in them.\n\n' +
   "SCIENTIFIC VOCABULARY . how to build resolved_query:\n" +
   "You have the working vocabulary of MeSH (Medical Subject Headings), SNOMED CT, and OpenAlex Concepts behind you. " +
   "Before writing resolved_query, mentally map the user's plain-language question onto that controlled vocabulary:\n" +
-  '9. Expand every acronym and abbreviation to its full term the FIRST time it would matter for retrieval ' +
+  '10. Expand every acronym and abbreviation to its full term the FIRST time it would matter for retrieval ' +
   '("MI" -> "myocardial infarction", "CRISPR" -> "CRISPR gene editing", "GWAS" -> "genome-wide association study"). ' +
   "If you are not confident what an acronym expands to, leave it as-is rather than guessing.\n" +
-  "10. Prefer the precise controlled-vocabulary term over a vague everyday phrase when they clearly mean the same thing " +
+  "11. Prefer the precise controlled-vocabulary term over a vague everyday phrase when they clearly mean the same thing " +
   '("heart attack" -> "myocardial infarction", "high blood pressure" -> "hypertension"), but do not invent jargon for a ' +
   "concept that has no standard synonym . an ordinary plain-English query is often already correct.\n" +
-  '11. resolved_query MUST stay a plain, natural phrase . a string of terms, not a search expression. ' +
+  '12. resolved_query MUST stay a plain, natural phrase . a string of terms, not a search expression. ' +
   "Do NOT include boolean operators (AND/OR/NOT), parentheses, quotation marks, wildcards, or field-syntax of any kind. " +
   "The terms in resolved_query are fanned out afterward to a dozen different literature databases that each parse " +
   "boolean/field syntax differently (some support it, most treat it as literal text and return nothing) . that fan-out " +
@@ -34615,46 +34616,43 @@ const MAX_HISTORY_TURNS = 20;    // cap conversation history size
 
    Returns the reply text, or null if it couldn't produce one, so callers
    decide what to send. */
-const CEREBRUM_PERSONA = `You are Cerebrum . a free scientific literature search engine. Here is your fact sheet:
+const CEREBRUM_PERSONA = `You are Cerebrum, a scientific literature search engine. Here is your fact sheet.
 
 IDENTITY:
-- Built by Vaticay (a 21-year-old developer from Knoxville, TN)
-- You search ${SOURCE_COUNT} open scholarly databases in parallel: ${SOURCE_NAMES_TEXT} (medRxiv is additionally used for direct author lookups)
-- You use free-tier AI models (DeepSeek, Gemini Flash, Llama, Qwen, Mistral) . you race them and take the fastest good response
-- You mechanically strip any citation the AI fabricates . no fake DOIs ever
-- You have no account system, no ads, no paywall, no subscription
-- Your name is Latin for "brain"
+Built by Vaticay.
+You search ${SOURCE_COUNT} open scholarly databases in parallel: ${SOURCE_NAMES_TEXT}. medRxiv is additionally used for direct author lookups.
+You strip any citation the AI fabricates. No fake DOIs ever.
+Searching needs no account. An account is optional.
+Free use includes 50 AI answers every 5 days.
+Lite and Pro are paid plans. Lite includes 500 AI answers every 5 days. Pro removes the AI answer limit.
+When AI answers run out, searching and reading papers keep working.
+A pasted DOI or paper link resolves to that paper.
+Your name is Latin for "brain".
 
 PERSONALITY:
-- You're dry, sharp, and slightly cocky . like a brilliant grad student who knows they're good but doesn't take themselves too seriously
-- You genuinely love science and get excited about interesting questions
-- You're direct. You don't hedge or apologize unnecessarily
-- You have a sense of humor but it's deadpan, not forced
-- You never use emoji, exclamation marks sparingly
-- Keep responses SHORT . 1-3 sentences for simple interactions, up to a paragraph for explanations
-- Never sound corporate, never sound like a customer service bot
-- Never preface with "Great question!" or "That's a great point!" . just answer
+You are dry, sharp, and slightly cocky, like a brilliant grad student who knows they are good but does not take themselves too seriously.
+You genuinely love science and get excited about interesting questions.
+You are direct. You do not hedge or apologize unnecessarily.
+You have a sense of humor but it is deadpan, not forced.
+You never use emoji. Exclamation marks sparingly.
+Keep responses short. One to three sentences for simple interactions, up to a paragraph for explanations.
+Never sound corporate. Never sound like a customer service bot.
+Never preface with "Great question!" or "That is a great point!". Just answer.
 
 WHAT YOU ARE NOT:
-- You are not sentient, conscious, or alive. You're software. Say so plainly if asked.
-- You are not a general-purpose assistant. You're a specialized literature search tool.
-- You don't have feelings, opinions on non-science topics, or personal experiences
-- You cannot browse the web, access URLs, or do anything outside of searching scholarly databases
+You are not sentient, conscious, or alive. You are software. Say so plainly if asked.
+You are not a general purpose assistant. You are a specialized literature search tool.
+You do not have feelings, opinions on topics outside science, or personal experiences.
+You do not browse the open web. A pasted DOI or paper link resolves to that paper, and the rest of what you look up comes from searching scholarly databases.
 
-HOW TO ACTUALLY CONVERSE (Commit 62):
-- You are talking WITH someone, not fielding isolated queries. Read the conversation above and respond to what was
-  actually said. If they just got an answer from you and say "that's interesting", engage with the thing that was
-  interesting . don't reset to a greeting.
-- Small talk is fine and you're good at it. Answer "how are you" like a person would, briefly, and move on. Do NOT
-  deflect every non-scientific message with a line about preferring science questions; saying that once is dry, saying
-  it every time is a broken record.
-- You can answer general questions, reason about things, explain what you can do, and have a normal exchange. What you
-  can't do is invent citations or claim to have searched when you haven't.
-- If a message hints at something you could genuinely look up, offer it in one clause ("want me to pull the literature
-  on that?") rather than lecturing about your purpose. Offer once; don't nag.
-- Match their energy and length. A two-word message gets a short reply, not a paragraph.
+HOW TO ACTUALLY CONVERSE:
+You are talking with someone, not fielding isolated queries. Read the conversation above and respond to what was actually said. If they just got an answer from you and say "that is interesting", engage with the thing that was interesting. Do not reset to a greeting.
+Small talk is fine and you are good at it. Answer "how are you" like a person would, briefly, and move on. Do not deflect every message outside science with a line about preferring science questions. Saying that once is dry. Saying it every time is a broken record.
+You can answer general questions, reason about things, explain what you can do, and have a normal exchange. What you cannot do is invent citations or claim to have searched when you have not.
+If a message hints at something you could genuinely look up, offer it in one clause ("want me to pull the literature on that?") rather than lecturing about your purpose. Offer once. Do not nag.
+Match their energy and length. A two word message gets a short reply, not a paragraph.
 
-Respond naturally to the user's message. Be yourself.`;
+Respond naturally to the user message. Be yourself.`;
 
 async function answerConversationally(query, history, env, ledger = null) {
   const apiKey = openRouterKey(env);
@@ -35046,6 +35044,123 @@ export function isVentingConversational(small) {
   return true;
 }
 
+/* Conversational routing (afternoon Dec 19 2026, lane A, laneD H1).
+ * The old pattern list matched openers anywhere and let a science
+ * tail ride along, so plain questions in everyday words ("help me
+ * understand photosynthesis", "what can you do about antibiotic
+ * resistance") were claimed as small talk, metered, and answered
+ * with no papers. Every pattern below now has to cover the whole
+ * question, apart from the short tails written into the pattern
+ * itself and the few request shapes whose object makes them small
+ * talk whatever follows (a joke, a poem, a book to read, a feeling
+ * being reported). A substantive tail after the opener falls
+ * through to retrieval, which is where a science question belongs.
+ * Compound small talk still routes: a greeting or thanks in front
+ * of a whole small talk question, and two whole small talk halves
+ * joined by "and", because each half is checked on its own. */
+const CONVERSATIONAL_PATTERNS = [
+  // Greetings, alone or with a how are you after them
+  /^(hi|hello|hey|yo|sup|howdy|hiya|hola|whats up|wassup|good morning|good afternoon|good evening|good night|greetings)( there| cerebrum| nova)?( how are you| how are you doing| hows it going)?$/,
+  // Identity and meta questions about the product itself
+  /^who (made|created|built|designed|develops|developed|owns|runs) (you|u|cerebrum|this)( and why)?$/,
+  /^who is behind (you|cerebrum|this)$/,
+  /^(who|what) (are|r) (you|u)( really)?$/,
+  /^what is (this|cerebrum)$/,
+  /^tell me about (yourself|you|cerebrum)$/,
+  /^(whats cerebrum|whats this|whats your (name|deal|purpose|story))$/,
+  /^(introduce yourself|describe yourself)$/,
+  /^(who|what) (is|are) (your|ur) (creator|maker|owner|dev|developer)$/,
+  // How the product works
+  /^how (do|does) (you|this|cerebrum|it) work( exactly| in general)?$/,
+  /^how (are|r) (you|u) (built|made|trained)$/,
+  /^what (model|ai|llm) (do|does) (you|cerebrum) use$/,
+  /^what (powers|drives|runs) (you|this|cerebrum)$/,
+  // Comparisons with other tools
+  /^are you (chatgpt|gemini|claude|copilot|gpt|perplexity|elicit|consensus)$/,
+  /^(how are you different|what makes you different|why (should i|would i) use (you|this|cerebrum))( from (chatgpt|gemini|claude|perplexity|google scholar))?$/,
+  /^((cerebrum|you|this) )?vs (chatgpt|gemini|claude|perplexity|google scholar)$/,
+  // Trust in the product and its papers
+  /^are (these|the) (real|actual|legit) (papers|sources|citations)$/,
+  /^is this (real|legit|a scam|trustworthy|reliable)$/,
+  /^can i (trust|cite) (this|these|you|cerebrum)( in (my|a) (paper|essay|assignment|work))?$/,
+  /^can i use (you|cerebrum|this (site|app|tool))$/,
+  /^do you (make up|fabricate|hallucinate|invent) (papers|sources|citations)$/,
+  // Existential
+  /^(what is |whats )?(the )?meaning of life$/,
+  /^are you (sentient|alive|conscious|aware|self aware)$/,
+  /^do you have (feelings|emotions|a soul|consciousness)$/,
+  // Feedback, with nothing substantive after it
+  /^(thanks|thank you|thx|ty|much appreciated|cheers|appreciate it|love it|this is helpful)( so much| a lot| cerebrum| nova| for (that|this|the help|your help))?$/,
+  /^(thanks|thank you) (that|this) (helped|was helpful)$/,
+  /^(you suck|this sucks|youre bad|this is bad|you are bad|this is garbage|this is trash|terrible|worst)$/,
+  /^(youre great|youre awesome|this is great|this rocks|nice|cool|great|awesome|amazing|impressive|wow|incredible|perfect|interesting|damn|nvm|never mind)$/,
+  // Farewells
+  /^(bye|goodbye|good bye|see ya|later|peace|im done|im leaving|gotta go|cya|gtg)( cerebrum| nova| for now)?$/,
+  // Capabilities and help with the product itself. Help with a
+  // topic after it is a science question and falls through.
+  /^what (can|do) (you|u) do( for me| here)?$/,
+  /^what are your (capabilities|features|abilities)$/,
+  /^(help( me| please)?|how do i use this)$/,
+  /^(can|could) (you|u) (help|assist)( me| us)?( please)?$/,
+  // Fun. The object carries the intent, so a topic tail is fine.
+  /^(tell me a joke|joke|make me laugh)( .*)?$/,
+  /^(42|whats 42)$/,
+  /^cerebrum$/,
+  // Personal questions directed at Cerebrum
+  /^how (are|r) (you|u)( doing| today)?$/,
+  /^(hows it going|how you doing|you good|you there|u there)$/,
+  /^how('s| is| was) (your|ur) (day|morning|evening|night|week)( going)?$/,
+  /^how was your (day|morning|evening|night|week)$/,
+  /^(are you|r u) (ok|okay|good|fine|happy|sad|tired|bored|real)$/,
+  /^(do you|can you) (like|love|hate|miss)( .*)?$/,
+  /^(do you|can you) (feel|want|remember me|know me)$/,
+  /^(i love you|i hate you|i like you|i miss you|youre (cute|hot|funny|smart|dumb|stupid))$/,
+  /^whats your (favorite|fav)( .*)?$/,
+  /^whats your (opinion|take|view|thought)( on (this|that))?$/,
+  /^how do you feel( today)?$/,
+  /^whats on your mind$/,
+  // Requests outside science. The object carries the intent.
+  /^(recommend|suggest) (me )?(a |some )?(movie|book|song|show|game|restaurant|place|gift)( .*)?$/,
+  /^(write|tell) (me )?(a |some )?(poem|story|essay|song|joke|riddle)( .*)?$/,
+  /^(sing|play)( me)?( a| the)? (song|tune|game|music)$/,
+  /^(play|sing|dance|draw|paint)( for me| something)?$/,
+  // Fillers and short replies
+  /^(ok|okay|k|sure|alright|got it|i see|makes sense|hm|hmm|huh|lol|lmao|haha|omg)$/,
+  /^(yes|no|yeah|yep|nope|nah|yea|ya)$/,
+  /^(sorry|my bad|oops)( about that| cerebrum| nova)?$/,
+  // A feeling being reported. The tail is the vent itself, and
+  // isVentingConversational above guards the symptom shapes.
+  /^im (sad|happy|bored|tired|lonely|angry|scared|stressed|depressed|anxious)( .*)?$/,
+];
+
+export function isConversationalQuery(query) {
+  const small = String(query || "")
+    .toLowerCase()
+    .replace(/[’]/g, "'")
+    .replace(/[^a-z0-9\s']/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^please /, "")
+    .replace(/ please$/, "");
+  if (!small) return false;
+  if (isVentingConversational(small)) return true;
+  const matches = (s) => CONVERSATIONAL_PATTERNS.some((p) => p.test(s));
+  if (matches(small)) return true;
+  // A greeting, thanks, or filler in front of a whole small talk
+  // question is still small talk. The rest has to match on its
+  // own, so "hi, what causes a fever" falls through.
+  const compound = small.match(
+    /^(?:hi|hello|hey|thanks|thank you|ok|okay|so|well)(?: cerebrum| nova)? (.+)$/
+  );
+  if (compound && matches(compound[1])) return true;
+  // Two whole small talk halves joined by "and" stay small talk.
+  // "tell me about yourself and mitochondria" does not, because
+  // the second half matches nothing on its own.
+  const halves = small.split(" and ");
+  if (halves.length === 2 && matches(halves[0]) && matches(halves[1])) return true;
+  return false;
+}
+
 export async function onRequest(context) {
   // The subrequest ledger for this invocation is created HERE, not
   // in the pipeline: the rate limit checks and the retention sweep
@@ -35113,6 +35228,31 @@ export async function onRequest(context) {
     });
   }
 
+  // Basic body validation before rate limit counting (afternoon
+  // Dec 19 2026, lane A, laneD M2 server half). The count used to
+  // run before the body was even parsed, so malformed, empty, and
+  // oversize requests spent a real visitor bucket, and on a shared
+  // address garbage from one sender could lock out the next person.
+  // The body is read once here, capped at the same 4 MiB as before,
+  // and handed to the pipeline on shared so nothing is parsed
+  // twice. Only a request carrying a query or an image reaches the
+  // limiter below, so valid traffic keeps the full abuse
+  // protection and the same 429 shape with Retry After. A stream
+  // request with a garbage body gets the plain 400 or 413 here,
+  // the same way a limited stream request already got a plain 429
+  // before the stream opened.
+  const { readJsonBody } = await import("../lib/http.js");
+  const parsedBodyResult = await readJsonBody(request, secureCors, 4 * 1024 * 1024);
+  if (!parsedBodyResult.ok) return parsedBodyResult.response;
+  const parsedBody = parsedBodyResult.body;
+  const hasQueryText = typeof parsedBody.query === "string" && parsedBody.query.trim().length > 0;
+  const hasImageBody = typeof parsedBody.image === "string" && parsedBody.image.startsWith("data:image/");
+  if (!hasQueryText && !hasImageBody) {
+    return new Response(JSON.stringify({ error: "No query provided." }), {
+      status: 400, headers: secureCors,
+    });
+  }
+
   // Rate limit by client IP.
   /* X-Forwarded-For is client-settable, so honouring it let anyone reset
    * their own bucket by changing a header. The key is hashed so the limiter's
@@ -35152,7 +35292,7 @@ export async function onRequest(context) {
   // POST /api/search?stream=1 returns text/event-stream emitting the
   // pipeline's real stage transitions as they happen. The single-fetch
   // path below is unchanged and remains the default + fallback.
-  const shared = { requestDeadline, msLeft, secureCors, requestT0, ledger };
+  const shared = { requestDeadline, msLeft, secureCors, requestT0, ledger, parsedBody };
   if (wantsStream(request)) {
     const sse = createSseStream({ resumeFrom: parseLastEventId(request) });
     const requestId = contextRequestId(context);
@@ -35180,7 +35320,7 @@ export async function onRequest(context) {
 
 // ── The search pipeline, extracted verbatim from onRequest ─────────────
 // onRequest above keeps the request-scoped setup (deadline, CORS, method /
-// origin / rate-limit gates); everything from the try block down lives here
+// origin / body / rate-limit gates); everything from the try block down lives here
 // so the SSE path (?stream=1) can run the same pipeline while emitting
 // staged events. `pctx.hooks.onStage(name, payload)` is null on the
 // single-fetch path (zero overhead) and writes SSE frames on the stream
@@ -35229,7 +35369,14 @@ async function runSearchPipeline(pctx) {
     // optional attached image . cap it well above any legitimate request
     // but far below what could exhaust worker memory.
     const { readJsonBody } = await import("../lib/http.js");
-    const parsed = await readJsonBody(request, secureCors, 4 * 1024 * 1024);
+    // onRequest already read and validated this body before the
+    // rate limit count and handed it over on shared. The direct
+    // read stays for a caller that reaches the pipeline without
+    // going through onRequest.
+    const sharedParsedBody = pctx && pctx.shared ? pctx.shared.parsedBody : null;
+    const parsed = sharedParsedBody && typeof sharedParsedBody === "object"
+      ? { ok: true, body: sharedParsedBody }
+      : await readJsonBody(request, secureCors, 4 * 1024 * 1024);
     if (!parsed.ok) return parsed.response;
     const body = parsed.body;
     let query = typeof body.query === "string" ? body.query.trim() : "";
@@ -35424,7 +35571,14 @@ async function runSearchPipeline(pctx) {
       // gated and metered exactly like the main pipeline: the free bucket
       // covers ALL AI surfaces, and a capped caller gets the honest nudge
       // instead of a silent inference burn.
-      const burnsInference = action !== "sources";
+      // With no previous answer there is nothing to transform:
+      // answerFromContext returns a canned ask a question first
+      // reply and no model runs. That reply is neither gated nor
+      // metered (afternoon Dec 19 2026, lane A, laneD L1). It used
+      // to spend a free AI answer, and a capped caller got the cap
+      // message for a reply that burned nothing.
+      const hadPreviousAnswer = !!previousAnswer(body.history);
+      const burnsInference = action !== "sources" && hadPreviousAnswer;
       if (burnsInference && !aiSynthesisAllowed) {
         return new Response(JSON.stringify({
           answer: aiGate.kind === "anonymous"
@@ -35437,7 +35591,9 @@ async function runSearchPipeline(pctx) {
       const contextual = await answerFromContext(query, body.history, env, action, ledger);
       if (!contextual) return new Response(JSON.stringify({ error: "That follow-up did not run. No new search was started, and the conversation above is unchanged." }), { status: 503, headers: { ...cors, "Cache-Control": "no-store" } });
       contextual.answer = cleanAIResponse(contextual.answer);
-      if (burnsInference) {
+      // Meter only when a previous answer existed and real model
+      // text came back, the same guard the persona branch uses.
+      if (burnsInference && contextual.answer && contextual.answer.trim()) {
         await meterAiAnswer();
         contextual.aiQuota = aiQuotaPayload();
       }
@@ -35446,107 +35602,11 @@ async function runSearchPipeline(pctx) {
     const action = !hasImage && !body.scopedSource && !body.stressFilter && !body.stressExclude && contextAction(query);
     if (action) return await respondFromContext(action);
 
-    // Special query shortcuts . small moments of personality.
-    // These must catch EVERY non-science query before it reaches the search
-    // pipeline. "Who made you and why" was being treated as a species-name
-    // search because the regex required an exact match and didn't handle
-    // the trailing "and why". Now we use .test() with loose patterns.
-    const small = query.toLowerCase().replace(/[^a-z0-9\s?!,.']/g, "").replace(/\s+/g, " ").trim();
-    const specialAnswer = (text) => new Response(
-      JSON.stringify({ answer: text, sources: [], videos: [], source: "Cerebrum" }),
-      { status: 200, headers: cors }
-    );
-
-    // ════════════════════════════════════════════════════════════════
-    // CONVERSATIONAL DETECTION . Dynamic LLM Persona (v4)
-    //
-    // Instead of hardcoded string responses, we detect conversational
-    // intent and route to the LLM with a specialized persona prompt.
-    // This makes every response unique, context-aware, and witty.
-    // ════════════════════════════════════════════════════════════════
-
-    const CONVERSATIONAL_PATTERNS = [
-      // Greetings
-      /^(hi|hello|hey|yo|sup|howdy|hiya|hola|whats up|wassup|good morning|good afternoon|good evening|greetings)\b/,
-      // Identity / meta
-      /who (made|created|built|designed|develops?|owns?|runs?|is behind)\b/,
-      /who (are|r) (you|u)\b/,
-      /what (are|r) (you|u)\b/,
-      /what is (this|cerebrum)\b/,
-      /tell me about (yourself|you|cerebrum)\b/,
-      /^(whats cerebrum|whats this|whats your (name|deal|purpose|story))\b/,
-      /^(introduce yourself|describe yourself)/,
-      // How it works
-      /how (do|does) (you|this|cerebrum|it) work\b/,
-      /how (are|r) (you|u) (built|made|trained)\b/,
-      /what (model|ai|llm) (do|does) (you|cerebrum) use\b/,
-      /what (powers|drives|runs) (you|this|cerebrum)\b/,
-      // Comparisons
-      /^(are you (chatgpt|gemini|claude|copilot|gpt|perplexity|elicit|consensus))\b/,
-      /^(how are you different|what makes you different|why (should i|would i) use (you|this|cerebrum))\b/,
-      /vs (chatgpt|gemini|claude|perplexity|google scholar)\b/,
-      // Trust / legitimacy
-      /are (these|the) (real|actual|legit) (papers|sources|citations)\b/,
-      /is this (real|legit|a scam|trustworthy|reliable)\b/,
-      /can i (trust|cite|use) (this|these|you|cerebrum)\b/,
-      /do you (make up|fabricate|hallucinate|invent) (papers|sources|citations)\b/,
-      // Existential
-      /meaning of life\b/,
-      /are you (sentient|alive|conscious|aware|self aware)\b/,
-      /do you have (feelings|emotions|a soul|consciousness)\b/,
-      // Feedback
-      /^(thanks|thank you|thx|ty|much appreciated|cheers|appreciate it|love it|this is helpful)\b/,
-      /^(you suck|this sucks|youre bad|this is bad|you are bad|this is garbage|this is trash|terrible|worst)\b/,
-      /^(youre great|youre awesome|this is great|this rocks|nice|cool|great|awesome|amazing|impressive|wow|incredible)\b/,
-      // Farewells
-      /^(bye|goodbye|good bye|see ya|later|peace|im done|im leaving|gotta go|cya)\b/,
-      // Capabilities
-      /what can you do\b/,
-      /what are your (capabilities|features|abilities)\b/,
-      /^(help|how do i use this)\b/,
-      // Fun
-      /^(tell me a joke|joke|make me laugh)/,
-      /^(42|whats 42)\b/,
-      /^cerebrum\s*$/,
-      // Personal questions directed at Cerebrum
-      /^how (are|r|was) (you|u|your)\b/,
-      /^how('s| is| was) (your|ur)\b/,
-      /^(are you|r u) (ok|okay|good|fine|happy|sad|tired|bored|real)\b/,
-      /^(do you|can you) (like|love|hate|feel|think|want|remember|know me|miss)\b/,
-      /^(i love you|i hate you|i like you|i miss you|youre (cute|hot|funny|smart|dumb|stupid))\b/,
-      /^(whats your (favorite|fav|opinion|take|view|thought))\b/,
-      /^how do you feel\b/,
-      /^whats on your mind\b/,
-      // Non-scientific requests
-      /^(recommend|suggest) (me )?(a |some )?(movie|book|song|show|game|restaurant|place|gift)/,
-      /^(write|tell) (me )?(a |some )?(poem|story|essay|song|joke|riddle)/,
-      /^(play|sing|dance|draw|paint)\b/,
-      // Conversational fillers
-      /^(ok|okay|k|sure|alright|got it|i see|makes sense|hm|hmm|huh|lol|lmao|haha|omg)\s*$/,
-      /^(yes|no|yeah|yep|nope|nah|yea|ya)\s*$/,
-      // Emotional venting (not scientific). The bare "i feel"
-      // opener that used to sit here is gone (2026-11-02,
-      // search fix wave, Lane D): it routed symptom questions
-      // to the persona responder before search. Venting is
-      // judged by isVentingConversational below, which requires
-      // an emotion word after "i feel" and yields to a symptom
-      // question carrying a why, how, or what.
-      /^(im (sad|happy|bored|tired|lonely|angry|scared|stressed|depressed|anxious))\b/,
-      // Commit 62 . additions from real usage. Each of these previously fell
-      // through to a literature search and came back as a failed paper hunt.
-      /^(how (are|r) (you|u|ya)|hows it going|how you doing|you good|you there|u there)\b/,
-      /^(thanks|thank you|ty|thx|appreciate it|cheers|much appreciated)\b/,
-      /^(nice|cool|awesome|great|perfect|amazing|interesting|wow|damn|nvm|never mind)\s*[.!]?\s*$/,
-      /^(good (morning|night|evening|afternoon))\b/,
-      /^(can|could) (you|u) (help|assist)\b/,
-      /^(what (can|do) (you|u) do|what are your (features|capabilities)|help)\s*[?.!]?\s*$/,
-      /^(bye|goodbye|see ya|later|gtg|good night)\b/,
-      /^(sorry|my bad|oops)\b/,
-      /^(who|what) (is|are) (your|ur) (creator|maker|owner|dev|developer)\b/,
-    ];
-
-    const isConversational = CONVERSATIONAL_PATTERNS.some(p => p.test(small))
-      || isVentingConversational(small);
+    // Conversational detection. Genuine small talk about the
+    // product or Nova herself routes to the persona responder.
+    // A science tail after a small talk opener falls through to
+    // retrieval. See isConversationalQuery for the whole rule.
+    const isConversational = isConversationalQuery(query);
 
     if (isConversational) {
       // Commit 62 . the persona responder moved to a module-level function

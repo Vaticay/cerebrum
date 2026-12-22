@@ -101,7 +101,8 @@ await test("the masthead names the summarizer in human terms", () => {
 });
 
 await test("the shelf shows every stored document, with dates", () => {
-  assert.ok(appSrc.includes("recentDocs.slice(0, 8)"), "shelf still hides stored documents");
+  assert.ok(appSrc.includes("recentDocs.map((d) =>"), "shelf does not render stored documents");
+  assert.ok(!appSrc.includes("recentDocs.slice(0, 8)"), "shelf still hides stored documents past eight");
 });
 
 await test("a partial analysis resumes from its finished sections", () => {

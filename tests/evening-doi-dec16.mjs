@@ -35,7 +35,7 @@ function claimDoi(doi) {
     return r.doi;
   }
   assert.equal(r.state, "cannot check", JSON.stringify(doi));
-  assert.equal(r.reason, "That DOI does not look complete. Check it and try again.", JSON.stringify(doi));
+  assert.equal(r.reason, String(doi || "").trim() ? "That DOI does not look complete. Check it and try again." : "No DOI is written for this claim yet. Write the DOI of the paper this claim rests on, then check again.", JSON.stringify(doi));
   return null;
 }
 

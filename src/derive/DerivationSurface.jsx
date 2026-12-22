@@ -10,6 +10,7 @@ import {
 import { plantedProblem, claimCases } from "./deriveFixture.js";
 import { offsetForResult, faultSentence, nextScars, unverifiedAfterBreak } from "./brokenLine.mjs";
 import { propagateChain } from "./propagate.mjs";
+import * as deriveStore from "./deriveStore.js";
 
 /* Derivation surface, The Broken Line, round two.
  *
@@ -74,7 +75,7 @@ import { propagateChain } from "./propagate.mjs";
 
 const CSS = `
 .dv{
-  --ink:var(--bl-ink); --ink-soft:var(--bl-ink-2); --ink-faint:#8f8674;
+  --ink:var(--bl-ink); --ink-soft:var(--bl-ink-2); --ink-faint:var(--bl-ink-2);
   --hairline:#e3dccb; --card:#fffdf8; --card2:#f7f2e7; --edge:#ddd3bd;
   --accent:#8a6618; --rust:#b45a32; --sage:#5f7350; --gold:#8a6618;
   --font:var(--bl-font-ui); --serif:var(--bl-font-display); --mono:var(--bl-font-mono);
@@ -118,7 +119,7 @@ const CSS = `
 .dv .dv-broken-row .dv-rulecell::before{background:var(--rust)}
 .dv .dv-unverified .dv-no{color:var(--ink-faint)}
 .dv .dv-steptools{display:flex;gap:18px;margin-top:4px}
-.dv .dv-remove{font-size:13.5px;color:var(--ink-faint);text-decoration:underline;text-underline-offset:3px;padding:6px 0;min-height:32px}
+.dv .dv-remove{font-size:13.5px;color:var(--ink-faint);text-decoration:underline;text-underline-offset:3px;padding:6px 0;min-height:44px;display:inline-flex;align-items:center}
 .dv .dv-rulecell.dv-dashed::before{width:0;background:none;border-left:2px dashed var(--ink-faint)}
 .dv .dv-rulecell.dv-gapcell::before{display:none}
 .dv .dv-scar{position:absolute;left:2px;top:2px;width:22px;height:5px;border-radius:3px;background:var(--gold)}
@@ -129,7 +130,7 @@ const CSS = `
 .dv .dv-row:last-child .dv-main{border-bottom:none}
 .dv .dv-stepline{display:flex;align-items:baseline;gap:14px}
 .dv .dv-no{font-family:var(--mono);font-size:13px;color:var(--ink-faint);flex:none;width:28px}
-.dv .dv-checked .dv-no{color:var(--sage)}
+.dv .dv-supported .dv-no{color:var(--sage)}
 .dv .dv-broken-no{color:var(--rust) !important}
 .dv input.dv-stmt{flex:1;min-width:0;font-family:var(--mono);font-size:18px;color:var(--ink);
   background:transparent;border:none;outline:none;padding:4px 0;min-height:36px}
@@ -143,6 +144,12 @@ const CSS = `
 .dv textarea.dv-just{resize:none;overflow:hidden;field-sizing:content;line-height:1.5}
 .dv input.dv-just::placeholder,.dv textarea.dv-just::placeholder{color:var(--ink-faint)}
 .dv .dv-note{font-size:15px;color:var(--ink-soft);margin-top:8px;max-width:64ch;line-height:1.55}
+.dv .dv-supportednote{margin-top:6px}
+.dv .dv-supportednote .dv-tag{color:var(--sage)}
+.dv .dv-checkagain{font-size:14px;font-weight:500;color:var(--gold);border:1px solid var(--gold);border-radius:999px;padding:9px 16px;min-height:44px;margin-left:12px;vertical-align:middle}
+.dv .dv-restson{display:flex;flex-direction:column;gap:4px;margin-top:8px;font-size:13.5px;color:var(--ink-soft)}
+.dv .dv-restson select{font-family:inherit;font-size:14px;color:var(--ink);background:var(--card);border:1px solid var(--edge);border-radius:10px;padding:8px 10px;min-height:44px;max-width:100%}
+.dv .dv-evmeta a{color:var(--gold);text-underline-offset:3px}
 .dv .dv-note .dv-tag{font-size:11.5px;font-weight:500;letter-spacing:.12em;text-transform:uppercase;color:var(--gold);margin-right:10px}
 .dv .dv-breakrow{display:flex;align-items:stretch;flex-wrap:wrap;background:rgba(217,138,95,0.09);border:1px solid rgba(217,138,95,0.35);border-radius:14px;margin:12px -10px;padding:4px 10px}
 .dv .dv-breaknote{flex:1 1 260px;order:2;padding:14px 18px 16px 8px}
@@ -227,7 +234,7 @@ function BreakRow({ result, reveal, onReveal, onDispute, disputed, offset }) {
     <div className="dv-breakrow">
       <div className="dv-breaknote">
         <p className="dv-nova">Nova</p>
-        <p className="dv-fault">{faultSentence(result)}</p>
+        <p className="dv-fault" aria-live="polite">{faultSentence(result)}</p>
         {disputed ? (
           <p className="dv-disputednote">Disputed. The dispute stays on this working and nothing else happens.</p>
         ) : (
@@ -336,7 +343,8 @@ function cutHandlers(current, cap, setNote) {
  * unbalanced one at the end is citation punctuation and goes. */
 function normalizeDoiForLookup(raw) {
   let d = String(raw || "").trim();
-  const link = d.match(/^https?:\/\/(www\.)?(dx\.)?doi\.org\//i);
+  if (d.startsWith("(") && d.endsWith(")")) d = d.slice(1, -1).trim();
+  const link = d.match(/^(?:https?:\/\/)?(www\.)?(dx\.)?doi\.org\//i);
   if (link) {
     d = d.slice(link[0].length);
     const cut = d.search(/[?#]/);
@@ -414,17 +422,208 @@ function shouldClearJustification(current, loadedExample) {
   return Boolean(loadedExample) && String(current || "") === loadedExample;
 }
 
-/* Citing paper details for one evidence row. Only the parts that
- * exist are joined, so a row with missing metadata never prints
- * bare punctuation. */
-function citingMeta(item) {
+/* Evening wave Dec 19 2026 helpers. Each one is pure, so the pin
+ * suite can extract and run it against the shipped words. */
+
+/* A save result only speaks when it is explicit. False, or an
+ * object saying not ok or not saved, is a failure. Silence from
+ * a store shape that returns nothing proves nothing. */
+export function saveResultFailed(result) {
+  if (result === false) return true;
+  if (result && typeof result === "object") {
+    return result.ok === false || result.saved === false;
+  }
+  return false;
+}
+
+/* The claim form store contract from the sibling store lane:
+ * saveClaimForm(form), loadClaimForm(), and clearClaimForm(),
+ * each returning a save result where a write happens. The names
+ * are read through a guarded adapter, so a tree where the store
+ * half has not landed yet keeps working and claims no keeping it
+ * did not do. The coordinator reconciles the exact names. */
+function normalizeClaimForm(raw) {
+  let form = raw;
+  if (form && typeof form === "object" && !Array.isArray(form)) {
+    if (form.claimForm && typeof form.claimForm === "object") form = form.claimForm;
+    else if (form.form && typeof form.form === "object") form = form.form;
+  }
+  if (!form || typeof form !== "object" || Array.isArray(form)) return null;
+  const source = form.source && typeof form.source === "object" ? form.source : {};
+  const statement = typeof form.statement === "string" ? form.statement : null;
+  const justification = typeof form.justification === "string" ? form.justification : "";
+  const doi = typeof form.doi === "string" ? form.doi
+    : typeof source.doi === "string" ? source.doi : null;
+  const title = typeof form.title === "string" ? form.title
+    : typeof source.title === "string" ? source.title : "";
+  if (statement === null || doi === null) return null;
+  return {
+    statement: statement.slice(0, 4000),
+    justification: justification.slice(0, 4000),
+    doi: doi.slice(0, 300),
+    title: title.slice(0, 4000),
+  };
+}
+function loadStoredClaimForm() {
+  if (typeof deriveStore.loadClaimForm !== "function") return null;
+  try {
+    return normalizeClaimForm(deriveStore.loadClaimForm());
+  } catch {
+    return null;
+  }
+}
+function saveStoredClaimForm(form) {
+  if (typeof deriveStore.saveClaimForm !== "function") return null;
+  try {
+    return deriveStore.saveClaimForm({
+      statement: form.statement,
+      justification: form.justification || "",
+      doi: form.doi,
+      title: form.title || "",
+    });
+  } catch {
+    return false;
+  }
+}
+function clearStoredClaimForm() {
+  if (typeof deriveStore.clearClaimForm !== "function") return null;
+  try {
+    return deriveStore.clearClaimForm();
+  } catch {
+    return false;
+  }
+}
+/* The form reads as an example while its claim and paper still
+ * match a worked example. Editing either one makes it the reader
+ * own form, whatever the reason field holds. */
+function isExampleClaimForm(form, cases) {
+  if (!form || !Array.isArray(cases)) return false;
+  return cases.some((c) => c && c.step &&
+    form.statement === c.step.statement &&
+    form.doi === (c.step.source ? c.step.source.doi : "") &&
+    (form.justification || "") === (c.step.justification || ""));
+}
+
+/* The supported word stands alone on later lines. The first line
+ * is taken as given, and that truth is shown in its own reason
+ * instead of wearing the same quiet word as a checked line. */
+function supportedNoteText(result) {
+  if (!result || result.state !== "supported") return "";
+  const reason = typeof result.reason === "string" ? result.reason : "";
+  if (result.rule === "starting line taken as given" || /taken as given/.test(reason)) {
+    return reason;
+  }
+  return "";
+}
+
+/* What a chain line can rest on: nothing yet, or a line above
+ * it. A support that a move left below the line stays in the
+ * list, named by its place, so the reader can see the strand
+ * and pick a line above instead. */
+function restsOnOptions(steps, index) {
+  const list = Array.isArray(steps) ? steps : [];
+  const current = list[index] && Array.isArray(list[index].restsOn)
+    ? list[index].restsOn[0] : null;
+  const options = [{ value: "", label: "Nothing yet" }];
+  list.forEach((step, j) => {
+    if (!step || j === index) return;
+    if (j > index && step.id !== current) return;
+    const kind = step.kind === "claim" ? "the claim"
+      : step.kind === "note" ? "the note" : "the step";
+    options.push({
+      value: step.id,
+      label: "Step " + (j + 1) + ", " + kind + (j > index ? ", below this line" : ""),
+    });
+  });
+  if (current && !list.some((step) => step && step.id === current)) {
+    options.push({ value: current, label: "A line that is gone" });
+  }
+  return options;
+}
+function applyRestsOn(steps, index, targetId) {
+  const list = Array.isArray(steps) ? steps : [];
+  return list.map((step, j) => (j === index
+    ? { ...step, restsOn: targetId ? [targetId] : [] }
+    : step));
+}
+/* A claim added back goes above the lines, so every line can
+ * rest on it through the picker. */
+function withAddedClaim(steps, id) {
+  const list = Array.isArray(steps) ? steps : [];
+  return [
+    {
+      id,
+      kind: "claim",
+      statement: "",
+      justification: "",
+      source: { doi: "", title: "" },
+      restsOn: [],
+    },
+    ...list,
+  ];
+}
+
+/* Why a claim check did not come back, in the words the answer
+ * itself gives. A rate limit and an offline browser are not a
+ * server failure and are not named as one. */
+function claimFailureKind(status, data, online) {
+  const code = data && typeof data === "object"
+    ? data.code || (data.error && typeof data.error === "object" ? data.error.code : "")
+    : "";
+  if (status === 429 || code === "rate_limited") return "rate limit";
+  if (online === false) return "offline";
+  return "failed";
+}
+function claimFailureText(kind) {
+  if (kind === "rate limit") {
+    return "Too many checks were asked for just now, so nothing was decided about this claim. Wait a bit, then check again.";
+  }
+  if (kind === "offline") {
+    return "You are offline, so nothing was decided about this claim. When you are back online, check again.";
+  }
+  return "The check did not come back, so nothing was decided about this claim.";
+}
+function browserOnline() {
+  return typeof navigator === "undefined" || navigator.onLine !== false;
+}
+
+/* The evidence note when the DOI cannot be read yet. An empty
+ * field is named as empty, not as an incomplete DOI. */
+function evidenceDoiNoteText(doi) {
+  if (!String(doi || "").trim()) {
+    return "Add the paper DOI and the evidence can be collected.";
+  }
+  if (!normalizeDoiForLookup(doi)) {
+    return "No evidence can be collected until the DOI is complete.";
+  }
+  return "";
+}
+/* A citing DOI that reads as a DOI links to its paper. One that
+ * does not read stays plain text, never a guessed link. */
+function citingDoiHref(item) {
+  const raw = item && item.citing ? item.citing.doi : "";
+  const doi = normalizeDoiForLookup(raw);
+  return doi ? "https://doi.org/" + doi : null;
+}
+function citingMetaWithoutDoi(item) {
   const citing = (item && item.citing) || {};
   const present = (v) => v != null && String(v).trim() !== "";
   let text = "";
   if (present(citing.title)) text += citing.title;
   if (present(citing.year)) text += (text ? ", " : "") + citing.year;
-  if (present(citing.doi)) text += (text ? " · " : "") + citing.doi;
-  return text || "Citing paper details not recorded.";
+  return text;
+}
+
+/* One plain note when this browser would not keep the working.
+ * It stands on every mode, chain included, and says what to do. */
+function SaveFailedNote({ failed }) {
+  if (!failed) return null;
+  return (
+    <p className="dv-note" role="status" style={{ marginTop: 12 }}>
+      <span className="dv-tag">Saving</span>
+      This browser would not keep this working. Copy your steps somewhere safe before you leave this page.
+    </p>
+  );
 }
 
 /* The denominator under a claim verdict (panel wave, 2026-11-29).
@@ -433,12 +632,12 @@ function citingMeta(item) {
  * paper, stance by stance, and name the collecting state plainly
  * when nothing is held yet. The counts are the endpoint's, over
  * the full stored set, never the page's own arithmetic. */
-function EvidenceCounts({ data, evidence, doi }) {
-  if (doi !== undefined && !normalizeDoiForLookup(doi)) {
+function EvidenceCounts({ data, evidence, doi, onCheckAgain = null }) {
+  if (doi !== undefined && evidenceDoiNoteText(doi)) {
     return (
       <p className="dv-note">
         <span className="dv-tag">Evidence</span>
-        No evidence can be collected until the DOI is complete.
+        {evidenceDoiNoteText(doi)}
       </p>
     );
   }
@@ -469,6 +668,9 @@ function EvidenceCounts({ data, evidence, doi }) {
     <p className="dv-note">
       <span className="dv-tag">Evidence</span>
       {text}
+      {onCheckAgain && ev.status === "collecting" ? (
+        <button type="button" className="dv-checkagain" onClick={onCheckAgain}>Check again</button>
+      ) : null}
     </p>
   );
 }
@@ -483,7 +685,7 @@ function EvidenceCounts({ data, evidence, doi }) {
  * heaviest at the claim and lighter down the chain. A mend is a
  * recheck that passes, and it leaves its scar and its history on
  * the stored working like any other mend here. */
-function ChainWorking({ problem, theme = "light", onWork = null }) {
+function ChainWorking({ problem, theme = "light", onWork = null, saveFailed = false }) {
   const [steps, setSteps] = useState(() => problem.steps.map((s) => ({ ...s })));
   /* The loaded example reason, when this working opened as the
    * starter example. A stored working carries the reader reason,
@@ -498,6 +700,7 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
   })());
   const [cutNotes, setCutNotes] = useState({});
   const [claimDataStored, setClaimData] = useState(null);
+  const [chainRetry, setChainRetry] = useState(0);
   const [scars, setScars] = useState(() => (Array.isArray(problem.scars) ? [...problem.scars] : []));
   const [disputed, setDisputed] = useState(() => {
     const o = {};
@@ -530,6 +733,7 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
      * cleanup stop everything when the key changes. */
     const load = async () => {
       let failed = false;
+      let failureKind = "";
       let evidence = null;
       try {
         const res = await fetch("/api/stepcheck", {
@@ -545,20 +749,26 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
             }],
           }),
         });
-        const data = res ? await res.json() : null;
+        const data = res ? await res.json().catch(() => null) : null;
         if (cancelled) return;
         const result = data && Array.isArray(data.results) ? data.results[0] : null;
         const doi = normalizeDoiForLookup(claimStep.source ? claimStep.source.doi : null);
         evidence = (data && data.evidence && doi && data.evidence[doi]) || null;
         failed = !result;
-        setClaimData({ key, result: result || null, evidence, failed });
+        if (failed) failureKind = claimFailureKind(res ? res.status : 0, data, browserOnline());
+        setClaimData({ key, result: result || null, evidence, failed, failureKind });
       } catch {
         if (cancelled) return;
         failed = true;
-        setClaimData({ key, result: null, evidence: null, failed: true });
+        failureKind = claimFailureKind(0, null, browserOnline());
+        setClaimData({ key, result: null, evidence: null, failed: true, failureKind });
       }
       const collecting = Boolean(evidence && evidence.status === "collecting");
-      if (!cancelled && (collecting || failed) && tries < 2) {
+      /* A rate limit or an offline browser will not mend inside
+       * the poll window. The reader gets a Check again button
+       * instead of two burned retries. */
+      const mayPoll = failureKind !== "rate limit" && failureKind !== "offline";
+      if (!cancelled && mayPoll && (collecting || failed) && tries < 2) {
         tries += 1;
         timer = setTimeout(load, 25000);
       }
@@ -567,12 +777,14 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
     return () => { cancelled = true; if (timer) clearTimeout(timer); };
     // The claim key carries everything the check depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [claimKey]);
+  }, [claimKey, chainRetry]);
 
   const claimResult = claimStep && claimData ? claimData.result : null;
   const claimEvidence = claimStep && claimData && claimData.evidence
     ? claimData.evidence
     : { status: "collecting", counts: null, items: [] };
+  const chainCollecting = Boolean(claimStep && claimData && !claimData.failed &&
+    claimEvidence.status === "collecting");
   const states = useMemo(() => propagateChain(steps, claimResult), [steps, claimResult]);
 
   const prevBrokenRef = useRef(null);
@@ -666,6 +878,16 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
     if (capped.length < DOI_CAP) clearCutNote(claimIdx + ":doi");
     const doiChanged = claimStep && capped !== (claimStep.source ? claimStep.source.doi : "");
     if (doiChanged) setClaimData(null);
+    /* The dispute belonged to the old paper. A new paper gets a
+     * fresh check, the same rule a statement edit follows. */
+    if (doiChanged) {
+      setDisputed((prev) => {
+        if (!prev[claimIdx]) return prev;
+        const next = { ...prev };
+        delete next[claimIdx];
+        return next;
+      });
+    }
     setSteps((prev) => prev.map((s, j) => (j === claimIdx
       ? {
           ...s,
@@ -754,15 +976,29 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
     ]);
   };
 
+  const addClaimBack = () => {
+    if (claimStep || steps.length >= STEP_CAP) return;
+    const id = "chainclaim" + Date.now().toString(36) + steps.length;
+    setSteps((prev) => (prev.some((s) => s.kind === "claim") || prev.length >= STEP_CAP
+      ? prev
+      : withAddedClaim(prev, id)));
+    /* Positional records move down with their lines. */
+    const shiftUp = (obj) => {
+      const next = {};
+      for (const k of Object.keys(obj || {})) next[Number(k) + 1] = obj[k];
+      return next;
+    };
+    setDisputed((prev) => shiftUp(prev));
+    setScars((cur) => cur.map((n) => n + 1));
+    if (prevBrokenRef.current) {
+      prevBrokenRef.current = prevBrokenRef.current.map((n) => n + 1);
+    }
+    setCutNotes({});
+  };
+
   const firstBroken = states.findIndex((st) => st.state === "broken");
   const shiftOffset = firstBroken >= 0 ? states[firstBroken].offset : 0;
   const kindLabel = (s) => (s.kind === "claim" ? "Claim" : s.kind === "note" ? "Note" : "Step");
-  const restsLabel = (s) => {
-    if (!Array.isArray(s.restsOn) || !s.restsOn.length) return "";
-    const target = steps.find((t) => t.id === s.restsOn[0]);
-    if (!target) return "";
-    return target.kind === "claim" ? "Rests on the claim" : target.kind === "note" ? "Rests on the note" : "Rests on the step above";
-  };
 
   return (
     <div className="dv" data-theme={theme}>
@@ -779,21 +1015,38 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
             This is an example. Every step on it is yours to change, including the claim and its paper.
           </p>
         ) : null}
+        <SaveFailedNote failed={saveFailed} />
 
         <div className="dv-steps">
           {steps.map((s, i) => {
             const st = states[i];
             const isBroken = st.state === "broken";
             const isCannot = st.state === "cannot check";
+            const isSupported = st.state === "supported";
             const shifted = firstBroken >= 0 && i > firstBroken;
             const rows = [];
             rows.push(
-              <div className={"dv-row dv-checked" + (isBroken ? " dv-broken-row" : "")} key={"row" + i}>
+              <div className={"dv-row dv-checked" + (isSupported ? " dv-supported" : "") + (isBroken ? " dv-broken-row" : "")} key={"row" + i}>
                 <div className="dv-marginsp dv-margin-meta">
                   <p className="dv-note" style={{ marginTop: 0 }}>
                     <span className="dv-tag">{kindLabel(s)}</span>
-                    {restsLabel(s)}
                   </p>
+                  {s.kind !== "claim" && (
+                    <label className="dv-restson">
+                      <span>Rests on</span>
+                      <select
+                        aria-label={"What step " + (i + 1) + " rests on"}
+                        value={Array.isArray(s.restsOn) && s.restsOn.length ? s.restsOn[0] : ""}
+                        onChange={(e) => setSteps((prev) => applyRestsOn(prev, i, e.target.value))}
+                      >
+                        {restsOnOptions(steps, i).map((option) => (
+                          <option key={option.value || "nothing"} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                 </div>
                 <div
                   className={"dv-rulecell dv-drawn" + (isCannot ? " dv-dashed" : "")}
@@ -880,19 +1133,26 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
                     </p>
                   )}
                   {s.kind === "claim" && claimData && claimData.failed && (
-                    <p className="dv-note">
+                    <p className="dv-note" aria-live="polite">
                       <span className="dv-tag">Cannot check</span>
-                      The check did not come back, so nothing was decided about this claim.
+                      {claimFailureText(claimData.failureKind)}
+                      <button type="button" className="dv-checkagain" onClick={() => setChainRetry((n) => n + 1)}>Check again</button>
                     </p>
                   )}
                   {isCannot && !(s.kind === "claim" && claimData && claimData.failed) && (
-                    <p className="dv-note">
+                    <p className="dv-note" aria-live="polite">
                       <span className="dv-tag">Cannot check</span>
                       {st.reason}
                     </p>
                   )}
+                  {st.state === "supported" && (
+                    <p className="dv-note dv-supportednote">
+                      <span className="dv-tag">Supported</span>
+                      {st.reason}
+                    </p>
+                  )}
                   {s.kind === "claim" && (
-                    <EvidenceCounts data={claimData} evidence={claimEvidence} doi={claimStep ? (claimStep.source ? claimStep.source.doi : "") : undefined} />
+                    <EvidenceCounts data={claimData} evidence={claimEvidence} doi={claimStep ? (claimStep.source ? claimStep.source.doi : "") : undefined} onCheckAgain={chainCollecting ? () => setChainRetry((n) => n + 1) : null} />
                   )}
                   <div className="dv-steptools">
                     {i > 0 && (
@@ -934,7 +1194,7 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
                 <div className="dv-breakrow" key={"gap" + i}>
                   <div className="dv-breaknote">
                     <p className="dv-nova">Nova</p>
-                    <p className="dv-fault">{st.reason}</p>
+                    <p className="dv-fault" aria-live="polite">{st.reason}</p>
                     {disputed[i] ? (
                       <p className="dv-disputednote">Disputed. The dispute stays on this working and nothing else happens.</p>
                     ) : (
@@ -965,6 +1225,11 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
           <button type="button" className="dv-add" onClick={addChainStep}>
             Add a step
           </button>
+          {!claimStep && (
+            <button type="button" className="dv-add" style={{ marginTop: 10 }} onClick={addClaimBack}>
+              Add a claim
+            </button>
+          )}
         </div>
         {steps.length >= STEP_CAP && (
           <p className="dv-note">
@@ -987,7 +1252,15 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
                       {item.stance}
                     </span>
                     {"  ·  "}
-                    {citingMeta(item)}
+                    {citingMetaWithoutDoi(item) || "Citing paper details not recorded."}
+                    {item.citing && item.citing.doi ? (
+                      <>
+                        {"  ·  "}
+                        {citingDoiHref(item) ? (
+                          <a href={citingDoiHref(item)} target="_blank" rel="noreferrer">{item.citing.doi}</a>
+                        ) : item.citing.doi}
+                      </>
+                    ) : null}
                   </p>
                 </div>
               </div>
@@ -1001,7 +1274,7 @@ function ChainWorking({ problem, theme = "light", onWork = null }) {
   );
 }
 
-export default function DerivationSurface({ problem = plantedProblem, demo = null, theme = "light", onWork = null, onMode = null, onStartBlank = null, onStartChain = null }) {
+export default function DerivationSurface({ problem = plantedProblem, demo = null, theme = "light", onWork = null, onMode = null, onStartBlank = null, onStartChain = null, saveFailed = false }) {
   const [mode, setMode] = useState(demo && demo.mode ? demo.mode : "algebra");
   /* The host hears which mode the surface is in (wave five,
    * 2026-12-07): the foot of the page offers "Mark these steps
@@ -1034,16 +1307,47 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
    * stands in the form, read live through the endpoint. The two
    * canned claims survive only as labeled examples that load
    * into this form. */
-  const [claimForm, setClaimForm] = useState(() => ({
-    statement: claimCases[0].step.statement,
-    justification: claimCases[0].step.justification || "",
-    doi: claimCases[0].step.source.doi,
-    title: claimCases[0].step.source.title || "",
-  }));
+  /* The reader own claim form comes back on mount when the store
+   * holds one (evening wave Dec 19 2026, hunter item H3). The
+   * sugar example is only the opening form when nothing of the
+   * reader own is kept. */
+  const [initialClaimForm] = useState(() => {
+    if (!demo) {
+      const stored = loadStoredClaimForm();
+      if (stored) return stored;
+    }
+    return {
+      statement: claimCases[0].step.statement,
+      justification: claimCases[0].step.justification || "",
+      doi: claimCases[0].step.source.doi,
+      title: claimCases[0].step.source.title || "",
+    };
+  });
+  const [claimForm, setClaimForm] = useState(initialClaimForm);
+  const [claimSaveFailed, setClaimSaveFailed] = useState(false);
   /* The reason the loaded example brought with it. Editing the
    * claim or the paper clears the reason only while it still
-   * reads as that example. A reason the reader wrote stays. */
-  const loadedExampleJustificationRef = useRef(claimCases[0].step.justification || "");
+   * reads as that example. A reason the reader wrote stays. A
+   * restored form brings no example reason with it. */
+  const loadedExampleJustificationRef = useRef(
+    isExampleClaimForm(initialClaimForm, claimCases)
+      ? initialClaimForm.justification || ""
+      : ""
+  );
+  const claimReadsAsExample = isExampleClaimForm(claimForm, claimCases);
+  /* Reader words are kept as they are written. The example
+   * itself is never saved as reader work, so loading an example
+   * and leaving returns to the example, not to a kept copy of
+   * it. A refused save is named on the surface. */
+  useEffect(() => {
+    if (demo) return;
+    if (isExampleClaimForm(claimForm, claimCases)) return;
+    const result = saveStoredClaimForm(claimForm);
+    if (saveResultFailed(result)) setClaimSaveFailed(true);
+    else if (result === true || (result && (result.ok === true || result.saved === true))) {
+      setClaimSaveFailed(false);
+    }
+  }, [claimForm, demo]);
   const [pasteNote, setPasteNote] = useState("");
   const [claimCutNotes, setClaimCutNotes] = useState({});
   const [claimReveal, setClaimReveal] = useState(0);
@@ -1092,6 +1396,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
    * cannot, the claim reads as unchecked and its evidence list is
    * empty. */
   const [claimDataStored, setClaimData] = useState(null);
+  const [claimRetry, setClaimRetry] = useState(0);
   const claimKey = claimForm.statement + "|" + claimForm.doi + "|" + (claimForm.justification || "");
   /* Same rule as the chain claim. A verdict is tagged with the
      claim, paper, and reason it belongs to, and an edit leaves
@@ -1112,6 +1417,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
      * the poll, and the cleanup stops it when the key changes. */
     const load = async () => {
       let failed = false;
+      let failureKind = "";
       let evidence = null;
       try {
         const res = await fetch("/api/stepcheck", {
@@ -1127,20 +1433,23 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
             }],
           }),
         });
-        const data = res ? await res.json() : null;
+        const data = res ? await res.json().catch(() => null) : null;
         if (cancelled) return;
         const result = data && Array.isArray(data.results) ? data.results[0] : null;
         const doi = normalizeDoiForLookup(form.doi);
         evidence = (data && data.evidence && doi && data.evidence[doi]) || null;
         failed = !result;
-        setClaimData({ key, result: result || null, evidence, failed });
+        if (failed) failureKind = claimFailureKind(res ? res.status : 0, data, browserOnline());
+        setClaimData({ key, result: result || null, evidence, failed, failureKind });
       } catch {
         if (cancelled) return;
         failed = true;
-        setClaimData({ key, result: null, evidence: null, failed: true });
+        failureKind = claimFailureKind(0, null, browserOnline());
+        setClaimData({ key, result: null, evidence: null, failed: true, failureKind });
       }
       const collecting = Boolean(evidence && evidence.status === "collecting");
-      if (!cancelled && (collecting || failed) && tries < 2) {
+      const mayPoll = failureKind !== "rate limit" && failureKind !== "offline";
+      if (!cancelled && mayPoll && (collecting || failed) && tries < 2) {
         tries += 1;
         timer = setTimeout(load, 25000);
       }
@@ -1149,11 +1458,13 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
     return () => { cancelled = true; if (timer) clearTimeout(timer); };
     // The claim key carries everything the check depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, claimKey, suspended]);
+  }, [mode, claimKey, suspended, claimRetry]);
   const claimResult = claimData ? claimData.result : null;
   const claimEvidence = claimData && claimData.evidence
     ? claimData.evidence
     : { status: "collecting", counts: null, items: [] };
+  const claimCollecting = Boolean(claimData && !claimData.failed &&
+    claimEvidence.status === "collecting");
 
   /* Mends leave scars. When a transition the previous check called
    * broken comes back supported, the junction joins the record
@@ -1442,6 +1753,9 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
     setClaimDisputed(false);
   };
   const loadExample = (c) => {
+    /* Loading an example is one of the two moments the kept
+     * claim form clears. Starting over is the other. */
+    if (!demo && saveResultFailed(clearStoredClaimForm())) setClaimSaveFailed(true);
     loadedExampleJustificationRef.current = c.step.justification || "";
     setClaimData(null);
     setClaimForm({
@@ -1456,7 +1770,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
   };
 
   if (problem && problem.form === "chain" && !demo) {
-    return <ChainWorking problem={problem} theme={theme} onWork={onWork} />;
+    return <ChainWorking problem={problem} theme={theme} onWork={onWork} saveFailed={saveFailed || claimSaveFailed} />;
   }
 
   const disputeAlgebra = (i) => {
@@ -1479,6 +1793,12 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
             ? "Type your steps, one per line."
             : "Type a claim and the paper it came from."}
         </p>
+        {mode === "algebra" ? (
+          <p className="dv-note" style={{ marginTop: 8 }}>
+            It reads simple equations in one variable, like 2x + 3 = 11.
+          </p>
+        ) : null}
+        <SaveFailedNote failed={saveFailed || claimSaveFailed} />
         {mode === "algebra" && problem.prompt ? (
           <p className="dv-purpose" style={{ color: "var(--ink)", marginTop: 10 }}>{problem.prompt}</p>
         ) : null}
@@ -1536,6 +1856,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                 const isBroken = i === brokenIdx;
                 const isUnverified = brokenIdx >= 0 && i > brokenIdx && !(r && r.state === "unchecked");
                 const isCannot = Boolean(r && r.state === "cannot check") && !isUnverified;
+                const isSupported = Boolean(r && r.state === "supported") && !isUnverified && !isBroken;
                 const shifted = isBroken || isUnverified;
                 const rows = [];
                 if (isBroken && breakRevealed) {
@@ -1555,6 +1876,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                   <div
                     className={
                       "dv-row" + (results ? " dv-checked" : "") +
+                      (isSupported ? " dv-supported" : "") +
                       (isBroken ? " dv-broken-row" : "") +
                       (isUnverified ? " dv-unverified" : "")
                     }
@@ -1566,7 +1888,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                         rows={1}
                         value={s.justification}
                         maxLength={STATEMENT_CAP}
-                        placeholder="The rule or reason for this move"
+                        placeholder="Reason beside this step"
                         aria-label={"Step " + (i + 1) + " justification"}
                         onChange={(e) => setStepField(i, "justification", e.target.value)}
                         spellCheck={false}
@@ -1606,9 +1928,15 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                         </p>
                       )}
                       {isCannot && (
-                        <p className="dv-note">
+                        <p className="dv-note" aria-live="polite">
                           <span className="dv-tag">Cannot check</span>
                           {r.reason}
+                        </p>
+                      )}
+                      {isSupported && (
+                        <p className="dv-note dv-supportednote">
+                          <span className="dv-tag">Supported</span>
+                          {supportedNoteText(r)}
                         </p>
                       )}
                       {steps.length > 1 && (
@@ -1652,10 +1980,12 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
           <>
             <p className="dv-note" style={{ marginTop: 18 }}>
               <span className="dv-tag">Your claim</span>
-              The claim and the paper start as an example. Type yours over them. The count below is about the paper. It does not compare the words of your claim with the paper.
+              {claimReadsAsExample
+                ? "The claim and the paper start as an example. Type yours over them. The count below is about the paper. It does not compare the words of your claim with the paper."
+                : "This is your claim and its paper. The count below is about the paper. It does not compare the words of your claim with the paper."}
             </p>
             <div className="dv-steps">
-              <div className={"dv-row" + (claimResult ? " dv-checked" : "") + (claimBroken ? " dv-broken-row" : "")}>
+              <div className={"dv-row" + (claimResult ? " dv-checked" : "") + (claimResult && claimResult.state === "supported" ? " dv-supported" : "") + (claimBroken ? " dv-broken-row" : "")}>
                 <div className="dv-marginsp" />
                 <div
                   className={
@@ -1738,18 +2068,25 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                     </p>
                   )}
                   {claimData && claimData.failed && (
-                    <p className="dv-note">
+                    <p className="dv-note" aria-live="polite">
                       <span className="dv-tag">Cannot check</span>
-                      The check did not come back, so nothing was decided about this claim.
+                      {claimFailureText(claimData.failureKind)}
+                      <button type="button" className="dv-checkagain" onClick={() => setClaimRetry((n) => n + 1)}>Check again</button>
                     </p>
                   )}
                   {claimCannot && (
-                    <p className="dv-note">
+                    <p className="dv-note" aria-live="polite">
                       <span className="dv-tag">Cannot check</span>
                       {claimResult.reason}
                     </p>
                   )}
-                  <EvidenceCounts data={claimData} evidence={claimEvidence} doi={claimForm.doi} />
+                  {claimResult && claimResult.state === "supported" && (
+                    <p className="dv-note dv-supportednote">
+                      <span className="dv-tag">Supported</span>
+                      The citing papers support this paper.
+                    </p>
+                  )}
+                  <EvidenceCounts data={claimData} evidence={claimEvidence} doi={claimForm.doi} onCheckAgain={claimCollecting ? () => setClaimRetry((n) => n + 1) : null} />
                 </div>
               </div>
 
@@ -1801,7 +2138,15 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                           {item.stance}
                         </span>
                         {"  ·  "}
-                        {citingMeta(item)}
+                        {citingMetaWithoutDoi(item) || "Citing paper details not recorded."}
+                        {item.citing && item.citing.doi ? (
+                          <>
+                            {"  ·  "}
+                            {citingDoiHref(item) ? (
+                              <a href={citingDoiHref(item)} target="_blank" rel="noreferrer">{item.citing.doi}</a>
+                            ) : item.citing.doi}
+                          </>
+                        ) : null}
                       </p>
                     </div>
                   </div>

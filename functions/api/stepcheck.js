@@ -1,11 +1,13 @@
-import { corsHeaders, readOriginAllowed, readJsonBody, clientIp, privacyKey } from "../lib/http.js";
+import {
+  corsHeaders, readOriginAllowed, requireTrustedOrigin, readJsonBody, clientIp, privacyKey,
+} from "../lib/http.js";
 import { checkRateLimit } from "../lib/rateLimit.js";
 import { safeErr, jsonOk, jsonError, clampText } from "../lib/resilience.js";
 import {
   normalizeDoi, readStatements, needsIngest, ingestAnchor,
   ensureStatementTables, INGEST_PER_REQUEST_CAP,
 } from "../lib/statements.js";
-import { checkSequence } from "../lib/stepcheck.mjs";
+import { checkSequence, normalizeKind } from "../lib/stepcheck.mjs";
 
 // Step checking (2026-11-29, Broken Line wave one integration).
 // POST /api/stepcheck { steps: [...] }
@@ -120,11 +122,29 @@ export async function onRequest(context) {
      * cap answer cannot check in their own positions. */
     const cleaned = rawSteps.map((raw, idx) =>
       idx < MAX_STEPS ? cleanStep(raw, idx) : null);
-    const steps = cleaned.filter(Boolean);
+    /* An unreadable step stays in the sequence as a placeholder
+     * of a different kind, so it breaks algebra adjacency exactly
+     * as it sits between the lines around it. Filtering it out
+     * used to judge the next algebra line against a line further
+     * up, across a step nobody could read. Its own answer is
+     * still the unreadable answer in its own position below
+     * (evening wave Dec 19, item M6). */
+    const steps = cleaned
+      .slice(0, MAX_STEPS)
+      .map((step, idx) => step || {
+        kind: "unreadable step", statement: "", justification: "", position: idx + 1,
+      });
 
+    /* Evidence is collected only for a claim with words written.
+     * An algebra step, a step of any other kind, or an empty
+     * claim carrying a DOI gets no evidence read and no
+     * ingestion, so a DOI alone is not a lever on the citation
+     * store (evening wave Dec 19, item M7). */
     const dois = [];
     const seen = new Set();
     for (const step of steps) {
+      if (normalizeKind(step.kind) !== "claim against a paper") continue;
+      if (!step.statement.trim()) continue;
       const doi = step.source ? normalizeDoi(step.source.doi) : null;
       if (doi && !seen.has(doi)) { seen.add(doi); dois.push(doi); }
     }
@@ -137,21 +157,23 @@ export async function onRequest(context) {
 
     const { results: checked } = checkSequence(steps, { statements: evidence });
     const results = [];
-    let checkedIdx = 0;
     rawSteps.forEach((raw, idx) => {
       if (idx >= MAX_STEPS) {
         results.push(pastCapResult(idx));
       } else if (!cleaned[idx]) {
         results.push(unreadableResult(idx));
       } else {
-        results.push({ ...checked[checkedIdx], position: idx + 1 });
-        checkedIdx++;
+        results.push({ ...checked[idx], position: idx + 1 });
       }
     });
 
     /* Schedule ingestion for whatever the store cannot serve yet,
-     * off path, capped per request, same discipline as statements. */
-    if (env && env.DB && dois.length) {
+     * off path, capped per request. Ingestion writes and spends
+     * the citation budget, so it sits behind the trusted origin
+     * gate for writes, while the evidence read above stays on
+     * the read gate. A caller with no Origin can read what is
+     * held for a written claim, and cannot start collection. */
+    if (env && env.DB && dois.length && requireTrustedOrigin(request, env)) {
       const due = dois.filter((doi) => evidence[doi] && evidence[doi].status === "collecting")
         .slice(0, INGEST_PER_REQUEST_CAP);
       if (due.length && typeof context.waitUntil === "function") {

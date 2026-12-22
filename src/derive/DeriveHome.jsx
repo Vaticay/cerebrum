@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import DerivationSurface from "./DerivationSurface.jsx";
 import {
   loadDeriveStore, saveDeriveStore, applyWork,
   firstSeedDerivation, blankDerivation, chainSeedDerivation,
 } from "./deriveStore.js";
+import * as deriveStore from "./deriveStore.js";
+import DerivationSurface, { saveResultFailed } from "./DerivationSurface.jsx";
 
 /* The derive working view as the app mounts it: the derivation
  * surface over the guest local store. The first visit seeds the
@@ -20,38 +21,80 @@ import {
  * startWorking, so the replace confirmation guards them exactly
  * as it guards the foot links. */
 
+/* Desk requests are consumed once, on whichever mount first sees
+ * them (evening wave Dec 19 2026, hunter item H1). The desk sets
+ * the request and switches the view in the same action, so this
+ * component mounts already carrying it. Refs initialised to the
+ * incoming values made every desk door dead. The consumed markers
+ * live outside the component instead: a fresh request runs on the
+ * mount that carries it, and the same stale request still sitting
+ * in the app state on a later visit does not restart the working.
+ * Requests count up from 1 and no request reads 0 or nothing, so
+ * a mount with no request stays quiet. A page reload resets the
+ * markers and the app request together. */
+let consumedSeedSignal = 0;
+let consumedStartSeq = 0;
+function shouldConsumeRequest(consumed, incoming) {
+  return typeof incoming === "number" && incoming > 0 && incoming > consumed;
+}
+
 export default function DeriveHome({ theme = "light", seedSignal = 0, startRequest = null }) {
-  const [store, setStore] = useState(() => {
+  const [boot] = useState(() => {
     const loaded = loadDeriveStore();
-    if (loaded.doc) return loaded;
+    if (loaded.doc) return { store: loaded, saveFailed: false };
     const seeded = { ...loaded, doc: firstSeedDerivation() };
-    saveDeriveStore(seeded);
-    return seeded;
+    return { store: seeded, saveFailed: saveResultFailed(saveDeriveStore(seeded)) };
   });
+  const [store, setStore] = useState(boot.store);
+  const [saveFailed, setSaveFailed] = useState(boot.saveFailed);
   const storeRef = useRef(store);
   storeRef.current = store;
 
-  const lastSeed = useRef(seedSignal);
+  /* A save that the browser refused is named on the surface
+   * (hunter item M8). The store returns its result now. Silence
+   * from an older store shape proves nothing either way, so only
+   * an explicit failure raises the note and only an explicit
+   * success clears it. */
+  /* The claim form is kept beside the document and the surface
+   * writes it straight to the store, so every save from here
+   * folds the kept form back in first. Without this, a stale
+   * in memory store would wipe the claim the reader just typed,
+   * or bring back one they just cleared. */
+  const persist = (next) => {
+    const kept = loadDeriveStore().claimForm;
+    const folded = { ...next, claimForm: kept };
+    storeRef.current = folded;
+    setStore(folded);
+    noteSave(saveDeriveStore(folded));
+    return folded;
+  };
+
+  const noteSave = (result) => {
+    if (saveResultFailed(result)) setSaveFailed(true);
+    else if (result === true || (result && (result.ok === true || result.saved === true))) {
+      setSaveFailed(false);
+    }
+  };
+
   useEffect(() => {
-    if (seedSignal === lastSeed.current) return;
-    lastSeed.current = seedSignal;
+    if (!shouldConsumeRequest(consumedSeedSignal, seedSignal)) return;
+    consumedSeedSignal = seedSignal;
     /* Starting over a working with lines on it is destructive and
        used to happen silently (production run, 2026-11-29): the
        desk's Paste worked steps replaced the stored working
        wholesale, scars and all, with no warning and no way back.
        It asks first now, in plain words. */
     if (!confirmReplace(storeRef.current.doc)) return;
-    const next = { ...storeRef.current, doc: blankDerivation() };
-    storeRef.current = next;
-    setStore(next);
-    saveDeriveStore(next);
+    clearStoredClaimForm(noteSave);
+    persist({ ...storeRef.current, doc: blankDerivation() });
+    // noteSave only reads the save result.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seedSignal]);
 
   const onWork = useCallback((work) => {
     const next = applyWork(storeRef.current, work);
     if (next !== storeRef.current) {
-      storeRef.current = next;
-      saveDeriveStore(next);
+      persist(next);
       /* Wave five, 2026-12-07 (D2): the store used to update only
          its ref and localStorage here, so the surface kept
          rendering the starter flag it mounted with even after
@@ -59,7 +102,6 @@ export default function DeriveHome({ theme = "light", seedSignal = 0, startReque
          live surface follow the stored flag in the same render
          as the edit. The surface keeps its own steps state, so
          this never resets the work in progress. */
-      setStore(next);
     }
   }, []);
 
@@ -70,11 +112,12 @@ export default function DeriveHome({ theme = "light", seedSignal = 0, startReque
 
   const startWorking = (make) => {
     if (!confirmReplace(storeRef.current.doc)) return;
-    const next = { ...storeRef.current, doc: make() };
-    storeRef.current = next;
-    setStore(next);
+    /* Starting over clears the kept claim form too, and only once
+     * the reader has agreed to start over. A declined replace
+     * keeps every word. */
+    clearStoredClaimForm(noteSave);
+    persist({ ...storeRef.current, doc: make() });
     setSurfaceMode("algebra");
-    saveDeriveStore(next);
   };
 
   /* A New work request from the desk (panel wave, 2026-11-29):
@@ -82,10 +125,9 @@ export default function DeriveHome({ theme = "light", seedSignal = 0, startReque
    * arrives here as a request carrying its kind. It starts the
    * same fresh workings the foot of this page starts, under the
    * same replace confirmation. */
-  const lastStartSeq = useRef(startRequest ? startRequest.seq : 0);
   useEffect(() => {
-    if (!startRequest || startRequest.seq === lastStartSeq.current) return;
-    lastStartSeq.current = startRequest.seq;
+    if (!shouldConsumeRequest(consumedStartSeq, startRequest ? startRequest.seq : 0)) return;
+    consumedStartSeq = startRequest.seq;
     startWorking(startRequest.kind === "chain" ? chainSeedDerivation : blankDerivation);
     // startWorking reads the live store ref; the seq guards reruns.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -98,10 +140,7 @@ export default function DeriveHome({ theme = "light", seedSignal = 0, startReque
   const toggleDone = () => {
     const cur = storeRef.current;
     if (!cur.doc) return;
-    const next = { ...cur, doc: { ...cur.doc, done: !cur.doc.done, updatedAt: Date.now() } };
-    storeRef.current = next;
-    setStore(next);
-    saveDeriveStore(next);
+    persist({ ...cur, doc: { ...cur.doc, done: !cur.doc.done, updatedAt: Date.now() } });
   };
 
   const doc = store.doc;
@@ -123,6 +162,7 @@ export default function DeriveHome({ theme = "light", seedSignal = 0, startReque
         onMode={setSurfaceMode}
         onStartBlank={() => startWorking(blankDerivation)}
         onStartChain={() => startWorking(chainSeedDerivation)}
+        saveFailed={saveFailed}
       />
       <div style={{ maxWidth: 960, margin: "0 auto", padding: "18px 32px 140px", display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", background: theme === "dark" ? "#0a0908" : "transparent", color: theme === "dark" ? "#f3efe7" : "inherit" }}>
         {/* Dec 13 2026: on the starter working the surface already
@@ -160,6 +200,18 @@ export default function DeriveHome({ theme = "light", seedSignal = 0, startReque
       </div>
     </>
   );
+}
+
+/* The claim form store contract, guarded the same way the
+ * surface guards it: clearClaimForm may not exist in this tree
+ * yet, and its absence must never break a start over. */
+function clearStoredClaimForm(noteSave) {
+  if (typeof deriveStore.clearClaimForm !== "function") return;
+  try {
+    noteSave(deriveStore.clearClaimForm());
+  } catch {
+    noteSave(false);
+  }
 }
 
 function confirmReplace(doc) {

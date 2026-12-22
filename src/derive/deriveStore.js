@@ -177,7 +177,7 @@ export function chainSeedDerivation(now = Date.now()) {
 }
 
 export function emptyDeriveStore() {
-  return { doc: null, ladder: {} };
+  return { doc: null, ladder: {}, claimForm: null };
 }
 
 /* Load time shape guard (2026-12-14): checking only that steps is
@@ -317,23 +317,112 @@ function cleanLoadedLadder(ladder) {
   return out;
 }
 
+/* Claim mode form, kept beside the document (evening wave
+ * Dec 19, lane B, item H3). The contract for the surface:
+ * store.claimForm is null when no claim form has been saved or
+ * the saved form was cleared, and only then may the surface
+ * seed the worked example. A saved form is exactly four text
+ * fields, statement, justification, doi, and title, the same
+ * fields the claim form already holds. A form with every field
+ * blank is still a saved form, because the reader left it that
+ * way, and it must not read as no form. withClaimForm and
+ * clearClaimForm fold a form into a store and return the same
+ * store object when nothing changed, so callers can skip the
+ * write and the render. cleanClaimForm is the one cleaner:
+ * a plain object keeps its four fields as capped text and
+ * drops everything else, and anything that is not a plain
+ * object reads null. The caps match the surface: 4000
+ * characters a statement or a reason, 300 a DOI, 1000 a title.
+ * Saving the form is withClaimForm plus saveDeriveStore, the
+ * same two steps every other store change takes, and the
+ * surface calls it on the reader's edits, never for an example
+ * it seeded itself. */
+export const DERIVE_CLAIM_DOI_CAP = 300;
+
+export function cleanClaimForm(form) {
+  if (!deriveIsPlainObject(form)) return null;
+  return {
+    statement: deriveCappedString(form.statement, DERIVE_STATEMENT_CAP),
+    justification: deriveCappedString(form.justification, DERIVE_STATEMENT_CAP),
+    doi: deriveCappedString(form.doi, DERIVE_CLAIM_DOI_CAP),
+    title: deriveCappedString(form.title, DERIVE_TITLE_CAP),
+  };
+}
+
+function claimFormsEqual(a, b) {
+  if (a === null || b === null) return a === b;
+  return a.statement === b.statement &&
+    a.justification === b.justification &&
+    a.doi === b.doi && a.title === b.title;
+}
+
+export function withClaimForm(store, form) {
+  const base = deriveIsPlainObject(store) ? store : emptyDeriveStore();
+  const next = cleanClaimForm(form);
+  const current = cleanClaimForm(base.claimForm);
+  if (claimFormsEqual(current, next) &&
+      JSON.stringify(base.claimForm) === JSON.stringify(next)) return base;
+  return { ...base, claimForm: next };
+}
+
+/* Two shapes, one name, reconciled at merge. With a store
+ * argument this folds and returns the next store, the shape the
+ * store pins hold. With no argument it clears the kept form in
+ * this browser and returns the save result, the shape the
+ * surface calls on example load and start over. */
+export function clearClaimForm(store) {
+  if (store === undefined) {
+    const loaded = loadDeriveStore();
+    if (loaded.claimForm === null) return true;
+    return saveDeriveStore({ ...loaded, claimForm: null });
+  }
+  const base = deriveIsPlainObject(store) ? store : emptyDeriveStore();
+  if (base.claimForm === null) return base;
+  return { ...base, claimForm: null };
+}
+
+/* The kept claim form, read and written beside the document
+ * (hunter item H3). Saving folds the form into the stored
+ * store so the working and ladder beside it stay untouched,
+ * and returns the save result so a refused write can be named. */
+export function loadClaimForm() {
+  return loadDeriveStore().claimForm;
+}
+
+export function saveClaimForm(form) {
+  const loaded = loadDeriveStore();
+  const next = withClaimForm(loaded, form);
+  if (next === loaded) return true;
+  return saveDeriveStore(next);
+}
+
 export function loadDeriveStore() {
   try {
     const raw = localStorage.getItem(DERIVE_STORE_KEY);
     if (!raw) return emptyDeriveStore();
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return emptyDeriveStore();
-    return { doc: cleanLoadedDoc(parsed.doc), ladder: cleanLoadedLadder(parsed.ladder) };
+    return {
+      doc: cleanLoadedDoc(parsed.doc),
+      ladder: cleanLoadedLadder(parsed.ladder),
+      claimForm: cleanClaimForm(parsed.claimForm),
+    };
   } catch {
     return emptyDeriveStore();
   }
 }
 
+/* Returns true when the write landed and false when this
+ * browser would not keep the working, whether the storage is
+ * full, private mode refuses it, storage is missing, or the
+ * store cannot be written as text. It never throws, and the
+ * caller can tell the reader plainly when it reads false. */
 export function saveDeriveStore(store) {
   try {
     localStorage.setItem(DERIVE_STORE_KEY, JSON.stringify(store));
+    return true;
   } catch {
-    /* private mode: the working view still works, nothing persists */
+    return false;
   }
 }
 
@@ -416,6 +505,22 @@ export function applyWork(store, work, now = Date.now()) {
     const edited = doc.steps.some((s, i) => s.statement !== doc.seedStatements[i]);
     if (edited) doc.starter = false;
   }
+  /* Done is a claim about the words as they stood. A report
+     that changes any statement, adds or removes a step, or
+     reads broken anywhere clears it, so a done working edited
+     into a break no longer reads done on the desk while the
+     checker shows the break. A reason only edit that holds
+     leaves it standing. */
+  const statementsChanged =
+    doc.steps.length !== prevSteps.length ||
+    doc.steps.some((s, i) =>
+      s.statement !== (prevSteps[i] && typeof prevSteps[i].statement === "string"
+        ? prevSteps[i].statement : ""));
+  const anyBroken = doc.steps.some((s, i) => {
+    const cur = stateAt(i);
+    return Boolean(cur && cur.state === "broken");
+  });
+  if (doc.done && (statementsChanged || anyBroken)) doc.done = false;
   const ladder = { ...(store.ladder || {}) };
   let ladderChanged = false;
   const liveKeys = new Set();
@@ -485,8 +590,9 @@ export function applyWork(store, work, now = Date.now()) {
   const disputesChanged = JSON.stringify(doc.disputes) !== JSON.stringify(store.doc.disputes || []);
   const formChanged = doc.form !== store.doc.form;
   const starterChanged = doc.starter !== store.doc.starter;
-  if (!stepsChanged && !scarsChanged && !ladderChanged && !disputesChanged && !formChanged && !starterChanged) return store;
-  return { doc, ladder };
+  const doneChanged = doc.done !== store.doc.done;
+  if (!stepsChanged && !scarsChanged && !ladderChanged && !disputesChanged && !formChanged && !starterChanged && !doneChanged) return store;
+  return { ...store, doc, ladder, claimForm: cleanClaimForm(store.claimForm) };
 }
 
 export function dueBrokenSteps(store, now = Date.now()) {

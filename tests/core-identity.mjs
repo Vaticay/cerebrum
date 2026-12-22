@@ -753,7 +753,12 @@ await test("the intro's text panels follow the palette and its film credits stay
   assert.ok(!doorFn.includes("<SourcesDialog"), "the title card door mounts a Sources dialog again");
   assert.ok(introSrc.includes("function SourcesDialog("), "SourcesDialog is no longer defined in intro.jsx");
   assert.ok(!introSrc.includes("HowItWorksDialog"), "the deleted How it works dialog came back to the door");
-  assert.match(appSrc, /<SourcesDialog P=\{P\} accent=\{accent\}/, "the app's Sources dialog does not receive the palette");
+  /* Pin updated afternoon Dec 19: laneD M4 removed the dead
+     sources dialog wiring from the app entirely, mount included,
+     keeping the Dec 12 cleanup. The plain published papers
+     sentence on the stage is the proof line now. */
+  assert.ok(!appSrc.includes("<SourcesDialog"), "the dead Sources dialog mount is back in the app");
+  assert.ok(appSrc.includes("built from published papers"), "the plain published papers sentence is gone from the stage");
 });
 await test("the mobile centre tab is the filled gold action again (correct fix)", () => {
   /* Pin rewritten again 2026-11-02 (correct fix): the Wave Zero

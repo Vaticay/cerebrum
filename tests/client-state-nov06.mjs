@@ -232,11 +232,10 @@ await test("a stale save cannot pull a shelf cap eviction back in", () => {
     const docs = {};
     for (let n = 0; n < DOCMODE_MAX_DOCS + 1; n++) docs["fp" + n] = doc("Doc " + n, 1000 + n);
     saveDocStore({ docs, lastOpened: "fp" + DOCMODE_MAX_DOCS });
-    // Tab B evicts the oldest to make room and saves.
+    // The save itself caps the shelf now and tombstones the eviction.
     const tabB = loadDocStore();
-    const evicted = evictOldestDocs(tabB);
-    assert.equal(evicted.length, 1, "setup: exactly one eviction expected");
-    saveDocStore(tabB);
+    assert.equal(Object.keys(tabB.docs).length, DOCMODE_MAX_DOCS, "setup: the save caps the shelf");
+    assert.ok(!tabB.docs.fp0, "setup: the oldest document was evicted on save");
     assert.ok(!loadDocStore().docs.fp0, "setup: the evicted document is still stored");
     // Tab A, holding the pre eviction snapshot, saves its own edit.
     const newestFp = "fp" + DOCMODE_MAX_DOCS;

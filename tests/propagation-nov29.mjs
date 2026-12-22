@@ -218,7 +218,7 @@ for (const wording of [
     store.dueBrokenSteps(s, 2000 + 24 * 60 * 60 * 1000).length === 1);
   s.doc.done = true;
   const s2 = store.applyWork(s, work, 3000);
-  check("a done working stays done through later work reports", s2.doc.done === true);
+  check("a done working edited into a break no longer reads done", s2.doc.done === false);
   mem.clear();
 }
 

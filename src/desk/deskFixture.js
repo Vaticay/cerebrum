@@ -19,14 +19,14 @@
 
 export const deskToday = {
   heading: "What are we figuring out?",
-  purpose: "Ask anything. Get a real answer, with the papers under it.",
+  purpose: "Ask a question and get an answer built from published papers.",
   /* The filled desk keeps the question input (production run,
      2026-11-29): before this, the input existed only in the empty
      state, so the moment a learner held anything the home stopped
      accepting new work. */
   ask: {
     inputPlaceholder: "Why do axolotls regrow their hearts?",
-    inputLabel: "Question, or the step you are stuck on",
+    inputLabel: "Ask a question",
     receivedNote: "Received. It joins today's desk.",
   },
   dateLabel: null, // filled by the component from the real clock
@@ -70,7 +70,7 @@ export const deskToday = {
 };
 
 /* Empty state. A brand new learner has no queue yet, and the entrance is
-   not a form. One input takes a question or a stuck step, two secondary
+   not a form. One input takes a question, two secondary
    actions bring material in, and one live example shows the checker
    working: three steps, the rule broken at the planted error between the
    second and the third, one sentence in the gap naming the fault, help
@@ -81,9 +81,9 @@ export const deskEmpty = {
   projects: [],
   intake: {
     heading: "What are we figuring out?",
-    purpose: "Ask anything. Get a real answer, with the papers under it.",
+    purpose: "Ask a question and get an answer built from published papers.",
     inputPlaceholder: "Why do axolotls regrow their hearts?",
-    inputLabel: "Question, or the step you are stuck on",
+    inputLabel: "Ask a question",
     receivedNote: "Received. It joins today's desk.",
     actions: [
       { id: "paper", label: "Open the library" },

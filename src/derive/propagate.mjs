@@ -46,15 +46,58 @@ function textOf(value) {
   return typeof value === "string" ? value : "";
 }
 
+/* The canonical DOI rule, mirrored here word for word in
+ * behaviour because this module ships in the browser bundle and
+ * the statements module it would import from pulls in server
+ * code. Trim outer spaces. Strip one wrapping parenthesis pair.
+ * Strip a doi prefix or a doi.org link prefix, with or without
+ * a scheme, with www or dx or both in front of the host. Cut
+ * any query or fragment. Decode percent encoded characters
+ * once, with a bad escape falling back to the raw text. Any
+ * space left inside refuses. Trailing citation punctuation
+ * trims, a balanced closing parenthesis stays because it is
+ * part of the DOI, and the registrant shape must hold with a
+ * suffix still standing. Lowercase at the end. One rule, every
+ * copy: a verdict tagged with the bare DOI must reach a claim
+ * whose DOI was typed as any of these forms. */
 function normalizeDoiKey(raw) {
-  const d = textOf(raw)
-    .trim()
-    .replace(/^doi:\s*/i, "")
-    .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")
-    .replace(/\/+$/, "")
-    .trim()
-    .replace(/[.,;:!?)\]]+$/, "");
-  return /^10\.\d{4,9}\//.test(d) ? d.toLowerCase() : null;
+  let d = textOf(raw).trim();
+  if (d.startsWith("(")) {
+    const core = d.replace(/[.,;:!?]+$/, "");
+    if (core.endsWith(")")) {
+      let depth = 0;
+      let wraps = true;
+      for (let i = 0; i < core.length; i++) {
+        if (core[i] === "(") depth++;
+        else if (core[i] === ")") depth--;
+        if (depth === 0 && i < core.length - 1) { wraps = false; break; }
+        if (depth < 0) { wraps = false; break; }
+      }
+      if (wraps && depth === 0) d = core.slice(1, -1).trim();
+    }
+  }
+  const link = /^(?:https?:\/\/)?(?:www\.)?(?:dx\.)?doi\.org\//i;
+  if (link.test(d)) {
+    d = d.replace(link, "");
+  } else {
+    d = d.replace(/^doi:\s*/i, "");
+  }
+  const cut = d.search(/[?#]/);
+  if (cut >= 0) d = d.slice(0, cut);
+  try { d = decodeURIComponent(d); } catch { /* keep the raw text */ }
+  if (/\s/.test(d)) return null;
+  for (;;) {
+    const last = d.charAt(d.length - 1);
+    if (last && ".,;:!?/]".includes(last)) { d = d.slice(0, -1); continue; }
+    if (last === ")") {
+      const opens = (d.match(/\(/g) || []).length;
+      const closes = (d.match(/\)/g) || []).length;
+      if (closes > opens) { d = d.slice(0, -1); continue; }
+    }
+    break;
+  }
+  const m = /^10\.\d{4,9}\/(.+)$/.exec(d);
+  return m && m[1] ? d.toLowerCase() : null;
 }
 
 function stepDoi(step) {
@@ -104,7 +147,13 @@ function verdictMatchesStep(verdict, step) {
  * chain surface hands in today.
  * Returns one entry per step: { state, reason, inheritedFrom,
  * depth, offset }. States are the checker's own vocabulary:
- * supported, broken, cannot check. */
+ * supported, broken, cannot check, and unchecked for a blank
+ * non claim line, which has nothing written to check yet. A
+ * declared support that sits below the line, is the line
+ * itself, or is not in the working any more reads cannot check
+ * with a reason naming that order or absence, so restsOn ids
+ * must stay on the line when a support is moved or removed for
+ * the reason to stay true. */
 export function propagateChain(steps, claimResult) {
   const list = Array.isArray(steps) ? steps : [];
   const claimCount = list.filter((s) => s && typeof s === "object" && s.kind === "claim").length;
@@ -172,6 +221,16 @@ export function propagateChain(steps, claimResult) {
     return { verdict };
   };
   const byId = new Map();
+  /* Every position each id stands at, so a support that exists
+   * but sits below the line is told apart from one that is not
+   * in the working any more. */
+  const positionsById = new Map();
+  list.forEach((rawStep, i) => {
+    if (rawStep && typeof rawStep === "object" && rawStep.id != null) {
+      if (!positionsById.has(rawStep.id)) positionsById.set(rawStep.id, []);
+      positionsById.get(rawStep.id).push(i);
+    }
+  });
   const out = [];
   list.forEach((rawStep, i) => {
     const step = rawStep && typeof rawStep === "object" ? rawStep : null;
@@ -202,16 +261,35 @@ export function propagateChain(steps, claimResult) {
       } else {
         entry.reason = problem || "The citing papers have not been read yet.";
       }
+    } else if (!textOf(step.statement).trim()) {
+      /* A blank line has nothing written to check. It never
+       * reads supported, and it never inherits a break either. */
+      entry.state = "unchecked";
+      entry.reason = "Nothing is written on this step yet, so there is nothing to check.";
     } else {
-      const supportIds = (Array.isArray(step.restsOn) ? step.restsOn : [])
-        .filter((id) => byId.has(id));
-      const supports = supportIds.map((id) => ({ step: list[byId.get(id)], entry: out[byId.get(id)] }));
-      if (!supports.length) {
+      const declaredIds = [...new Set(Array.isArray(step.restsOn) ? step.restsOn : [])];
+      const supports = [];
+      const unresolved = [];
+      for (const id of declaredIds) {
+        if (byId.has(id)) {
+          supports.push({ step: list[byId.get(id)], entry: out[byId.get(id)] });
+        } else if (step.id != null && id === step.id) {
+          unresolved.push({ id, cause: "self" });
+        } else if ((positionsById.get(id) || []).some((pos) => pos > i)) {
+          unresolved.push({ id, cause: "below" });
+        } else {
+          unresolved.push({ id, cause: "missing" });
+        }
+      }
+      if (!declaredIds.length) {
         entry.reason = "This step does not say what it rests on, so it cannot be checked.";
       } else {
         const broken = supports.filter((s) => s.entry.state === "broken");
         const holding = supports.filter((s) => s.entry.state === "supported");
-        const doubtful = supports.filter((s) => s.entry.state === "cannot check");
+        const blankSupports = supports.filter((s) => s.entry.state === "unchecked");
+        const doubtful = supports.filter((s) =>
+          s.entry.state !== "broken" && s.entry.state !== "supported" &&
+          s.entry.state !== "unchecked");
         if (broken.length && holding.length) {
           entry.state = "cannot check";
           entry.reason = "One step this rests on is broken and another still holds, so this step cannot be checked as written.";
@@ -222,10 +300,27 @@ export function propagateChain(steps, claimResult) {
           entry.inheritedFrom = broken[0].step.id;
           entry.depth = broken[0].entry.depth + 1;
           entry.offset = offsetAtDepth(entry.depth);
+          const sole = declaredIds.length === 1;
           entry.reason = "Broken through " + kindName(broken[0].step) + ". " +
             (broken[0].step.kind === "claim"
-              ? "The citing papers go against this paper, and this step rests on nothing else."
-              : "That step is broken, and this step rests on nothing else.");
+              ? "The citing papers go against this paper" +
+                (sole ? ", and this step rests on nothing else." : ".")
+              : "That step is broken" +
+                (sole ? ", and this step rests on nothing else." : "."));
+        } else if (unresolved.length) {
+          entry.state = "cannot check";
+          entry.inheritedFrom = unresolved[0].id;
+          entry.depth = 1;
+          entry.reason = unresolved[0].cause === "below"
+            ? "One step this rests on sits below this step, so this step cannot be checked until the order is fixed."
+            : unresolved[0].cause === "self"
+              ? "This step rests on itself, so it cannot be checked."
+              : "One step this rests on is not in this working any more, so this step cannot be checked.";
+        } else if (blankSupports.length) {
+          entry.state = "cannot check";
+          entry.reason = "One step this rests on is blank, so this step cannot be checked yet.";
+          entry.inheritedFrom = blankSupports[0].step.id;
+          entry.depth = blankSupports[0].entry.depth + 1;
         } else if (doubtful.length) {
           entry.state = "cannot check";
           entry.reason = "A step this rests on cannot be checked, so this one cannot be checked either.";

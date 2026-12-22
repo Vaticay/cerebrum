@@ -155,13 +155,21 @@ export function formatFraction(f) {
 
 function numberToFraction(text) {
   const t = String(text);
-  if (t.includes(".")) {
-    const [whole, part] = t.split(".");
+  const eAt = t.indexOf("e");
+  const base = eAt >= 0 ? t.slice(0, eAt) : t;
+  const exponent = eAt >= 0 ? Number(t.slice(eAt + 1)) : 0;
+  let value;
+  if (base.includes(".")) {
+    const [whole, part] = base.split(".");
     const scale = 10n ** BigInt(part.length);
     const w = BigInt(whole || "0");
-    return frac(w * scale + BigInt(part || "0"), scale);
+    value = frac(w * scale + BigInt(part || "0"), scale);
+  } else {
+    value = frac(BigInt(base));
   }
-  return frac(BigInt(t));
+  if (exponent > 0) return frac(value.n * (10n ** BigInt(exponent)), value.d);
+  if (exponent < 0) return frac(value.n, value.d * (10n ** BigInt(-exponent)));
+  return value;
 }
 
 /* ------------------------------------------------------------------
@@ -192,9 +200,12 @@ function tokenize(side) {
   if (/[0-9]\s+[0-9]|[0-9]\s+\.[0-9]|[0-9]\.\s+[0-9]|(^|[^0-9])\.\s+[0-9]/.test(String(side))) {
     throw new CannotCheck("This step has a space inside a number, so the checker cannot tell which number was meant.");
   }
+  /* Pasted notation reads as the operator it plainly is. A middle
+   * dot is multiplication, and an en dash or em dash pasted where
+   * a minus belongs is a minus (evening wave Dec 19, item M5). */
   const s = String(side)
-    .replace(/−/g, "-")
-    .replace(/×/g, "*")
+    .replace(/[−–—]/g, "-")
+    .replace(/[×·⋅]/g, "*")
     .replace(/÷/g, "/")
     .replace(/\s+/g, "")
     .toLowerCase();
@@ -207,11 +218,29 @@ function tokenize(side) {
     if (/[0-9]/.test(c) || (c === "." && /[0-9]/.test(s[i + 1] || ""))) {
       let j = i;
       while (j < s.length && /[0-9.]/.test(s[j])) j++;
+      /* Scientific notation is one number. The letter e joins the
+       * number only when digits follow it, with an optional sign,
+       * so the letter e still works as the variable on its own.
+       * The power of ten is capped, so a pasted exponent with
+       * thousands of digits cannot make the checker build a
+       * number with millions of digits. */
+      if (s[j] === "e" && (/[0-9]/.test(s[j + 1] || "") ||
+          ((s[j + 1] === "+" || s[j + 1] === "-") && /[0-9]/.test(s[j + 2] || "")))) {
+        let k = j + 1;
+        if (s[k] === "+" || s[k] === "-") k++;
+        const expStart = k;
+        while (k < s.length && /[0-9]/.test(s[k])) k++;
+        const exponent = Number(s.slice(j + 1, k));
+        if (k - expStart > 3 || Math.abs(exponent) > 999) {
+          throw new CannotCheck("This step uses a power of ten that is too large for the checker to read yet.");
+        }
+        j = k;
+      }
       const num = s.slice(i, j);
       /* One dot at most. A run like 1.2.3 or 1..9 used to be read
        * as its first part alone and could pass as a number nobody
        * wrote. */
-      if (!/^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/.test(num)) {
+      if (!/^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[+-]?[0-9]+)?$/.test(num)) {
         throw new CannotCheck("This step has a number the checker cannot read yet.");
       }
       raw.push({ t: "num", v: num });
@@ -307,21 +336,122 @@ function parseSide(side, ctx) {
   return form;
 }
 
-/* Parse one equation line into { variable, L, R } linear forms. */
+/* Units the checker can read after a number (evening wave Dec 19,
+ * item M5). The unit is set aside and remembered for the line, so
+ * two lines in the same unit check against each other and two
+ * lines in different units read cannot check instead of passing
+ * as the same answer. A unit word outside this list is named as
+ * the limit instead of being read as extra variables. */
+const UNIT_CANONICAL = {
+  millimetres: "mm", millimeters: "mm", millimetre: "mm", millimeter: "mm", mm: "mm",
+  centimetres: "cm", centimeters: "cm", centimetre: "cm", centimeter: "cm", cm: "cm",
+  kilometres: "km", kilometers: "km", kilometre: "km", kilometer: "km", km: "km",
+  metres: "metres", meters: "metres", metre: "metres", meter: "metres",
+  kilograms: "kg", kilogram: "kg", kg: "kg",
+  milligrams: "mg", milligram: "mg", mg: "mg",
+  grams: "grams", gram: "grams",
+  millilitres: "ml", milliliters: "ml", millilitre: "ml", milliliter: "ml", ml: "ml",
+  litres: "litres", liters: "litres", litre: "litres", liter: "litres",
+  seconds: "seconds", second: "seconds", secs: "seconds", sec: "seconds",
+  minutes: "minutes", minute: "minutes", mins: "minutes", min: "minutes",
+  hours: "hours", hour: "hours", hrs: "hours", hr: "hours",
+  newtons: "newtons", newton: "newtons",
+  joules: "joules", joule: "joules",
+  watts: "watts", watt: "watts",
+  volts: "volts", volt: "volts",
+  amps: "amps", amp: "amps",
+  inches: "inches", inch: "inches", in: "inches",
+  feet: "feet", foot: "feet", ft: "feet",
+  yards: "yards", yard: "yards", yd: "yards",
+  miles: "miles", mile: "miles", mi: "miles",
+  pounds: "pounds", pound: "pounds", lbs: "pounds", lb: "pounds",
+  ounces: "ounces", ounce: "ounces", oz: "ounces",
+  percent: "percent", degrees: "degrees", degree: "degrees",
+};
+const UNIT_WORD_PATTERN = Object.keys(UNIT_CANONICAL)
+  .sort((a, b) => b.length - a.length).join("|");
+const NUMBER_BEFORE_UNIT =
+  "(?:[0-9]+(?:\\.[0-9]*)?(?:[eE][+-]?[0-9]+)?|\\.[0-9]+(?:[eE][+-]?[0-9]+)?|\\))";
+const SINGLE_LETTER_UNITS = {
+  m: "metres", g: "grams", l: "litres", s: "seconds", h: "hours",
+  n: "newtons", j: "joules", w: "watts", v: "volts", a: "amps",
+};
+
+function extractUnits(sideText, otherSideText, units) {
+  let text = String(sideText);
+  const noteUnit = (name, power) => {
+    units.add(name + (power ? " power " + power : ""));
+  };
+  text = text.replace(
+    new RegExp("(" + NUMBER_BEFORE_UNIT + ")\\s*([%°])", "g"),
+    (whole, number, symbol) => {
+      noteUnit(symbol === "%" ? "percent" : "degrees", "");
+      return number;
+    });
+  text = text.replace(
+    new RegExp("(" + NUMBER_BEFORE_UNIT + ")\\s*(" + UNIT_WORD_PATTERN + ")\\b" +
+      "(?:\\s*\\^\\s*([23])|\\s*([²³]))?", "gi"),
+    (whole, number, word, caretPower, raisedPower) => {
+      const power = caretPower || (raisedPower === "²" ? "2" : raisedPower === "³" ? "3" : "");
+      noteUnit(UNIT_CANONICAL[word.toLowerCase()], power);
+      return number;
+    });
+  /* A one letter unit is read only at the end of a side, with a
+   * space before it, and only when that letter is not already at
+   * work as a letter elsewhere in the equation. That keeps a
+   * variable named m or v from being swallowed as a unit. */
+  const single = new RegExp("^([\\s\\S]*?" + NUMBER_BEFORE_UNIT + ")\\s+([a-zA-Z])\\s*$")
+    .exec(text);
+  if (single && Object.hasOwn(SINGLE_LETTER_UNITS, single[2].toLowerCase())) {
+    const letter = single[2].toLowerCase();
+    const elsewhere = (single[1] + " " + String(otherSideText)).toLowerCase();
+    if (!new RegExp("(^|[^a-z])" + letter + "([^a-z]|$)").test(elsewhere)) {
+      noteUnit(SINGLE_LETTER_UNITS[letter], "");
+      text = single[1];
+    }
+  }
+  if (new RegExp(NUMBER_BEFORE_UNIT + "\\s+[A-Za-z]{2,}\\b").test(text)) {
+    throw new CannotCheck(
+      "This checker cannot read a unit or word after the number yet. " +
+      "Write the number on its own, without the word after it, and the step can be checked.");
+  }
+  return text;
+}
+
+/* Parse one equation line into { variable, L, R, unit } forms. */
 export function parseEquationLine(statement) {
-  const text = String(statement || "").trim();
-  if (text.length > MAX_STATEMENT_LENGTH) {
+  const rawText = String(statement || "").trim();
+  if (rawText.length > MAX_STATEMENT_LENGTH) {
     throw new CannotCheck("This step is too long for the checker to read yet.");
   }
+  /* A pasted step number is a label, not part of the equation.
+   * One label comes off. A decimal coefficient keeps its dot,
+   * because the label forms with a dot or colon need a space
+   * after the mark. */
+  const text = rawText.replace(
+    /^(?:step\s+\d{1,3}\s*[.):]\s*|\(\d{1,3}\)\s*|\d{1,3}\)\s*|\d{1,3}[.:]\s+)/i, "")
+    .replace(/[−–—]/g, "-");
   const parts = text.split("=");
   if (parts.length !== 2 || !parts[0].trim() || !parts[1].trim()) {
+    if (parts.length === 1 && /(^|\s)[A-Za-z]{2,}(\s|$|[?.!])/.test(text)) {
+      throw new CannotCheck(
+        "This line reads like a problem statement, not an equation. " +
+        "The checker reads simple equations in one variable, so start the checking with the first equation.");
+    }
     throw new CannotCheck("This step is not one equation with one equals sign, so it cannot be checked.");
   }
+  const units = new Set();
+  const leftText = extractUnits(parts[0], parts[1], units);
+  const rightText = extractUnits(parts[1], parts[0], units);
+  if (units.size > 1) {
+    throw new CannotCheck(
+      "This step uses more than one unit, so the checker cannot read it yet. Write each step in one unit.");
+  }
   const ctx = { variable: null };
-  const L = parseSide(parts[0], ctx);
-  const R = parseSide(parts[1], ctx);
+  const L = parseSide(leftText, ctx);
+  const R = parseSide(rightText, ctx);
   if (!ctx.variable) throw new CannotCheck("This step has no variable in it, so there is no algebra to check.");
-  return { variable: ctx.variable, L, R };
+  return { variable: ctx.variable, L, R, unit: units.size ? [...units][0] : null };
 }
 
 function normalized(line) {
@@ -593,6 +723,26 @@ function checkAlgebraStep(step, previousStep) {
   if (prev.variable !== curr.variable) {
     return cannotCheck("This step uses a different variable from the step above, so the two cannot be checked against each other.", "deterministic rule");
   }
+  if (prev.unit && curr.unit && prev.unit !== curr.unit) {
+    return cannotCheck(
+      "The step above and this step use different units, so the checker cannot check one against the other yet. " +
+      "Write both steps in the same unit.", "deterministic rule");
+  }
+  /* A line above that can never hold, or always holds, pins down
+   * no answer. A rearrangement of it is not support (evening
+   * wave Dec 19, item M1). */
+  const prevClass = equationClass(normalized(prev).A, normalized(prev).B);
+  if (prevClass === "contradiction") {
+    return cannotCheck(
+      "The step above can never hold, so this step cannot be checked against it. Check the step above first.",
+      "deterministic rule");
+  }
+  if (prevClass === "identity") {
+    return cannotCheck(
+      "The step above is true for every value of " + prev.variable +
+      ", so it does not pin down an answer and this step cannot be checked against it.",
+      "deterministic rule");
+  }
 
   if (linesEquivalent(prev, curr)) {
     return finalize(step, {
@@ -695,28 +845,45 @@ function normalizeEvidence(evidence) {
   return { items, counts, countsValid, status };
 }
 
-/* The same DOI shape rule the statements store uses, mirrored here
- * because this module also runs in the page. A DOI that does not
- * normalize can never collect evidence, so it is named plainly
- * instead of being reported as still collecting. */
-function normalizeClaimDoi(raw) {
+/* The canonical DOI rule, exported so every other copy can be
+ * held to it word for word. The statements store copy is
+ * normalizeDoi in functions/lib/statements.js and the two read
+ * the same. Text only. Outer whitespace trims. One wrapping
+ * parenthesis pair comes off, and only one, so a double wrapped
+ * paste still rejects while a balanced pair inside the DOI
+ * itself stays. A leading doi label comes off. A doi.org link
+ * prefix comes off with or without a scheme, with or without
+ * www, with or without dx, and a link form loses its query
+ * string and fragment. Percent encoded characters decode once,
+ * with a bad escape falling back to the raw text. Any whitespace
+ * left anywhere rejects. Trailing citation punctuation trims,
+ * with a balanced closing parenthesis kept as part of the DOI
+ * and an unbalanced one trimmed as wrapping. The registrant
+ * shape must hold and the suffix must stay nonempty. The result
+ * is lower case, or null. Evening wave Dec 19, item L3. */
+export function normalizeClaimDoi(raw) {
   let d = textOf(raw).trim();
   d = d.replace(/^doi:\s*/i, "");
-  const linkPrefix = /^https?:\/\/(?:www\.)?(?:dx\.)?doi\.org\//i;
+  if (d.startsWith("(") && d.includes(")")) d = d.slice(1).trim();
+  d = d.replace(/^doi:\s*/i, "");
+  const linkPrefix = /^(?:https?:\/\/)?(?:www\.)?(?:dx\.)?doi\.org\//i;
   if (linkPrefix.test(d)) {
     d = d.replace(linkPrefix, "").split(/[?#]/)[0];
   }
   try { d = decodeURIComponent(d); } catch { /* keep the raw text */ }
   if (/\s/.test(d)) return null;
-  while (/[.,;:!?)\]\/]$/.test(d)) {
-    if (d.endsWith(")")) {
+  for (;;) {
+    const last = d.charAt(d.length - 1);
+    if (last && ".,;:!?/]".includes(last)) { d = d.slice(0, -1); continue; }
+    if (last === ")") {
       const opens = (d.match(/\(/g) || []).length;
       const closes = (d.match(/\)/g) || []).length;
-      if (closes <= opens) break;
+      if (closes > opens) { d = d.slice(0, -1); continue; }
     }
-    d = d.slice(0, -1);
+    break;
   }
-  return /^10\.\d{4,9}\/.+$/.test(d) ? d.toLowerCase() : null;
+  const m = /^10\.\d{4,9}\/(.+)$/.exec(d);
+  return m && m[1] ? d.toLowerCase() : null;
 }
 
 /* Said on every count based verdict. The counts prove how citing
@@ -748,6 +915,21 @@ export function checkClaimStep(step, evidence) {
     return finalize(s, {
       ...base,
       ...cannotCheck("Write the claim first, then the checker can check it against the paper.", "statements pipeline"),
+      counts,
+    });
+  }
+
+  /* No DOI written is its own case, named in its own words. It
+   * is not an incomplete DOI, because none was offered (evening
+   * wave Dec 19, item L3). */
+  if (s.source && typeof s.source === "object" && "doi" in s.source &&
+      (s.source.doi == null ||
+        (typeof s.source.doi === "string" && !s.source.doi.trim()))) {
+    return finalize(s, {
+      ...base,
+      ...cannotCheck(
+        "No DOI is written for this claim yet. Write the DOI of the paper this claim rests on, then check again.",
+        "statements pipeline"),
       counts,
     });
   }
@@ -966,6 +1148,13 @@ export function checkSequence(steps, context = {}) {
   const results = [];
   let firstBrokenPosition = null;
   let previousWritten = null;
+  /* Adjacency is earned by the step directly above. An unreadable
+   * algebra line, a starting line that can never hold or always
+   * holds, or a step of a different kind breaks it. The next
+   * readable algebra line then starts a new run, named as such,
+   * instead of being judged against a line further up that it
+   * never followed from (evening wave Dec 19, items M1, M5, M6). */
+  let adjacencyBroken = false;
 
   list.forEach((raw, idx) => {
     const rawStep = plainObject(raw);
@@ -974,45 +1163,69 @@ export function checkSequence(steps, context = {}) {
     /* Unwritten lines stay silent (checker words wave, 2026-11-29).
      * An algebra line with nothing written in it is not judged at
      * all: it comes back unchecked with no reason, and it does not
-     * become the line above for the next step. Before this, a blank
-     * working opened with Cannot check notes scolding its empty
-     * lines, and a written step after an empty one was checked
-     * against the empty line and failed for having nothing above
-     * it. The reading of a written line is unchanged: the first
-     * written line is the starting line, and every written line
-     * after it is checked against the last written line above it. */
+     * become the line above for the next step. A blank line also
+     * does not break adjacency, so a written line after a blank
+     * still checks against the last written line above it. */
     if (normalizeKind(step.kind) === "algebra line" && !textOf(step.statement).trim()) {
       result = { state: "unchecked", method: "none", rule: null, reason: "" };
       results.push(result);
       outSteps.push(applyResult(step, result));
       return;
     }
-    if (normalizeKind(step.kind) === "algebra line" && previousWritten === null) {
+    if (normalizeKind(step.kind) === "algebra line") {
+      let line = null;
       try {
-        parseEquationLine(step.statement);
-        result = finalize(step, {
-          state: "supported",
-          domain: "algebra",
-          method: "deterministic rule",
-          rule: "starting line taken as given",
-          reason: "This is the first step, so it is taken as given. Every step after it is checked against the step above it.",
-        });
+        line = parseEquationLine(step.statement);
       } catch (e) {
         if (e instanceof CannotCheck) result = cannotCheck(e.message, "deterministic rule");
         else if (e instanceof RangeError) result = cannotCheck(TOO_TANGLED, "deterministic rule");
         else throw e;
       }
-    } else if (normalizeKind(step.kind) === "algebra line") {
-      result = checkAlgebraStep(step, previousWritten);
+      if (!line) {
+        previousWritten = null;
+        adjacencyBroken = true;
+      } else if (previousWritten === null) {
+        const lineClass = equationClass(normalized(line).A, normalized(line).B);
+        if (lineClass === "contradiction") {
+          result = cannotCheck(
+            "This starting step can never hold, so there is no answer to check the steps under it against. " +
+            "Check this step first.", "deterministic rule");
+          adjacencyBroken = true;
+        } else if (lineClass === "identity") {
+          result = cannotCheck(
+            "This starting step is true for every value of " + line.variable +
+            ", so it does not pin down an answer to check the steps under it against. " +
+            "Start with the equation you are solving.", "deterministic rule");
+          adjacencyBroken = true;
+        } else {
+          result = finalize(step, {
+            state: "supported",
+            domain: "algebra",
+            method: "deterministic rule",
+            rule: "starting line taken as given",
+            reason: adjacencyBroken
+              ? "This step starts a new run of algebra steps, so it is taken as given and was not checked " +
+                "against the step above it. Every step after it is checked against the step above it."
+              : "This is the first step, so it is taken as given. Every step after it is checked against the step above it.",
+          });
+          previousWritten = step;
+          adjacencyBroken = false;
+        }
+      } else {
+        result = checkAlgebraStep(step, previousWritten);
+        previousWritten = step;
+        adjacencyBroken = false;
+      }
     } else {
       result = checkStep(step, context);
+      previousWritten = null;
+      adjacencyBroken = true;
     }
     results.push(result);
     outSteps.push(applyResult(step, result));
     if (result.state === "broken" && firstBrokenPosition === null) {
       firstBrokenPosition = step.position;
     }
-    if (normalizeKind(step.kind) === "algebra line") previousWritten = step;
   });
 
   return { steps: outSteps, results, firstBrokenPosition };

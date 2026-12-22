@@ -242,7 +242,7 @@ group("defect 8 — the Find counter admits its cap");
 await test("runFind marks a capped result and the counter renders the plus", () => {
   const start = appSrc.indexOf("const runFind");
   const runFind = appSrc.slice(start, appSrc.indexOf("const scrollToHighlight", start));
-  assert.ok(runFind.includes("const capped = matches.length >= 500 && idx >= 0;"), "the cap is detected, not hidden");
+  assert.ok(runFind.includes("const { matches, capped } = findDocMatches(documentText, qRaw, 500);"), "the cap is detected, not hidden");
   assert.ok(runFind.includes("capped"), "the flag reaches findState");
   assert.ok(appSrc.includes('${findState.capped ? "+" : ""}'), "the counter renders the cap honestly");
 });

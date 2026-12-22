@@ -61,7 +61,7 @@ await test("a single verdict handed to two claims checks neither", () => {
   out.forEach((e) => noDash(e.reason));
 });
 await test("a single verdict still serves a one claim working", () => {
-  const out = propagateChain([twoClaims[0], { id: "n1", kind: "note", restsOn: ["c1"] }],
+  const out = propagateChain([twoClaims[0], { id: "n1", kind: "note", statement: "A note.", restsOn: ["c1"] }],
     { state: "supported" });
   assert.deepEqual(out.map((e) => e.state), ["supported", "supported"]);
 });
@@ -101,7 +101,7 @@ await test("an unknown verdict state reads cannot check and holds nothing up", (
   const out = propagateChain(twoClaims, { c1: { state: "disputed" }, c2: { state: "supported" } });
   assert.deepEqual(out.map((e) => e.state), ["cannot check", "supported", "supported"]);
   const resting = propagateChain(
-    [twoClaims[0], { id: "n1", kind: "note", restsOn: ["c1"] }],
+    [twoClaims[0], { id: "n1", kind: "note", statement: "A note.", restsOn: ["c1"] }],
     { state: "unchecked" });
   assert.deepEqual(resting.map((e) => e.state), ["cannot check", "cannot check"]);
 });
@@ -109,7 +109,7 @@ await test("prototype keys and null steps do not leak or throw in propagate", ()
   const steps = [
     { id: "constructor", kind: "claim", statement: "Claim.", source: { doi: "10.1000/a" }, restsOn: [] },
     null,
-    { id: "n1", kind: "note", restsOn: ["constructor"] },
+    { id: "n1", kind: "note", statement: "A note.", restsOn: ["constructor"] },
   ];
   const out = propagateChain(steps, {});
   assert.deepEqual(out.map((e) => e.state), ["cannot check", "cannot check", "cannot check"]);

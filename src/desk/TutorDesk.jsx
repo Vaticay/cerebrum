@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import "../design/tokens.css";
 import { Icon } from "../designSystem.jsx";
 import { NovaGlyph } from "../NovaGlyph.jsx";
@@ -69,6 +69,7 @@ const CSS = `
 .lrSubmitDim{opacity:.45}
 .lrSubmit:focus-visible{outline:2px solid var(--lrInk);outline-offset:2px}
 .lrReceived{font-size:14.5px;color:var(--lrSage);margin:12px 2px 0}
+.lrNote{font-size:14.5px;line-height:1.5;color:var(--lrMuted);margin:12px 2px 0}
 .lrNova{margin-top:22px;width:100%;text-align:left;background:transparent;
   border:0;border-top:1px solid var(--lrBorder);border-radius:0;padding:18px 2px 0;
   display:flex;gap:16px;align-items:flex-start;font-family:var(--lrSans);color:var(--lrInk)}
@@ -363,10 +364,49 @@ function BrokenExample({ example }) {
       );
     }
   });
+  /* A dispute is a record, not a toggle, per the note above the
+     key: once marked it stands, and the control rests. */
+  const markDisputed = () => {
+    if (disputed) return;
+    setDisputed(true);
+    writeExampleDisputed(true);
+  };
   return (
     <div className="lrExample">
       <p className="lrSectionLabel" style={{ marginBottom: 8 }}>Example</p>
       <div className="lrSteps">{rows}</div>
+      <div className="lrHelp">
+        {example.hintLabel ? (
+          <button
+            type="button"
+            className="lrChip"
+            aria-expanded={hintOpen}
+            onClick={() => setHintOpen(!hintOpen)}
+          >
+            {example.hintLabel}
+          </button>
+        ) : null}
+        {example.disputeLabel ? (
+          <button
+            type="button"
+            className="lrChip"
+            aria-pressed={disputed}
+            disabled={disputed}
+            onClick={markDisputed}
+          >
+            {example.disputeLabel}
+          </button>
+        ) : null}
+      </div>
+      {hintOpen && example.hint ? (
+        <p className="lrHint">
+          <span className="lrHintWord">Hint</span>
+          {example.hint}
+        </p>
+      ) : null}
+      {disputed && example.disputedNote ? (
+        <p className="lrHint" role="status">{example.disputedNote}</p>
+      ) : null}
     </div>
   );
 }
@@ -377,24 +417,46 @@ function BrokenExample({ example }) {
 function AskPanel({ ask, onAsk, shortcut, extraActions }) {
   const [text, setText] = useState("");
   const [received, setReceived] = useState("");
+  const [note, setNote] = useState("");
+  const inputRef = useRef(null);
+  /* The host accepts the question first (afternoon Dec 19, M3).
+     onAsk returning false means the question was not taken, for
+     example because a search is already running, so the text stays
+     in the box and a plain note says so. Any other return, and a
+     host that returns nothing, counts as accepted. Only then does
+     the box clear and the received note show. */
   const submit = () => {
     const value = text.trim();
-    if (!value) return;
+    if (!value) {
+      setReceived("");
+      setNote("Type a question first.");
+      if (inputRef.current) inputRef.current.focus();
+      return;
+    }
+    const accepted = onAsk ? onAsk(value) : undefined;
+    if (accepted === false) {
+      setReceived("");
+      setNote("A search is already running. Your question is still here.");
+      if (inputRef.current) inputRef.current.focus();
+      return;
+    }
+    setNote("");
     setReceived(value);
     setText("");
-    if (onAsk) onAsk(value);
   };
   return (
     <>
       <div className="lrAsk">
         <input
+          ref={inputRef}
           className="lrInput"
           type="text"
           value={text}
           placeholder={ask.inputPlaceholder}
           aria-label={ask.inputLabel}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => { setText(e.target.value); if (note) setNote(""); }}
           onKeyDown={(e) => {
+            if (e.isComposing || (e.nativeEvent && e.nativeEvent.isComposing) || e.keyCode === 229) return;
             if (e.key === "Enter") submit();
           }}
         />
@@ -419,6 +481,7 @@ function AskPanel({ ask, onAsk, shortcut, extraActions }) {
           </button>
         </div>
       </div>
+      {note ? <p className="lrNote" role="status">{note}</p> : null}
       {received ? <p className="lrReceived">{ask.receivedNote}</p> : null}
     </>
   );
@@ -482,6 +545,7 @@ export default function TutorDesk({ data, onOpenItem, onAsk, onIntakeAction, onO
   const isEmpty = queue.length === 0 && !!data.intake;
   const intake = data.intake || {};
   const heading = isEmpty ? intake.heading : data.heading;
+  const purpose = isEmpty ? intake.purpose : data.purpose;
   const ask = isEmpty ? intake : data.ask;
 
   /* The checker shortcut in the ask panel. On the empty desk it is
@@ -509,6 +573,7 @@ export default function TutorDesk({ data, onOpenItem, onAsk, onIntakeAction, onO
         <div className="lrLead">
           <div>
             <h1 className="lrHead">{heading}</h1>
+            {purpose ? <p className="lrSub">{purpose}</p> : null}
             {ask ? (
               <AskPanel ask={ask} onAsk={onAsk} shortcut={shortcut} extraActions={extraActions} />
             ) : null}
