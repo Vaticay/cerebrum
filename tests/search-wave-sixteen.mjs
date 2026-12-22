@@ -920,7 +920,11 @@ await test("the deep check leads with the independent quota Gemini tier", async 
   assert.ok(claims && claims.length === 2, "the Gemini tier's verdict did not land");
   assert.ok(calls.length >= 1 && calls[0].includes("generativelanguage.googleapis.com"),
     "the first fact check fetch was not the Gemini tier: " + JSON.stringify(calls));
-  assert.deepEqual(trace[0], { tier: "gemini", outcome: "ok" });
+  // PIN UPDATED (2026-12-22, next6 lane B): trace entries carry
+  // the tier elapsed ms, so the entry is read by field.
+  assert.equal(trace[0].tier, "gemini");
+  assert.equal(trace[0].outcome, "ok");
+  assert.equal(typeof trace[0].ms, "number");
 });
 
 await test("a Gemini 429 falls through to the shared quota tiers in their established order", async () => {
@@ -948,9 +952,14 @@ await test("a Gemini 429 falls through to the shared quota tiers in their establ
   // attempted tiers keep their established order.
   assert.equal(trace[2].tier, "groq");
   assert.equal(trace[2].outcome, "no-key");
-  assert.equal(trace[3].tier, "workers-ai", "the trace order is not quota diverse first: " + JSON.stringify(trace));
-  assert.equal(trace[4].tier, "openrouter");
-  assert.equal(trace[4].outcome, "ok");
+  // PIN UPDATED (2026-12-22, next6 lane B): the mistral checker
+  // tier sits between groq and workers ai in the trace; with no
+  // mistral key in this env it leaves its no-key note there.
+  assert.equal(trace[3].tier, "mistral");
+  assert.equal(trace[3].outcome, "no-key");
+  assert.equal(trace[4].tier, "workers-ai", "the trace order is not quota diverse first: " + JSON.stringify(trace));
+  assert.equal(trace[5].tier, "openrouter");
+  assert.equal(trace[5].outcome, "ok");
   assert.ok(calls[0].includes("generativelanguage.googleapis.com") && calls[1].includes("openrouter.ai"));
 });
 
@@ -1083,7 +1092,10 @@ await test("the trace summary and stage wiring name the new tier (source pins)",
   // PIN UPDATED (2026-10-23, logic audit L5-6): a landed tier
   // records its ok through finishClaims, which also stamps the
   // checking model on the verdicts.
-  assert.ok(src.includes('finishClaims(claimsG, "gemini", GEMINI_CHECK_MODEL)'), "the Gemini tier does not record its outcome in the trace");
+  // PIN UPDATED (2026-12-22, next6 lane B): tiers race as
+  // descriptors and the winner records through finishFrom.
+  assert.ok(src.includes('tier: "gemini", model: GEMINI_CHECK_MODEL'), "the Gemini tier is not in the race");
+  assert.ok(src.includes("return finishClaims(result.claims, result.def.tier, result.def.model)"), "the winning tier does not record its outcome in the trace");
   assert.equal(factCheckTraceSummary([{ tier: "gemini", outcome: "ok" }]), "gemini ok");
   assert.ok(/\/\/ v51 \(2026-10-14, wave sixteen\)/.test(src), "the v51 chain entry is missing");
   // PIN UPDATED (2026-10-15, wave seventeen): the constant
@@ -1091,7 +1103,7 @@ await test("the trace summary and stage wiring name the new tier (source pins)",
   // entry above stays as history.
   // PIN UPDATED (2026-10-22, logic audit repair wave 1): v53,
   // the gate one standard wave.
-  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v59";'), "CACHE_SCHEMA_VERSION is not v59");
+  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v60";'), "CACHE_SCHEMA_VERSION is not v60");
 });
 
 console.log(`\nsearch-wave-sixteen: ${passed} passed, ${failures.length} failed`);

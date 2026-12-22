@@ -196,9 +196,11 @@ await test("W3: the gate audit reports both floor readings with their own floors
 // ═══════════════════════════════════════════════════════════
 console.log("\nF1 — fact check smalls");
 
-await test("the shared tier cap is 4,000 and a lone remaining tier can use it", () => {
-  assert.equal(FACT_CHECK_TIER_CAP_MS, 4000);
-  assert.equal(factCheckTierBudgetMs(8000, 1, 4000), 4000,
+await test("the shared tier cap is 5,500 and a lone remaining tier can use it", () => {
+  // PIN UPDATED (2026-12-22, next6 lane B): tiers race inside
+  // the stage, so the cap rose above proven synthesis latency.
+  assert.equal(FACT_CHECK_TIER_CAP_MS, 5500);
+  assert.equal(factCheckTierBudgetMs(8000, 1, 5500), 5500,
     "the shared cap still overrides the largest tier's own cap");
 });
 

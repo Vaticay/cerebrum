@@ -60,12 +60,14 @@ await test("nova action stands before the teaser on the phone", () => {
 
 /* Settings residual: the tab strip ran off the right edge
    with no scroll hint. A solid chevron button at the edge
-   says more sections sit past it and scrolls the strip. */
-await test("settings tab strip shows a scroll hint", () => {
+   said more sections sit past it and scrolled the strip.
+   Pin updated next6 Dec 22: all six sections now stand on
+   the phone in two rows of three, so nothing sits past an
+   edge and no hint is needed. */
+await test("settings tabs all stand on the phone", () => {
   const src = read("src/settings.jsx");
-  assert.ok(src.includes('aria-label="More settings sections"'), "no scroll hint button");
-  assert.ok(/tabStripRef/.test(src), "hint cannot scroll the strip");
-  assert.ok(/tabStripMore/.test(src), "hint never stands down at the strip end");
+  assert.ok(/gridTemplateColumns: "repeat\(3, minmax\(0, 1fr\)\)"/.test(src), "phone tabs are not a three column grid");
+  assert.ok(!src.includes('aria-label="More settings sections"'), "chevron still hides sections past the edge");
 });
 
 /* Ask at 320 after dark: the night greeting wrapped six

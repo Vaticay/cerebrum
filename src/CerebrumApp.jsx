@@ -5535,7 +5535,8 @@ function renderInlineSegments(line, sources, P, accent, hoverCite, setHoverCite,
      body prose pairs markers exactly the way headings, claim rows,
      the peek, the ledger and the bibliography do. */
   const out = [];
-  String(line == null ? "" : line).split(/(\[\d+\])/g).forEach((seg, si) => {
+  const parts = String(line == null ? "" : line).split(/(\[\d+\])/g);
+  parts.forEach((seg, si) => {
     const c = seg.match(/^\[(\d+)\]$/);
     if (!c) {
       out.push(<React.Fragment key={si}>{renderInlineNodes(seg, P, { queryTerms })}</React.Fragment>);
@@ -5587,6 +5588,13 @@ function renderInlineSegments(line, sources, P, accent, hoverCite, setHoverCite,
         }}
         style={{ color: accentInk(P, accent), textDecoration: "none", animationDelay: `${Math.min(si * 30, 300)}ms` }}
       >[{n}]</a>);
+      const next = parts[si + 1] || "";
+      const tail = next.match(/^[.,;:!?)]/);
+      if (tail) {
+        parts[si + 1] = next.slice(1);
+        const cite = out.pop();
+        out.push(<span key={"tail" + si} className="cb-cite-tail">{cite}{tail[0]}</span>);
+      }
     }
   });
   return out;
@@ -10582,6 +10590,7 @@ function factCheckOutcomeCategory(entry) {
   }
   switch (outcome) {
     case "excluded": return "excluded";
+    case "superseded": return "superseded";
     case "no-key": case "no-binding": return "unavailable";
     case "unparseable": return "unreadable";
     case "timeout": case "no-time": return "timeout";
@@ -10616,6 +10625,9 @@ function factCheckPlainLines(trace) {
   if (counts["excluded"]) lines.push(counted(counts["excluded"],
     "One checker was skipped because it wrote the answer, and a writer cannot check its own work.",
     "{n} checkers were skipped because they wrote the answer, and a writer cannot check its own work."));
+  if (counts["superseded"]) lines.push(counted(counts["superseded"],
+    "One checker was still working when the check finished, so it was not counted.",
+    "{n} checkers were still working when the check finished, so they were not counted."));
   if (counts["unavailable"]) lines.push(counted(counts["unavailable"],
     "One checker was not available for this search.",
     "{n} checkers were not available for this search."));
@@ -10670,7 +10682,7 @@ function recordFactCheckTraceLine(record) {
    trace exists and every entry's outcome is a failure outcome,
    with no ok and no nothing to verify entry (lane 2 D6). */
 const FACT_CHECK_NON_FAILURE_OUTCOMES = new Set([
-  "ok", "nothing-to-verify",
+  "ok", "nothing-to-verify", "superseded",
   "off", "no-time", "budget", "budget-spent",
   "excluded", "no-key", "no-binding",
 ]);
@@ -29018,7 +29030,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
               <div aria-hidden="true" style={{ position: "absolute", inset: 0, background: LIT_POOL_CSS, pointerEvents: "none" }} />
               <input ref={imageInputRef} type="file" accept="image/*" onChange={onImagePicked} style={{ display: "none" }} />
               <div className="cb-homeb-column" style={{
-                width: "100%", minWidth: 0, maxWidth: LAYOUT.answer, padding: isMobile ? "0 18px" : "0 24px",
+                width: "100%", minWidth: 0, maxWidth: LAYOUT.answer, padding: isMobile ? "0" : "0 24px",
                 display: "flex", flexDirection: "column", flex: 1, position: "relative",
                 /* Wave Zero (2026-11-02): the column is
                    transparent in every palette and the
@@ -29733,7 +29745,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
               </div>
               <p style={{ margin: "0 0 18px", maxWidth: 620, fontSize: FONT_SIZES.body, color: P.ink2, lineHeight: 1.6, fontFamily: "var(--cb-font)" }}>Files this browser made or brought in. This list stays in this browser.</p>
               {exportLog.length === 0 ? (
-                <p style={{ margin: 0, fontSize: FONT_SIZES.body, color: P.faint, fontFamily: "var(--cb-font)", lineHeight: 1.6 }}>Nothing yet. Downloads and imports show up here.</p>
+                <p style={{ margin: 0, fontSize: FONT_SIZES.body, color: P.faint, fontFamily: "var(--cb-font)", lineHeight: 1.6 }}>Nothing yet.</p>
               ) : (
                 <div role="list" aria-label="Your downloads and imports" style={{ border: `1px solid ${P.line}`, borderRadius: 17, background: P.surface, overflow: "hidden" }}>
                   {exportLog.map((r, i) => (
@@ -33829,6 +33841,10 @@ body.cb-motion-subtle .lv-pulse { animation: none; }
   vertical-align: 2px; cursor: pointer; background: transparent; opacity: 0.85;
 }
 .cb-cite:hover, .cb-cite[data-active="true"] { opacity: 1; background: color-mix(in srgb, var(--cb-acc) 14%, transparent); }
+/* Cold demo next6 Dec 22: a citation at a line end left its
+   full stop orphaned at the start of the next line. The
+   mark and the punctuation after it travel together. */
+.cb-cite-tail { white-space: nowrap; }
 /* The 44px hit area lives on a positioned pseudo-element: the glyph keeps
    its 20×18 scholarly shape in the prose line, but taps land on a full
    44×44 target that opens the preview. Absolute positioning keeps the

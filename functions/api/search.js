@@ -620,7 +620,15 @@ export function factCheckRescueAllowance(remaining, factCheckOn) {
  * no longer silently overrides every tier's stated cap; the
  * stage deadline and the per tier fraction of what remains
  * still bound the stage as a whole. */
-export const FACT_CHECK_TIER_CAP_MS = 4000;
+/* Raised 4,000 to 5,500 (2026-12-22, next6 lane B): tiers now
+ * race inside the one 6,000 ms stage instead of queueing, so a
+ * tier cap below the latency these same models prove on
+ * synthesis legs (gemini winners at 3,240 to 7,289 ms, mistral
+ * nemo at 4,332 ms on the saved probes) only starves the leg
+ * that could have landed. The stage deadline still bounds
+ * every tier; the cap is the stage minus assembly room. */
+export const FACT_CHECK_TIER_CAP_MS = 5500;
+export const FACT_CHECK_HEDGE_MS = 500;
 
 /* ONE DEADLINE, PER TIER FRACTIONS (2026-10-23, logic audit
  * L5-9): the reserve above is the stage's one budget and its
@@ -3636,7 +3644,14 @@ export function isNonLiterature(p) {
 // claim check tier caps change cited sets and stored
 // panels, so warm rows from before this wave stop serving.
 // Old rows orphaned, never deleted, answer key only.
-const CACHE_SCHEMA_VERSION = "v59";
+// v60 (2026-12-22, next6): ten fresh batch bridges and
+// eleven bridge mechanism topics change gathered pools
+// and cited sets, mechanism teach contract and scoring
+// change answer text, and the claim check hedged race
+// changes stored panels, so warm rows from before this
+// wave stop serving. Old rows orphaned, never deleted,
+// answer key only.
+const CACHE_SCHEMA_VERSION = "v60";
 
 // The canonical scholarly source list's display names, comma
 // joined, derived from functions/lib/product.js (2026-10-14,
@@ -4885,6 +4900,20 @@ const CONCEPT_GROUPS = [
   // could not engage the question's second trigger at all.
   ["scared", "fear", "fears", "afraid", "fright", "fearful",
    "emotional arousal"],
+  // 2026-12-22 (next6 Lane D, goosebumps extra): the cold
+  // trigger in the freezing phrasing resolved no group,
+  // because the cold group above is the common cold
+  // literature, so a piloerection paper writing cold
+  // exposure engaged the subject alone and died at the
+  // gate. The temperature sense gets its own group. Bare
+  // cold stays with the illness group and bare freezing
+  // stays out too, since a freezing morning birds question
+  // and a freezing frogs control must not resolve it;
+  // only the person freezing phrases and the temperature
+  // phrases key this one.
+  ["am freezing", "it is freezing", "cold exposure",
+   "cold air", "low temperature", "ambient cold",
+   "cold temperatures", "freezing cold"],
   // 2026-12-22 (answer relevance lane, moon probe): the aspect
   // the question turns on is spelled as a phrase, look bigger,
   // and the literature writes apparent size and moon illusion.
@@ -5148,6 +5177,69 @@ const CONCEPT_GROUPS = [
    "electrostatic attraction", "balloon sticks to your hair",
    "hair stick to a balloon", "balloon stick to the wall",
    "stick to your hair", "static electricity"],
+  // 2026-12-22 (next6 Lane D, fresh batch): ten plain
+  // mechanism questions in one batch never engaged the
+  // mechanism, because the asker phrase had no bridge to
+  // the field words and the fallback expansion only
+  // paraphrased the surface. Popcorn cited nanoparticles
+  // and breeding, wrinkled fingers cited nanotubes and
+  // then none with the exact papers gated out, yawning
+  // cited a sea lion and stretching, fall leaves cited
+  // color preferences, twinkling stars cited interstellar
+  // scintillation, plane trails cited color plane and
+  // galactic plane papers, a spicy running nose cited
+  // food sales, floating ice cited drink cans and
+  // microplastics, a recorded voice cited sound archives,
+  // and brown bananas cited an epilepsy metaphor. Each
+  // group follows the moon ordering: the asker phrase
+  // first, the field names directly behind it sharing no
+  // word with the phrase so the bridge pickers take them,
+  // then the other phrasings people use. Bare collision
+  // words stay out: popcorn, wrinkle, yawn, stars,
+  // plane, spicy, ice, voice, and banana each name
+  // other literatures on their own, so only the phrase
+  // forms key these groups. Leaves gets no group: live
+  // retrieval already gathered the chlorophyll papers
+  // and shelf ordering was its wall, and a subject group
+  // keyed on chlorophyll degradation dropped mechanism
+  // papers writing senescence and anthocyanin alone in
+  // the wave twelve drill, collapsing that shelf.
+  ["popcorn pop", "pericarp rupture", "steam pressure",
+   "popcorn pops", "popcorn kernels pop", "kernels pop",
+   "popcorn popping", "kernel moisture", "popping temperature"],
+  ["fingers wrinkle up", "water immersion wrinkling",
+   "finger wrinkling", "fingers get wrinkly",
+   "fingers wrinkle", "wrinkly fingers in water",
+   "aquatic wrinkling", "sympathetic vasoconstriction",
+   "wrinkle test"],
+  ["see someone else yawn", "contagious yawning",
+   "yawn contagion", "seeing someone yawn",
+   "someone else yawn", "yawn when we see",
+   "yawning contagion", "contagious yawn"],
+  ["stars twinkle", "atmospheric scintillation",
+   "astronomical seeing", "stars seem to flicker",
+   "star twinkling", "twinkling stars",
+   "scintillation of starlight", "atmospheric turbulence"],
+  ["white trails across the sky", "contrail formation",
+   "condensation trails", "white lines behind them",
+   "planes leave white trails", "aircraft contrails",
+   "contrail persistence", "exhaust plume ice crystals"],
+  ["eat spicy food", "gustatory rhinitis",
+   "trigeminal activation", "eating spicy food",
+   "hot peppers make my nose", "nose runs when eating spicy",
+   "capsaicin nasal secretion", "gustatory rhinorrhea"],
+  ["ice float", "density anomaly of water",
+   "water expands on freezing", "ice floats",
+   "ice stay on top", "floating ice density",
+   "ice less dense", "hydrogen bonding in ice"],
+  ["voice sound different on a recording", "bone conduction",
+   "own voice perception", "own voice played back",
+   "voice sounds different recorded", "recorded voice perception",
+   "hearing your own voice", "air conduction bone conduction"],
+  ["bananas turn brown", "enzymatic browning",
+   "polyphenol oxidase", "banana peels get brown",
+   "peels get brown spots", "banana peel browning",
+   "ethylene ripening banana", "banana browning"],
   // 2026-11-02 (Wave 1A, fever cluster D2): the fever and
   // sickness bridges. The shipped fever specimen ("Why do we
   // get a fever when we are sick?") resolved NO group for
@@ -11560,6 +11652,158 @@ const BRIDGE_MECHANISM_TOPICS = [
     ],
     off: /\b(catheters?|antithrombotic|nanogenerators?|hair dye|valvotomy|hair loss)\b/,
   },
+  // Next6 Lane D fresh batch topics, same structure.
+  // Live on 61aca40 each shape below cited the off class
+  // named here, or none, while the mechanism papers sat
+  // in further reading or outside the shelf entirely.
+  {
+    name: "popcorn pop",
+    phrases: ["popcorn pop", "popcorn pops",
+      "popcorn kernels pop", "kernels pop"],
+    facets: [
+      /\b(pericarp|hull (ruptures?|fractures?|fails)|kernel rupture)\b/,
+      /\b(steam pressure|water vapor pressure|vapour pressure|pressure builds)\b/,
+      /\b(kernel moisture|moisture content|water inside the kernel)\b/,
+      /\b(starch (gelatinizes|expands|foam)|expanding starch)\b/,
+      /\b(critical temperature|popping temperature|heating (rate|turns))\b/,
+    ],
+    off: /\b(nanoparticles?|breeding|amino acid|illusion|erythema|emissions from cooking|selection in popcorn|quality protein|dopamine|popcorning|write optimization)\b/,
+  },
+  {
+    name: "fingers wrinkle",
+    phrases: ["fingers wrinkle up", "fingers get wrinkly",
+      "fingers wrinkle", "wrinkly fingers"],
+    facets: [
+      /\b(water immersion|immersion in water|aquatic wrinkling)\b/,
+      /\b(sympathetic|vasoconstriction|blood vessels? constrict)\b/,
+      /\b(glabrous skin|finger wrinkling|skin buckles|pulp volume)\b/,
+      /\b(median nerve|nerve function|intact nerves?|sweat ducts?)\b/,
+      /\b(grip (on wet|efficiency)|wet objects|wrinkle test)\b/,
+    ],
+    off: /\b(nanocellulose|carbon nanotube|liquid crystal|thin film|conductive polymer|strain sensor|nonuniform growth)\b/,
+  },
+  {
+    name: "goosebumps cold",
+    phrases: ["goosebumps when", "get goosebumps",
+      "goosebumps in the cold"],
+    facets: [
+      /\b(piloerection|pilomotor|gooseflesh)\b/,
+      /\b(arrector pili|hair follicle muscles?|muscles? contract)\b/,
+      /\b(sympathetic|cold exposure|thermoregulation)\b/,
+      /\b(hairs? (stand|upright|raised)|raised hair|traps air)\b/,
+      /\b(insulation|emotional arousal)\b/,
+    ],
+    off: /\b(camp cold lake|curse of camp|affective composition|tingling, coldness)\b/,
+  },
+  {
+    name: "yawn contagious",
+    phrases: ["see someone else yawn", "seeing someone yawn",
+      "someone else yawn", "yawn when we see"],
+    facets: [
+      /\b(contagious yawning|yawn contagion|yawning contagion)\b/,
+      /\b(seeing|observing|watching) (someone|others|another|yawning)/,
+      /\b(empathy|social closeness|social cognition)\b/,
+      /\b(mirror|premotor|insula)\b/,
+      /\b(susceptibility|triggers yawning|frequency of yawning)\b/,
+    ],
+    off: /\b(stretching|sea lion|budgerigars|ingroup bias)\b/,
+  },
+  {
+    name: "leaves fall color",
+    phrases: ["leaves change color", "leaves change colour",
+      "leaves turn orange", "leaves turn red",
+      "leaves turn color"],
+    facets: [
+      /\b(chlorophyll (degradation|breakdown|content|loss)|green pigment)\b/,
+      /\b(carotenoids?|anthocyanins?|xanthophylls?)\b/,
+      /\b(leaf senescence|senescence|abscission)\b/,
+      /\b(shortening days|photoperiod|day length)\b/,
+      /\b(nutrient (resorption|withdrawal)|resorbs nitrogen|nitrogen withdrawal)\b/,
+    ],
+    off: /\b(color preferences|colour preferences|color harmony|colour harmony|machine vision|color palette|colour palette|turfgrasses|dehazing|color reproduction|colour reproduction|color analysis of fall foliage for cg)\b/,
+  },
+  {
+    name: "stars twinkle",
+    phrases: ["stars twinkle", "stars seem to flicker",
+      "star twinkling", "twinkling stars"],
+    facets: [
+      /\b(atmospheric scintillation|scintillation of starlight)\b/,
+      /\b(atmospheric turbulence|turbulent air|air pockets)\b/,
+      /\b(refractive index|temperature gradients?|bends? the light)\b/,
+      /\b(brightness (and position )?flicker|intensity fluctuations|apparent brightness)\b/,
+      /\b(astronomical seeing|seeing conditions|point source)\b/,
+    ],
+    off: /\b(interstellar scintillation|galactic hidden gas|hidden gas|twinkle twinkle little star|zebra finches|maiden flight)\b/,
+  },
+  {
+    name: "plane trails",
+    phrases: ["white trails across the sky",
+      "white lines behind them", "planes leave white trails",
+      "jets leave white"],
+    facets: [
+      /\b(contrails?|condensation trails?)\b/,
+      /\b(ice crystals?|freezes into ice|ice crystal formation)\b/,
+      /\b(exhaust|water vapor|water vapour|engine emissions)\b/,
+      /\b(cold (air|upper air)|supersaturated|ambient humidity)\b/,
+      /\b(aircraft|at altitude|upper troposphere)\b/,
+    ],
+    off: /\b(color perception|colour perception|plane survey|dwarf galaxy|white dwarf|pulsar|unmanned aerial vehicles|fogbow|sky writing)\b/,
+  },
+  {
+    name: "spicy nose",
+    phrases: ["nose run when i eat spicy",
+      "nose runs when eating spicy",
+      "peppers make my nose run",
+      "spicy food make my nose run"],
+    facets: [
+      /\b(gustatory rhinitis|gustatory rhinorrhea)\b/,
+      /\b(capsaicin|trpv1)\b/,
+      /\b(trigeminal|parasympathetic reflex)\b/,
+      /\b(nasal (secretion|glands)|rhinorrhea|running nose)\b/,
+      /\b(spicy food|hot peppers?|eating)\b/,
+    ],
+    off: /\b(turnover|revenue|recommendation techniques|food web|coffee aroma|pea ingredients|healthy eating|aroma compound|electronic nose|flavor image|flavour image)\b/,
+  },
+  {
+    name: "ice float",
+    phrases: ["ice float", "ice floats",
+      "ice stay on top", "ice stays on top"],
+    facets: [
+      /\b(density anomaly|less dense|lower density)\b/,
+      /\b(hydrogen bonds?|hydrogen bonding)\b/,
+      /\b(open (crystal )?lattice|crystal lattice|spaced lattice)\b/,
+      /\b(expands on freezing|expansion on freezing|more space)\b/,
+      /\b(buoyancy|buoyant|floats on water)\b/,
+    ],
+    off: /\b(drinks cans|cold pleasure|microplastics|radioisotope|shaft sinking|ice sheet|sinking land|ice cream)\b/,
+  },
+  {
+    name: "voice recording",
+    phrases: ["voice sound different on a recording",
+      "voice sounds different on a recording",
+      "own voice played back", "sound different when I hear my own voice"],
+    facets: [
+      /\b(bone conduction|bone conducted)\b/,
+      /\b(air conduction|air path)\b/,
+      /\b(skull|vibrations? travel)\b/,
+      /\b(own voice|your own voice|voice perception)\b/,
+      /\b(lower frequencies|perceived pitch|timbre|playback)\b/,
+    ],
+    off: /\b(sound archive|media voice|sound event detection|intermittent recording|voice cloning|voice biomarkers|sound recording technology|historical.*recordings?)\b/,
+  },
+  {
+    name: "banana brown",
+    phrases: ["bananas turn brown", "banana peels get brown",
+      "peels get brown spots", "bananas get brown"],
+    facets: [
+      /\b(enzymatic browning|peel browning|banana browning)\b/,
+      /\b(polyphenol oxidase|phenolic compounds?|oxidation of phenolics)\b/,
+      /\b(ethylene|ripening|peel senescence)\b/,
+      /\b(chlorophyll (in the peel )?breaks down|cell membranes leak)\b/,
+      /\b(brown pigments?|brown spots spread|oxygen)\b/,
+    ],
+    off: /\b(epilepsy|peptic ulcer|cold tolerance|embodiment|vulnerability and resilience)\b/,
+  },
 ];
 
 export function bridgeMechanismTopic(query) {
@@ -11607,7 +11851,7 @@ export function bridgeMechanismOffClass(paper, query) {
 // never grows, and nothing outside the pool is pulled.
 // With fewer than two mechanism papers nothing is
 // trimmed, so a thin draw stays honest instead of
-// empty. A question outside the five topics returns
+// empty. A question outside the bridge topics returns
 // the shelf untouched.
 export function orderShelfForBridgeMechanism(shelf, gatedPool, query) {
   const list = Array.isArray(shelf) ? shelf.slice() : [];
@@ -11630,13 +11874,89 @@ export function orderShelfForBridgeMechanism(shelf, gatedPool, query) {
       list.push(extra);
     }
   }
-  const decorated = list.map((p, i) => ({ p, i, s: score(p) }));
-  decorated.sort((a, b) => (b.s - a.s) || (a.i - b.i));
+  // Class order only, stable inside each class (next6
+  // Lane D): sorting mechanism papers among themselves
+  // by facet count reshuffled the leaves shelf, so the
+  // single source retry draft citing positions 1 and 3
+  // pointed at different papers and the recovery was
+  // refused in the wave twelve drill. Relevance order
+  // inside a class is the shelf's own judgment and
+  // stays. Mechanism first, then the rest, off class
+  // last.
+  const rank = (p) => (isMech(p) ? 0
+    : bridgeMechanismOffClass(p, query) ? 2 : 1);
+  const decorated = list.map((p, i) => ({ p, i, r: rank(p) }));
+  decorated.sort((a, b) => (a.r - b.r) || (a.i - b.i));
   const ordered = decorated.map((x) => x.p);
   if (ordered.filter(isMech).length >= 2) {
     return ordered.filter((p) => !bridgeMechanismOffClass(p, query));
   }
   return ordered;
+}
+
+// Mechanism teach shape (2026-12-22, next6 Lane A): the
+// five bridge topics are mechanism questions in plain
+// words, and isMechanismShapeQuery reads every one of
+// them false. Cheese, balloon, birds, and shower name no
+// clinical word and no listed process verb, and foot
+// names asleep, which sits in no set. Next5 seated the
+// mechanism papers on the shelf and synthesis still
+// taught comparisons under an admission opening, because
+// no serving leg ever received the mechanism first
+// contract. The teach shape is deliberately narrower
+// than the mechanism shape: it binds the prompt, the
+// quality score, and the retry only. Retrieval, the
+// gate, and the foundational lane keep reading
+// isMechanismShapeQuery exactly as before, and the
+// mirror shape is untouched.
+export function isMechanismTeachQuery(query) {
+  return isMechanismShapeQuery(query) || !!bridgeMechanismTopic(query);
+}
+
+// The dodge verdict (2026-12-22, next6 Lane A): does this
+// answer dodge a mechanism its own cited papers carry?
+// Applies only on a bridge topic whose shelf holds at
+// least two mechanism facet papers that are not off
+// class, the same seating standard orderShelfForBridgeMechanism
+// uses. With fewer, the papers truly may not carry the
+// mechanism and an honest admission stands unpenalised.
+// A dodge is an admission opening in the short answer,
+// or fewer than two mechanism facets taught in the short
+// answer itself. Facets taught later do not cure either:
+// the brief is mechanism first, then evidence, with
+// admission only for the part papers truly miss.
+const MECHANISM_ADMISSION_OPEN_RE =
+  /\b(?:retrieved (?:papers|sources|source material|studies)|source material|papers (?:retrieved|here|below)|studies (?:retrieved|here))\b[^.]{0,160}\b(?:do(?:es)? not|did not|not directly|discuss\w*|address\w*|cover\w*|study|studies|measure\w*|examine\w*)\b|\bdo(?:es)? not (?:directly )?(?:explain|measure|address|answer|examine|study|cover)\b|\bnot directly (?:explain\w*|measur\w*|address\w*|answer\w*|examin\w*|studi\w*)\b|\bi could not find\b[^.]{0,80}\b(?:explanation|mechanism|answer)\b/i;
+
+export function mechanismTeachVerdict(answer, query, papers) {
+  const entry = bridgeMechanismEntry(query);
+  const list = Array.isArray(papers) ? papers : [];
+  const facetPapers = entry
+    ? list.filter((p) => p && !bridgeMechanismOffClass(p, query)
+        && bridgeMechanismFacets(p, query) >= 2).length
+    : 0;
+  if (!entry || facetPapers < 2) {
+    return { applies: false, facetPapers, taughtFacets: 0,
+      admissionFirst: false, dodges: false };
+  }
+  const text = String(answer || "");
+  const shortMatch = text.match(/##\s*The short answer\s*\n+([\s\S]*?)(?=\n##\s|$)/i);
+  const short = (shortMatch ? shortMatch[1] : text.split(/\n{2,}/)[0] || "").trim();
+  // The single source notice the handler prepends is not
+  // the model opening. Read past it before judging.
+  const opening = short.replace(
+    /^One retrieved study is the only source cited for this answer[^.]*\.\s*/i, "");
+  const firstTwo = opening.split(/(?<=[.!?])\s+/).slice(0, 2).join(" ");
+  const admissionFirst = MECHANISM_ADMISSION_OPEN_RE.test(firstTwo);
+  const shortLc = short.toLowerCase();
+  const taughtFacets = entry.facets.filter((re) => re.test(shortLc)).length;
+  return {
+    applies: true,
+    facetPapers,
+    taughtFacets,
+    admissionFirst,
+    dodges: admissionFirst || taughtFacets < 2,
+  };
 }
 
 export function isMechanismShapeQuery(query) {
@@ -15844,7 +16164,7 @@ const DEEP_FACT_CHECK_SYSTEM_PROMPT =
   // THAT list, so coverage can be reported as checked over
   // inventory instead of checked over whatever the checker
   // felt like reading.
-  "You are a rigorous scientific fact-checker. You will be given an AI-generated answer, a fixed numbered " +
+  "You are a rigorous scientific fact-checker. You will be given a fixed numbered " +
   "list of the answer's claims built by code (the CLAIM INVENTORY), and the numbered " +
   "sources it was supposed to be grounded in. Your job: verify EVERY claim on that inventory list " +
   "directly against the source text. Do not substitute claims of your own, do not skip an inventory " +
@@ -15852,12 +16172,12 @@ const DEEP_FACT_CHECK_SYSTEM_PROMPT =
   "compound (it joins two findings with 'and' or a semicolon), return one entry PER CLAUSE, each " +
   "carrying the same sentence_index, so the sentence can take its worst clause's verdict.\n\n" +
   "For EACH claim:\n" +
-  "1. Quote the claim (or paraphrase tightly) as the answer states it.\n" +
+  "1. Identify the claim by its sentence_index from the inventory. Do not repeat the claim text back.\n" +
   "2. Identify which numbered source it's supposed to come from. The source_index MUST be one of the [N] " +
-  "citation markers on the very sentence in the answer that makes this claim. Never substitute a different " +
+  "citation markers on that inventory sentence. Never substitute a different " +
   "source whose content looks like a closer match: a verdict bound to a paper the claim's sentence does not " +
   "cite is discarded as unattributed, however accurate it looks.\n" +
-  "3. Quote, character for character, the exact sentence or phrase from that source's abstract that supports " +
+  "3. Quote, character for character, the exact phrase from that source's abstract, at most 25 words, that supports " +
   "(or fails to support) the claim. The quote must be copied verbatim from the abstract text in front of you: " +
   "no paraphrase, no tidied wording, no reconstructed sentence. Code checks the quote against the abstract " +
   "and discards any verdict whose quote is not found there word for word. " +
@@ -15865,7 +16185,7 @@ const DEEP_FACT_CHECK_SYSTEM_PROMPT =
   '4. Assign a status: "supported" (the source quote directly backs the claim), "thin" (the source is related/adjacent ' +
   "but doesn't directly state this specific claim . a reasonable inference, not a stated finding), or " +
   '"unsupported" (the source doesn\'t contain anything resembling this claim).\n' +
-  "5. Write a short methodological justification, one short sentence: WHY that status . " +
+  "5. Write a short methodological justification, one short sentence of at most 15 words: WHY that status . " +
   "what exactly the quote does or doesn't establish, what specific gap exists between the claim's wording and the " +
   "source's actual finding if it's thin, or precisely what would need to be true in the source for this to count " +
   "as supported if it's unsupported. A one-line restatement of the status word is not acceptable . write like a " +
@@ -15909,7 +16229,7 @@ const DEEP_FACT_CHECK_SYSTEM_PROMPT =
   "a caveat that a retrieval result is not proof of absence): those are process " +
   "statements, not claims a source can verify.\n\n" +
   "Output ONLY this JSON shape . no markdown fences, no commentary before or after:\n" +
-  '{"claims": [{"claim": "...", "sentence_index": 1, "source_index": 1, "quote": "...", "status": "supported", "justification": "..."}]}';
+  '{"claims": [{"sentence_index": 1, "source_index": 1, "quote": "...", "status": "supported", "justification": "..."}]}';
 
 /* The set actually shown to the checker (2026-10-23, logic
  * audit L5-13): the first FACT_CHECK_SHOWN_SOURCES papers,
@@ -15939,7 +16259,7 @@ export function buildFactCheckSourceBlock(papers, citedIndices) {
     return cited
       .map((n) => {
         const p = papers[n - 1];
-        return `[${n}] ${p.title || "Untitled"}\nAbstract: ${(p.abstract || "(no abstract available)").slice(0, 1000)}`;
+        return `[${n}] ${p.title || "Untitled"}\nAbstract: ${(p.abstract || "(no abstract available)").slice(0, 700)}`;
       })
       .join("\n\n");
   }
@@ -15950,56 +16270,89 @@ export function buildFactCheckSourceBlock(papers, citedIndices) {
 }
 
 export function parseDeepFactCheckJSON(raw) {
-  const txt = (raw || "").replace(/```json|```/g, "").trim();
-  // Models occasionally wrap the object in a sentence or two despite the
-  // instruction not to . grab the outermost {...} span rather than requiring
-  // the whole string to be pure JSON.
+  // Content parts (2026-12-22, next6 lane B): some compat
+  // endpoints return message content as an array of text parts,
+  // and the old string only read threw on it, recording a
+  // healthy tier as error. Read every real shape: a string, an
+  // array of parts, or an object carrying text.
+  let rawText = "";
+  if (typeof raw === "string") rawText = raw;
+  else if (Array.isArray(raw)) {
+    rawText = raw.map((part) => {
+      if (typeof part === "string") return part;
+      if (part && typeof part.text === "string") return part.text;
+      if (part && typeof part.content === "string") return part.content;
+      return "";
+    }).join("");
+  } else if (raw && typeof raw.text === "string") rawText = raw.text;
+  const txt = rawText.replace(/```json|```/g, "").trim();
   const start = txt.indexOf("{");
   const end = txt.lastIndexOf("}");
   if (start === -1 || end === -1 || end <= start) return null;
-  let parsed;
+  let parsed = null;
   try {
     parsed = JSON.parse(txt.slice(start, end + 1));
   } catch {
-    return null;
+    // Truncated tail salvage (same lane): a tier that hits its
+    // token cap mid array used to lose every verdict it had
+    // already written. Complete claim objects ahead of the cut
+    // are real verdicts; read those and drop the torn tail.
+    const claimsAt = txt.indexOf("[", txt.indexOf('"claims"'));
+    if (claimsAt === -1) return null;
+    const salvaged = [];
+    let i = claimsAt + 1;
+    while (i < txt.length) {
+      while (i < txt.length && /[\s,]/.test(txt[i])) i++;
+      if (txt[i] !== "{") break;
+      let depth = 0; let inString = false; let escaped = false; let j = i;
+      for (; j < txt.length; j++) {
+        const ch = txt[j];
+        if (inString) {
+          if (escaped) escaped = false;
+          else if (ch === "\\") escaped = true;
+          else if (ch === '"') inString = false;
+        } else if (ch === '"') inString = true;
+        else if (ch === "{") depth++;
+        else if (ch === "}") { depth--; if (depth === 0) { j++; break; } }
+      }
+      if (depth !== 0) break;
+      try { salvaged.push(JSON.parse(txt.slice(i, j))); } catch { break; }
+      i = j;
+    }
+    if (salvaged.length === 0) return null;
+    parsed = { claims: salvaged };
   }
   if (!parsed || !Array.isArray(parsed.claims)) return null;
   const VALID_STATUS = new Set(["supported", "thin", "unsupported"]);
+  // Index coercion (same lane): models return indices as
+  // strings and bracketed strings as often as numbers, and the
+  // old finite number test silently unbound those verdicts.
+  const readIndex = (v) => {
+    if (Number.isFinite(v)) return Math.trunc(v);
+    if (typeof v === "string") {
+      const m = v.match(/\d+/);
+      if (m) return parseInt(m[0], 10);
+    }
+    return null;
+  };
   const claims = parsed.claims
     .map((c) => {
       const claim = String((c && c.claim) || "").trim().slice(0, 400);
-      const status = VALID_STATUS.has((c && c.status || "").toLowerCase()) ? c.status.toLowerCase() : null;
+      const status = VALID_STATUS.has(String((c && c.status) || "").trim().toLowerCase())
+        ? String(c.status).trim().toLowerCase() : null;
       const justification = String((c && c.justification) || "").trim().slice(0, 900);
       const quote = String((c && c.quote) || "").trim().slice(0, 400);
-      const sourceIndex = Number.isFinite(c && c.source_index) ? c.source_index : null;
-      // Inventory binding (2026-10-23, logic audit L5-5 and
-      // L5-7): the inventory position this verdict belongs to,
-      // when the checker returned one. The handler merges
-      // verdicts by this sentence, worst status wins.
-      const answerSentenceIndex = Number.isFinite(c && c.sentence_index) ? c.sentence_index : null;
-      if (!claim || !status || !justification) return null;
-      // CLAIM TYPING (2026-10-22, logic audit L5-2): claim type
-      // is a first class field from extraction, assigned by code,
-      // not by the checker model. A claim whose logical form is
-      // a universal negative, an absence claim, or a field level
-      // generalization is typed "universal" here, at parse time,
-      // so every downstream consumer can see what kind of claim
-      // it is holding. The type alone does not decide the
-      // verdict: applyUniversalClaimRuleToClaims enforces it,
-      // forcing such a claim to unsupported unless a cited
-      // source is a systematic review or literature survey whose
-      // scope covers it, regardless of the status the checker
-      // model returned. Silence across the shown abstracts can
-      // never ratify a claim about the whole literature.
-      const universal = isUniversalClaimText(claim);
+      const sourceIndex = readIndex(c && c.source_index);
+      const answerSentenceIndex = readIndex(c && c.sentence_index);
+      // The prompt no longer asks the model to repeat the claim
+      // back (same lane); code fills it from the inventory by
+      // sentence_index. A verdict with neither claim text nor a
+      // sentence to fill it from is still unusable.
+      if ((!claim && answerSentenceIndex == null) || !status || !justification) return null;
+      const universal = claim ? isUniversalClaimText(claim) : false;
       return { claim, status, justification, quote, sourceIndex, ...(answerSentenceIndex != null ? { answerSentenceIndex } : {}), ...(universal ? { kind: "universal" } : {}) };
     })
     .filter(Boolean);
-  // One usable verdict is a real verdict (2026-10-23, logic
-  // audit L5-7): the old floor of two discarded a single claim
-  // result entirely, after which the terms fallback could mint
-  // a denominator of exactly one name. Zero usable claims is
-  // still a failed attempt, and the caller falls back.
   if (claims.length < 1) return null;
   return claims;
 }
@@ -16112,7 +16465,6 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
       claims.checkTier = tier;
       claims.inventoryTotal = inventory.length;
     } catch { /* a verdict array that refuses props still ships */ }
-    note(tier, "ok");
     return claims;
   };
   const note = (tier, outcome, detail) => {
@@ -16170,368 +16522,260 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
       "returning its number as sentence_index):\n" +
       promptInventory.map((e) => "[" + e.index + "] " + e.sentence).join("\n")
     : "";
+  // Inventory and cited papers only (2026-12-22, next6 lane B):
+  // the prompt used to carry the first 4,000 characters of the
+  // answer on top of the inventory sentences and the cited
+  // abstracts, so every tier paid prefill for text it never
+  // verdicts. The inventory sentences carry their citation
+  // markers, which is all the binding the check reads.
   const userContent =
-    "ANSWER TO FACT-CHECK:\n" + answer.slice(0, 4000) +
-    inventoryBlock +
-    "\n\nSOURCES (numbered to match any [N] citation markers in the answer above):\n" + sourceBlock;
+    "ANSWER TO FACT-CHECK:" + inventoryBlock +
+    "\n\nSOURCES (numbered to match the [N] citation markers on the inventory sentences):\n" + sourceBlock;
   const messages = [
     { role: "system", content: DEEP_FACT_CHECK_SYSTEM_PROMPT },
     { role: "user", content: userContent },
   ];
 
-  // Tier 1 (wave sixteen, item 5): Gemini, on its own family's
-  // quota. The eighth panel's infrastructure recheck measured
-  // the pattern this copies: the paper validation stage's
-  // independent quota Gemini leg answered 6 of 6 probes while
-  // every shared quota leg around it failed — Workers AI's
-  // daily neuron allocation exhausted (error 4006), the
-  // OpenRouter free pool answering 429 on both validate
-  // models. This check's tiers all rode shared quotas (the
-  // Cloudflare account the synthesis legs drain, and the
-  // OpenRouter pool), so saturation closed every tier at
-  // once. The tiers now lead with the independent quota the
-  // way validation's leg order does, then the shared quota
-  // legs in their established order. The tier exists only
-  // when GEMINI_KEY is configured (the validation legs are
-  // built the same way: a leg whose key is absent is not a
-  // leg, and leaves no trace entry), spends one ledger unit
-  // like every tier, gated on the same ledger room the
-  // OpenRouter tier requires, and takes the fleet's 3,000 ms
-  // cap for this model (the validation Gemini leg's
-  // timeoutCapMs, and its COMPAT_LEG_TIMEOUT_OVERRIDES entry).
-  const geminiKey = env ? (env.GEMINI_KEY || "") : "";
+  // TIER RACE (2026-12-22, next6 lane B, fact check actually
+  // running live). The sequential cascade this replaces queued
+  // every tier inside one 6,000 ms stage: a slow first tier ate
+  // its 3,000 ms cap, the next tier ate the rest, and the tiers
+  // behind them met a spent window or a spent ledger. Parent
+  // probes after the next5 cap fix still read tiers failed at
+  // stage 6,000 and 3,565 ms, and this lane's probes read a
+  // terms fallback on both written answers, no claim check.
+  // Independent buckets now race with a short hedge: the first
+  // tier starts at once, the next starts FACT_CHECK_HEDGE_MS
+  // later or the moment every started tier has failed, and the
+  // first parseable verdict wins and aborts the rest. Each tier
+  // keeps a cap above the latency its model proves on synthesis
+  // legs, bounded by the one stage deadline. Three race seats
+  // match the three ledger units the rescue paths hold back for
+  // this stage; the tiers behind the race fire one at a time
+  // only while time and ledger remain. A Mistral tier joins on
+  // open-mistral-nemo, the wave two model synthesis already
+  // trusts on that bucket, because winner exclusion plus a
+  // capped Gemini left no independent pool standing. Winner
+  // family exclusion, no key notes, budget gates, and the
+  // honest did not run result are unchanged: a check that did
+  // not run still says so, now with every tier named and timed.
   const GEMINI_CHECK_MODEL = "gemini-3.5-flash-lite";
-  if (factCheckTierExcluded(GEMINI_CHECK_MODEL, synthesisModel)) {
-    note("gemini", "excluded", "this tier is the synthesis winner or its family, so it may not check its own answer (2026-10-23, L5-6)");
-  } else if (geminiKey) {
-    if (ledger && ledger.remaining() <= 0) {
-      note("gemini", "budget", "the subrequest ledger was spent before this tier");
-    } else if (stageExpired("gemini")) {
-      // Skipped: the stage deadline passed (noted in the trace).
-    } else {
-      const cg = new AbortController();
-      let tg = null;
-      try {
-        tg = setTimeout(() => cg.abort(), tierCapMs(3000, 4));
-        if (ledger) ledger.spend();
-        const rg = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: "Bearer " + geminiKey },
-          body: JSON.stringify({ model: GEMINI_CHECK_MODEL, temperature: 0, max_tokens: 900, messages }),
-          signal: cg.signal,
-        });
-        if (rg.ok) {
-          const jg = await rg.json();
-          const claimsG = parseDeepFactCheckJSON(jg?.choices?.[0]?.message?.content || "");
-          if (claimsG) return finishClaims(claimsG, "gemini", GEMINI_CHECK_MODEL);
-          note("gemini", "unparseable", "the response did not yield a usable claim");
-        } else {
-          note("gemini", "http-" + rg.status, "the Gemini validate model answered HTTP " + rg.status);
-          await rg.text().catch(() => {});
-        }
-      } catch (tierErr) {
-        const abortedG = tierErr && (tierErr.name === "AbortError" || /abort/i.test(String(tierErr.message || "")));
-        note("gemini", abortedG ? "timeout" : "error", String((tierErr && tierErr.message) || tierErr || ""));
-        // Fall through to tier 2.
-      } finally {
-        if (tg) clearTimeout(tg);
-      }
-    }
-  } else {
-    // No key trace entry (2026-11-02, Wave 1A, fact check
-    // smalls): a tier whose key is not configured records the
-    // fact, mirroring the OpenRouter tier's "no-key" entry
-    // below, so the trace can tell "no key" from "excluded".
-    note("gemini", "no-key", "no Gemini key is configured");
-  }
-
-  // Tier 1b (2026-10-25, free legs wave): the second Gemini key,
-  // GEMINI_KEY_2. Reaching this point means tier 1 produced no
-  // claims — its key absent, its project quota spent (the tier
-  // answered 429), a timeout, or an unparseable reply. AI Studio
-  // quotas are per project, so a key from a second project (or
-  // the owner's second Google account) is a separate pool on the
-  // same family's quota, and it is tried before the tiers fall
-  // back to the shared quotas (the Cloudflare allocation and the
-  // OpenRouter pool) whose saturation is what closes this stage
-  // on a bad day. Same model, same prompt, same verdict
-  // contract, same 3,000 ms cap and ledger gate as tier 1; the
-  // tier fires only when the key is configured (an unconfigured
-  // key now leaves a "no-key" trace entry, 2026-11-02 Wave 1A),
-  // and the winner
-  // family exclusion applies to it exactly as to tier 1 (same
-  // family — an excluded tier 1 means an excluded tier 1b, noted
-  // once on tier 1, so this tier then leaves no trace entry,
-  // the absent leg convention).
-  const gemini2Key = env ? (env.GEMINI_KEY_2 || "") : "";
-  if (!factCheckTierExcluded(GEMINI_CHECK_MODEL, synthesisModel) && !gemini2Key) {
-    // No key trace entry (2026-11-02, Wave 1A, fact check
-    // smalls): as for tier 1 above, an unconfigured second key
-    // is a recorded fact, not an ambiguity in the trace. An
-    // EXCLUDED tier 1b still leaves no entry: the exclusion is
-    // already noted once on tier 1, as the comment above says.
-    note("gemini2", "no-key", "no second Gemini key is configured");
-  }
-  if (!factCheckTierExcluded(GEMINI_CHECK_MODEL, synthesisModel) && gemini2Key) {
-    if (ledger && ledger.remaining() <= 0) {
-      note("gemini2", "budget", "the subrequest ledger was spent before this tier");
-    } else if (stageExpired("gemini2")) {
-      // Skipped: the stage deadline passed (noted in the trace).
-    } else {
-      const cg2 = new AbortController();
-      let tg2 = null;
-      try {
-        tg2 = setTimeout(() => cg2.abort(), tierCapMs(3000, 4));
-        if (ledger) ledger.spend();
-        const rg2 = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: "Bearer " + gemini2Key },
-          body: JSON.stringify({ model: GEMINI_CHECK_MODEL, temperature: 0, max_tokens: 900, messages }),
-          signal: cg2.signal,
-        });
-        if (rg2.ok) {
-          const jg2 = await rg2.json();
-          const claimsG2 = parseDeepFactCheckJSON(jg2?.choices?.[0]?.message?.content || "");
-          if (claimsG2) return finishClaims(claimsG2, "gemini2", GEMINI_CHECK_MODEL);
-          note("gemini2", "unparseable", "the response did not yield a usable claim");
-        } else {
-          note("gemini2", "http-" + rg2.status, "the second Gemini key's validate model answered HTTP " + rg2.status);
-          await rg2.text().catch(() => {});
-        }
-      } catch (tierErr) {
-        const abortedG2 = tierErr && (tierErr.name === "AbortError" || /abort/i.test(String(tierErr.message || "")));
-        note("gemini2", abortedG2 ? "timeout" : "error", String((tierErr && tierErr.message) || tierErr || ""));
-        // Fall through to tier 2.
-      } finally {
-        if (tg2) clearTimeout(tg2);
-      }
-    }
-  }
-
-  // Tier 1c (2026-12-22, next5 lane D): Groq gpt-oss-20b, the
-  // small fast model the validation and expansion legs already
-  // trust, on its own per model pool. Live traces on 983a3b4
-  // showed the shape this fills: gemini wrote the answer so
-  // its family is excluded from checking it, workers ai timed
-  // out, and both OpenRouter validate models answered 429, so
-  // no independent pool was left. Groq limits are per model,
-  // so the synthesis 120b pool answering 429 says nothing
-  // about the 20b pool. Winner family exclusion applies as
-  // for every tier: a groq written answer is never checked
-  // by groq. Same prompt, same verdict contract, one ledger
-  // unit, 3,000 ms cap inside the stage deadline.
-  const groqCheckKey = env ? (env.GROQ_KEY || env.GROQ_API_KEY || "") : "";
   const GROQ_CHECK_MODEL = "openai/gpt-oss-20b";
-  if (factCheckTierExcluded(GROQ_CHECK_MODEL, synthesisModel)) {
-    note("groq", "excluded", "this tier is the synthesis winner or its family, so it may not check its own answer (2026-10-23, L5-6)");
-  } else if (groqCheckKey) {
-    if (ledger && ledger.remaining() <= 0) {
-      note("groq", "budget", "the subrequest ledger was spent before this tier");
-    } else if (stageExpired("groq")) {
-      // Skipped: the stage deadline passed (noted in the trace).
-    } else {
-      const cq = new AbortController();
-      let tq = null;
-      try {
-        tq = setTimeout(() => cq.abort(), tierCapMs(3000, 3));
-        if (ledger) ledger.spend();
-        const rq = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: "Bearer " + groqCheckKey },
-          body: JSON.stringify({ model: GROQ_CHECK_MODEL, temperature: 0, max_tokens: 900, reasoning_effort: "low", messages }),
-          signal: cq.signal,
-        });
-        if (rq.ok) {
-          const jq = await rq.json();
-          const claimsQ = parseDeepFactCheckJSON(jq?.choices?.[0]?.message?.content || "");
-          if (claimsQ) return finishClaims(claimsQ, "groq", GROQ_CHECK_MODEL);
-          note("groq", "unparseable", "the response did not yield a usable claim");
-        } else {
-          note("groq", "http-" + rq.status, "the Groq validate model answered HTTP " + rq.status);
-          await rq.text().catch(() => {});
-        }
-      } catch (tierErr) {
-        const abortedQ = tierErr && (tierErr.name === "AbortError" || /abort/i.test(String(tierErr.message || "")));
-        note("groq", abortedQ ? "timeout" : "error", String((tierErr && tierErr.message) || tierErr || ""));
-        // Fall through to tier 2.
-      } finally {
-        if (tq) clearTimeout(tq);
-      }
-    }
-  } else {
-    note("groq", "no-key", "no Groq key is configured");
-  }
-
-  // Tier 2: Workers AI . no external network egress.
-  //
-  // This whole function runs AFTER the main answer already exists, entirely
-  // on the response's critical path (the client waits for it before seeing
-  // anything) . factCheck defaults to ON for every account, so this isn't
-  // an opt-in cost some users pay, it was a tax on nearly every search.
-  // 2026-09-12: tier 1 was @cf/meta/llama-3.1-8b-instruct-fp8 . DEPRECATED
-  // on Workers AI, so it burned the full 5s timeout (or errored) on every
-  // query, then tier 2 burned 6s on the 550B OpenRouter primary. Up to 11s
-  // of tail latency for a panel that usually came back null anyway. Now:
-  // tier 1 is the live fp8-fast 70B (3.5s cap), tier 2 is the small
-  // OR_VALIDATE model (4s cap). Worst case ~7.5s, typical ~2-3s; a miss
-  // still falls back to the free zero-network verifyAnswerAgainstSources()
-  // heuristic, so a faster miss costs nuance, not correctness.
+  const MISTRAL_CHECK_MODEL = "open-mistral-nemo";
   const WORKERS_CHECK_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
-  if (factCheckTierExcluded(WORKERS_CHECK_MODEL, synthesisModel)) {
-    note("workers-ai", "excluded", "this tier is the synthesis winner or its family, so it may not check its own answer (2026-10-23, L5-6)");
-  } else if (env.AI && typeof env.AI.run === "function") {
-    if (stageExpired("workers-ai")) {
-      // Skipped: the stage deadline passed (noted in the trace).
-    } else try {
-      // A Workers AI run spends a subrequest like any bound service
-      // call; the first version of the ledger left this one free.
-      if (ledger) ledger.spendBinding("factcheck", 1);
-      const out = await Promise.race([
-        env.AI.run(WORKERS_CHECK_MODEL, { messages, max_tokens: 900 }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error("timed out")), tierCapMs(3500, 3))),
-      ]);
-      const claims = parseDeepFactCheckJSON((out && out.response) || "");
-      if (claims) return finishClaims(claims, "workers-ai", WORKERS_CHECK_MODEL);
-      note("workers-ai", "unparseable", "the response did not yield a usable claim");
-    } catch (tierErr) {
-      // WAVE THIRTEEN: the failure is named in the trace instead
-      // of swallowed — a timeout under fleet saturation and a
-      // hard error are different diagnoses with different fixes.
-      const msg = String((tierErr && tierErr.message) || tierErr || "");
-      note("workers-ai", /timed out/i.test(msg) ? "timeout" : "error", msg);
-      // Fall through to tier 2.
+  const tierDefs = [
+    { tier: "gemini", model: GEMINI_CHECK_MODEL, key: env ? (env.GEMINI_KEY || "") : "",
+      url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      noKey: "no Gemini key is configured" },
+    { tier: "gemini2", model: GEMINI_CHECK_MODEL, key: env ? (env.GEMINI_KEY_2 || "") : "",
+      url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      noKey: "no second Gemini key is configured", quietWhenExcluded: true },
+    { tier: "groq", model: GROQ_CHECK_MODEL, key: env ? (env.GROQ_KEY || env.GROQ_API_KEY || "") : "",
+      url: "https://api.groq.com/openai/v1/chat/completions",
+      extraBody: { reasoning_effort: "low" }, noKey: "no Groq key is configured" },
+    { tier: "mistral", model: MISTRAL_CHECK_MODEL, key: env ? (env.MISTRAL_KEY || "") : "",
+      url: "https://api.mistral.ai/v1/chat/completions",
+      noKey: "no Mistral key is configured" },
+    { tier: "workers-ai", model: WORKERS_CHECK_MODEL, workers: true,
+      noKey: "the Workers AI binding is not available in this environment" },
+    { tier: "openrouter", model: OR_VALIDATE, key: openRouterKey(env),
+      url: "https://openrouter.ai/api/v1/chat/completions", openRouter: true,
+      noKey: "no OpenRouter key is configured" },
+    { tier: "openrouter-fallback", model: OR_VALIDATE_FALLBACK, key: openRouterKey(env),
+      url: "https://openrouter.ai/api/v1/chat/completions", openRouter: true, gated: true,
+      noKey: "no OpenRouter key is configured" },
+  ];
+  // Firing priority: independent buckets first, the shared
+  // Workers AI pool behind OpenRouter, the gated fallback last.
+  const fireOrder = ["gemini", "gemini2", "groq", "mistral", "openrouter", "workers-ai", "openrouter-fallback"];
+  const notes = new Map();
+  const noteTier = (tier, outcome, detail, ms) => {
+    const entry = { tier, outcome };
+    if (detail) entry.detail = String(detail).slice(0, 160);
+    if (typeof ms === "number" && Number.isFinite(ms)) entry.ms = Math.max(0, Math.round(ms));
+    notes.set(tier, entry);
+  };
+  let traceFlushed = false;
+  const flushTrace = () => {
+    if (traceFlushed || !Array.isArray(trace)) return;
+    traceFlushed = true;
+    for (const def of tierDefs) {
+      const entry = notes.get(def.tier);
+      if (entry) trace.push(entry);
     }
-  } else {
-    note("workers-ai", "no-binding", "the Workers AI binding is not available in this environment");
+  };
+  const eligible = [];
+  for (const name of fireOrder) {
+    const def = tierDefs.find((d) => d.tier === name);
+    if (factCheckTierExcluded(def.model, synthesisModel)) {
+      if (!def.quietWhenExcluded) {
+        noteTier(def.tier, "excluded", "this tier is the synthesis winner or its family, so it may not check its own answer (2026-10-23, L5-6)");
+      }
+      continue;
+    }
+    const configured = def.workers
+      ? !!(env && env.AI && typeof env.AI.run === "function")
+      : !!def.key;
+    if (!configured) {
+      noteTier(def.tier, def.workers ? "no-binding" : "no-key", def.noKey);
+      continue;
+    }
+    eligible.push(def);
   }
-
-  // Tier 3: OpenRouter . only reached if the Gemini and Workers
-  // AI tiers are unavailable, timed out, or returned something
-  // that didn't parse into usable claims.
-  // 2026-09-12: was OR_PRIMARY (550B . the slowest model in the catalog
-  // doing a 1900-token JSON job). Now OR_VALIDATE (gemma-4-31b), same
-  // verdicts in ~2s.
-  // Subrequest budget: this tier is a fetch. When the allowance is
-  // spent it is skipped, not fired to die at the runtime . the
-  // caller falls back to the zero network heuristic either way.
-  let orTierOutcome = null;
-  if (factCheckTierExcluded(OR_VALIDATE, synthesisModel)) {
-    note("openrouter", "excluded", "this tier is the synthesis winner or its family, so it may not check its own answer (2026-10-23, L5-6)");
-    orTierOutcome = "excluded";
-  } else if (!openRouterKey(env)) {
-    note("openrouter", "no-key", "no OpenRouter key is configured");
-    orTierOutcome = "no-key";
-  } else if (ledger && ledger.remaining() <= 0) {
-    note("openrouter", "budget", "the subrequest ledger was spent before this tier");
-    orTierOutcome = "budget";
-  } else if (stageExpired("openrouter")) {
-    orTierOutcome = "no-time";
-  } else {
-    const c = new AbortController();
-    // Wave twelve (item 1): the timer is declared OUTSIDE the try.
-    // It used to be a const inside the try block, out of scope in
-    // the finally that clears it — so the finally threw a
-    // ReferenceError on every tier two execution, the throw
-    // replaced the parsed claims on their way out, and the
-    // caller's catch quietly turned a successful verdict into
-    // null. This tier has therefore never landed a verdict: the
-    // panel only ever came from tier one, the terms fallback, or
-    // the mechanical flags — the binding failure underneath the
-    // live "claim check supports 0 of 5" on a correct answer.
-    let t = null;
+  const fillClaimText = (claims) => {
+    if (!claims) return null;
+    const filled = claims.filter((c) => {
+      if (!c.claim && c.answerSentenceIndex != null) {
+        const hit = promptInventory.find((e) => e.index === c.answerSentenceIndex);
+        if (hit) c.claim = hit.sentence;
+      }
+      return !!c.claim;
+    });
+    return filled.length > 0 ? filled : null;
+  };
+  const runTier = async (def, control) => {
+    const t0 = Date.now();
+    const done = (outcome, detail, claims) => ({ def, outcome, detail, claims: claims || null, ms: Date.now() - t0 });
+    if (ledger && ledger.remaining() <= 0) {
+      return done("budget", "the subrequest ledger was spent before this tier");
+    }
+    if (stageLeftMs() <= 0) {
+      return done("no-time", "the fact check stage deadline passed before this tier could fire");
+    }
+    const capMs = tierCapMs(FACT_CHECK_TIER_CAP_MS, 1);
     try {
-      t = setTimeout(() => c.abort(), tierCapMs(4000, 2));
+      if (def.workers) {
+        if (ledger) ledger.spendBinding("factcheck", 1);
+        let timer = null;
+        const out = await Promise.race([
+          env.AI.run(def.model, { messages, max_tokens: 650 }),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error("timed out")), capMs);
+            control.abortWorkers = () => { clearTimeout(timer); reject(new Error("superseded")); };
+          }),
+        ]).finally(() => { if (timer) clearTimeout(timer); });
+        const claims = fillClaimText(parseDeepFactCheckJSON((out && out.response) || ""));
+        if (claims) return done("ok", null, claims);
+        return done("unparseable", "the response did not yield a usable claim");
+      }
       if (ledger) ledger.spend();
-      const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + openRouterKey(env), "HTTP-Referer": "https://askcerebrum.org", "X-Title": "Cerebrum" },
-        body: JSON.stringify({ model: OR_VALIDATE, temperature: 0, max_tokens: 900, messages }),
-        signal: c.signal,
-      });
-      // No early clearTimeout: the abort stays armed through r.json(), so a
-      // slow body can't outlive the timeout (2026-09-12 whole-operation fix).
-      if (r.ok) {
+      const timer = setTimeout(() => control.controller.abort(), capMs);
+      try {
+        const r = await fetch(def.url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + def.key,
+            ...(def.openRouter ? { "HTTP-Referer": "https://askcerebrum.org", "X-Title": "Cerebrum" } : {}),
+          },
+          body: JSON.stringify({ model: def.model, temperature: 0, max_tokens: 650, ...(def.extraBody || {}), messages }),
+          signal: control.controller.signal,
+        });
+        if (!r.ok) {
+          await r.text().catch(() => {});
+          return done("http-" + r.status, "the " + def.tier + " validate model answered HTTP " + r.status);
+        }
         const j = await r.json();
-        const claims = parseDeepFactCheckJSON(j?.choices?.[0]?.message?.content || "");
-        if (claims) return finishClaims(claims, "openrouter", OR_VALIDATE);
-        note("openrouter", "unparseable", "the response did not yield a usable claim");
-        orTierOutcome = "unparseable";
-      } else {
-        // WAVE THIRTEEN: the status is the diagnosis. It used to
-        // be drained and discarded, so a quota wall (429) and a
-        // dead key (401) were indistinguishable from success's
-        // absence. The 429 outcome is also the tier four trigger
-        // below.
-        orTierOutcome = "http-" + r.status;
-        note("openrouter", orTierOutcome, "the validate model answered HTTP " + r.status);
-        await r.text().catch(() => {});
+        const claims = fillClaimText(parseDeepFactCheckJSON(j?.choices?.[0]?.message?.content || ""));
+        if (claims) return done("ok", null, claims);
+        return done("unparseable", "the response did not yield a usable claim");
+      } finally {
+        clearTimeout(timer);
       }
     } catch (tierErr) {
-      const aborted = tierErr && (tierErr.name === "AbortError" || /abort/i.test(String(tierErr.message || "")));
-      orTierOutcome = aborted ? "timeout" : "error";
-      note("openrouter", orTierOutcome, String((tierErr && tierErr.message) || tierErr || ""));
-      // The earlier tiers failed . tier four may still fire
-      // below; otherwise the caller falls back to
-      // verifyAnswerAgainstSources.
-    } finally {
-      if (t) clearTimeout(t);
+      const msg = String((tierErr && tierErr.message) || tierErr || "");
+      if (control.superseded) return done("superseded", "another checker landed first", null);
+      if (/too many subrequests|invocation budget/i.test(msg)) {
+        return done("budget", "the subrequest ledger was spent before this tier");
+      }
+      const aborted = tierErr && (tierErr.name === "AbortError" || /abort|timed out/i.test(msg));
+      return done(aborted ? "timeout" : "error", msg);
     }
-  }
-
-  // Tier 4 (wave thirteen, brief item 3): the cheapest reliable
-  // tier instead of nothing. Fires ONLY on the fleet saturation
-  // signature — the OpenRouter tier answered HTTP 429, that
-  // model's free quota spent — and, since 2026-11-02 (Wave 1A,
-  // fact check smalls), on an OpenRouter timeout as well: a
-  // timeout is the same fleet distress in a different shape,
-  // and the shipped fever trace showed it arming nothing while
-  // the 429 beside it armed this tier. Fires only while the ledger has
-  // room, under the same gate that tier itself uses: the spend below is refused
-  // by the ledger ahead of the call if the invocation total
-  // would pass its cap, and this point in the handler is past
-  // every grant path stage but the bookkeeping tail, which
-  // tallies without refusing and so cannot be starved by one
-  // fetch. The model is the fleet's second validate class free
-  // model (already in OR_FREE_MODELS for the synthesis waves);
-  // its OpenRouter quota is per model, so a 429 on the primary
-  // validate model says nothing about this one's room. One
-  // attempt, same prompt, same parse, same verdict contract —
-  // a partial check (two or more usable claims of the three to
-  // five asked) is labeled by its actual counts downstream, and
-  // anything under two usable claims is no check, as before.
-  if ((orTierOutcome === "http-429" || orTierOutcome === "timeout") && factCheckTierExcluded(OR_VALIDATE_FALLBACK, synthesisModel)) {
-    note("openrouter-fallback", "excluded", "this tier is the synthesis winner or its family, so it may not check its own answer (2026-10-23, L5-6)");
-  }
-  if ((orTierOutcome === "http-429" || orTierOutcome === "timeout") && openRouterKey(env) &&
-      !factCheckTierExcluded(OR_VALIDATE_FALLBACK, synthesisModel) &&
-      !(ledger && ledger.remaining() <= 0) && !stageExpired("openrouter-fallback")) {
-    const c3 = new AbortController();
-    let t3 = null;
-    try {
-      t3 = setTimeout(() => c3.abort(), tierCapMs(4000, 1));
-      if (ledger) ledger.spend();
-      const r3 = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + openRouterKey(env), "HTTP-Referer": "https://askcerebrum.org", "X-Title": "Cerebrum" },
-        body: JSON.stringify({ model: OR_VALIDATE_FALLBACK, temperature: 0, max_tokens: 900, messages }),
-        signal: c3.signal,
+  };
+  let orTierOutcome = null;
+  const recordOutcome = (result) => {
+    noteTier(result.def.tier, result.outcome, result.detail, result.ms);
+    if (result.def.tier === "openrouter") orTierOutcome = result.outcome;
+  };
+  const finishFrom = (result) => {
+    recordOutcome(result);
+    flushTrace();
+    return finishClaims(result.claims, result.def.tier, result.def.model);
+  };
+  // The race: first three eligible tiers, hedged starts, first
+  // parseable verdict wins. Losers still in flight are aborted
+  // and traced as superseded, never as failures.
+  const raceDefs = eligible.filter((d) => !d.gated).slice(0, 3);
+  const restDefs = eligible.filter((d) => !raceDefs.includes(d));
+  const raceWinner = await new Promise((resolve) => {
+    if (raceDefs.length === 0) { resolve(null); return; }
+    let nextIdx = 0;
+    let inFlight = 0;
+    let settled = false;
+    let hedgeTimer = null;
+    const controls = new Map();
+    const settle = (winner) => {
+      if (settled) return;
+      settled = true;
+      if (hedgeTimer) clearTimeout(hedgeTimer);
+      for (const [def, control] of controls) {
+        if (winner && def === winner.def) continue;
+        if (!control.finished) {
+          control.superseded = true;
+          noteTier(def.tier, "superseded", "another checker landed first", Date.now() - control.startedAt);
+          try { control.controller.abort(); } catch { /* already gone */ }
+          if (control.abortWorkers) { try { control.abortWorkers(); } catch { /* already gone */ } }
+        }
+      }
+      resolve(winner);
+    };
+    const startNext = () => {
+      if (settled || nextIdx >= raceDefs.length) return;
+      const def = raceDefs[nextIdx++];
+      const control = { controller: new AbortController(), superseded: false, finished: false, startedAt: Date.now(), abortWorkers: null };
+      controls.set(def, control);
+      inFlight++;
+      if (nextIdx < raceDefs.length) {
+        hedgeTimer = setTimeout(startNext, FACT_CHECK_HEDGE_MS);
+      }
+      runTier(def, control).then((result) => {
+        control.finished = true;
+        inFlight--;
+        if (settled) return;
+        if (result.claims) { settle(result); return; }
+        recordOutcome(result);
+        if (inFlight === 0) {
+          if (hedgeTimer) clearTimeout(hedgeTimer);
+          if (nextIdx < raceDefs.length) startNext();
+          else settle(null);
+        }
+      }).catch(() => {
+        control.finished = true;
+        inFlight--;
+        if (!settled && inFlight === 0) {
+          if (nextIdx < raceDefs.length) startNext();
+          else settle(null);
+        }
       });
-      if (r3.ok) {
-        const j3 = await r3.json();
-        const claims3 = parseDeepFactCheckJSON(j3?.choices?.[0]?.message?.content || "");
-        if (claims3) return finishClaims(claims3, "openrouter-fallback", OR_VALIDATE_FALLBACK);
-        note("openrouter-fallback", "unparseable", "the response did not yield a usable claim");
-      } else {
-        note("openrouter-fallback", "http-" + r3.status, "the fallback validate model answered HTTP " + r3.status);
-        await r3.text().catch(() => {});
-      }
-    } catch (tierErr) {
-      const aborted = tierErr && (tierErr.name === "AbortError" || /abort/i.test(String(tierErr.message || "")));
-      note("openrouter-fallback", aborted ? "timeout" : "error", String((tierErr && tierErr.message) || tierErr || ""));
-    } finally {
-      if (t3) clearTimeout(t3);
-    }
+    };
+    startNext();
+  });
+  if (raceWinner) return finishFrom(raceWinner);
+  // Behind the race: the gated OpenRouter fallback first when
+  // the primary validate model met the saturation signature,
+  // then any tier the race seats left out, one at a time while
+  // time and ledger remain.
+  const restOrder = [...restDefs].sort((a, b) =>
+    (a.gated ? 0 : a.tier === "openrouter" ? 1 : 2) - (b.gated ? 0 : b.tier === "openrouter" ? 1 : 2));
+  for (const def of restOrder) {
+    if (def.gated && orTierOutcome !== "http-429" && orTierOutcome !== "timeout") continue;
+    const control = { controller: new AbortController(), superseded: false, finished: false, startedAt: Date.now(), abortWorkers: null };
+    const result = await runTier(def, control);
+    control.finished = true;
+    if (result.claims) return finishFrom(result);
+    recordOutcome(result);
   }
+  flushTrace();
   return null;
 }
 
@@ -23803,7 +24047,7 @@ export function subjectEngagingRescue(paper, gateCtx) {
     if (!hasAbstract) return hits.inTitle >= 1;
     if (hits.total >= 2 && hits.inAbstract >= 1) return true;
     // Bridge mechanism depth (2026-12-22, next5 Lane B):
-    // on the five bridge topics the judged concepts are
+    // on the bridge topics the judged concepts are
     // the asker phrase plus frame words, asleep and
     // cross on the foot question, so a mechanism paper
     // engaging the subject in title and abstract with
@@ -25222,7 +25466,7 @@ export const FACT_CHECK_STAGE_OUTCOMES = [
  * "nothing-to-verify"). A trace proves every tier failed when it
  * exists, is non empty, and every entry is a failure outcome. */
 const FACT_CHECK_NON_FAILURE_OUTCOMES = new Set([
-  "ok", "nothing-to-verify",
+  "ok", "nothing-to-verify", "superseded",
   "off", "no-time", "budget", "budget-spent",
   "excluded", "no-key", "no-binding",
 ]);
@@ -27907,10 +28151,11 @@ export function buildSearchRecord(input) {
     try {
       const ft = input.factCheckTrace;
       if (Array.isArray(ft) && ft.length > 0) {
-        recordFactCheckTrace = ft.slice(0, 6).map((t) => ({
+        recordFactCheckTrace = ft.slice(0, 10).map((t) => ({
           tier: String((t && t.tier) || "").slice(0, 40),
           outcome: String((t && t.outcome) || "").slice(0, 40),
           ...(t && t.detail ? { detail: String(t.detail).slice(0, 160) } : {}),
+          ...(t && Number.isFinite(t.ms) ? { ms: Math.max(0, Math.round(t.ms)) } : {}),
         })).filter((t) => t.tier && t.outcome);
         if (recordFactCheckTrace.length === 0) recordFactCheckTrace = null;
       }
@@ -30770,6 +31015,22 @@ export const SYNTHESIS_CONTRACT_BLOCKS = [
 ];
 export const SYNTHESIS_CONTRACT_TEXT = SYNTHESIS_CONTRACT_BLOCKS.map((b) => b.text).join(" ");
 
+/* The mechanism first contract (2026-12-22, next6 Lane A).
+ * Next5 seated mechanism papers on the five bridge topics
+ * and synthesis still opened with what the papers do not
+ * cover, then taught comparisons. Three contract habits
+ * fed that: the thin evidence rule and the question
+ * fidelity block both put the missing part in the first
+ * sentence, and the exact topic audit read a mechanism
+ * paper that never names the everyday scene as uncitable.
+ * This block names the precedence in plain words. It is
+ * conditional, so it rides every serving prompt, and the
+ * compact and full prompts also lead with it on a teach
+ * shape question. No dash characters, like every contract
+ * block. */
+export const MECHANISM_TEACH_TEXT =
+  "MECHANISM FIRST. When the question asks why or how something happens, open the short answer with the mechanism itself in plain words: what changes first, what that change does next, and why the result the person asked about follows, step by step, with citations riding as support. Never open with what the papers do not cover. An admission belongs after the mechanism, in one sentence, and only for a part the papers truly do not carry. This rule wins over any instruction to lead with what is missing whenever the papers carry mechanism steps. A paper that teaches part of the mechanism is citable for that part even when it never names the everyday scene in the question, such as the pizza, the shower, or the wall. Comparisons, measurements, and applications belong after the mechanism, if at all. Never invent a step no paper supports: teach the steps the papers carry, then name the missing step plainly.";
+
 /* buildCompactSystemPrompt: the system prompt waves 1 and 2
  * race on (and, through the compact messages, the rescue and
  * delayed rescue legs and the minimum support retry). One
@@ -30778,7 +31039,7 @@ export const SYNTHESIS_CONTRACT_TEXT = SYNTHESIS_CONTRACT_BLOCKS.map((b) => b.te
 export function buildCompactSystemPrompt({ id = "", mechanismShape = false, lengthHint = "", structure = "", existenceRule = "" } = {}) {
   return id +
     (mechanismShape
-      ? "MECHANISM QUESTION . READ THIS FIRST. Open the answer by naming the steps of the mechanism in order, in plain teaching language: what recognizes or binds what, what changes, what is cut, built, released, or detected, and what comes out at the end. The opening paragraph is the mechanism itself, never an application, a use case, or a delivery method; applications and background belong after the mechanism, if at all. "
+      ? "MECHANISM QUESTION . READ THIS FIRST. " + MECHANISM_TEACH_TEXT + " "
       : "") +
     "Write a structured scientific answer. The first section answers the question directly, then the evidence sections support it. " +
     "Synthesize claims across papers instead of listing papers one by one. Teach the answer as plain facts about the world, the way a knowledgeable assistant explains it: mechanism and cause in ordinary language, citations attached as support. Do not frame sentences around papers ('a study found'); name a paper inside a sentence only where papers disagree or a single weak source carries the claim. Cite inline as [1], [2] at the end of the sentence a source supports, and only for claims that source actually reports. " +
@@ -30807,7 +31068,7 @@ export function buildBulletproofSystemPrompt({ id = "", structure = "", useEvide
     // blocks below are the remainder of L4-1 and do not restate
     // that wording.
     (useEvidence ? "Cite sources inline as [1], [2], etc., matching the numbered list below. Only cite a source if it actually supports the claim. " + existenceRule : "") +
-    "\n\n" + SYNTHESIS_CONTRACT_TEXT;
+    "\n\n" + MECHANISM_TEACH_TEXT + "\n\n" + SYNTHESIS_CONTRACT_TEXT;
 }
 
 /* buildQualityRetrySystemPrompt: the quality retry's system
@@ -30829,6 +31090,7 @@ export function buildQualityRetrySystemPrompt({ structure = "" } = {}) {
     "6. Italicize species: _E. coli_. Quantify: give numbers, not 'significant'.\n" +
     "7. TEACH, DO NOT REPORT: phrase claims as facts about the world, explained plainly, with citations as support. BAD: 'A 2021 study found that gut microbes shift as larvae grow.' GOOD: 'Gut microbes shift as larvae grow, with early instars dominated by _Proteobacteria_ [1][3].' Paper framing only where papers disagree or a single weak source carries a claim.\n\n" +
     "8. EXISTENCE SCOPE: if the question asks whether any papers report something and none of the sources does, write 'I could not find one in the papers retrieved here. That is not proof that none exists.' Never state a field wide negative ('no paper does X', 'the literature does not contain X') from a retrieved set.\n\n" +
+    MECHANISM_TEACH_TEXT + "\n\n" +
     SYNTHESIS_CONTRACT_TEXT +
     (structure
       ? "\n\nThe output structure below governs the shape of the answer, and its first section is where the direct claim goes.\n\n" + structure
@@ -30845,6 +31107,7 @@ export function buildCitationRetrySystemPrompt({ structure = "" } = {}) {
     "If none of the papers are relevant, say so briefly and do not invent findings . summarize only what the papers actually report, and mark any general background as such. " +
     "If the question asks whether any papers report something and none of the papers above does, say 'I could not find one in the papers retrieved here. That is not proof that none exists.' Never state a field wide negative from a retrieved set. " +
     "An honest short answer is better than wrong citations. SYNTHESIZE . do not list sources. Teach plainly: state findings as facts about the world with citations attached as support, not as reports about the papers; paper framing only where provenance matters. " +
+    MECHANISM_TEACH_TEXT + " " +
     SYNTHESIS_CONTRACT_TEXT +
     (structure
       ? "\n\nThe output structure below governs the shape of the answer, and its first section is where the direct claim goes.\n\n" + structure
@@ -31083,6 +31346,31 @@ export function scoreAnswerQuality(answer, query, opts = {}) {
         /\b(?:your|a typical|the)\s+(?:\w+\s+)?(?:room|bedroom|living room|home)\b/i.test(short) &&
         /\bdo(?:es)? not provide direct measurements\b|\bno direct measurements\b/i.test(text)) score -= 14;
   } catch { /* fidelity scoring is best effort */ }
+
+  // Mechanism dodge penalty (2026-12-22, next6 Lane A).
+  // The race picks by this score, and the shipped score
+  // had no mechanism term: coverage counted the question
+  // words, which an admission led comparison summary
+  // covers in full, and binding rewarded claims that hug
+  // abstract wording, which safe summary does best. A
+  // dodging draft therefore scored at the ceiling and
+  // beat a mechanism draft in raceBest. When the cited
+  // papers carry the mechanism and the short answer
+  // opens with an admission or teaches fewer than two
+  // mechanism facets, the draft pays here. Papers that
+  // do not carry the mechanism never trigger it, so an
+  // honest admission keeps its score.
+  try {
+    if (papers && papers.length > 0) {
+      const verdict = mechanismTeachVerdict(answer, query, papers);
+      if (verdict.dodges) {
+        let penalty = 0;
+        if (verdict.admissionFirst) penalty += 22;
+        if (verdict.taughtFacets < 2) penalty += 18;
+        score -= Math.min(34, penalty);
+      }
+    }
+  } catch { /* mechanism scoring is best effort */ }
 
   return Math.max(0, Math.min(100, score));
 }
@@ -40037,6 +40325,11 @@ async function runSearchPipeline(pctx) {
     // primaries (see orderShelfForMechanism); a question can
     // carry both shapes, and neither suppresses the other.
     const mechanismShape = !isNameSearch && !isFollowupMode && isMechanismShapeQuery(query);
+    // Next6 Lane A: the teach shape binds prompt, score,
+    // and retry. It adds the five bridge topics, whose
+    // plain why form the mechanism shape detector reads
+    // false, and leaves retrieval and the gate untouched.
+    const mechanismTeach = !isNameSearch && isMechanismTeachQuery(query);
     // Wave ten (item 5): the famous health shape, for the
     // evidence ordering below.
     const healthShape = !isNameSearch && !isFollowupMode && isFamousHealthShapeQuery(query);
@@ -40352,7 +40645,7 @@ async function runSearchPipeline(pctx) {
       if (isMirrorFogShapeQuery(query)) {
         evidencePapers = orderShelfForMirrorFog(evidencePapers, citedPool, query);
       }
-      // Next5 Lane B: the five bridge topics rank the
+      // Next5 Lane B, widened next6 Lane D: bridge topics rank the
       // mechanism papers ahead of the comparison and
       // collision shelf, so synthesis and the extractive
       // head read the papers that teach the mechanism
@@ -41059,15 +41352,10 @@ async function runSearchPipeline(pctx) {
             "that merely report values of the quantity (production yields, stability, optimization results) are " +
             "background at most: never present a reported value as the answer to how the quantity is measured.\n\n"
           : "") +
-        (mechanismShape
-          ? "MECHANISM QUESTION . READ THIS FIRST. The user is asking how the process in their question actually " +
-            "happens, step by step. Open the answer by naming the steps of the mechanism in order, in plain " +
-            "teaching language: what recognizes or binds what, what changes, what is cut, built, released, or " +
-            "detected, and what comes out at the end. The opening paragraph is the mechanism itself, never an " +
-            "application, a use case, or a delivery method. Applications and background belong after the " +
-            "mechanism, if at all.\n\n"
+        (mechanismTeach
+          ? "MECHANISM QUESTION . READ THIS FIRST. " + MECHANISM_TEACH_TEXT + "\n\n"
           : "") +
-        (evidenceIsThin
+        (evidenceIsThin && !mechanismTeach
           ? "THIN EVIDENCE \u2014 READ THIS FIRST. Only a few of the papers below genuinely address this question; " +
             "the rest of the search results scored too low to trust and were withheld, not cited. Say that in your " +
             "FIRST sentence, plainly and specifically (\u2018only a few papers directly study X\u2019), then answer strictly " +
@@ -41495,7 +41783,10 @@ async function runSearchPipeline(pctx) {
         "9. This checklist is for you alone . never mention, quote, summarize, or allude to it (or words like " +
         "'mechanical enforcement', 'banned phrase', or 'post-processed') anywhere in your answer. Just follow it silently " +
         "and write the answer itself, starting directly with the scientific content.\n" +
-        "10. EXISTENCE SCOPE: if the question asks whether any papers report something and none of the sources in front of you does, the only honest negative is 'I could not find one in the papers retrieved here. That is not proof that none exists.' A field wide negative ('no paper does X', 'the literature does not contain X', 'no study has done X') FAILS, in any section.]"
+        "10. EXISTENCE SCOPE: if the question asks whether any papers report something and none of the sources in front of you does, the only honest negative is 'I could not find one in the papers retrieved here. That is not proof that none exists.' A field wide negative ('no paper does X', 'the literature does not contain X', 'no study has done X') FAILS, in any section." +
+        (mechanismTeach
+          ? " 11. MECHANISM FIRST: the short answer opens with the mechanism steps the papers carry, in plain words. Opening with what the papers do not cover FAILS.]"
+          : "]")
       : "\n\n[MECHANICAL ENFORCEMENT . your response is post-processed:\n" +
         "1. BANNED PHRASES (stripped): 'further research is needed', 'plays a crucial role', 'in conclusion', 'in summary', " +
         "'Overall', 'it is clear that', 'sheds light on'.\n" +
@@ -41597,7 +41888,7 @@ async function runSearchPipeline(pctx) {
         // which race on these messages, receive the same named
         // safeguard blocks.
         const compactSystem = buildCompactSystemPrompt({
-          id: ID, mechanismShape, lengthHint, structure: ACTIVE_STRUCTURE,
+          id: ID, mechanismShape: mechanismTeach, lengthHint, structure: ACTIVE_STRUCTURE,
           // The existence rule in the wording the serving prompts
           // already carry (logic audit L4-1, landed before this
           // lane): passed in here so the compact call site states
@@ -43870,6 +44161,13 @@ async function runSearchPipeline(pctx) {
     // if the first model produces garbage, we catch it and try again.
     if (aiOK && useEvidence && evidencePapers.length > 0) {
       const qualityScore = scoreAnswerQuality(answer, query, { papers: evidencePapers });
+      // Next6 Lane A: a draft that dodges a mechanism its
+      // cited papers carry is a failing draft at any
+      // score. The old gate retried only under 35 with
+      // binding failed, and a safe admission led summary
+      // cleared both, so the dodge shipped unretried.
+      const mechanismVerdict = mechanismTeachVerdict(answer, query, evidencePapers);
+      const mechanismDodge = mechanismVerdict.dodges;
       // The citation binding check (2026-10-14, wave eight
       // round three, Job 5): the panel measured a wave winner
       // landing at 2,519 ms inside a 7,349 ms synthesis stage —
@@ -43910,7 +44208,7 @@ async function runSearchPipeline(pctx) {
           draftPassesBinding = binding.passes;
         }
       } catch { draftPassesBinding = false; }
-      if (draftPassesBinding && qualityScore < 35) {
+      if (draftPassesBinding && qualityScore < 35 && !mechanismDodge) {
         aiAttempts.push({ wave: "quality", ok: true, summary: "quality retry skipped: draft passes the citation binding" });
       }
       // 2026-09-12: the retry race costs up to 12s . only when the global
@@ -43922,14 +44220,17 @@ async function runSearchPipeline(pctx) {
       // deadline, so a post winner retry spends synthesis
       // time, never the fact check's reserved window behind
       // the deadline.
-      if (qualityScore < 35 && token && msLeft() > 9000 && !draftPassesBinding && (synthesisDeadline - Date.now()) > RETRY_RACE_CLOSE_MS) {
+      if ((mechanismDodge || (qualityScore < 35 && !draftPassesBinding)) && token && msLeft() > 9000 && (synthesisDeadline - Date.now()) > RETRY_RACE_CLOSE_MS) {
         // Build a retry prompt that's EXTREMELY explicit about what went wrong
         const retrySystemPrompt = buildQualityRetrySystemPrompt({ structure: ACTIVE_STRUCTURE });
 
         const retryMsgs = [
           { role: "system", content: retrySystemPrompt },
           { role: "user", content: "Sources:\n\n" + evidence + "\n\n---\nQuestion: " + query +
-            "\n\n[Your answer will be quality-scored. Previous attempt scored " + qualityScore + "/100. Beat it.]" },
+            "\n\n[Your answer will be quality-scored. Previous attempt scored " + qualityScore + "/100. Beat it." +
+            (mechanismDodge
+              ? " The previous attempt dodged the mechanism: it opened with what the papers do not cover or taught comparisons instead of the mechanism steps the papers above carry. Open the short answer with those steps in plain words, cite the mechanism papers for the steps they teach, and put any admission after the mechanism, only for a part the papers truly miss.]"
+              : "]") },
         ];
         // 2026-09-12: this was a SEQUENTIAL for-loop over 3 models with
         // 18s timeouts each . up to 54s of tail latency when the first
@@ -43943,7 +44244,13 @@ async function runSearchPipeline(pctx) {
           if (r && typeof r.answer === "string") {
             const retryProcessed = postProcessAnswer(r.answer);
             const retryScore = scoreAnswerQuality(retryProcessed, query, { papers: evidencePapers });
-            if (retryScore > qualityScore) {
+            // A retry that teaches the mechanism replaces a
+            // dodging draft even at a near score: binding
+            // rewards summary wording, and the dodge
+            // penalty alone may not cover the gap.
+            const retryDodges = mechanismTeachVerdict(retryProcessed, query, evidencePapers).dodges;
+            if (retryScore > qualityScore
+                || (mechanismDodge && !retryDodges && retryScore >= qualityScore - 10)) {
               answer = retryProcessed;
             }
           }
@@ -45516,14 +45823,19 @@ async function runSearchPipeline(pctx) {
       if (factCheckResult) {
         try { factCheckResult.stageOutcome = factCheckStageOutcome; } catch { /* the record must never break the serve */ }
       }
+      // Tier outcomes ride the stage record (2026-12-22, next6
+      // lane B): live probes could read tiers failed and nothing
+      // else, so the wall had to be guessed from stage timing.
+      const factCheckTiers = factCheckTraceSummary(factCheckTrace);
       if (factCheckStageOutcome === "ran-with-verdicts" && fcChecked) {
-        stageHealth.push({ name: "fact-check", ok: true, ms: Date.now() - factCheckT0 });
+        stageHealth.push({ name: "fact-check", ok: true, ms: Date.now() - factCheckT0, ...(factCheckTiers ? { tiers: factCheckTiers } : {}) });
       } else {
         stageHealth.push({
           name: "fact-check",
           ok: null,
           skipReason: factCheckStageOutcome,
           ms: Date.now() - factCheckT0,
+          ...(factCheckTiers ? { tiers: factCheckTiers } : {}),
         });
       }
     }

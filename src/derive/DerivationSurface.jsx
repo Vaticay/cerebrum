@@ -202,14 +202,14 @@ const CSS = `
   .dv .dv-marginsp.dv-margin-meta{padding-left:40px}
   .dv h1{font-size:31px}
   .dv .dv-purpose{font-size:15.5px;margin-top:10px}
-  .dv .dv-modes{gap:10px;margin-top:12px}
+  .dv .dv-modes{gap:10px;margin-top:8px}
   .dv .dv-mode{padding:10px 12px;border-radius:14px}
   .dv .dv-mode-name{font-size:14.5px}
   .dv .dv-mode-no{margin:0 8px 0 0}
   .dv .dv-mode-sub{font-size:13px}
-  .dv .dv-startrow{flex-wrap:nowrap;gap:8px;margin-top:10px}
+  .dv .dv-startrow{flex-wrap:nowrap;gap:8px;margin-top:8px}
   .dv .dv-load{font-size:13px;padding:9px 11px;white-space:nowrap}
-  .dv .dv-steps{padding:6px 14px;border-radius:16px;margin-top:14px}
+  .dv .dv-steps{padding:6px 14px;border-radius:16px;margin-top:10px}
   .dv .dv-main{padding-left:12px}
   .dv .dv-evmain{padding-left:12px}
   .dv input.dv-stmt,.dv textarea.dv-stmt,.dv .dv-stmt-static{font-size:17px}
@@ -1815,7 +1815,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
         <p className="dv-purpose">
           {mode === "algebra"
             ? problem.starter
-              ? "Type your steps, one per line. This example has step 3 wrong on purpose."
+              ? "Example. Step 3 is wrong on purpose."
               : "Type your steps, one per line."
             : "Type a claim and the paper it came from."}
         </p>
@@ -2001,9 +2001,24 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
             <p className="dv-note" style={{ marginTop: 18 }}>
               <span className="dv-tag">Your claim</span>
               {claimReadsAsExample
-                ? "Example. Type yours over it. The count is about the paper, not your words."
-                : "Your claim and its paper. The count is about the paper, not your words."}
+                ? "Example. Type yours over it."
+                : "Your claim and its paper."}
             </p>
+            {/* Cold demo next6 Dec 22: the example claim sat
+                filled in with no verdict and no way to run
+                it. The only trigger was tapping the same
+                example again below the fold, and a button
+                under the form still sat under the tab bar
+                at 320. It stands over the form, where a
+                stranger lands, and marks the form touched,
+                which is what starts the check. */}
+            {claimReadsAsExample && !claimTouched && (
+              <div style={{ marginTop: 12 }}>
+                <button type="button" className="dv-load" onClick={() => setClaimTouched(true)}>
+                  Check this example
+                </button>
+              </div>
+            )}
             <div className="dv-steps">
               <div className={"dv-row" + (claimResult ? " dv-checked" : "") + (claimResult && claimResult.state === "supported" ? " dv-supported" : "") + (claimBroken ? " dv-broken-row" : "")}>
                 <div className="dv-marginsp" />
@@ -2180,7 +2195,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
 
             <p className="dv-note" style={{ marginTop: 26 }}>
               <span className="dv-tag">Examples</span>
-              Two examples. Tap one to load it into the form above, or write your own claim and its paper there.
+              Tap one to load it.
             </p>
             <div className="dv-claims">
               {claimCases.map((c) => (

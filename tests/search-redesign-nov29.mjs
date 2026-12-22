@@ -86,8 +86,14 @@ await test("Try asking is a ruled list under the composer that fills the field",
 });
 
 await test("the phone column carries side padding", () => {
-  assert.ok(homeBlock.includes('padding: isMobile ? "0 18px" : "0 24px"'),
-    "the home column lost its phone side padding; Nova's figure can clip again");
+  /* Pin updated next6 Dec 22: the column padded 18px inside
+     a container already padded, leaving a 244px composer at
+     320 whose Ask button crossed its own field border. The
+     container padding is the side padding now, measured in
+     the local render: her bust stands clear of the edge and
+     the composer fits whole. */
+  assert.ok(homeBlock.includes('padding: isMobile ? "0" : "0 24px"'),
+    "the home column is padded twice on the phone again");
 });
 
 await test("the composer field is squared, shadowless, and outlined on focus", () => {

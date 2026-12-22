@@ -190,6 +190,7 @@ function factCheckOutcomeCategory(entry) {
   }
   switch (outcome) {
     case "excluded": return "excluded";
+    case "superseded": return "superseded";
     case "no-key": case "no-binding": return "unavailable";
     case "unparseable": return "unreadable";
     case "timeout": case "no-time": return "timeout";
@@ -224,6 +225,9 @@ function factCheckPlainLines(trace) {
   if (counts["excluded"]) lines.push(counted(counts["excluded"],
     "One checker was skipped because it wrote the answer, and a writer cannot check its own work.",
     "{n} checkers were skipped because they wrote the answer, and a writer cannot check its own work."));
+  if (counts["superseded"]) lines.push(counted(counts["superseded"],
+    "One checker was still working when the check finished, so it was not counted.",
+    "{n} checkers were still working when the check finished, so they were not counted."));
   if (counts["unavailable"]) lines.push(counted(counts["unavailable"],
     "One checker was not available for this search.",
     "{n} checkers were not available for this search."));

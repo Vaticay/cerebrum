@@ -310,7 +310,9 @@ await test("the second Gemini key arms a validation leg and a claim check tier",
   // and tier 1b in deepFactCheck, both behind the same family's
   // rules (winner exclusion for the tier, the 3,000 ms cap).
   assert.ok(src.includes('via: "gemini2",'), "the validation fifth leg is missing");
-  assert.ok(src.includes('finishClaims(claimsG2, "gemini2", GEMINI_CHECK_MODEL)'), "claim check tier 1b does not record its outcome");
+  // PIN UPDATED (2026-12-22, next6 lane B): tier 1b is a race
+  // descriptor on the second key and records through finishFrom.
+  assert.ok(src.includes('tier: "gemini2", model: GEMINI_CHECK_MODEL'), "claim check tier 1b is not in the race");
   assert.equal(compatLegTimeoutMs("gemini2:gemini-3.8-flash", 10000), 3000);
   assert.equal(compatLegTimeoutMs("gemini2:gemini-3.5-flash-lite", 8000), 3000);
   // Family math: a gemini2 winner is the gemini family, so the

@@ -600,12 +600,16 @@ await test("the fallback tier keys on the rate limit outcome and the trace outco
   // lead slot and the OpenRouter tier became tier three; the
   // contract it pins (the fallback fires on the OpenRouter
   // tier's 429 outcome) is unchanged.
-  assert.ok(src.includes('orTierOutcome === "http-429"'),
+  // PIN UPDATED (2026-12-22, next6 lane B): the gate reads as a
+  // refusal unless the outcome is the saturation signature.
+  assert.ok(src.includes('orTierOutcome !== "http-429"'),
     "the fallback tier does not key on the rate limit outcome");
   // PIN UPDATED (2026-10-23, logic audit L5-6): landed tiers
   // record ok through finishClaims, which stamps the model.
-  assert.ok(src.includes('finishClaims(claims3, "openrouter-fallback", OR_VALIDATE_FALLBACK)'),
-    "the fallback tier does not record its outcome in the trace");
+  // PIN UPDATED (2026-12-22, next6 lane B): the fallback is a
+  // gated race descriptor and records through finishFrom.
+  assert.ok(src.includes('tier: "openrouter-fallback", model: OR_VALIDATE_FALLBACK'),
+    "the fallback tier is not in the race descriptors");
 });
 
 // ═══════════════════════════════════════════════════════════════

@@ -68,8 +68,12 @@ await test("the claim purpose line says what decides in plain words", () => {
 });
 
 await test("the starter note says it is an example and names the wrong step", () => {
-  assert.ok(surfaceSrc.includes("This example has step 3 wrong on purpose."),
-    "the starter note does not say it is an example"); /* Cleanup Dec 12. */
+  /* Pin updated next6 Dec 22: the purpose ran two lines over
+     a prompt that already says work in steps, holding step 1
+     at y 413 at 390. One line now, example and wrong step
+     both named. */
+  assert.ok(surfaceSrc.includes("Example. Step 3 is wrong on purpose."),
+    "the starter note does not say it is an example");
 });
 
 await test("the chain purpose and note speak plainly", () => {

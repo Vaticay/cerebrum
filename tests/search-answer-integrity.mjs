@@ -208,7 +208,10 @@ await test("a slow first deep tier cannot burn the whole stage: the light tiers 
     );
     const elapsed = Date.now() - t0;
     assert.ok(claims && claims.length === 2, "no tier landed after the first tier hung: " + JSON.stringify(trace));
-    assert.ok(trace.some((t) => t.tier === "gemini" && t.outcome === "timeout"), "the hung tier is not traced as a timeout: " + JSON.stringify(trace));
+    // PIN UPDATED (2026-12-22, next6 lane B): tiers race, so the
+    // hung tier is aborted when the next bucket lands and traced
+    // as superseded instead of burning its cap as a timeout.
+    assert.ok(trace.some((t) => t.tier === "gemini" && t.outcome === "superseded"), "the hung tier is not traced as superseded: " + JSON.stringify(trace));
     assert.ok(trace.some((t) => t.tier === "openrouter" && t.outcome === "ok"), "the last tier never fired inside the budget: " + JSON.stringify(trace));
     assert.ok(elapsed < FACT_CHECK_RESERVE_MS, "the stage outlived its own budget: " + elapsed + " ms");
     // PIN UPDATED (2026-11-02, Wave 1A, F1): the tier cap
