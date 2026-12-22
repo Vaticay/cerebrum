@@ -430,6 +430,10 @@ await test("conflict message matches word for word on server and client", () => 
   });
 
   await test("item 6 server: the flowcharts cap keeps the newest diagrams", async () => {
+    /* The plan meter binds to the write now, so the count cap test
+       runs on an account with plan room. Quota itself is pinned in
+       tests/diagram-highs-dec22.mjs. */
+    sqlite.prepare("UPDATE users SET plan = 'pro' WHERE id = ?").run("usr_c");
     const items = Array.from({ length: 205 }, (_, i) => ({
       id: `chart_${i}`, title: `Chart ${i}`, nodes: [], edges: [], sources: [], direction: "down", updatedAt: now - i * 1000,
     }));

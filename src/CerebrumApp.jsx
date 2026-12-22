@@ -130,7 +130,7 @@ import { fcCompressStep, fcExtractSteps } from "./fcLabel.js";
    mapping, one coverage count, one title renderer. */
 import {
   splitGluedHeadingText, answerSectionsInOrder, partitionSources, sourceCountsLabel,
-  synthesisByline, namedSetStats, describeNamedSetStats, indexesAnswered, indexesSentence,
+  synthesisByline, namedSetStats, describeNamedSetStats, indexesSentence,
   NO_GAPS_PHRASE, disagreementKicker, DISAGREEMENT_LABELS,
 } from "./answerPresentation.js";
 import { trendingDoiOf, cleanMediaUrl, cleanMediaText, verifiedMediaOf, trendingMediaOf, normalizeTrendingUrl, normalizeTrendingTitle, dedupeTrendingItems, clusterTrendingItems, trendStoryKey, trendTitleTokens, trendPersistenceLabel, compareByTrend } from "./trendingUtils.js";
@@ -6044,7 +6044,7 @@ function KeyFigures({ t, P }) {
     return (
       <div style={{ maxWidth: "none", margin: "0 0 16px", padding: 0 }}>
         <div style={{ fontSize: 13, color: P.ink2, fontVariantNumeric: "tabular-nums", lineHeight: 1.55 }}>
-          <span>{total} paper{total === 1 ? "" : "s"} found</span>
+          <span>{citedOnlyTotal} cited paper{citedOnlyTotal === 1 ? "" : "s"}{total - citedOnlyTotal > 0 ? ` · ${total - citedOnlyTotal} further reading` : ""}</span>
           {sep}
           <span>no clear direction</span>
         </div>
@@ -6067,8 +6067,9 @@ function KeyFigures({ t, P }) {
   return (
     <div style={{ maxWidth: "none", margin: "0 0 16px", padding: 0 }}>
       <div style={{ fontSize: 13, color: P.ink2, fontVariantNumeric: "tabular-nums", lineHeight: 1.55 }}>
-        <span>{citedTotal} cited paper{citedTotal === 1 ? "" : "s"}{furtherTotal > 0 ? ` · ${furtherTotal} further reading` : ""}</span>
-        {parts.map((p) => <span key={p.key}>{sep}{p}</span>)}
+        {parts.length > 0
+          ? parts.map((p, i) => <span key={p.key}>{i > 0 ? sep : null}{p}</span>)
+          : <span>{citedTotal} cited paper{citedTotal === 1 ? "" : "s"}{furtherTotal > 0 ? ` · ${furtherTotal} further reading` : ""}</span>}
       </div>
       {singleSourceLine}
     </div>
@@ -6079,12 +6080,11 @@ function KeyFigures({ t, P }) {
    Kept as a thin wrapper for any lingering call sites. New code should use
    KeyFigures. The verdict badge ("Supported"/"Contested") is retired. */
 function VerdictReadout({ t, P }) {
-  return (
-    <>
-      <KeyFigures t={t} P={P} />
-      <ConsensusMeter t={t} P={P} />
-    </>
-  );
+  /* Phone clutter cut (Dec 22 2026): one count line before the
+     answer. The weighted meter repeats these stance counts in a
+     legend and a caption, so it now sits below the answer where
+     a reader who wants the split can find it. */
+  return <KeyFigures t={t} P={P} />;
 }
 
 /* ── ConsensusMeter: how the studies lean (from Consensus) ─────────────────
@@ -6395,6 +6395,12 @@ function SearchErrorPanel({ P, accent, errorKind, errorTitle, error, errorDetail
      and the Still working kicker stand down, so the panel never
      promises a retry that is not coming. */
   const terminal = errorKind === "permanent";
+  /* One state at a time (Dec 22 2026): a non terminal failure
+     already retries on its own behind this panel, so offering
+     Run it again now beside Still working invited a second run
+     and contradicted itself. Offline and permanent faults wait
+     on the reader instead, and only those carry the button. */
+  const waiting = terminal || errorKind === "offline";
   const ghostBtn = {
     minHeight: 44, padding: "0 24px", fontSize: FONT_SIZES.label, fontWeight: 500,
     background: "transparent", color: P.ink2, border: `1px solid ${P.line2}`,
@@ -6407,7 +6413,7 @@ function SearchErrorPanel({ P, accent, errorKind, errorTitle, error, errorDetail
           retries), so the panel carries the same flowing light as the
           working room, run along its top edge. One working state
           language everywhere work is happening. */}
-      {!terminal && <div className="cb-panel-light" aria-hidden="true"><div className="cb-panel-light-beam" /></div>}
+      {!waiting && <div className="cb-panel-light" aria-hidden="true"><div className="cb-panel-light-beam" /></div>}
       {/* Nova lands her deadpan face beside a failed search (2026-10-15):
           the lifecycle's failed emit reaches her through the search
           store. The panel renders a slot, not an instance: the one
@@ -6416,14 +6422,14 @@ function SearchErrorPanel({ P, accent, errorKind, errorTitle, error, errorDetail
       <div style={{ display: "flex", gap: 14, alignItems: "flex-start" }}>
         <SearchNovaSlot kind="error" size={72} />
         <div>
-          <div style={{ fontSize: FONT_SIZES.caption, fontWeight: 500, letterSpacing: "normal", textTransform: "none", color: P.faint, marginBottom: 10, fontFamily: "var(--cb-font)" }}>{terminal ? "Needs a change" : "Still working"}</div>
+          <div style={{ fontSize: FONT_SIZES.caption, fontWeight: 500, letterSpacing: "normal", textTransform: "none", color: P.faint, marginBottom: 10, fontFamily: "var(--cb-font)" }}>{terminal ? "Needs a change" : waiting ? "Waiting on you" : "Still working"}</div>
           <div style={{ fontSize: FONT_SIZES.body, fontWeight: 500, color: P.ink, marginBottom: 6, letterSpacing: TYPE.heading.letterSpacing, fontFamily: "var(--cb-font)" }}>{errorTitle || "Still working on your question."}</div>
           <div style={{ fontSize: FONT_SIZES.body, color: P.ink2, lineHeight: 1.6, maxWidth: 600 }}>{error}</div>
           {errorDetail && <div style={{ marginTop: 8, fontSize: FONT_SIZES.caption, color: P.faint, fontVariantNumeric: "tabular-nums" }}>{errorDetail}</div>}
         </div>
       </div>
       <div style={{ display: "flex", gap: 10, marginTop: 16, flexWrap: "wrap" }}>
-        {actions.includes("retry") && (
+        {waiting && actions.includes("retry") && (
           <UIButton P={P} variant="ghost" onClick={onRetry}
             style={{ minHeight: 44, padding: "0 24px", fontSize: FONT_SIZES.label, fontWeight: 500, background: accent, color: accentText(accent), border: "none", borderRadius: RADIUS.sm, cursor: "pointer", fontFamily: "var(--cb-font)" }}>
             Run it again now
@@ -9643,7 +9649,7 @@ function OpenQuestions({ cards, P, accent }) {
           background: "none", border: "none", color: P.faint, cursor: "pointer",
           fontSize: FONT_SIZES.caption, fontFamily: "var(--cb-font)", fontWeight: 500, padding: 0,
         }}>{open ? "Hide" : "Show"}</button>
-      }>Open questions · {cards.length}</UILabel>
+      }>What is still open · {cards.length}</UILabel>
       {open && (
         <div style={{ display: "flex", flexDirection: "column", gap: SP.lg }}>
           {cards.map((c, i) => (
@@ -9655,7 +9661,7 @@ function OpenQuestions({ cards, P, accent }) {
                   background: withAlpha(c.kind === "fragile" ? STATUS.warn : accent, 0.1),
                   border: `1px solid ${withAlpha(c.kind === "fragile" ? STATUS.warn : accent, 0.3)}`,
                   padding: "2px 9px", borderRadius: RADIUS.viewport,
-                }}>{(OQ_KIND_LABEL[c.kind] || "Open question").toUpperCase()}</span>
+                }}>{(OQ_KIND_LABEL[c.kind] || "Still open").toUpperCase()}</span>
                 <span style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>{c.sourceLabel}</span>
               </div>
               <div style={{ fontSize: FONT_SIZES.body, fontWeight: 500, color: P.ink, lineHeight: 1.5, marginBottom: 8 }}>“{c.question}”</div>
@@ -11098,9 +11104,18 @@ function AnswerDiagnostics({ t, P, interactive, onShowAutopsy }) {
   if (t.degraded && failedStages.length === 0) {
     rows.push({ k: "Pipeline", v: "Built under degraded conditions. Part of the pipeline did not complete." });
   }
+  if (t.impact) {
+    rows.push({ k: "Footprint", v: `About ${fmtImpactEnergy(t.impact)} of electricity and ${fmtImpactWater(t.impact)} of water. This is an estimate from synthesis tokens and published per token figures. Providers do not report actual usage.` });
+  }
   if (!rows.length) return null;
 
-  const issueCount = missing.length + failedStages.length + (t.degraded ? 1 : 0);
+  /* Count only rows that print as problems (Dec 22 2026): sources
+     stopped at the limit or not searched are limits the Databases
+     row already names, not failures, and a degraded note that a
+     failed stage or a silent source already explains is not a
+     second thing to know. */
+  const issueCount = missingDidNotRespond.length + failedStages.length
+    + (t.degraded && failedStages.length === 0 && missingDidNotRespond.length === 0 ? 1 : 0);
   return (
     <details className="cb-diag" style={{ marginTop: 6, borderTop: `1px solid ${P.line}` }}>
       <summary>
@@ -11253,7 +11268,7 @@ function EvidenceRail({ t, P, accent, venn, claimSink, activeCite, onActivate, o
     const why = s.uncited
       ? (s.uncitedReason || "Listed for further reading.")
       : citedClaim
-        ? `Cited for the claim: ${citedClaim}`
+        ? citedClaim
         : null;
     const isActive = activeCite === n;
     return (
@@ -11537,63 +11552,6 @@ function ZeroResultsRecovery({ t, P, accent, evidenceFilter, onClearFilterAndRet
   );
 }
 
-/* ── ProvenanceColophon (scite 10x item 7) ───────────────────────────────────
-   One quiet line at the foot of the answer: when the sources were pulled
-   and from how many indexes. Scite closes every view with a provenance
-   colophon; this is Cerebrum's. Plain counts, plain words — it never
-   claims work that didn't happen (the stance-label clause ships with the
-   per-paper stance layer in blueprint items 1-2). */
-function ProvenanceColophon({ t, P }) {
-  // L7-19 (2026-10-23): the count comes from the one coverage helper;
-  // only indexes that answered count, never every index attempted.
-  const { attempted, answered } = indexesAnswered(t.sourcesQueried);
-  const dateStr = new Date(t.ts || Date.now()).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-  const text = attempted > 0
-    ? `Sources retrieved ${dateStr}. ${answered} of ${attempted} source${attempted === 1 ? "" : "s"} answered.`
-    : `Sources retrieved ${dateStr}.`;
-  return (
-    <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)", lineHeight: 1.6, margin: "18px 0 0" }}>
-      {text}
-    </div>
-  );
-}
-
-/* ── AnswerSourcesPanel (#18) ─────────────────────────────────────────────
-   One source list per answer (2026-10-19, S2 / M16). This panel used
-   to print the full per paper list a second time at the end of the
-   turn, duplicating the bibliography below it. The bibliography is
-   the one source list now; this panel is a one line count with a jump
-   link to it. */
-function AnswerSourcesPanel({ t, P, accent, onJumpToBibliography }) {
-  const sources = (t.sources || []).filter((x) => x && !x.uncited);
-  if (sources.length === 0) return null;
-  const shown = sources.slice(0, 4);
-  return (
-    <div style={{ marginTop: 26 }} className="cb-fade">
-      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, marginBottom: 10 }}>
-        <span style={{ fontSize: 12, fontWeight: 500, letterSpacing: "0.12em", textTransform: "uppercase", color: P.faint, fontFamily: "var(--cb-font)" }}>The papers under this</span>
-        <button type="button" onClick={onJumpToBibliography}
-          style={{ minHeight: 44, padding: "6px 4px", fontSize: FONT_SIZES.label, fontWeight: 500, background: "none", border: "none", color: accentInk(P, accent), cursor: "pointer", fontFamily: "var(--cb-font)" }}>
-          {sourceCountsLabel(t.sources || [])}
-        </button>
-      </div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10 }}>
-        {shown.map((src, i) => (
-          <button key={i} type="button" onClick={onJumpToBibliography}
-            style={{ textAlign: "left", background: P.surface, border: `1px solid ${P.line}`, borderRadius: 16, padding: "14px 14px 12px", cursor: "pointer", color: P.ink, fontFamily: "var(--cb-font)", minHeight: 44 }}>
-            <span style={{ display: "block", fontFamily: "var(--cb-serif)", fontSize: 16, fontWeight: 500, lineHeight: 1.3 }}>
-              {String(src.authors || src.author || "Paper").split(",")[0]}{src.year ? ` ${src.year}` : ""}
-            </span>
-            <span style={{ display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden", marginTop: 6, fontSize: 14, lineHeight: 1.45, color: P.ink2 }}>
-              {src.title || src.journal || ""}
-            </span>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 /* ── DiscoveryChips (#10) ─────────────────────────────────────────────────
    Contextual next steps after an answer completes. Each chip renders only
    when it is relevant: "Save to Investigation" always (it pins the
@@ -11660,7 +11618,11 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
   const videos = t.videos || [];
   const synthFailed = t.synthesisMode === "none";
   const dbOutcomes = Array.isArray(t.sourcesQueried) ? t.sourcesQueried : null;
-  const allDbFailed = !!(dbOutcomes && dbOutcomes.length > 0 && dbOutcomes.every((x) => !x.ok));
+  /* Connection failure means every source truly did not respond
+     (Dec 22 2026). Sources stopped at the limit or not searched
+     were never queried, so calling them failed to respond was
+     false and contradicted the diagnostics on the same screen. */
+  const allDbFailed = !!(dbOutcomes && dbOutcomes.length > 0 && dbOutcomes.every((x) => !x.ok && databaseOutcomeLabel(x) === "no response"));
   const connFailed = synthFailed && allDbFailed;
   // A failed synthesis isn't streamed: sections render immediately, and the
   // gap finder stays off the fallback boilerplate.
@@ -11799,7 +11761,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
     { id: "factcheck", label: "Fact check", status: t.factCheck ? "ready" : "empty" },
     { id: "disagreements", label: "Disagreements", status: (vennReady || (t.disagreementVerdict && t.disagreementVerdict.status === "divided")) ? "ready" : "empty" },
     { id: "compare", label: "Compare", status: sources.length >= 2 ? "ready" : "empty" },
-    { id: "openquestions", label: "Open questions", status: openQuestions.length ? "ready" : "empty", count: openQuestions.length || undefined },
+    { id: "openquestions", label: "What is still open", status: openQuestions.length ? "ready" : "empty", count: openQuestions.length || undefined },
   ];
   // overflowItems is defined after the vote state below (it reads `vote`).
   // Auto-read: the preference fires once per answer (see AnswerPlayer's own
@@ -11887,7 +11849,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
         { id: "arc", label: "Arc", icon: "timeline", hint: "over time", onClick: () => scrollCompare("arc") },
       ] : []),
       ...(done && interactive && openQuestions.length > 0 ? [{
-        id: "openquestions", label: "Open questions", icon: "question", hint: String(openQuestions.length),
+        id: "openquestions", label: "What is still open", icon: "question", hint: String(openQuestions.length),
         onClick: () => { setShowOQ(true); setTimeout(() => scrollToRef(oqSectionRef), 60); },
       }] : []),
       { divider: true },
@@ -11992,9 +11954,6 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
           <span>Asked {new Date(t.ts || Date.now()).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</span>
           <span aria-hidden="true">·</span>
           <span>{citedCount} paper{citedCount === 1 ? "" : "s"} cited{furtherCount > 0 ? ` · ${furtherCount} further reading` : ""}</span>
-          {dbOutcomes && dbOutcomes.length > 0 && (
-            <><span aria-hidden="true">·</span><span>{dbOutcomes.filter((x) => x.ok).length} of {dbOutcomes.length} source{dbOutcomes.length === 1 ? "" : "s"} answered</span></>
-          )}
           {user && saveState && (
             <><span aria-hidden="true">·</span>
             {saveState === "saving" && <span>Saving…</span>}
@@ -12058,7 +12017,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
                     and pipeline honesty now live in the Answer diagnostics
                     disclosure below the toolbar; they are no longer a badge
                     row. */}
-                <span className="cb-readout-label" style={{ color: P.faint }}>{sourceCountsLabel(t.sources)}{minRead > 0 ? ` · ${minRead} min read` : ""}</span>
+                <span className="cb-readout-label" style={{ color: P.faint }}>{minRead > 0 ? `${minRead} min read` : "Answer"}</span>
               </div>
             ) : <span />}
             {/* Pass 2: the toolbar is a quiet strip of text actions — Copy
@@ -12075,7 +12034,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
                        plain text rendering: markers resolved through
                        the shared renderer, citations kept as bracketed
                        numbers. Raw markdown never reaches the paste. */
-                    copyToClipboard(answerPlainText(t.answer), "Answer copied").then((ok) => {
+                    copyToClipboard(answerPlainText(tierText || t.answer), "Answer copied").then((ok) => {
                       if (ok) { setCopiedAnswer(true); setTimeout(() => setCopiedAnswer(false), 1500); }
                     });
                   }}
@@ -12086,7 +12045,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
                   <button type="button" className="cb-ctlbtn"
                     title="Export as PDF"
                     onClick={async () => {
-                      const r = await exportAnswerToPDF(t.answer, t.sources, t.q, t);
+                      const r = await exportAnswerToPDF(tierText || t.answer, t.sources, t.q, t);
                       if (r && r.ok) logExport("PDF", r.filename || "cerebrum-answer.pdf");
                       else toast("Couldn't generate the PDF. Try again?", { tone: "error" });
                     }}
@@ -12151,6 +12110,11 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
                         </div>
                       )}
                       <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)", marginTop: 14, overflowWrap: "anywhere", lineHeight: 1.5 }}>{url}</div>
+                      {tierText && (
+                        <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)", marginTop: 6, lineHeight: 1.5 }}>
+                          Share sends the question, the counts, and the top sources. It does not send the simpler wording on screen.
+                        </div>
+                      )}
                       <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)", marginTop: 6, lineHeight: 1.5 }}>
                         {recordUrl
                           ? "This link opens the permanent record of this exact search."
@@ -12184,7 +12148,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
                    toolbar instead of an icon-only dock — every control keeps
                    its name. Auto-read opens it once the answer settles. */
                 <div style={{ borderTop: `1px solid ${P.line}`, marginTop: 10, paddingTop: 12 }}>
-                  <AnswerPlayer text={t.answer} accent={accent} P={P} autoPlay={autoRead && last && done} />
+                  <AnswerPlayer text={tierText || t.answer} accent={accent} P={P} autoPlay={autoRead && last && done} />
                 </div>
               )}
               </>
@@ -12195,7 +12159,6 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
             failed names included), timing, retrieved-vs-cited counts, and
             pipeline failures in plain language — from the turn's real data
             only, never invented. Replaces the bare "Degraded" chip. */}
-        <AnswerDiagnostics t={t} P={P} interactive={interactive} onShowAutopsy={onShowAutopsy} />
         {/* The rail's "Answer" jump lands here. */}
         <div ref={answerTopRef} style={{ scrollMarginTop: 130 }} />
         <div ref={answerRevealRef} className="cb-answer-body" role="region" aria-label={`Answer: ${String(t.q || "").slice(0, 80)}`}>
@@ -12317,44 +12280,24 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
                 (non-AI) fallback is a different kind of object than a failed
                 AI one, and the byline must not call it a failure either. */}
             <span style={S.aiTag}>{(t.sources || []).length === 0 ? "No sources found" : t.synthesisMode === "none" ? "Not a written answer · verify against cited sources" : t.synthesisMode === "extractive" ? "Drafted from sources · verify against cited sources" : t.synthesisMode === "ai" ? "AI synthesized · verify against cited sources" : "Generated by Cerebrum · verify against cited sources"}</span>
-            {t.impact && (
-              <span style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}
-                title="Estimated from this search's synthesis tokens and published per token energy figures. Providers do not report actual usage, so this is an estimate. The method is written out in How this was built.">
-                This search used about {fmtImpactEnergy(t.impact)} of electricity and {fmtImpactWater(t.impact)} of water (estimate)
-              </span>
-            )}
-            {/* Reading level indicator: tells users the Simplify toggle exists */}
+            {/* Reading level control: one button carries the level and
+                the action (Dec 22 2026). Two buttons doing the same
+                tap was duplicate clutter in the byline row. */}
             {done && !synthFailed && t.answer && t.answer.length > 200 && (
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
               <button type="button" onClick={doSimplify} title={readingLevel === "plain" ? "Show the original answer" : "Rewrite one reading level simpler (" + (readingLevel === "graduate" ? "undergrad" : "plain") + " next)"}
                 style={{
                   minHeight: 44, display: "inline-flex", alignItems: "center", gap: 6,
                   fontSize: FONT_SIZES.caption, fontWeight: 500, fontFamily: "var(--cb-font)",
-                  color: readingLevel === "graduate" ? P.faint : accentInk(P, accent), background: "transparent",
+                  color: accentInk(P, accent), background: "transparent",
                   border: "none", cursor: "pointer", padding: "3px 8px",
+                  textDecoration: "underline", textUnderlineOffset: 4,
                 }}>
-                <span style={{ fontFamily: "var(--cb-font)", fontSize: FONT_SIZES.caption, letterSpacing: "normal", textTransform: "none" }}>
-                  Reading level: {SIMPLIFY_LABELS[readingLevel]}{simplifying ? "…" : ""}
-                </span>
+                {readingLevel === "graduate"
+                  ? "Make it simpler"
+                  : readingLevel === "plain"
+                    ? `Reading level: Plain. Show the original${simplifying ? "…" : ""}`
+                    : `Reading level: ${SIMPLIFY_LABELS[readingLevel]}. Make it simpler${simplifying ? "…" : ""}`}
               </button>
-              {/* AR-05 (2026-12-07): Graduate is the tripwire. The label alone
-                  reads as a verdict; when it reads Graduate the Simplify
-                  path is offered in plain words beside it, not only as a
-                  tooltip on the label. Tapping it runs the same doSimplify
-                  step the label and the answer menu already offer. */}
-              {readingLevel === "graduate" && (
-                <button type="button" onClick={doSimplify}
-                  style={{
-                    minHeight: 44, display: "inline-flex", alignItems: "center",
-                    fontSize: FONT_SIZES.caption, fontWeight: 500, fontFamily: "var(--cb-font)",
-                    color: accentInk(P, accent), background: "transparent",
-                    border: "none", cursor: "pointer", padding: "3px 4px",
-                    textDecoration: "underline", textUnderlineOffset: 4,
-                  }}>
-                  Make it simpler
-                </button>
-              )}
-              </span>
             )}
             {/* Pro quota nudge: when the backend gated AI synthesis (free cap
                 hit, or signed out), the footnote says why and where to go —
@@ -12397,6 +12340,12 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
             once the answer has settled, and only when the backend
             shipped the data (the panel itself renders nothing without
             _coverage or _record). */}
+        {/* Diagnostics and the weighted meter sit below the answer
+            (Dec 22 2026): counts, limits, footprint, and the stance
+            split are there for a reader who wants them, and none of
+            them stack between the question and the teaching text. */}
+        {done && <AnswerDiagnostics t={t} P={P} interactive={interactive} onShowAutopsy={onShowAutopsy} />}
+        {done && !synthFailed && <ConsensusMeter t={t} P={P} />}
         {done && <SearchRecordPanel t={t} P={P} />}
         {interactive && (hoverCite || activeCite) ? (
           <CitationPeek
@@ -12450,12 +12399,6 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
             activeCite={activeCite} onActivateCite={onActivateCite} onSharePaper={onSharePaper}
             onHoverRow={(n) => setFanN(n)} onLeaveRow={() => setFanN(0)} />
         </div>
-      )}
-      {/* Provenance colophon (scite 10x item 7): one quiet line — when the
-          sources were pulled and from how many indexes. Below the Sources
-          band, above Fact-check. */}
-      {done && (
-        <ProvenanceColophon t={t} P={P} />
       )}
       {/* Fact-check — always a section, never a silent gap. The states
           are kept distinct because they mean different things: a null
@@ -12596,13 +12539,13 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
           </summary>
           <div style={{ marginTop: 4, borderTop: `1px solid ${P.line}` }}>
             {t.literatureConflicts.map((c, ci) => (
-              <div key={ci} style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", gap: 16, alignItems: "start", padding: "16px 4px", borderBottom: `1px solid ${P.line}` }}>
+              <div key={ci} style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr auto 1fr", gap: isMobile ? 10 : 16, alignItems: "start", padding: "16px 4px", borderBottom: `1px solid ${P.line}` }}>
                 <div>
                   <div style={{ fontSize: FONT_SIZES.caption, fontWeight: 500, letterSpacing: "0.12em", color: P.faint, marginBottom: 6, fontFamily: "var(--cb-font)" }}>POSITION A · [{c.idxA}]</div>
                   <div style={{ fontSize: FONT_SIZES.label, color: P.ink, lineHeight: 1.55 }}>{renderFlashpointClaim(c.claimA, P)}</div>
                   <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, marginTop: 6, lineHeight: 1.4, fontStyle: "italic" }}>{c.sourceA ? renderCleanTitle(c.sourceA) : ""}</div>
                 </div>
-                <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "center", color: statusWarn(P), paddingTop: 22 }} aria-hidden="true">
+                <div style={{ display: "flex", alignItems: "flex-start", justifyContent: isMobile ? "flex-start" : "center", color: statusWarn(P), paddingTop: isMobile ? 0 : 22 }} aria-hidden="true">
                   <Icon name="verdictContradicted" size={18} />
                 </div>
                 <div>
@@ -12723,11 +12666,9 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
           )}
         </AnswerSection>
       )}
-      {/* #18: one line source count closing out the answer, with a
-          jump link to the bibliography, the one source list (M16). */}
-      {interactive && done && sources.length > 0 && t.responseKind !== "no-results" && (
-        <AnswerSourcesPanel t={t} P={P} accent={accent} onJumpToBibliography={() => { setEvTab("biblio"); scrollToRef(bandSectionRef); }} />
-      )}
+      {/* The duplicate source cards that closed the answer are gone
+          (Dec 22 2026): the bibliography in the evidence band is the
+          one source list, with citation numbers on every row. */}
       {/* Print-only academic layout — invisible in the normal UI (see the
           base ".cb-print-paper-doc { display: none }" rule) and only ever
           mounted once this specific Turn's "Generate paper" button has
@@ -16345,15 +16286,45 @@ const FC_GAP_Y = 104;
 let fcSeq = 0;
 function fcId(p) { fcSeq += 1; return `fc-${p}-${Date.now().toString(36)}-${fcSeq.toString(36)}`; }
 
-// Sign-in merge for evidence maps: the account's copy wins on id conflicts,
-// charts that exist only in this browser are kept (never silently dropped),
-// and the result is most-recent-first. Pure so the sync tests can cover it.
-function mergeFlowcharts(serverCharts, localCharts) {
-  const server = Array.isArray(serverCharts) ? serverCharts : [];
-  const local = Array.isArray(localCharts) ? localCharts : [];
-  const localById = new Map(local.filter((c) => c && c.id).map((c) => [c.id, c]));
+/* Sign in merge for evidence maps: the account copy wins on id
+   conflicts and the result reads most recent first. A fresh sign in
+   merges browser only charts in, because that is guest work. A
+   session restore is different: the browser copy is last time
+   account copy, so a chart the account once held and no longer
+   holds was deleted on another device and stays deleted. The
+   caller passes the ids this browser last knew the account held.
+   A browser only chart outside that set is work the account never
+   held, such as a save the account skipped, and it survives the
+   restore so it can sync later. Corrupt records clean at this
+   door: plain records with a real id only, one record per id
+   keeping the newest, and a title that is always words. */
+function mergeFlowcharts(serverCharts, localCharts, opts) {
+  const cleanList = (list) => {
+    const byId = new Map();
+    for (const c of Array.isArray(list) ? list : []) {
+      if (!c || typeof c !== "object" || Array.isArray(c)) continue;
+      const id = typeof c.id === "string" && c.id.trim() ? c.id.trim()
+        : Number.isFinite(c.id) ? String(c.id) : "";
+      if (!id) continue;
+      const clean = {
+        ...c,
+        id,
+        title: typeof c.title === "string" && c.title ? c.title
+          : Number.isFinite(c.title) ? String(c.title) : "Untitled diagram",
+        nodes: Array.isArray(c.nodes) ? c.nodes : [],
+        edges: Array.isArray(c.edges) ? c.edges : [],
+        sources: Array.isArray(c.sources) ? c.sources : [],
+        updatedAt: Number.isFinite(c.updatedAt) ? c.updatedAt : 0,
+      };
+      const held = byId.get(id);
+      if (!held || clean.updatedAt >= held.updatedAt) byId.set(id, clean);
+    }
+    return [...byId.values()];
+  };
+  const server = cleanList(serverCharts);
+  const local = cleanList(localCharts);
+  const localById = new Map(local.map((c) => [c.id, c]));
   const merged = server.map((c) => {
-    if (!c || !c.id) return c;
     const alt = localById.get(c.id);
     if (!alt) return c;
     /* Grounding preservation (mobile lane item 1, 2026 10 23): a copy
@@ -16363,25 +16334,64 @@ function mergeFlowcharts(serverCharts, localCharts) {
        ride along instead of being lost. Direction is kept the same
        way, from whichever copy has it. */
     let out = c;
-    if (!(Array.isArray(c.sources) && c.sources.length) && Array.isArray(alt.sources) && alt.sources.length) {
-      out = { ...out, sources: alt.sources };
-    }
+    if (!c.sources.length && alt.sources.length) out = { ...out, sources: alt.sources };
     if (!out.direction && alt.direction) out = { ...out, direction: alt.direction };
     return out;
   });
-  const serverIds = new Set(server.map((c) => c && c.id));
-  const all = [...merged, ...local.filter((c) => c && !serverIds.has(c.id))];
+  const serverIds = new Set(server.map((c) => c.id));
+  const accountIds = new Set(
+    opts && Array.isArray(opts.accountIds) ? opts.accountIds.map((id) => String(id)) : []);
+  const localOnly = local.filter((c) => !serverIds.has(c.id)
+    && !(opts && opts.restore && accountIds.has(c.id)));
+  const all = [...merged, ...localOnly];
   all.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   return all;
 }
 
+/* Content signature for the diagram sync. Ids and stamps alone
+   cannot see an import that keeps both while changing the title
+   or steps, so the signature hashes the whole list content. A
+   changed chart always changes the signature and pushes. */
+function flowchartListSig(list) {
+  let text = "";
+  try { text = JSON.stringify(Array.isArray(list) ? list : []); } catch { text = ""; }
+  let hash = 5381;
+  for (let i = 0; i < text.length; i += 1) {
+    hash = ((hash << 5) + hash + text.charCodeAt(i)) >>> 0;
+  }
+  return `${text.length}:${hash.toString(36)}`;
+}
+
+/* The ids this browser last knew the account held, kept beside the
+   browser diagram list. Session restore uses it to tell a diagram
+   deleted on another device from browser only work the account
+   never held. Sign out clears it with the list itself. */
+function readAccountChartIds(userId) {
+  try {
+    const raw = JSON.parse(localStorage.getItem("cb_flowcharts_account_ids") || "null");
+    if (!raw || raw.userId !== userId || !Array.isArray(raw.ids)) return [];
+    return raw.ids.filter((id) => typeof id === "string" && id);
+  } catch { return []; }
+}
+function writeAccountChartIds(userId, ids) {
+  if (!userId) return;
+  try {
+    localStorage.setItem("cb_flowcharts_account_ids", JSON.stringify({
+      userId,
+      ids: [...new Set((Array.isArray(ids) ? ids : []).map((id) => String(id)))],
+    }));
+  } catch { /* the merge falls back to keeping browser work */ }
+}
+
 function fcNewNode(type, x, y, label, extra = {}) {
   const t = FC_NODE_TYPES[type] || FC_NODE_TYPES.process;
-  return { id: fcId("n"), type, x: Math.round(x), y: Math.round(y), w: t.w, h: t.h, label: label || t.name, ...extra };
+  /* A blank label stays blank. Filling it with the box kind
+     invents a step nobody wrote (Dec 22 lane A, medium 7). */
+  return { id: fcId("n"), type, x: Math.round(x), y: Math.round(y), w: t.w, h: t.h, label: typeof label === "string" ? label : "", ...extra };
 }
 function fcNewEdge(from, to, label = "") { return { id: fcId("e"), from, to, label }; }
 function fcNodeById(nodes, id) { return nodes.find((n) => n.id === id); }
-function fcSlug(s) { return (s || "flowchart").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-").toLowerCase().slice(0, 60) || "flowchart"; }
+function fcSlug(s) { return String(s || "flowchart").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-").toLowerCase().slice(0, 60) || "flowchart"; }
 
 /* ── Edge geometry: pick the closest port pair, route a bezier ── */
 function fcPorts(n) {
@@ -24031,6 +24041,11 @@ function App({ profileHandle = null, initialView = null } = {}) {
           revision: res && typeof res.revision === "number" ? res.revision : base.revision,
           items,
         };
+        if (store === "flowcharts" && user && user.id) {
+          const skippedIds = new Set(Array.isArray(res && res.skippedIds) ? res.skippedIds.map(String) : []);
+          writeAccountChartIds(user.id,
+            items.filter((c) => c && c.id && !skippedIds.has(String(c.id))).map((c) => c.id));
+        }
       }
       return res;
     } catch (err) {
@@ -24051,6 +24066,11 @@ function App({ profileHandle = null, initialView = null } = {}) {
             revision: res && typeof res.revision === "number" ? res.revision : freshRes.revision,
             items: merged,
           };
+          if (store === "flowcharts" && user && user.id) {
+            const skippedIds = new Set(Array.isArray(res && res.skippedIds) ? res.skippedIds.map(String) : []);
+            writeAccountChartIds(user.id,
+              merged.filter((c) => c && c.id && !skippedIds.has(String(c.id))).map((c) => c.id));
+          }
         }
         return res;
       } catch (retryErr) {
@@ -24268,9 +24288,22 @@ function App({ profileHandle = null, initialView = null } = {}) {
     if (!storageFailRef.current[store]) { storageFailRef.current[store] = true; toast(message, { tone: "error" }); }
   };
   const [flowcharts, setFlowcharts] = useState(() => {
-    try { const v = JSON.parse(localStorage.getItem("cb_flowcharts") || "[]"); return Array.isArray(v) ? v : []; }
+    try { const v = JSON.parse(localStorage.getItem("cb_flowcharts") || "[]"); return mergeFlowcharts([], Array.isArray(v) ? v : []); }
     catch { return []; }
   });
+  /* A workspace import installs its diagram list whole, so corrupt
+     or duplicate records clean here at the state door too, before
+     the Library can render a title that is not words. */
+  useEffect(() => {
+    const ids = new Set();
+    const corrupt = flowcharts.some((c) => {
+      if (!c || typeof c !== "object" || typeof c.id !== "string" || !c.id
+          || typeof c.title !== "string" || ids.has(c.id)) return true;
+      ids.add(c.id);
+      return false;
+    });
+    if (corrupt) setFlowcharts(mergeFlowcharts([], flowcharts));
+  }, [flowcharts]);
   useEffect(() => {
     try {
       if (flowcharts.length > 0) { localStorage.setItem("cb_flowcharts", JSON.stringify(flowcharts)); noteStorageWrite("flowcharts", true); }
@@ -24314,19 +24347,26 @@ function App({ profileHandle = null, initialView = null } = {}) {
     if (!chartsOk) failedStores.push("diagrams");
     if (!inboxOk) failedStores.push("inbox");
     if (!profileOk) failedStores.push("profile");
-    // Evidence maps: the account's copy wins on id conflicts, but charts
-    // that exist only in this browser (saved before this sync existed, or
-    // on a device that hasn't synced yet) are kept rather than dropped —
-    // silently deleting someone's work on sign-in is the data-loss bug
-    // this sync exists to fix. Read localStorage directly (not the state
-    // closure) so the merge can't see stale state. The debounced push
-    // effect below then persists the merged list, so the server converges.
-    // A failed charts pull merges nothing and opens no gate.
+    /* Evidence maps split the way saved papers split. A fresh sign
+       in merges browser only charts in, because that is guest work.
+       A session restore takes the account list as truth for every
+       chart the account once held, so a diagram deleted on another
+       device stays deleted instead of resurrecting here and syncing
+       back. Browser only work the account never held, such as a
+       save the account skipped, survives either way. Read
+       localStorage directly (not the state closure) so the merge
+       cannot see stale state. A failed pull merges nothing. */
     const serverCharts = chartsOk ? chartsRes.items : [];
     if (chartsOk) {
       let localCharts = [];
       try { const v = JSON.parse(localStorage.getItem("cb_flowcharts") || "[]"); if (Array.isArray(v)) localCharts = v; } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: const v = JSON.parse(localStorage.getItem('cb_flowcharts') || '[]'); i:", cbErr); }
-      setFlowcharts(mergeFlowcharts(serverCharts, localCharts));
+      const accountIds = readAccountChartIds(authedUser && authedUser.id);
+      setFlowcharts(mergeFlowcharts(serverCharts, localCharts, {
+        restore: !checkImport,
+        accountIds,
+      }));
+      writeAccountChartIds(authedUser && authedUser.id,
+        serverCharts.filter((c) => c && c.id).map((c) => c.id));
       libraryBaseRef.current.flowcharts = {
         revision: typeof chartsRes.revision === "number" ? chartsRes.revision : 0,
         items: serverCharts,
@@ -24825,7 +24865,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
     setUser(null); setCollections([]); setSaved([]); setHistory([]); setFlowcharts([]);
     setImportPrompt(null);
     try {
-      for (const key of ["cb_saved", "cb_history", "cb_flowcharts", "cb_collections", "cb_inbox_drafts_v1", "cb_inbox_outbox_v1", "cb_composer_draft_v1"]) localStorage.removeItem(key);
+      for (const key of ["cb_saved", "cb_history", "cb_flowcharts", "cb_flowcharts_account_ids", "cb_collections", "cb_inbox_drafts_v1", "cb_inbox_outbox_v1", "cb_composer_draft_v1"]) localStorage.removeItem(key);
     } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx signOut: clear library keys:", cbErr); }
     setProfile({}); setProfileMeta({ followers: 0, followingCount: 0, badges: [] }); setThreads([]);
     /* Site debug A1, 2026-11-06: land on the search view, the one
@@ -24894,7 +24934,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
     setUser(null); setCollections([]); setSaved([]); setHistory([]); setFlowcharts([]);
     setImportPrompt(null);
     try {
-      for (const key of ["cb_saved", "cb_history", "cb_flowcharts", "cb_collections", "cb_inbox_drafts_v1", "cb_inbox_outbox_v1", "cb_composer_draft_v1"]) localStorage.removeItem(key);
+      for (const key of ["cb_saved", "cb_history", "cb_flowcharts", "cb_flowcharts_account_ids", "cb_collections", "cb_inbox_drafts_v1", "cb_inbox_outbox_v1", "cb_composer_draft_v1"]) localStorage.removeItem(key);
     } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx onAccountDeleted: clear library keys:", cbErr); }
     /* The document shelf goes too (2026-12-19, Reader hunt H1),
        whole and unowned, guest opened documents included, the
@@ -27436,7 +27476,8 @@ function App({ profileHandle = null, initialView = null } = {}) {
      pushes a fresh save itself and records the signature, so this effect
      does not push the same list a second time (huge audit Bug 14). */
   const flowchartsSyncedSigRef = useRef("");
-  const flowchartsSig = (list) => JSON.stringify((Array.isArray(list) ? list : []).map((c) => (c && c.id) + ":" + ((c && c.updatedAt) || 0)));
+  const flowchartsSkipSigRef = useRef("");
+  const flowchartsSig = flowchartListSig;
   useEffect(() => {
     if (!user || !storeSyncReady.flowcharts) return;
     const sig = flowchartsSig(flowcharts);
@@ -27447,7 +27488,30 @@ function App({ profileHandle = null, initialView = null } = {}) {
       if (flowcharts === libraryBaseRef.current.flowcharts.items) return;
       if (flowcharts === libraryConflictRef.current.flowcharts) return;
       libraryPush("flowcharts", flowcharts)
-        .then((res) => { if (!res || !res.conflict) flowchartsSyncedSigRef.current = sig; })
+        .then((res) => {
+          if (!res || res.conflict) return;
+          flowchartsSyncedSigRef.current = sig;
+          /* The account skips what it cannot hold, past the count
+             cap, past the size cap, or past the plan room for new
+             diagrams. Say it plainly once per distinct skip set,
+             the same honesty saved papers get, instead of marking
+             the list synced in silence (high 3). */
+          const skipped = typeof res.skipped === "number" ? res.skipped : 0;
+          if (skipped > 0) {
+            const quotaSkipped = typeof res.quotaSkipped === "number" ? res.quotaSkipped : 0;
+            const skipSig = `${flowcharts.length}:${skipped}:${quotaSkipped}`;
+            if (flowchartsSkipSigRef.current !== skipSig) {
+              flowchartsSkipSigRef.current = skipSig;
+              toast(quotaSkipped > 0
+                ? `${skipped} diagram${skipped === 1 ? " was" : "s were"} not saved to your account. Your plan has no room for that many new diagrams right now. ${skipped === 1 ? "It stays" : "They stay"} in this browser and can save when your plan has room.`
+                : `${skipped} diagram${skipped === 1 ? " was" : "s were"} not saved to your account. The account holds up to 200 diagrams and each one has a size limit. ${skipped === 1 ? "It stays" : "They stay"} in this browser. Remove some diagrams or shorten long step notes so the rest can save.`,
+              { tone: "error" });
+            }
+          } else {
+            flowchartsSkipSigRef.current = "";
+          }
+          if (res.metered > 0 || res.quotaSkipped > 0) refreshPro();
+        })
         .catch(() => toast("Diagrams could not sync to your account. Your browser copy is still available; check your connection before closing.", { tone: "error" }));
     }, 900);
     return () => clearTimeout(flowchartsSyncTimer.current);
@@ -27876,35 +27940,27 @@ function App({ profileHandle = null, initialView = null } = {}) {
 
   /* Diagram Studio save (2026-10-22, simplify audit D4 and R21): one
      save path for the page studio and the answer dialog. New diagrams
-     are metered: free accounts get 1 every 5 days, Lite 10, Pro
-     unlimited, and saving a new one requires a signed in account.
-     Re saving an existing diagram never counts. The server is the
-     authority; this routes people to the right door first. Returns a
-     result object: ok with the record id and whether the account
-     copy landed, or ok false with a plain reason (empty, auth,
-     network, denied), so the studio only says Saved when a save
-     truly landed and never blames the plan for a connection failure.
-     Sources ride along on the record so a reopened diagram keeps the
-     papers its evidence steps cite (audit D6). */
+     are metered at the account write itself: free accounts get 1
+     every 5 days, Lite 10, Pro unlimited, and saving a new one
+     requires a signed in account. Re saving a diagram the account
+     already knows never counts, whatever id it arrived with. The
+     record lands in this browser first, so a save the account
+     skips for plan room or size still keeps the work here and the
+     studio says so plainly. Returns a result object: ok with the
+     record id and whether the account copy landed, or ok false
+     with a plain reason, so the studio only says Saved when a save
+     truly landed. Sources ride along on the record so a reopened
+     diagram keeps the papers its evidence steps cite (audit D6). */
   const saveDiagramRecord = async ({ id, title, nodes, edges, sources, direction }) => {
-    /* An empty diagram is refused here, before sign in checks and
-       before any allowance call, so a blank save can never consume
-       quota or create a blank Library record (huge audit Bug 3). */
+    /* An empty diagram is refused here, before sign in checks, so a
+       blank save can never consume quota or create a blank Library
+       record (huge audit Bug 3). */
     const hasLabelledStep = (Array.isArray(nodes) ? nodes : []).some((n) => n && n.type !== "start" && n.type !== "end" && String(n.label || "").trim());
     if (!hasLabelledStep) return { ok: false, reason: "empty" };
     const existingId = id || (flowchartOpen && flowchartOpen.chartId) || null;
-    if (!existingId) {
-      if (!user) { setAuthInitialTab("signin"); setAuthOpen(true); return { ok: false, reason: "auth" }; }
-      if (!user.isPro) {
-        let allow = null;
-        try { allow = await apiProPost("flowchart-allow", {}); }
-        catch { return { ok: false, reason: "network" }; }
-        /* Only a real server denial opens the plan path. A failed
-           request returned above as a connection error instead
-           (huge audit Bug 13). */
-        if (!allow || !allow.allowed) { openPro(proStatus?.tier === "lite" ? "annual" : "lite-monthly"); return { ok: false, reason: "denied" }; }
-        refreshPro();
-      }
+    if (!existingId && !user) {
+      setAuthInitialTab("signin"); setAuthOpen(true);
+      return { ok: false, reason: "auth" };
     }
     const recId = existingId || fcId("chart");
     /* Sources and direction ride on the record end to end, even when
@@ -27924,6 +27980,26 @@ function App({ profileHandle = null, initialView = null } = {}) {
       const res = await libraryPush("flowcharts", next);
       if (res && res.conflict) return { ok: true, id: recId, synced: false, syncError: true };
       flowchartsSyncedSigRef.current = flowchartsSig(next);
+      const skippedIds = Array.isArray(res && res.skippedIds) ? res.skippedIds.map(String) : [];
+      const quotaIds = Array.isArray(res && res.quotaSkippedIds) ? res.quotaSkippedIds.map(String) : [];
+      const sizeIds = Array.isArray(res && res.sizeSkippedIds) ? res.sizeSkippedIds.map(String) : [];
+      if (res && (res.metered > 0 || res.quotaSkipped > 0)) refreshPro();
+      if (skippedIds.includes(String(recId))) {
+        /* The account skipped this very diagram. The studio must
+           not say saved to your account for a copy the account
+           does not hold (high 3). */
+        flowchartsSkipSigRef.current =
+          `${next.length}:${res.skipped || skippedIds.length}:${res.quotaSkipped || 0}`;
+        if (quotaIds.includes(String(recId))) {
+          openPro(proStatus?.tier === "lite" ? "annual" : "lite-monthly");
+          return { ok: true, id: recId, synced: false, quotaSkipped: true };
+        }
+        return {
+          ok: true, id: recId, synced: false,
+          sizeSkipped: sizeIds.includes(String(recId)),
+          skipped: true,
+        };
+      }
       return { ok: true, id: recId, synced: true };
     } catch {
       return { ok: true, id: recId, synced: false, syncError: true };
@@ -29569,8 +29645,8 @@ function App({ profileHandle = null, initialView = null } = {}) {
                     the diagram, SVG file downloads it, Remove
                     parks an undo. */}
                 {flowcharts.map((fc, i) => (
-                  <div key={fc.id} role="listitem" className="cb-lib-item cb-lib-card" style={{ display: "flex", flexDirection: "column", background: P.surface, border: `1px solid ${P.line}`, borderRadius: 17, boxShadow: "none", overflow: "hidden", "--cb-lib-i": Math.min(i, 8) }}>
-                    <button type="button" onClick={() => { sfx(); setFlowchartOpen({ title: fc.title, chartId: fc.id, sources: Array.isArray(fc.sources) ? fc.sources : [] }); }} aria-label={`Open ${fc.title || "untitled diagram"}`}
+                  <div key={`${fc.id || "chart"}-${i}`} role="listitem" className="cb-lib-item cb-lib-card" style={{ display: "flex", flexDirection: "column", background: P.surface, border: `1px solid ${P.line}`, borderRadius: 17, boxShadow: "none", overflow: "hidden", "--cb-lib-i": Math.min(i, 8) }}>
+                    <button type="button" onClick={() => { sfx(); setFlowchartOpen({ title: (typeof fc.title === "string" ? fc.title : "Untitled diagram"), chartId: fc.id, sources: Array.isArray(fc.sources) ? fc.sources : [] }); }} aria-label={`Open ${(typeof fc.title === "string" ? fc.title : "Untitled diagram") || "untitled diagram"}`}
                       style={{ width: "100%", height: 150, flexShrink: 0, padding: 0, border: "none", borderBottom: `1px solid ${P.line}`, background: P.raised, cursor: "pointer", overflow: "hidden", display: "block" }}>
                       <FcThumb chart={fc} accent={accent} />
                     </button>
@@ -29579,24 +29655,24 @@ function App({ profileHandle = null, initialView = null } = {}) {
                         cannot be crushed to a sliver the way the old
                         row's title could before the row wrapped. */}
                     <span style={{ flex: "1 1 auto", minWidth: 0, padding: "14px 16px 0" }}>
-                      <button type="button" onClick={() => { sfx(); setFlowchartOpen({ title: fc.title, chartId: fc.id, sources: Array.isArray(fc.sources) ? fc.sources : [] }); }}
+                      <button type="button" onClick={() => { sfx(); setFlowchartOpen({ title: (typeof fc.title === "string" ? fc.title : "Untitled diagram"), chartId: fc.id, sources: Array.isArray(fc.sources) ? fc.sources : [] }); }}
                         style={{ display: "block", width: "100%", padding: 0, border: "none", background: "none", cursor: "pointer", textAlign: "left", fontSize: FONT_SIZES.body, fontWeight: 500, color: P.ink, lineHeight: 1.4, fontFamily: "var(--cb-font)" }}>
-                        {fc.title || "Untitled diagram"}
+                        {(typeof fc.title === "string" ? fc.title : "Untitled diagram") || "Untitled diagram"}
                       </button>
                       <span style={{ display: "block", fontSize: FONT_SIZES.caption, color: P.faint, marginTop: 4, fontFamily: "var(--cb-font)" }}>
-                        {(fc.nodes || []).filter((n) => n.type !== "start" && n.type !== "end").length} step{(fc.nodes || []).filter((n) => n.type !== "start" && n.type !== "end").length === 1 ? "" : "s"} · {(fc.edges || []).length} arrow{(fc.edges || []).length === 1 ? "" : "s"}
+                        {(Array.isArray(fc.nodes) ? fc.nodes : []).filter((n) => n && n.type !== "start" && n.type !== "end").length} step{(Array.isArray(fc.nodes) ? fc.nodes : []).filter((n) => n && n.type !== "start" && n.type !== "end").length === 1 ? "" : "s"} · {(Array.isArray(fc.edges) ? fc.edges : []).length} arrow{(Array.isArray(fc.edges) ? fc.edges : []).length === 1 ? "" : "s"}
                         {fc.updatedAt ? ` · ${new Date(fc.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}` : ""}
                       </span>
                     </span>
                     <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap", padding: "10px 12px 12px", marginTop: "auto" }}>
-                      <UIButton P={P} accent={accent} at={at} size="sm" onClick={() => { sfx(); setFlowchartOpen({ title: fc.title, chartId: fc.id, sources: Array.isArray(fc.sources) ? fc.sources : [] }); }}>Open</UIButton>
-                      <UIButton P={P} accent={accent} at={at} size="sm" variant="ghost" onClick={() => { sfx(); libDownload("SVG", fcSlug(fc.title) + ".svg", fcSvgString(fc.nodes || [], fc.edges || [], fc.title, fcPaletteColors(P, accent, at))); }}>SVG file</UIButton>
+                      <UIButton P={P} accent={accent} at={at} size="sm" onClick={() => { sfx(); setFlowchartOpen({ title: (typeof fc.title === "string" ? fc.title : "Untitled diagram"), chartId: fc.id, sources: Array.isArray(fc.sources) ? fc.sources : [] }); }}>Open</UIButton>
+                      <UIButton P={P} accent={accent} at={at} size="sm" variant="ghost" onClick={() => { sfx(); libDownload("SVG", fcSlug(fc.title) + ".svg", fcSvgString(Array.isArray(fc.nodes) ? fc.nodes : [], Array.isArray(fc.edges) ? fc.edges : [], fc.title, fcPaletteColors(P, accent, at), Array.isArray(fc.sources) ? fc.sources : [])); }}>SVG file</UIButton>
                       {/* Delete is one press with the undo window as
                           the safety net. The old armed pair was wider
                           than the row on a phone and clipped outside
                           it; nothing here can render wider than the
                           row now, because the row wraps. */}
-                      <UIButton P={P} accent={accent} at={at} size="sm" variant="ghost" onClick={() => { sfx(); setFlowcharts((prev) => prev.filter((c) => c.id !== fc.id)); parkLibUndo({ maps: [fc], text: `Removed "${fc.title || "Untitled diagram"}" from Diagram Studio.` }); }}>Remove</UIButton>
+                      <UIButton P={P} accent={accent} at={at} size="sm" variant="ghost" onClick={() => { sfx(); setFlowcharts((prev) => prev.filter((c) => c.id !== fc.id)); parkLibUndo({ maps: [fc], text: `Removed "${(typeof fc.title === "string" ? fc.title : "Untitled diagram") || "Untitled diagram"}" from Diagram Studio.` }); }}>Remove</UIButton>
                     </span>
                   </div>
                 ))}
@@ -33841,8 +33917,8 @@ button.cb-cite { min-height: 0; min-width: 0; }
   .cb-sect-sub { margin: 26px 0 10px; font-size: 15px; }
   /* M15 (2026-10-19): the citation chip no longer shrinks below the
      caption floor on phones; it keeps its desktop size and hit area. */
-  .cb-controls { flex-direction: column; align-items: stretch; gap: 0; }
-  .cb-ctlbtn { width: 100%; min-height: 48px; font-size: 13px; text-align: center; border: none; border-bottom: 1px solid var(--cb-line, rgba(128,128,128,0.22)); padding: 0 12px; }
+  .cb-controls { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0 4px; }
+  .cb-ctlbtn { width: auto; min-height: 44px; font-size: 13px; text-align: left; border: none; padding: 0 10px; }
   .cb-claim { gap: 10px; }
 }
 /* The drawer positions itself via inline styles (fixed, portaled); the

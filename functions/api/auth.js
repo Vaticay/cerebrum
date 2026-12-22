@@ -1262,6 +1262,7 @@ export async function onRequest(context) {
         ["user_collections",   "DELETE FROM user_collections WHERE user_id = ?"],
         ["user_history",       "DELETE FROM user_history WHERE user_id = ?"],
         ["user_flowcharts",    "DELETE FROM user_flowcharts WHERE user_id = ?"],
+        ["user_flowchart_known_ids", "DELETE FROM user_flowchart_known_ids WHERE user_id = ?"],
         ["user_sync_revisions","DELETE FROM user_sync_revisions WHERE user_id = ?"],
         // api_key_usage is keyed by the key id, not the user: clear the
         // usage rows for this account's keys before the keys themselves

@@ -1323,11 +1323,16 @@ await test("document endpoint gates: sign-in required, free 3 per quota period, 
   assert.match(src, /quota: docQuota\(\)/, "document responses must carry the quota shape");
 });
 
-await test("flowchart-allow action meters new charts and denies at the cap", async () => {
+await test("flowchart-allow peeks and the account write meters new charts", async () => {
   const src = await readFile(join(root, "functions/api/pro/index.js"), "utf8");
   assert.match(src, /case "flowchart-allow"/, "pro.js must route flowchart-allow");
-  assert.match(src, /consumeFlowchart\(env, user\.id, cap\)/, "flowchart-allow must atomically consume");
-  assert.match(src, /FREE_FLOWCHARTS_PER_QUOTA_PERIOD/, "flowchart-allow must use the free chart cap");
+  const allowStart = src.indexOf("async function handleFlowchartAllow");
+  const allow = src.slice(allowStart, src.indexOf("// ── POST: list-lifetime", allowStart));
+  assert.ok(!allow.includes("consumeFlowchart"), "the allow door spends nothing, a save that never lands is free");
+  assert.match(allow, /getFlowchartCount/, "the allow door reads the true count");
+  const dataSrc = await readFile(join(root, "functions/api/data.js"), "utf8");
+  assert.match(dataSrc, /consumeFlowchart\(env, user\.id, cap\)/, "the data write atomically consumes for new diagram ids");
+  assert.match(dataSrc, /user_flowchart_known_ids/, "the write compares ids with the known ledger");
   assert.match(src, /docReads,\n    flowcharts,/, "pro status must expose docReads and flowcharts");
 });
 

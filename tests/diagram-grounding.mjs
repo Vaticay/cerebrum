@@ -108,18 +108,20 @@ const handlerStart = appSrc.indexOf('const saveDiagramRecord');
 const handler = appSrc.slice(handlerStart, appSrc.indexOf('const handleSidebarCloseMobile', handlerStart));
 assert.ok(handler.length > 0, 'saveDiagramRecord must exist');
 assert.ok(handler.indexOf('hasLabelledStep') >= 0, 'the shared handler checks for a labelled step');
-assert.ok(handler.indexOf('hasLabelledStep') < handler.indexOf('flowchart-allow'),
-  'the empty check runs before the allowance call, so an empty save consumes nothing');
+assert.ok(handler.indexOf('hasLabelledStep') < handler.indexOf('libraryPush("flowcharts"'),
+  'the empty check runs before the account write, so an empty save consumes nothing');
+assert.ok(!handler.includes('flowchart-allow'),
+  'the save path spends no quota through a separate door, the write meters');
 assert.ok(handler.includes('reason: "empty"'), 'an empty save returns the empty reason');
 assert.ok(handler.includes('sources: Array.isArray(sources) ? sources : []'),
   'the record always carries a sources array, even an empty one');
 assert.ok(handler.includes('direction: direction === "across" ? "across" : "down"'),
   'the record carries the direction');
-// A network failure during the allowance check is a connection error,
-// never the plan path: the catch returns network before openPro runs.
-const catchIdx = handler.indexOf('catch { return { ok: false, reason: "network" }; }');
-assert.ok(catchIdx >= 0, 'an allowance request failure returns the network reason');
-assert.ok(handler.indexOf('openPro(') > catchIdx, 'the plan path opens only after a real denial');
+// The plan path opens only when the account write itself skipped
+// this diagram for plan room, never on a connection failure.
+const quotaIdx = handler.indexOf('quotaIds.includes(String(recId))');
+assert.ok(quotaIdx >= 0, 'the handler reads the quota skipped ids from the write');
+assert.ok(handler.indexOf('openPro(') > quotaIdx, 'the plan path opens only after a real quota skip');
 assert.ok(handler.includes('synced: true') && handler.includes('syncError: true'),
   'the handler reports whether the account copy actually landed');
 
@@ -229,7 +231,8 @@ for (const file of ['src/flowcharts.jsx', 'src/CerebrumApp.jsx']) {
 }
 
 // ── 6. Mobile wiring: readable canvas, editor order, fields, share ──
-assert.ok(studioSrc.includes('Math.max(Math.round(bounds.w * zoom), 640)'), 'the canvas keeps a 640 wide readable floor');
+assert.ok(!studioSrc.includes('Math.max(Math.round(bounds.w * zoom), 640)'), 'no fixed floor overrides zoom out and Fit');
+assert.ok(studioSrc.includes('Math.round(displayScale * 100)'), 'the percent readout reports the scale actually drawn');
 assert.ok(studioSrc.includes('touchAction: "none"') && studioSrc.includes('onCanvasTouchMove'), 'the canvas frame owns pinch and pan gestures');
 assert.ok(studioSrc.includes('overscrollBehavior: "contain"'), 'the canvas frame does not hand scroll to the page');
 assert.ok(studioSrc.includes('acrossTooSmall'), 'an Across diagram under the readable text size warns');

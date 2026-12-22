@@ -27,6 +27,10 @@ import {
 } from "../lib/e2eeValidate.js";
 import { clientIp, privacyKey, requireTrustedOrigin, corsHeaders, readOriginAllowed, readJsonBody } from "../lib/http.js";
 import { requireConfirmation } from "../lib/inputGuard.js";
+import {
+  getUserProRow, tierOfRow, capsForTier,
+  consumeFlowchart, recordFlowchart, refundFlowcharts,
+} from "../lib/proEntitlement.js";
 import { sendPushToUsers, getPushDisplayName, buildNewMessagePushPayload } from "../lib/pushNotify.js";
 
 const MAX_MESSAGE_LEN = 4000;
@@ -122,14 +126,35 @@ function normalizeTopic(raw) {
 async function ensureFlowchartTable(env) {
   await env.DB.exec(
     "CREATE TABLE IF NOT EXISTS user_flowcharts (" +
-    "id TEXT NOT NULL PRIMARY KEY, " +
+    "id TEXT NOT NULL, " +
     "user_id TEXT NOT NULL, " +
     "title TEXT, " +
     "chart_json TEXT NOT NULL, " +
     "created_at INTEGER NOT NULL, " +
-    "updated_at INTEGER NOT NULL)"
+    "updated_at INTEGER NOT NULL, " +
+    "PRIMARY KEY (user_id, id))"
   );
   await env.DB.exec("CREATE INDEX IF NOT EXISTS idx_flowcharts_user ON user_flowcharts(user_id)");
+  /* The known id ledger: every diagram id this account has ever
+     held. The plan meter binds to the write by comparing incoming
+     ids with this ledger, so a diagram the account already knows
+     never meters again, and an imported or seeded id the account
+     has never held meters like any new diagram. Rows the account
+     already holds seed the ledger, so diagrams saved before the
+     ledger existed are known, not new. */
+  await env.DB.exec(
+    "CREATE TABLE IF NOT EXISTS user_flowchart_known_ids (" +
+    "user_id TEXT NOT NULL, " +
+    "chart_id TEXT NOT NULL, " +
+    "first_seen_at INTEGER NOT NULL DEFAULT 0, " +
+    "PRIMARY KEY (user_id, chart_id))"
+  );
+}
+async function seedKnownChartIds(env, userId) {
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO user_flowchart_known_ids (user_id, chart_id, first_seen_at) " +
+    "SELECT user_id, id, updated_at FROM user_flowcharts WHERE user_id = ?"
+  ).bind(userId).run();
 }
 
 /* Library sync revisions (Dec 17 2026, Lane A item 3). Whole array
@@ -1993,6 +2018,7 @@ export async function onRequest(context) {
       // exactly as saved (huge audit Bug 3, 2026 10 23).
       if (resource === "flowcharts") {
         await ensureFlowchartTable(env);
+        await seedKnownChartIds(env, user.id);
         const rows = await env.DB.prepare(
           "SELECT id, title, chart_json, created_at, updated_at FROM user_flowcharts WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?"
         ).bind(user.id, MAX_FLOWCHARTS_PER_USER).all();
@@ -2390,41 +2416,143 @@ export async function onRequest(context) {
     }
 
     /* Evidence maps (Flowchart Studio) — whole-array replace-all, the same
-       sync shape as "saved" and "history". The client's debounced push
-       effect sends the full list; the table is the account's copy. Node
+       sync shape as "saved" and "history". The client debounced push
+       effect sends the full list; the table is the account copy. Node
        and edge objects are free-form (positions, labels, styles), so they
        ride as one opaque chart_json blob — same reasoning as source_json.
-       Oversized charts are skipped (not failed) so one giant map can't
-       break the whole sync; the count reports what actually landed. */
+
+       The plan meter binds here, to the write itself (Dec 22 lane A,
+       high 4). An incoming id the account has never held is a new
+       diagram and consumes plan room in this request, whatever door
+       it arrived through: studio save, workspace import, guest merge,
+       or a seeded list. An id in the known ledger never meters
+       again, so resaving, undoing a delete, and conflict merges are
+       free. Diagrams past the plan room, past the count cap, past
+       the size cap, duplicated in the list, or carrying an id
+       another account holds are skipped by id and counted, never
+       written and never metered, and the response names them so
+       the client can say plainly what the account does not hold. */
     if (resource === "flowcharts" && action === "replace-all") {
       await ensureFlowchartTable(env);
       // The client list reads most recent first, so the cap keeps the
       // front of the list, which is the newest end (item 6).
       const received = Array.isArray(body.items) ? body.items.length : 0;
-      const items = Array.isArray(body.items) ? body.items.slice(0, MAX_FLOWCHARTS_PER_USER) : [];
+      const allItems = Array.isArray(body.items) ? body.items : [];
+      const items = allItems.slice(0, MAX_FLOWCHARTS_PER_USER);
       const now = Date.now();
-      const stmts = [env.DB.prepare("DELETE FROM user_flowcharts WHERE user_id = ?").bind(user.id)];
-      let written = 0;
+      const skippedIds = [];
+      const sizeSkippedIds = [];
+      const quotaSkippedIds = [];
+      const chartIdOf = (item) =>
+        typeof item?.id === "string" && item.id.trim() ? item.id.trim().slice(0, 128) : null;
+      for (const item of allItems.slice(MAX_FLOWCHARTS_PER_USER)) {
+        const id = chartIdOf(item);
+        if (id) skippedIds.push(id);
+      }
+      const candidates = [];
+      const seenIds = new Set();
       for (const item of items) {
+        const id = chartIdOf(item) || newId("fc");
+        if (seenIds.has(id)) { skippedIds.push(id); continue; }
+        seenIds.add(id);
         const nodes = Array.isArray(item?.nodes) ? item.nodes : [];
         const edges = Array.isArray(item?.edges) ? item.edges : [];
         const sources = Array.isArray(item?.sources) ? item.sources : [];
         const direction = item?.direction === "across" ? "across" : "down";
         const chartJson = JSON.stringify({ nodes, edges, sources, direction });
-        if (chartJson.length > MAX_CHART_JSON_LEN) continue;
-        written++;
-        const id = typeof item?.id === "string" && item.id.trim() ? item.id.trim().slice(0, 128) : newId("fc");
-        const title = (item?.title || "Untitled evidence map").toString().slice(0, 200);
-        const updatedAt = Number(item?.updatedAt) || now;
-        stmts.push(env.DB.prepare(
-          "INSERT INTO user_flowcharts (id, user_id, title, chart_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)"
-        ).bind(id, user.id, title, chartJson, now, updatedAt));
+        if (chartJson.length > MAX_CHART_JSON_LEN) {
+          skippedIds.push(id);
+          sizeSkippedIds.push(id);
+          continue;
+        }
+        const title = typeof item?.title === "string" && item.title
+          ? item.title.slice(0, 200)
+          : Number.isFinite(item?.title) ? String(item.title).slice(0, 200)
+          : "Untitled evidence map";
+        const updatedAt = Number.isFinite(item?.updatedAt) ? item.updatedAt : now;
+        candidates.push({ id, title, chartJson, updatedAt });
       }
+      /* Claim the revision before metering or writing, so a push
+         built on a stale base conflicts with nothing spent and
+         nothing deleted. */
       const claim = await claimSyncRevision(env, user.id, "flowcharts", body.baseRevision);
       if (!claim.ok) return syncConflictRes(claim.revision, cors);
-      // Chunked like saved/history: a full sync is hundreds of statements.
-      await batchedWrites(env.DB, stmts);
-      return new Response(JSON.stringify({ ok: true, count: written, skipped: received - written, revision: claim.revision }), { status: 200, headers: cors });
+      await seedKnownChartIds(env, user.id);
+      const knownRows = await env.DB.prepare(
+        "SELECT chart_id FROM user_flowchart_known_ids WHERE user_id = ?"
+      ).bind(user.id).all();
+      const knownIds = new Set((knownRows.results || []).map((r) => String(r.chart_id)));
+      /* An id another account holds can never be written here. On
+         older tables the id alone is the primary key, so writing it
+         would fail the whole batch or steal the row. Skip it. */
+      const foreignIds = new Set();
+      for (let at = 0; at < candidates.length; at += 50) {
+        const chunk = candidates.slice(at, at + 50);
+        const marks = chunk.map(() => "?").join(", ");
+        const heldRows = await env.DB.prepare(
+          `SELECT id, user_id FROM user_flowcharts WHERE id IN (${marks})`
+        ).bind(...chunk.map((c) => c.id)).all();
+        for (const row of heldRows.results || []) {
+          if (row.user_id !== user.id) foreignIds.add(String(row.id));
+        }
+      }
+      const writable = [];
+      const fresh = [];
+      for (const candidate of candidates) {
+        if (foreignIds.has(candidate.id)) { skippedIds.push(candidate.id); continue; }
+        writable.push(candidate);
+        if (!knownIds.has(candidate.id)) fresh.push(candidate);
+      }
+      const tier = tierOfRow(await getUserProRow(env, user.id));
+      const cap = capsForTier(tier).flowcharts;
+      let metered = 0;
+      const quotaSkipped = new Set();
+      if (fresh.length && tier === "pro") {
+        await recordFlowchart(env, user.id, fresh.length);
+        metered = fresh.length;
+      } else {
+        for (const candidate of fresh) {
+          const consumed = await consumeFlowchart(env, user.id, cap);
+          if (!consumed.allowed) {
+            quotaSkipped.add(candidate.id);
+            quotaSkippedIds.push(candidate.id);
+            skippedIds.push(candidate.id);
+          } else {
+            metered += 1;
+          }
+        }
+      }
+      const writtenCharts = writable.filter((c) => !quotaSkipped.has(c.id));
+      const stmts = [env.DB.prepare("DELETE FROM user_flowcharts WHERE user_id = ?").bind(user.id)];
+      for (const chart of writtenCharts) {
+        stmts.push(env.DB.prepare(
+          "INSERT INTO user_flowcharts (id, user_id, title, chart_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)"
+        ).bind(chart.id, user.id, chart.title, chart.chartJson, now, chart.updatedAt));
+        stmts.push(env.DB.prepare(
+          "INSERT OR IGNORE INTO user_flowchart_known_ids (user_id, chart_id, first_seen_at) VALUES (?, ?, ?)"
+        ).bind(user.id, chart.id, now));
+      }
+      try {
+        // Chunked like saved/history: a full sync is hundreds of statements.
+        await batchedWrites(env.DB, stmts);
+      } catch (writeErr) {
+        /* A save that did not land spends nothing. */
+        if (metered > 0) {
+          try { await refundFlowcharts(env, user.id, metered); } catch { /* the write error stands */ }
+        }
+        throw writeErr;
+      }
+      return new Response(JSON.stringify({
+        ok: true,
+        count: writtenCharts.length,
+        skipped: received - writtenCharts.length,
+        skippedIds,
+        quotaSkipped: quotaSkippedIds.length,
+        quotaSkippedIds,
+        sizeSkippedIds,
+        metered,
+        revision: claim.revision,
+      }), { status: 200, headers: cors });
     }
 
     if (resource === "collections" && action === "create") {

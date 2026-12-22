@@ -29,8 +29,8 @@ import {
   FREE_QUOTA_PERIOD_DAYS, periodKey, quotaResetsInMs,
   PRO_PLANS, isValidProPlan, isLiteRow, tierOfRow, capsForTier, tierForCheckoutPlan,
   ensureProTables, getUserProRow, resolveAiGate,
-  getDocReads, getFlowchartCount, consumeFlowchart,
-  recordFlowchart, getPeriodUsage,
+  getDocReads, getFlowchartCount,
+  getPeriodUsage,
   verifyStripeWebhookSignature, verifyWebhookSignatureAny, applyStripeEvent, subscriptionTransition,
   normalizeEmail, validateGrantTarget,
   grantLifetimePro, revokeLifetimePro, listLifetimePros,
@@ -873,10 +873,12 @@ async function handleTemplateStats(request, env, cors) {
 }
 
 // ── POST: flowchart-allow (signed in) ─────────────────────────────────────
-// The client calls this when a free user saves a NEW flowchart (re-saving an
-// existing chart never touches this endpoint). Pro is always allowed.
-// Free accounts get FREE_FLOWCHARTS_PER_QUOTA_PERIOD new charts per quota period;
-// the increment is atomic with the allowance check.
+// A door check only. It reads the count and spends nothing, because
+// the meter binds to the account write in the data endpoint: a new
+// diagram id the account has never held consumes there, in the same
+// request that stores it, and a save that never lands spends
+// nothing. Older clients still call this before saving, so it stays
+// as an honest early answer about plan room.
 async function handleFlowchartAllow(request, env, cors) {
   let user = null;
   try { user = await getSessionUser(request, env); } catch { user = null; }
@@ -885,27 +887,20 @@ async function handleFlowchartAllow(request, env, cors) {
   }
   const gate = await resolveAiGate(env, user);
   const tier = gate.kind === "pro" ? "pro" : gate.kind === "lite" ? "lite" : "free";
+  const used = await getFlowchartCount(env, user.id);
   if (tier === "pro") {
-    // Pro is unlimited, but the save is still counted so the Usage page
-    // shows real numbers. No cap check, ever.
-    let proUsed = 0;
-    try { proUsed = await recordFlowchart(env, user.id); } catch { /* best-effort */ }
-    return json({ ok: true, allowed: true, pro: true, used: proUsed, cap: null }, 200, cors);
+    return json({ ok: true, allowed: true, pro: true, used, cap: null }, 200, cors);
   }
-  // Free accounts get FREE_FLOWCHARTS_PER_QUOTA_PERIOD new charts per quota period
-  // (Lite 10). The allowance check and the increment are ONE atomic consume:
-  // concurrent saves can never overshoot the cap.
   const cap = capsForTier(tier).flowcharts;
-  const consumed = await consumeFlowchart(env, user.id, cap);
-  if (!consumed.allowed) {
+  if (used >= cap) {
     return json({
-      ok: true, allowed: false, used: consumed.used, cap, tier,
+      ok: true, allowed: false, used, cap, tier,
       message: tier === "lite"
-        ? "You've used your 10 Lite flowcharts for these 5 days. Pro saves unlimited flowcharts."
-        : "Free accounts can save 1 flowchart every 5 days. Lite saves 10 — Pro saves unlimited.",
+        ? "You have used your 10 Lite diagrams for these 5 days. Pro saves unlimited diagrams."
+        : "Free accounts can save 1 new diagram every 5 days. Lite saves 10 and Pro saves unlimited.",
     }, 200, cors);
   }
-  return json({ ok: true, allowed: true, used: consumed.used, cap, tier }, 200, cors);
+  return json({ ok: true, allowed: true, used, cap, tier }, 200, cors);
 }
 
 // ── POST: list-lifetime (founder only) ─────────────────────────────────────

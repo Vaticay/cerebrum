@@ -25,6 +25,7 @@
 
 import ExcelJS from "exceljs";
 import { citationAuthorNames } from "./citationExport.js";
+import { normalizeDoiBare } from "./doiNormalize.js";
 
 const MAX_PAPERS = 20;
 const DEFAULT_FILENAME = "cerebrum-papers.xlsx";
@@ -99,13 +100,11 @@ function accentTintArgb(accent) {
   return "FF" + mix(0) + mix(2) + mix(4);
 }
 
-/* A paper's DOI as the bare identifier, or null. Same normalization
-   the app applies everywhere: strip a doi.org prefix and trailing
-   punctuation, then require the 10.registrant shape. */
+/* A paper's DOI as the bare identifier, or null. The shared
+   DOI rule (src/doiNormalize.js), the same reading every other
+   writer gives the record. */
 function normalizeDoi(raw) {
-  const v = String(raw || "")
-    .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "").replace(/\/+$/, "").trim().replace(/[.,;:!?)\]]+$/, "");
-  return /^10\.\d{4,9}\//.test(v) ? v : null;
+  return normalizeDoiBare(typeof raw === "string" ? raw : "");
 }
 
 function doiOf(paper) {
@@ -115,7 +114,7 @@ function doiOf(paper) {
      server served a doi field carry the DOI only inside a doi.org
      URL; mine it rather than ship an empty DOI cell. */
   const m = String((paper && paper.url) || "").match(/doi\.org\/(.+)$/i);
-  return m && m[1] ? normalizeDoi(m[1]) : null;
+  return m && m[1] ? normalizeDoi("https://doi.org/" + m[1]) : null;
 }
 
 /* The logo's intrinsic aspect ratio, from its viewBox or its

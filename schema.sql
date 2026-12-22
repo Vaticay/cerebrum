@@ -444,14 +444,26 @@ CREATE INDEX IF NOT EXISTS idx_history_user ON user_history(user_id);
 -- list and this table is the account's copy. chart_json holds
 -- { nodes, edges } — the title lives in its own column for cheap listing.
 CREATE TABLE IF NOT EXISTS user_flowcharts (
-  id          TEXT NOT NULL PRIMARY KEY,
+  id          TEXT NOT NULL,
   user_id     TEXT NOT NULL,
   title       TEXT,
   chart_json  TEXT NOT NULL,
   created_at  INTEGER NOT NULL,
-  updated_at  INTEGER NOT NULL
+  updated_at  INTEGER NOT NULL,
+  PRIMARY KEY (user_id, id)
 );
 CREATE INDEX IF NOT EXISTS idx_flowcharts_user ON user_flowcharts(user_id);
+
+-- Every diagram id an account has ever held. The plan meter binds
+-- to the account write by comparing incoming ids with this ledger:
+-- a known id never meters again, an id the account has never held
+-- meters like any new diagram. Self healed in data.js too.
+CREATE TABLE IF NOT EXISTS user_flowchart_known_ids (
+  user_id       TEXT NOT NULL,
+  chart_id      TEXT NOT NULL,
+  first_seen_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, chart_id)
+);
 
 -- Library sync revisions. One row per user and readable library store
 -- (saved, history, flowcharts). Replace all sync sends the revision it

@@ -163,8 +163,7 @@ await test("partition and counts label the sets", () => {
 
 await test("every named surface reads the partition or the counts label", () => {
   for (const frag of [
-    "sourceCountsLabel(sources)",            // AnswerSourcesPanel and rail kicker
-    "sourceCountsLabel(t.sources)",          // article header
+    "sourceCountsLabel(sources)",            // rail kicker
     "sourceCountsLabel(sources)}",           // Evidence eyebrow and Bibliography eyebrow
     "partitionSources(sources).cited.length", // Evidence tab count
     "partitionSources(list)",                // PDF references
@@ -394,9 +393,9 @@ await test("indexes sentence counts only indexes that answered", () => {
   assert.equal(pres.indexesSentence(queried), "from 2 of 4 indexes");
 });
 
-await test("header, colophon and PDF all read the filtered count", () => {
-  assert.ok(appSrc.includes("dbOutcomes.filter((x) => x.ok).length"), "header does not filter on ok");
-  assert.ok(appSrc.includes("indexesAnswered(t.sourcesQueried)"), "colophon does not use the shared helper");
+await test("diagnostics and PDF read the filtered count, colophon duplicate is gone", () => {
+  assert.ok(appSrc.includes("dbOutcomes.filter((x) => x.ok).length"), "diagnostics does not filter on ok");
+  assert.ok(!appSrc.includes("ProvenanceColophon"), "duplicate provenance line is back");
   assert.ok(appSrc.includes("indexesSentence(t.sourcesQueried)"), "PDF does not use the shared helper");
   assert.ok(!appSrc.includes("t.sourcesQueried.length : 0;\n  const dateStr = new Date(t.ts"), "colophon still counts attempted indexes");
 });

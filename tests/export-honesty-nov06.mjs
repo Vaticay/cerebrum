@@ -578,8 +578,8 @@ await test("CerebrumApp no longer defines its own SVG exporter", () => {
   assert.ok(!/const FC_EXPORT_COLORS/.test(appSrc), "the duplicate's fixed palette still exists in CerebrumApp.jsx");
   assert.ok(appSrc.includes('fcSvgString, fcPaletteColors } from "./flowcharts.jsx"') || /import \{[^}]*\bfcSvgString\b[^}]*\bfcPaletteColors\b[^}]*\} from "\.\/flowcharts\.jsx"/.test(appSrc),
     "CerebrumApp does not import the maintained exporter and palette builder");
-  assert.ok(appSrc.includes("fcSvgString(fc.nodes || [], fc.edges || [], fc.title, fcPaletteColors(P, accent, at))"),
-    "the Library SVG button does not call the maintained exporter with the live palette");
+  assert.ok(/fcSvgString\(Array\.isArray\(fc\.nodes\).*fcPaletteColors\(P, accent, at\), Array\.isArray\(fc\.sources\)/.test(appSrc),
+    "the Library SVG button does not call the maintained exporter with the live palette and the chart sources");
   assert.ok(/export \{[^}]*\bfcSvgString\b[^}]*\bfcPaletteColors\b[^}]*\}/.test(flowSrc) || /export \{[^}]*\bfcPaletteColors\b[^}]*\bfcSvgString\b[^}]*\}/.test(flowSrc),
     "flowcharts.jsx does not export both the exporter and the palette builder");
 });

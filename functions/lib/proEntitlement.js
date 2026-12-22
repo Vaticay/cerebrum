@@ -564,14 +564,27 @@ export async function getFlowchartCount(env, userId) {
   }
 }
 
-export async function recordFlowchart(env, userId) {
+export async function recordFlowchart(env, userId, count = 1) {
+  const n = Number.isInteger(count) && count > 0 ? count : 1;
   await ensureProTables(env);
   const row = await env.DB.prepare(
-    "INSERT INTO pro_usage (user_id, month, flowcharts) VALUES (?, ?, 1) " +
-      "ON CONFLICT (user_id, month) DO UPDATE SET flowcharts = flowcharts + 1 " +
+    "INSERT INTO pro_usage (user_id, month, flowcharts) VALUES (?, ?, ?) " +
+      "ON CONFLICT (user_id, month) DO UPDATE SET flowcharts = flowcharts + ? " +
       "RETURNING flowcharts"
-  ).bind(userId, periodKey()).first();
-  return row && typeof row.flowcharts === "number" ? row.flowcharts : 1;
+  ).bind(userId, periodKey(), n, n).first();
+  return row && typeof row.flowcharts === "number" ? row.flowcharts : n;
+}
+
+/* Give metered diagram units back when the account write they were
+   reserved for fails, so a failed save never spends the plan room
+   it did not use. The count never drops below zero. */
+export async function refundFlowcharts(env, userId, count) {
+  const n = Number.isInteger(count) && count > 0 ? count : 0;
+  if (!n || !env || !env.DB || !userId) return;
+  await ensureProTables(env);
+  await env.DB.prepare(
+    "UPDATE pro_usage SET flowcharts = MAX(0, flowcharts - ?) WHERE user_id = ? AND month = ?"
+  ).bind(n, userId, periodKey()).run();
 }
 
 // ── Atomic quota consumption (2026-09-15) ───────────────────────────────

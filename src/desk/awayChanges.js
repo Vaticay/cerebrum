@@ -20,6 +20,8 @@
  * No string in this module contains a dash character.
  */
 
+import { normalizeDoiBare } from "../doiNormalize.js";
+
 export const AWAY_STORE_KEY = "cerebrum-away-v1";
 const SEEN_CAP = 200;
 
@@ -53,13 +55,12 @@ export function saveAwayStore(store) {
   }
 }
 
+/* The shared DOI rule (src/doiNormalize.js). This module used
+   to carry a weaker copy that dropped a DOI typed with a doi
+   label or a www link, so the paper never joined the held list
+   and its away news never arrived. */
 export function normalizeDoiClient(raw) {
-  const d = String(raw || "")
-    .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")
-    .replace(/\/+$/, "")
-    .trim()
-    .replace(/[.,;:!?)\]]+$/, "");
-  return /^10\.\d{4,9}\//.test(d) ? d.toLowerCase() : null;
+  return normalizeDoiBare(typeof raw === "string" ? raw : "");
 }
 
 /* The DOIs the user's held work rests on: every claim step's

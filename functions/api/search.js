@@ -4786,10 +4786,76 @@ const CONCEPT_GROUPS = [
   // bigger and larger are deliberately not members: degree
   // words grade any property, and a larger field of view is
   // not the aspect this question asks about.
-  ["look bigger", "looks bigger", "appear bigger", "appears bigger",
-   "look larger", "looks larger", "appear larger", "appears larger",
-   "apparent size", "perceived size", "size illusion",
-   "moon illusion", "horizon illusion", "visual illusion"],
+  // 2026-12-22 (afternoon retrieval gaps, Lane B): the bridge
+  // above judged papers but never reached retrieval. The
+  // structured builder renders a phrase rung phrases first
+  // under a cap of seven, so the asker's own variants filled
+  // the rung and the field's names sat past the cap in no
+  // executed query. Live, the horizon phrasing cited one
+  // medieval source and the seem huge phrasing structured as
+  // moon AND (huge OR huges), the fallback plural. The field
+  // names now ride directly behind the head phrase, inside
+  // every cap that renders this group, and the huge phrasings
+  // people actually use join the phrase members. Bare bigger,
+  // larger, and huge stay out for the reason above.
+  ["look bigger", "moon illusion", "apparent size",
+   "perceived size", "horizon illusion", "size illusion",
+   "visual illusion", "looks bigger", "appear bigger",
+   "appears bigger", "look larger", "looks larger",
+   "appear larger", "appears larger", "seem bigger",
+   "seems bigger", "seem larger", "seems larger",
+   "look huge", "looks huge", "seem huge", "seems huge",
+   "look enormous", "seems enormous"],
+  // 2026-12-22 (afternoon retrieval gaps, Lane B): stomach
+  // sounds had no bridge at all. Live, the growl phrasing
+  // cited a hunger illusion paper plus a bat foraging paper,
+  // because the gate judged stomach plus eaten and the bat
+  // paper engages both, while the rumbling phrasing cited one
+  // acacia gum paper. The field writes borborygmus and
+  // abdominal rumbling. Phrase members are kept few on
+  // purpose: the structured builder renders phrases first
+  // under its cap, and a long phrase list would push the
+  // single field word past it, the moon defect above. Bare
+  // growl, rumbling, and rumble are deliberately not members:
+  // a first cut carried them and a thunder rumble question
+  // resolved this group as its subject, so a borborygmus
+  // paper cleared a weather question on the sound word alone.
+  // The phrase forms carry the sense, and the plain engines
+  // receive the field word through the phrase concept bridge
+  // in keywordPlainTerms.
+  ["borborygmus", "stomach growl", "stomach growling",
+   "stomach rumble", "abdominal rumbling", "belly rumbling",
+   "borborygmi"],
+  // The state half of the same questions: papers write hunger
+  // and fasting where the asker writes hungry.
+  ["hungry", "hunger", "fasting", "fasted", "empty stomach",
+   "food deprivation"],
+  // 2026-12-22 (afternoon retrieval gaps, Lane B): houseplants
+  // had no bridge. Live, the shelf held the on point indoor
+  // plant papers, the passes dropped five of them, a money
+  // plant disease dataset shipped as a cited source, and the
+  // bedroom phrasing cited three papers none of which was
+  // about plants cleaning air. The field writes indoor plants
+  // and indoor air quality, air purification, and
+  // phytoremediation. Bare plants and plant are deliberately
+  // not members: a first cut carried them and the mimosa
+  // question, why do some plants fold their leaves, resolved
+  // this group beside its touch response group, so a mammalian
+  // skin review mentioning plant material in passing engaged
+  // a concept the question never asked about. The bedroom
+  // phrasing reaches the same literature through the clean
+  // the air group and its phrase bridge words.
+  ["houseplants", "indoor plants", "potted plants",
+   "indoor greenery", "houseplant", "indoor plant",
+   "house plants", "indoor decorative plants",
+   "bedroom plants", "living room plants",
+   "plants in my bedroom", "plants in my living room",
+   "plants in my room", "plants in a room",
+   "plants in the room", "plants indoors"],
+  ["clean the air", "indoor air quality", "air purification",
+   "phytoremediation", "clean indoor air",
+   "make the air cleaner", "biofilter", "biofilters",
+   "indoor air pollution", "air cleaning"],
   // 2026-11-02 (Wave 1A, fever cluster D2): the fever and
   // sickness bridges. The shipped fever specimen ("Why do we
   // get a fever when we are sick?") resolved NO group for
@@ -6150,7 +6216,55 @@ export function retrievalPairingSeatForTerms(terms, dynLookup) {
 // (see the pairing table above). On FEV2 the plain string
 // gains "fever" beside the wave 4 alternates; every other
 // rung's form is untouched.
-export function keywordPlainTerms(terms, dynLookup) {
+/* Phrase concept bridge terms (2026-12-22, afternoon
+ * retrieval gaps, Lane B). A question can spell its central
+ * concept as a phrase, look bigger, clean the air, while the
+ * rung the plain engines receive is single ranked words with
+ * the phrase already split apart, moon horizon near bigger.
+ * No single word in that rung resolves the phrase group, so
+ * the field's names for the concept, moon illusion and
+ * apparent size, reached no plain string on any engine, and
+ * the boolean engines were the only ones that ever saw the
+ * bridge. This reads the question's own phrase concepts and
+ * returns up to two group members per concept that share no
+ * word with the asker's phrase: those are the field's names,
+ * not the asker's variants, which the engines already have.
+ * Members already carried by the string are skipped. The
+ * caller appends them to the plain string. Retrieval only:
+ * the gate judges exactly what it judged before. */
+export function phraseConceptBridgeTerms(query, dynLookup, existing = []) {
+  const q = String(query || "").toLowerCase();
+  if (!q) return [];
+  const existingWords = new Set(
+    (Array.isArray(existing) ? existing : [])
+      .flatMap((t) => String(t || "").toLowerCase().split(/[^a-z0-9]+/))
+      .filter(Boolean)
+  );
+  const out = [];
+  let concepts = [];
+  try { concepts = questionCentralConcepts(query, dynLookup) || []; } catch { concepts = []; }
+  for (const c of concepts) {
+    if (out.length >= 4) break;
+    const term = String((c && c.term) || "").toLowerCase();
+    if (!term.includes(" ") || !c.group) continue;
+    const termWords = new Set(term.split(/[^a-z0-9]+/).filter(Boolean));
+    let taken = 0;
+    for (const raw of c.group) {
+      if (taken >= 2 || out.length >= 4) break;
+      const member = String(raw || "").toLowerCase().trim();
+      if (!member || member === term) continue;
+      const words = member.split(/[^a-z0-9]+/).filter(Boolean);
+      if (words.some((w) => termWords.has(w))) continue;
+      if (words.every((w) => existingWords.has(w))) continue;
+      if (out.includes(member)) continue;
+      out.push(member);
+      taken++;
+    }
+  }
+  return out;
+}
+
+export function keywordPlainTerms(terms, dynLookup, query = null) {
   const out = [];
   for (const raw of Array.isArray(terms) ? terms : []) {
     const t = String(raw || "");
@@ -6198,6 +6312,16 @@ export function keywordPlainTerms(terms, dynLookup) {
   const seatHit = retrievalPairingSeatForTerms(terms, dynLookup);
   if (seatHit && !out.some((t) => String(t).toLowerCase() === seatHit.entry.seatHead)) {
     out.push(seatHit.entry.seatHead);
+  }
+  // Phrase concept bridges (2026-12-22, Lane B, see
+  // phraseConceptBridgeTerms above): when the caller hands in
+  // the question, the field's names for its phrase concepts
+  // ride at the tail of the plain string. Callers that pass
+  // no question keep the exact string they had.
+  if (query) {
+    for (const bridge of phraseConceptBridgeTerms(query, dynLookup, out)) {
+      out.push(bridge);
+    }
   }
   return out;
 }
@@ -13644,10 +13768,12 @@ export function topicOverlapFilter(rawQuery, papers, dynLookup) {
   // looked themselves up individually ("genetic" alone resolves to the much
   // narrower gene/genes/genetic group). Directly scan the raw query text
   // for any multi-word phrase from CONCEPT_GROUPS and pull in its group too.
+  const coveredPhraseWords = new Set();
   for (const group of CONCEPT_GROUPS) {
     for (const phrase of group) {
       if (phrase.indexOf(" ") !== -1 && qLower.includes(phrase)) {
         acceptSetsRaw.push(new Set(group));
+        for (const w of phrase.split(/\s+/)) coveredPhraseWords.add(w);
         break;
       }
     }
@@ -13661,6 +13787,38 @@ export function topicOverlapFilter(rawQuery, papers, dynLookup) {
     for (const [phrase, set] of dynLookup) {
       if (phrase.indexOf(" ") !== -1 && qLower.includes(phrase)) {
         acceptSetsRaw.push(set);
+        for (const w of phrase.split(/\s+/)) coveredPhraseWords.add(w);
+      }
+    }
+  }
+
+  // Phrase concepts replace their scaffolding words
+  // (2026-12-22, afternoon retrieval gaps, Lane B). The
+  // singleton accounting counted seem and huge as separate
+  // concepts beside the seem huge phrase group, so the
+  // majority bar demanded engagements with the asker's
+  // scaffolding words and the moon illusion papers died in
+  // the passes on the seem huge phrasing, the one phrasing
+  // live retrieval had already reduced to a single cited
+  // source. A singleton set for a scaffolding word a found
+  // phrase already covers, a closed class word, a seem or
+  // look verb, or the aspect comparative itself, is the same
+  // concept counted again. Content words inside a phrase
+  // keep their sets: fold and leaves inside fold their
+  // leaves are real engagements the mimosa paper earns, and
+  // removing them killed it in this filter on the first cut.
+  const phraseScaffoldWords = new Set([
+    "seem", "seems", "look", "looks", "appear", "appears",
+  ]);
+  for (let i = acceptSetsRaw.length - 1; i >= 0; i--) {
+    const s = acceptSetsRaw[i];
+    if (s && s.size === 1) {
+      const only = String([...s][0]).toLowerCase();
+      if (coveredPhraseWords.has(only)
+          && (isGateFunctionWord(only)
+            || phraseScaffoldWords.has(only)
+            || ASPECT_COMPARATIVE_WORDS.has(only))) {
+        acceptSetsRaw.splice(i, 1);
       }
     }
   }
@@ -13747,7 +13905,20 @@ export function topicOverlapFilter(rawQuery, papers, dynLookup) {
     const head = kp ? keyPhraseHeadTerm(kp) : null;
     if (head && coreQTerms.includes(head)
         && questionCentralConcepts(rawQuery, dynLookup).some((c) => c && c.term === head)) {
-      addSubjectSet(acceptSetsRaw[coreQTerms.indexOf(head)]);
+      // Read the head's own set directly, not by core index:
+      // the phrase covered singleton removal above shifts
+      // acceptSetsRaw, and an index read would hand back a
+      // neighbouring concept's set as the subject. A covered
+      // head with no group of its own is phrase scaffolding,
+      // not a subject, and adds nothing.
+      const headGroup = conceptSetFor(head, dynLookup);
+      if (headGroup) addSubjectSet(headGroup);
+      else if (!(coveredPhraseWords.has(head)
+          && (isGateFunctionWord(head)
+            || phraseScaffoldWords.has(head)
+            || ASPECT_COMPARATIVE_WORDS.has(head)))) {
+        addSubjectSet(new Set([head]));
+      }
     }
   } catch { /* as above */ }
   const setTouches = (hay, idx, set) => {
@@ -21377,6 +21548,11 @@ const ASPECT_COMPARATIVE_WORDS = new Set([
   "bigger", "larger", "smaller", "greater", "higher", "lower",
   "stronger", "weaker", "faster", "slower", "easier", "harder",
   "better", "worse",
+  // 2026-12-22 (afternoon retrieval gaps, Lane B): seem huge
+  // spells the same aspect as look bigger in the words people
+  // use at moonrise, so a verdict without aspect engagement
+  // does not stand on that phrasing either.
+  "huge", "enormous",
 ]);
 
 // Whether one paper clears the standard (exemptions — anchor,
@@ -28995,6 +29171,34 @@ export function buildCitationRetrySystemPrompt({ structure = "" } = {}) {
       : "");
 }
 
+/* buildCitationRetryMessages (2026-12-22, afternoon retrieval
+ * gaps, Lane B). The citation retry used to rebuild its prompt
+ * from the full evidence block under its own system prompt, a
+ * larger prompt than the compact one the serving legs raced
+ * on. Live on the houseplants question, one leg already
+ * refused the compact prompt as payload too large, the winning
+ * draft arrived with no citations, and the retry carrying the
+ * bigger prompt failed the same way, so a question retrieval
+ * had answered shipped extractive. The retry now rides the
+ * compact messages the legs actually saw, same papers, same
+ * numbering, with the citation requirement restated at the
+ * tail, the same shape the minimum support retry already
+ * uses. Nothing about acceptance changes: the candidate still
+ * needs real markers and still runs the strip passes. */
+export function buildCitationRetryMessages(messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  return list.map((m, i) => i === list.length - 1
+    ? {
+        ...m,
+        content: String((m && m.content) || "") +
+          "\n\nA previous draft of this answer carried no citations at all. " +
+          "Write the answer again and cite the papers inline as [1], [2], etc. " +
+          "after the claims they support, using only the numbered papers above. " +
+          "Every key claim needs a citation.",
+      }
+    : { ...m });
+}
+
 /* scoreAnswerQuality (2026-10-23, audit L4-5): the score is a
  * support score, not a style score. Every bonus for unverified
  * numbers, citation stacking, contrast vocabulary, unit tokens,
@@ -31120,10 +31324,22 @@ async function gatherPapersBody(rawQuery, opts) {
     // would undo that. plainTermsStr is the bridged form of the
     // rung's full term list, for the slots that historically
     // sent the terms themselves.
-    const plainTopicStr = topicStr === topicTerms.join(" ")
-      ? keywordPlainTerms(topicTerms, dynLookup).join(" ")
+    const plainTopicBase = topicStr === topicTerms.join(" ")
+      ? keywordPlainTerms(topicTerms, dynLookup, surfaceQuery).join(" ")
       : topicStr;
-    const plainTermsStr = keywordPlainTerms(terms, dynLookup).join(" ");
+    // Phrase concept bridges ride even when a constraint
+    // phrase override carries the topic (2026-12-22, Lane B):
+    // the override stops dilution by the rung's loose words,
+    // and the field's names for the question's phrase concept
+    // are the opposite of dilution. The helper skips anything
+    // the base string already carries.
+    const plainTopicBridge = phraseConceptBridgeTerms(
+      surfaceQuery, dynLookup, plainTopicBase.split(/\s+/)
+    );
+    const plainTopicStr = plainTopicBridge.length
+      ? plainTopicBase + " " + plainTopicBridge.join(" ")
+      : plainTopicBase;
+    const plainTermsStr = keywordPlainTerms(terms, dynLookup, surfaceQuery).join(" ");
 
     // Boolean engines (EPMC, PubMed): organism AND topic using boolean syntax
     const boolQ = useBoolean
@@ -41802,11 +42018,11 @@ async function runSearchPipeline(pctx) {
         if (closeMs < MIN_RETRY_CLOSE_MS) return null;
         citationRetryAttempted = true;
         try {
-          const retryMsgs2 = [
-            { role: "system", content: buildCitationRetrySystemPrompt({ structure: ACTIVE_STRUCTURE }) },
-            { role: "user", content: "Papers:\n\n" + evidence + "\n\n---\nQuestion: " + query +
-              "\n\nA previous draft of this answer carried no citations at all. Write the answer again and cite the papers inline as [1], [2], etc. after the claims they support, using only the numbered papers above. Every key claim needs a citation." },
-          ];
+          // Compact prompt, not the full evidence block
+          // (2026-12-22, Lane B, see buildCitationRetryMessages):
+          // the retry must fit the legs that refused or failed
+          // the prompt the draft came from.
+          const retryMsgs2 = buildCitationRetryMessages(compactMessages || messages);
           // 2026-09-12: was a sequential 3-model loop (up to 54s). Raced
           // with a 12s cap like the quality retry above.
           // WAVE TEN (item 15): planned retry race, as above.

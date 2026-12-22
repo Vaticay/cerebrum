@@ -31,6 +31,8 @@
    client transport only carries the error message, so the wording is
    the signal both sides share. tests/morning-sync-dec17.mjs pins the
    server copy to this string word for word. */
+import { recordDoiBare } from "./doiNormalize.js";
+
 export const SYNC_CONFLICT_MESSAGE = "Your library changed on another device. Nothing was overwritten.";
 
 export function isSyncConflictError(err) {
@@ -42,32 +44,16 @@ function normalizeText(value) {
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim()
     .replace(/\s+/g, " ");
 }
 
-/* The record DOI as the bare identifier, lowercased, or "". Mirrors
-   citationDoiOf in src/citationExport.js: the doi field first, with a
-   doi.org url mined as the backstop for records saved before the
-   field existed. */
+/* The record DOI as the bare identifier, lowercased, or "". The
+   shared DOI rule (src/doiNormalize.js), so one paper keys one
+   way in the merge however its DOI was written on each device. */
 function doiOf(item) {
-  const s = item || {};
-  const clean = (v) => String(v || "")
-    .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")
-    .replace(/^doi:\s*/i, "")
-    .replace(/\/+$/, "")
-    .trim()
-    .replace(/[.,;:!?)\]]+$/, "")
-    .toLowerCase();
-  const fromField = clean(s.doi || s.DOI || "");
-  if (/^10\.\d{4,9}\//.test(fromField)) return fromField;
-  const m = String(s.url || "").match(/doi\.org\/(.+)$/i);
-  if (m && m[1]) {
-    const fromUrl = clean(m[1]);
-    if (/^10\.\d{4,9}\//.test(fromUrl)) return fromUrl;
-  }
-  return "";
+  return recordDoiBare(item);
 }
 
 function yearOf(item) {

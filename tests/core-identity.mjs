@@ -474,8 +474,10 @@ await test("answer diagnostics counts only ok false stages as failures and repor
   assert.ok(diag.includes("stagePlain(s.name)"), "diagnostics prints the raw stage name instead of its plain name");
   assert.ok(diag.includes("stageReasonPlain(s.skipReason)"), "diagnostics never surfaces the shipped skipReason through its screen");
   assert.ok(diag.includes("s.skipReason"), "diagnostics never surfaces the shipped skipReason");
-  assert.ok(diag.includes("const issueCount = missing.length + failedStages.length + (t.degraded ? 1 : 0);"),
-    "the issue count changed shape; it must count failed stages only, never skipped ones");
+  assert.ok(diag.includes("const issueCount = missingDidNotRespond.length + failedStages.length"),
+    "the issue count changed shape; it must count failed stages and true no response sources only, never skipped or not searched ones");
+  assert.ok(diag.includes("t.degraded && failedStages.length === 0 && missingDidNotRespond.length === 0"),
+    "degraded double counts beside the failure that caused it");
 });
 await test("autopsy pipeline chips render skipped stages as skipped, with the shipped reason", () => {
   const at = appSrc.indexOf("07 · Pipeline health");

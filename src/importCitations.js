@@ -27,6 +27,8 @@
  *     best-effort basis.
  */
 
+import { normalizeDoiBare } from "./doiNormalize.js";
+
 const MAX_PAPERS = 500;
 
 const BIBTEX_TYPE_LABELS = {
@@ -108,12 +110,11 @@ function abstractOf(v) {
   return (sp > MAX_ABSTRACT_CHARS - 200 ? head.slice(0, sp) : head).trimEnd();
 }
 
+/* The shared DOI rule (src/doiNormalize.js), so an imported
+   paper and the same paper already in the library read as one
+   however the file wrote the DOI. */
 function normalizeDoi(v) {
-  const d = clean(v)
-    .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")
-    .replace(/^doi:\s*/i, "")
-    .replace(/[.,;:!?)\]]+$/, "");
-  return /^10\.\d{4,9}\/\S+$/i.test(d) ? d : "";
+  return normalizeDoiBare(clean(v)) || "";
 }
 
 function safeUrl(v) {

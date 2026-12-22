@@ -267,15 +267,45 @@ const FC_GAP_Y = 104;
 let fcSeq = 0;
 function fcId(p) { fcSeq += 1; return `fc-${p}-${Date.now().toString(36)}-${fcSeq.toString(36)}`; }
 
-// Sign-in merge for evidence maps: the account's copy wins on id conflicts,
-// charts that exist only in this browser are kept (never silently dropped),
-// and the result is most-recent-first. Pure so the sync tests can cover it.
-function mergeFlowcharts(serverCharts, localCharts) {
-  const server = Array.isArray(serverCharts) ? serverCharts : [];
-  const local = Array.isArray(localCharts) ? localCharts : [];
-  const localById = new Map(local.filter((c) => c && c.id).map((c) => [c.id, c]));
+/* Sign in merge for evidence maps: the account copy wins on id
+   conflicts and the result reads most recent first. A fresh sign in
+   merges browser only charts in, because that is guest work. A
+   session restore is different: the browser copy is last time
+   account copy, so a chart the account once held and no longer
+   holds was deleted on another device and stays deleted. The
+   caller passes the ids this browser last knew the account held.
+   A browser only chart outside that set is work the account never
+   held, such as a save the account skipped, and it survives the
+   restore so it can sync later. Corrupt records clean at this
+   door: plain records with a real id only, one record per id
+   keeping the newest, and a title that is always words. */
+function mergeFlowcharts(serverCharts, localCharts, opts) {
+  const cleanList = (list) => {
+    const byId = new Map();
+    for (const c of Array.isArray(list) ? list : []) {
+      if (!c || typeof c !== "object" || Array.isArray(c)) continue;
+      const id = typeof c.id === "string" && c.id.trim() ? c.id.trim()
+        : Number.isFinite(c.id) ? String(c.id) : "";
+      if (!id) continue;
+      const clean = {
+        ...c,
+        id,
+        title: typeof c.title === "string" && c.title ? c.title
+          : Number.isFinite(c.title) ? String(c.title) : "Untitled diagram",
+        nodes: Array.isArray(c.nodes) ? c.nodes : [],
+        edges: Array.isArray(c.edges) ? c.edges : [],
+        sources: Array.isArray(c.sources) ? c.sources : [],
+        updatedAt: Number.isFinite(c.updatedAt) ? c.updatedAt : 0,
+      };
+      const held = byId.get(id);
+      if (!held || clean.updatedAt >= held.updatedAt) byId.set(id, clean);
+    }
+    return [...byId.values()];
+  };
+  const server = cleanList(serverCharts);
+  const local = cleanList(localCharts);
+  const localById = new Map(local.map((c) => [c.id, c]));
   const merged = server.map((c) => {
-    if (!c || !c.id) return c;
     const alt = localById.get(c.id);
     if (!alt) return c;
     /* Grounding preservation (mobile lane item 1, 2026 10 23): a copy
@@ -285,25 +315,29 @@ function mergeFlowcharts(serverCharts, localCharts) {
        ride along instead of being lost. Direction is kept the same
        way, from whichever copy has it. */
     let out = c;
-    if (!(Array.isArray(c.sources) && c.sources.length) && Array.isArray(alt.sources) && alt.sources.length) {
-      out = { ...out, sources: alt.sources };
-    }
+    if (!c.sources.length && alt.sources.length) out = { ...out, sources: alt.sources };
     if (!out.direction && alt.direction) out = { ...out, direction: alt.direction };
     return out;
   });
-  const serverIds = new Set(server.map((c) => c && c.id));
-  const all = [...merged, ...local.filter((c) => c && !serverIds.has(c.id))];
+  const serverIds = new Set(server.map((c) => c.id));
+  const accountIds = new Set(
+    opts && Array.isArray(opts.accountIds) ? opts.accountIds.map((id) => String(id)) : []);
+  const localOnly = local.filter((c) => !serverIds.has(c.id)
+    && !(opts && opts.restore && accountIds.has(c.id)));
+  const all = [...merged, ...localOnly];
   all.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   return all;
 }
 
 function fcNewNode(type, x, y, label, extra = {}) {
   const t = FC_NODE_TYPES[type] || FC_NODE_TYPES.process;
-  return { id: fcId("n"), type, x: Math.round(x), y: Math.round(y), w: t.w, h: t.h, label: label || t.name, ...extra };
+  /* A blank label stays blank. Filling it with the box kind
+     invents a step nobody wrote (Dec 22 lane A, medium 7). */
+  return { id: fcId("n"), type, x: Math.round(x), y: Math.round(y), w: t.w, h: t.h, label: typeof label === "string" ? label : "", ...extra };
 }
 function fcNewEdge(from, to, label = "") { return { id: fcId("e"), from, to, label }; }
 function fcNodeById(nodes, id) { return nodes.find((n) => n.id === id); }
-function fcSlug(s) { return (s || "flowchart").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-").toLowerCase().slice(0, 60) || "flowchart"; }
+function fcSlug(s) { return String(s || "flowchart").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-").toLowerCase().slice(0, 60) || "flowchart"; }
 
 /* Word-wrap a label into lines that fit ~maxChars each. */
 function fcWrap(label, maxChars) {
@@ -417,9 +451,9 @@ function fcAutoLayout(nodes, edges) {
    the real paper (sourceIdx into `sources`); the full source sentence is
    kept on node.detail so the inspector can show what the label compressed. */
 function fcDraftFromAnswer(text, sources) {
-  const rawSteps = fcExtractSteps(text, 7);
-  if (!rawSteps.length) return null;
   const srcCount = Array.isArray(sources) ? sources.length : 0;
+  const rawSteps = fcExtractSteps(text, 7, srcCount);
+  if (!rawSteps.length) return null;
   const nodes = [];
   const edges = [];
   const cx = 600;
@@ -448,6 +482,7 @@ function fcDraftFromAnswer(text, sources) {
       step: i + 1,
       ...(st.text !== label ? { detail: st.text } : {}),
       ...(typeof citeIdx === "number" ? { sourceIdx: citeIdx - 1 } : {}),
+      ...(st.cites && st.cites.length ? { cites: st.cites } : {}),
     });
     edges.push(fcNewEdge(prev.id, n.id, ""));
     prev = n;
@@ -535,7 +570,7 @@ function fcNodeSvg(n, colors, index) {
     : "";
   return `<g>${shadow}${shape}${spine}${badge}${text}</g>`;
 }
-function fcSvgString(nodes, edges, title, colors) {
+function fcSvgString(nodes, edges, title, colors, sources) {
   const C = colors || FC_EXPORT_COLORS;
   const num = (v, fallback) => (Number.isFinite(v) ? v : fallback);
   const oneLine = (v) => (typeof v === "string" ? v : Number.isFinite(v) ? String(v) : "")
@@ -551,6 +586,8 @@ function fcSvgString(nodes, edges, title, colors) {
         : Number.isFinite(node.label) ? String(node.label) : "",
       x: num(node.x, 0), y: num(node.y, 0),
       w: w > 0 ? w : 200, h: h > 0 ? h : 92,
+      sourceIdx: Number.isInteger(node.sourceIdx) ? node.sourceIdx : undefined,
+      cites: Array.isArray(node.cites) ? node.cites : undefined,
     };
   });
   const safeEdges = (Array.isArray(edges) ? edges : []).filter((e) => e && typeof e === "object");
@@ -564,17 +601,42 @@ function fcSvgString(nodes, edges, title, colors) {
     const lbl = edgeLabel ? `<text x="${g.mx}" y="${(g.my - 7).toFixed(1)}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="11" font-style="italic" fill="${C.edge}">${fcEsc(edgeLabel)}</text>` : "";
     return `<path d="${g.d}" fill="none" stroke="${C.edge}" stroke-width="2" marker-end="url(#fcArrow)"/>${lbl}`;
   }).join("");
-  const nodeSvg = safeNodes.map((n, i) => fcNodeSvg(n, C, i)).join("");
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(b.w)}" height="${Math.ceil(b.h)}" viewBox="${b.x} ${b.y} ${b.w} ${b.h}"><title>${fcEsc(oneLine(title) || "Untitled diagram")}</title><defs><marker id="fcArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 9 5 L 0 9 z" fill="${C.edge}"/></marker></defs><rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="${C.bg}"/>${edgeSvg}${nodeSvg}</svg>`;
+  /* Badges number the steps, so a stored Start box never makes the
+     first real step read as step 2 in the file (medium 16). */
+  let stepIndex = 0;
+  const nodeSvg = safeNodes.map((n) => fcNodeSvg(
+    n, C, n.type === "start" || n.type === "end" ? undefined : stepIndex++)).join("");
+  /* The file carries its own grounding: every evidence step names
+     its paper in the description a reader or tool can open, even
+     though the picture itself stays clean (medium 12). */
+  const sourceList = Array.isArray(sources) ? sources : [];
+  const descLines = [];
+  safeNodes.forEach((n) => {
+    const idxs = [];
+    if (Number.isInteger(n.sourceIdx)) idxs.push(n.sourceIdx);
+    for (const cite of n.cites || []) {
+      if (Number.isInteger(cite) && cite >= 1 && !idxs.includes(cite - 1)) idxs.push(cite - 1);
+    }
+    for (const idx of idxs) {
+      const paper = sourceList[idx];
+      if (!paper || typeof paper !== "object") continue;
+      const name = oneLine(paper.title) || oneLine(paper.doi) || oneLine(paper.url);
+      if (!name) continue;
+      const doi = oneLine(paper.doi);
+      descLines.push(`${n.label}: Source: ${name}${doi && doi !== name ? ` (${doi})` : ""}`);
+    }
+  });
+  const desc = descLines.length ? `<desc>${fcEsc(descLines.join("\n"))}</desc>` : "";
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(b.w)}" height="${Math.ceil(b.h)}" viewBox="${b.x} ${b.y} ${b.w} ${b.h}"><title>${fcEsc(oneLine(title) || "Untitled diagram")}</title>${desc}<defs><marker id="fcArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 9 5 L 0 9 z" fill="${C.edge}"/></marker></defs><rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="${C.bg}"/>${edgeSvg}${nodeSvg}</svg>`;
 }
-function fcToMarkdown(nodes, edges, title) {
+function fcToMarkdown(nodes, edges, title, sources) {
   /* Newlines in a title or label must not inject extra headings
      or list items into the exported outline. */
   const oneLine = (v) => (typeof v === "string" ? v : Number.isFinite(v) ? String(v) : "")
     .replace(/[\r\n]+/g, " ").trim();
   const safeNodes = (Array.isArray(nodes) ? nodes : [])
     .filter((n) => n && typeof n === "object" && (typeof n.id === "string" ? n.id : Number.isFinite(n.id)))
-    .map((n) => ({ ...n, id: String(n.id), label: oneLine(n.label) }));
+    .map((n) => ({ ...n, id: String(n.id), label: oneLine(n.label), detail: oneLine(n.detail) }));
   const byId = new Map(safeNodes.map((n) => [n.id, n]));
   const out = new Map(safeNodes.map((n) => [n.id, []]));
   const incoming = new Map(safeNodes.map((n) => [n.id, 0]));
@@ -587,24 +649,53 @@ function fcToMarkdown(nodes, edges, title) {
     }
   }
   const roots = safeNodes.filter((n) => incoming.get(n.id) === 0);
-  const startNodes = roots.length ? roots : safeNodes.slice(0, 1);
   const lines = [`# ${oneLine(title) || "Untitled diagram"}`, ""];
   const seen = new Set();
   const tag = { start: "Start", end: "End", decision: "Decision", io: "Input/Output", evidence: "Evidence", process: "Step" };
+  const sourceList = Array.isArray(sources) ? sources : [];
+  /* Indent stops growing at a readable depth. A long chain used to
+     write a file of mostly spaces, growing with the square of its
+     length (medium 22). */
+  const indent = (depth) => "  ".repeat(Math.min(depth, 12));
   /* Iterative walk with an explicit stack: a diagram with thousands
-     of steps in a chain must export, not overflow the call stack. */
-  const stack = startNodes.map((n) => ({ n, depth: 0, viaLabel: "" })).reverse();
-  while (stack.length) {
-    const { n, depth, viaLabel } = stack.pop();
-    if (!n) continue;
-    if (seen.has(n.id)) { lines.push(`${"  ".repeat(depth)}- ↺ *${n.label}* (see above)`); continue; }
-    seen.add(n.id);
-    lines.push(`${"  ".repeat(depth)}- ${viaLabel ? `*${viaLabel}* → ` : ""}**${tag[n.type] || "Step"}:** ${n.label}`);
-    const children = out.get(n.id) || [];
-    for (let i = children.length - 1; i >= 0; i -= 1) {
-      stack.push({ n: byId.get(children[i].to), depth: depth + 1, viaLabel: children[i].label });
+     of steps in a chain must export, not overflow the call stack.
+     After the root walk, any box still unvisited, such as a cycle
+     sitting beside a chain, walks as its own root, so every box
+     reaches the outline once (medium 16). */
+  const walkFrom = (startNodes) => {
+    const stack = startNodes.map((n) => ({ n, depth: 0, viaLabel: "" })).reverse();
+    while (stack.length) {
+      const { n, depth, viaLabel } = stack.pop();
+      if (!n) continue;
+      if (seen.has(n.id)) { lines.push(`${indent(depth)}- \u21ba *${n.label}* (see above)`); continue; }
+      seen.add(n.id);
+      lines.push(`${indent(depth)}- ${viaLabel ? `*${viaLabel}* \u2192 ` : ""}**${tag[n.type] || "Step"}:** ${n.label}`);
+      if (n.detail && n.detail !== n.label) {
+        lines.push(`${indent(depth + 1)}${n.detail}`);
+      }
+      /* The paper behind an evidence step travels with the file,
+         with every paper the step cited (medium 12). */
+      const idxs = [];
+      if (Number.isInteger(n.sourceIdx)) idxs.push(n.sourceIdx);
+      for (const cite of Array.isArray(n.cites) ? n.cites : []) {
+        if (Number.isInteger(cite) && cite >= 1 && !idxs.includes(cite - 1)) idxs.push(cite - 1);
+      }
+      for (const idx of idxs) {
+        const paper = sourceList[idx];
+        if (!paper || typeof paper !== "object") continue;
+        const name = oneLine(paper.title) || oneLine(paper.doi) || oneLine(paper.url);
+        if (!name) continue;
+        const doi = oneLine(paper.doi);
+        lines.push(`${indent(depth + 1)}Source: ${name}${doi && doi !== name ? ` (${doi})` : ""}`);
+      }
+      const children = out.get(n.id) || [];
+      for (let i = children.length - 1; i >= 0; i -= 1) {
+        stack.push({ n: byId.get(children[i].to), depth: depth + 1, viaLabel: children[i].label });
+      }
     }
-  }
+  };
+  walkFrom(roots.length ? roots : safeNodes.slice(0, 1));
+  walkFrom(safeNodes.filter((n) => !seen.has(n.id)));
   return lines.join("\n");
 }
 /* Mini static preview for Library cards. */
@@ -734,6 +825,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
     let bootId = null;
     let bootSources = propSources;
     let bootDirection = "down";
+    let bootStoredDirection = "down";
     let bootUsedAnswer = false;
     let bootReadOnly = false;
     let bootNote = null;
@@ -745,17 +837,18 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
          own record. No stored sources means an empty list, never the
          list that happens to be active (huge audit Bugs 2 and 3). */
       bootSources = fcChartSources(initial);
-      bootDirection = isMobile ? "down" : (initial.direction === "across" ? "across" : "down");
+      bootStoredDirection = initial.direction === "across" ? "across" : "down";
+      bootDirection = isMobile ? "down" : bootStoredDirection;
       bootReadOnly = fcChartNeedsConversion(initial);
     } else if (answerText) {
       bootSteps = dsStepsFromDraft(fcDraftFromAnswer(answerText, propSources));
       bootTitle = docTitle || "";
       bootUsedAnswer = true;
       if (bootSteps.length < 2) {
-        bootNote = { text: answerText, sentences: fcSplitSentences(answerText), kind: "answer", sources: propSources, used: [] };
+        bootNote = { text: answerText, sentences: fcSplitSentences(answerText, propSources.length), kind: "answer", sources: propSources, used: [] };
       }
     }
-    bootRef.current = { steps: bootSteps, title: bootTitle, id: bootId, sources: bootSources, direction: bootDirection, usedAnswer: bootUsedAnswer, readOnly: bootReadOnly, note: bootNote };
+    bootRef.current = { steps: bootSteps, title: bootTitle, id: bootId, sources: bootSources, direction: bootDirection, storedDirection: bootStoredDirection, usedAnswer: bootUsedAnswer, readOnly: bootReadOnly, note: bootNote };
   }
   const boot = bootRef.current;
 
@@ -781,6 +874,13 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
   const exportWrapRef = useRef(null);
   const topFocusRef = useRef(null);
   const touchRef = useRef(null);
+  /* The phone reading direction is a view choice. Saving writes the
+     stored direction until the reader presses a direction button
+     in this session, so opening across on a phone never rewrites
+     the record to down for every device (medium 19). */
+  const storedDirectionRef = useRef(boot.storedDirection || boot.direction);
+  const directionChosenRef = useRef(false);
+  const historyCoalesceRef = useRef({ key: "", at: 0 });
 
   const snapOf = (st, ti, so, id, dir, ro) => JSON.stringify({ steps: st, title: ti, sources: so, id, direction: dir, readOnly: ro });
   const baselineRef = useRef(snapOf(boot.steps, boot.title, boot.sources, boot.id, boot.direction, boot.readOnly));
@@ -846,12 +946,28 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
         type: "process",
         detail: st.text,
         sourceIdx: 0,
+        cites: [1],
       })).filter((st) => st.label)
     : [];
   const exampleBuilt = exampleSteps.length >= 2 ? dsBuild(exampleSteps, "down", [examplePaper]) : null;
 
-  const pushHistory = () => {
-    setPast((prev) => [...prev.slice(-49), { steps, title, sources: activeSources, id: currentId, direction, readOnly }]);
+  const snapNow = () => ({
+    steps, title, sources: activeSources, id: currentId, direction, readOnly,
+    storedDirection: storedDirectionRef.current,
+    directionChosen: directionChosenRef.current,
+  });
+  /* Typing coalesces into one history entry per field visit, so
+     Undo takes back a sentence or a deleted step, not one letter
+     at a time (medium 15). */
+  const pushHistory = (coalesceKey) => {
+    const now = Date.now();
+    const last = historyCoalesceRef.current;
+    if (coalesceKey && last.key === coalesceKey && now - last.at < 900) {
+      historyCoalesceRef.current = { key: coalesceKey, at: now };
+      return;
+    }
+    historyCoalesceRef.current = { key: coalesceKey || "", at: now };
+    setPast((prev) => [...prev.slice(-49), snapNow()]);
     setFuture([]);
   };
 
@@ -861,6 +977,9 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
     setActiveSources(snap.sources);
     setCurrentId(snap.id);
     setDirection(snap.direction);
+    storedDirectionRef.current = snap.storedDirection || snap.direction;
+    directionChosenRef.current = !!snap.directionChosen;
+    historyCoalesceRef.current = { key: "", at: 0 };
     setReadOnly(snap.readOnly);
     setSelectedId(snap.steps.length ? snap.steps[0].id : null);
     setExtractNote(null);
@@ -868,25 +987,29 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
     setSaveNote("");
   };
 
+  /* Undo and redo wait out a save in flight, the same as loads, so
+     a save result can never land on different work (high 5). */
   const undo = () => {
-    if (!past.length) return;
+    if (saveInFlightRef.current || !past.length) return;
+    historyCoalesceRef.current = { key: "", at: 0 };
     const target = past[past.length - 1];
     setPast(past.slice(0, -1));
-    setFuture((prev) => [...prev, { steps, title, sources: activeSources, id: currentId, direction, readOnly }]);
+    setFuture((prev) => [...prev, snapNow()]);
     restoreSnap(target);
   };
 
   const redo = () => {
-    if (!future.length) return;
+    if (saveInFlightRef.current || !future.length) return;
+    historyCoalesceRef.current = { key: "", at: 0 };
     const target = future[future.length - 1];
     setFuture(future.slice(0, -1));
-    setPast((prev) => [...prev, { steps, title, sources: activeSources, id: currentId, direction, readOnly }]);
+    setPast((prev) => [...prev, snapNow()]);
     restoreSnap(target);
   };
 
-  const applySteps = (next) => {
+  const applySteps = (next, coalesceKey) => {
     if (readOnly) return;
-    pushHistory();
+    pushHistory(coalesceKey);
     setSteps(next);
     setSaveState("idle");
     setSaveNote("");
@@ -896,9 +1019,16 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
      including an empty source list when the thing being loaded has
      none, and it records the loaded state as the saved baseline. */
   const doLoadSteps = (next, opts) => {
+    /* A load during a save would retarget that save onto the new
+       diagram when it returns, crossing two records. Loads wait
+       until the save lands (Dec 22 lane A, high 5). */
+    if (saveInFlightRef.current) return;
     pushHistory();
     const nextSources = Array.isArray(opts.sources) ? opts.sources : [];
-    const nextDirection = isMobile ? "down" : (opts.direction === "across" ? "across" : "down");
+    const nextStoredDirection = opts.direction === "across" ? "across" : "down";
+    const nextDirection = isMobile ? "down" : nextStoredDirection;
+    storedDirectionRef.current = nextStoredDirection;
+    directionChosenRef.current = false;
     const nextReadOnly = !!opts.readOnly;
     setSteps(next);
     setTitle(opts.title || "");
@@ -916,6 +1046,10 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
 
   /* Any load that would replace work that is not saved asks first. */
   const guardLoad = (label, run) => {
+    if (saveInFlightRef.current) {
+      setSaveNote("Wait for this save to finish first, then load the other diagram.");
+      return;
+    }
     if (dirtyRef.current) setPendingLoad({ label, run });
     else run();
   };
@@ -937,7 +1071,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
 
   const noteFor = (text, extracted, kind, srcs) => {
     if (extracted.length >= 2) return null;
-    return { text, sentences: fcSplitSentences(text), kind, sources: srcs, used: [] };
+    return { text, sentences: fcSplitSentences(text, Array.isArray(srcs) ? srcs.length : 0), kind, sources: srcs, used: [] };
   };
 
   const loadLatest = () => {
@@ -958,6 +1092,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
         type: "process",
         detail: st.text,
         sourceIdx: 0,
+        cites: [1],
       })).filter((st) => st.label);
       doLoadSteps(next, { title: paper.title || "", sources: [paper], id: null, note: noteFor(text, next, "paper", [paper]) });
     });
@@ -1006,7 +1141,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
       const cite = sent.cites.find((n) => n >= 1 && n <= (extractNote.sources || []).length);
       if (typeof cite === "number") sourceIdx = cite - 1;
     }
-    const step = { id: fcId("s"), label, type: typeof sourceIdx === "number" ? "evidence" : "process", detail: sent.text, sourceIdx };
+    const step = { id: fcId("s"), label, type: typeof sourceIdx === "number" ? "evidence" : "process", detail: sent.text, sourceIdx, ...(sent.cites && sent.cites.length ? { cites: sent.cites } : {}) };
     pushHistory();
     const next = [...steps, step];
     setSteps(next);
@@ -1016,17 +1151,20 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
   };
 
   const updateStep = (id, patch) => {
+    const field = Object.keys(patch)[0] || "";
     applySteps(steps.map((s) => {
       if (s.id !== id) return s;
       const next = { ...s, ...patch };
       /* A step can claim paper backing only while a real paper in
          the active list stands behind its source index. */
       if (next.type === "evidence"
-          && !(Number.isInteger(next.sourceIdx) && activeSources[next.sourceIdx])) {
+          && !(Number.isInteger(next.sourceIdx) && activeSources[next.sourceIdx]
+            && (activeSources[next.sourceIdx].title || activeSources[next.sourceIdx].doi
+              || activeSources[next.sourceIdx].url))) {
         next.type = "process";
       }
       return next;
-    }));
+    }), field === "label" || field === "detail" ? `step:${id}:${field}` : undefined);
   };
 
   const deleteStep = (id) => {
@@ -1067,7 +1205,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
       const fresh = dsBuild(steps, direction, activeSources);
       let result = null;
       if (onSave) {
-        result = await onSave({ id: currentId, title: title.trim() || "Untitled diagram", nodes: fresh.nodes, edges: fresh.edges, sources: activeSources, direction });
+        result = await onSave({ id: currentId, title: title.trim() || "Untitled diagram", nodes: fresh.nodes, edges: fresh.edges, sources: activeSources, direction: directionChosenRef.current ? direction : storedDirectionRef.current });
       }
       if (result === false) { setSaveState("blocked"); return; }
       if (result && typeof result === "object") {
@@ -1082,6 +1220,8 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
            read as unsaved work the moment it lands. */
         baselineRef.current = snapOf(steps, title, activeSources, result.id || currentId, direction, readOnly);
         if (result.synced) { setSaveState("saved"); setSaveNote(""); }
+        else if (result.quotaSkipped) { setSaveState("savedLocal"); setSaveNote("Saved in this browser only. Your plan has no room for a new diagram in your account right now, so the account does not hold this one yet. It stays in this browser and can save to your account when your plan has room."); }
+        else if (result.sizeSkipped) { setSaveState("savedLocal"); setSaveNote("Saved in this browser only. This diagram is too large for your account to hold, so the account does not have it. Shorten long step notes or remove some sources, then save again."); }
         else if (result.syncError) { setSaveState("savedLocal"); setSaveNote("Saved in this browser. It did not reach your account. Check your connection, then save again."); }
         else if (result.pending) { setSaveState("savedLocal"); setSaveNote("Saved in this browser. Your account is not ready to receive it yet, so this copy stays in this browser for now."); }
         else { setSaveState("savedLocal"); setSaveNote("Saved in this browser only."); }
@@ -1105,6 +1245,14 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
   const exportColors = () => fcPaletteColors(P, accent, at);
 
   const guardExport = () => {
+    /* A read only old diagram exports only after conversion. The
+       step list file would quietly drop branches, separate chains,
+       and arrow words under the same title (medium 13). */
+    if (readOnly) {
+      setSaveState("exportBlocked");
+      setExportOpen(false);
+      return false;
+    }
     if (fcHasLabelledStep(steps)) return true;
     setSaveState("empty");
     setExportOpen(false);
@@ -1114,21 +1262,23 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
   const doExportSVG = () => {
     if (!guardExport()) return;
     const fresh = dsBuild(steps, direction, activeSources);
-    download(fcSlug(title) + ".svg", fcSvgString(fresh.nodes, fresh.edges, title, exportColors()));
+    download(fcSlug(title) + ".svg", fcSvgString(fresh.nodes, fresh.edges, title, exportColors(), activeSources));
     setExportOpen(false);
   };
 
   const doExportPNG = () => {
     if (!guardExport()) return;
     const fresh = dsBuild(steps, direction, activeSources);
-    const svg = fcSvgString(fresh.nodes, fresh.edges, title, exportColors());
+    const svg = fcSvgString(fresh.nodes, fresh.edges, title, exportColors(), activeSources);
     const b = fcBounds(fresh.nodes);
     const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
     const img = new Image();
     img.onerror = () => { URL.revokeObjectURL(url); setExportOpen(false); toast("Export failed. Try again.", { tone: "error" }); };
     img.onload = () => {
       try {
-        const scale = 2;
+        /* Cap the canvas edge so a very long diagram scales down
+           instead of asking the browser for an impossible canvas. */
+        const scale = Math.min(2, 8000 / Math.max(1, b.w, b.h));
         const canvas = document.createElement("canvas");
         canvas.width = Math.max(1, Math.ceil(b.w * scale));
         canvas.height = Math.max(1, Math.ceil(b.h * scale));
@@ -1162,7 +1312,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
   const doExportText = () => {
     if (!guardExport()) return;
     const fresh = dsBuild(steps, direction, activeSources);
-    download(fcSlug(title) + ".md", fcToMarkdown(fresh.nodes, fresh.edges, title));
+    download(fcSlug(title) + ".md", fcToMarkdown(fresh.nodes, fresh.edges, title, activeSources));
     setExportOpen(false);
   };
 
@@ -1170,7 +1320,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
     const box = canvasBoxRef.current;
     const w = box ? box.clientWidth : 0;
     if (!w || !bounds.w) return;
-    setZoom(Math.min(1.5, Math.max(0.3, (w - 24) / bounds.w)));
+    setZoom(Math.min(1.5, Math.max(0.05, (w - 24) / bounds.w)));
   };
 
   /* The canvas frame owns its gestures (mobile Bug 1): one finger
@@ -1198,15 +1348,15 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
     } else if (tr.mode === "pinch" && e.touches.length === 2) {
       const a = e.touches[0], b = e.touches[1];
       const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-      if (tr.d > 0) setZoom(Math.min(2, Math.max(0.3, tr.z * (d / tr.d))));
+      if (tr.d > 0) setZoom(Math.min(2, Math.max(0.1, tr.z * (d / tr.d))));
     }
   };
 
-  /* The rendered canvas never drops under a 640 wide floor, so a wide
-     diagram scrolls and pans at a readable size instead of shrinking
-     to fit a phone (mobile Bug 1). labelPx is the on screen size of
-     the 14 unit node text at the current scale. */
-  const displayW = steps.length ? Math.max(Math.round(bounds.w * zoom), 640) : 0;
+  /* The canvas draws at the zoom it claims. A fixed wide floor
+     used to override zoom out and Fit on a phone, so the percent
+     readout named a scale the screen was not using (medium 14).
+     labelPx is the on screen size of the 14 unit node text. */
+  const displayW = steps.length ? Math.max(1, Math.round(bounds.w * zoom)) : 0;
   const displayScale = bounds.w ? displayW / bounds.w : 1;
   const displayH = Math.round(bounds.h * displayScale);
   const labelPx = 14 * displayScale;
@@ -1221,14 +1371,14 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
     const fresh = dsBuild(steps, direction, activeSources);
     try {
       if (typeof navigator.canShare === "function") {
-        const file = new File([fcSvgString(fresh.nodes, fresh.edges, title, exportColors())], fcSlug(title) + ".svg", { type: "image/svg+xml" });
+        const file = new File([fcSvgString(fresh.nodes, fresh.edges, title, exportColors(), activeSources)], fcSlug(title) + ".svg", { type: "image/svg+xml" });
         if (navigator.canShare({ files: [file] })) {
           await navigator.share({ files: [file], title: title || "Untitled diagram" });
           setExportOpen(false);
           return;
         }
       }
-      await navigator.share({ title: title || "Untitled diagram", text: fcToMarkdown(fresh.nodes, fresh.edges, title) });
+      await navigator.share({ title: title || "Untitled diagram", text: fcToMarkdown(fresh.nodes, fresh.edges, title, activeSources) });
     } catch (shareErr) { /* the user closed the share sheet: nothing to report */ }
     setExportOpen(false);
   };
@@ -1299,7 +1449,8 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <input
             value={title}
-            onChange={(e) => { setTitle(e.target.value); setSaveState("idle"); }}
+            maxLength={200}
+            onChange={(e) => { pushHistory("title"); setTitle(e.target.value); setSaveState("idle"); }}
             placeholder="Give your diagram a title"
             aria-label="Give your diagram a title"
             disabled={readOnly}
@@ -1309,12 +1460,12 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
             <span style={groupLabelStyle}>Arrange</span>
             <div role="group" aria-label="Which way the steps run" style={{ display: "inline-flex", border: `1px solid ${P.line2}`, borderRadius: RADIUS.sm, padding: 3, gap: 2 }}>
               <button type="button" aria-pressed={direction === "down"}
-                onClick={() => { pushHistory(); setDirection("down"); setSaveState("idle"); }}
+                onClick={() => { if (direction !== "down") { pushHistory(); directionChosenRef.current = true; setDirection("down"); setSaveState("idle"); } }}
                 style={{ minHeight: 48, padding: "0 14px", borderRadius: RADIUS.sm, border: "none", cursor: "pointer", fontSize: FONT_SIZES.label, fontWeight: 500, fontFamily: "var(--cb-font)", background: direction === "down" ? accent : "transparent", color: direction === "down" ? at : P.ink, transition: "background-color 200ms var(--cb-ease), color 200ms var(--cb-ease)" }}>
                 Top to bottom
               </button>
               <button type="button" aria-pressed={direction === "across"}
-                onClick={() => { pushHistory(); setDirection("across"); setSaveState("idle"); }}
+                onClick={() => { if (direction !== "across") { pushHistory(); directionChosenRef.current = true; setDirection("across"); setSaveState("idle"); } }}
                 style={{ minHeight: 48, padding: "0 14px", borderRadius: RADIUS.sm, border: "none", cursor: "pointer", fontSize: FONT_SIZES.label, fontWeight: 500, fontFamily: "var(--cb-font)", background: direction === "across" ? accent : "transparent", color: direction === "across" ? at : P.ink, transition: "background-color 200ms var(--cb-ease), color 200ms var(--cb-ease)" }}>
                 Left to right
               </button>
@@ -1360,7 +1511,12 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
           <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, lineHeight: 1.4 }}>You have changes that are not saved yet. Press Save to keep them.</div>
         )}
         {saveState === "saving" && (
-          <div style={{ fontSize: FONT_SIZES.body, color: P.ink2 }}>Saving your diagram…</div>
+          <div style={{ fontSize: FONT_SIZES.body, color: P.ink2 }}>Saving your diagram…{saveNote ? ` ${saveNote}` : ""}</div>
+        )}
+        {saveState === "exportBlocked" && (
+          <div style={{ fontSize: FONT_SIZES.body, color: P.ink2 }}>
+            Export waits until you turn this into a list of steps. A file made now would lose the branches, separate chains, or arrow words this diagram carries.
+          </div>
         )}
         {saveState === "saved" && (
           <div style={{ fontSize: FONT_SIZES.body, color: accent, fontWeight: 500 }}>Saved to your account.</div>
@@ -1394,7 +1550,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button type="button" style={{ ...smallBtnStyle, background: accent, color: at, border: `1px solid ${accent}` }}
-              onClick={() => { const run = pendingLoad.run; setPendingLoad(null); run(); }}>
+              onClick={() => { if (saveInFlightRef.current) return; const run = pendingLoad.run; setPendingLoad(null); run(); }}>
               {pendingLoad.label === "closing" ? "Close without saving" : pendingLoad.label === "leaving" ? "Leave without saving" : "Replace my work"}
             </button>
             <button type="button" style={smallBtnStyle} onClick={() => setPendingLoad(null)}>
@@ -1408,7 +1564,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
       {readOnly && (
         <div className="cb-ds-detail" style={{ background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
           <div style={{ fontSize: FONT_SIZES.body, color: P.ink, lineHeight: 1.5 }}>
-            This diagram was made with an older version of Diagram Studio. It uses branches or words on its arrows. This version works as one list of steps in order, so it cannot keep those parts. It is open for reading only, so nothing gets changed by accident.
+            This diagram was made with an older version of Diagram Studio. It uses branches, separate chains, stray boxes, or words on its arrows. This version works as one list of steps in order, so it cannot keep those parts. It is open for reading only, so nothing gets changed by accident. Export waits until you turn it into a list of steps.
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button type="button" style={{ ...smallBtnStyle, background: accent, color: at, border: `1px solid ${accent}` }}
@@ -1417,7 +1573,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
             </button>
           </div>
           <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, lineHeight: 1.4 }}>
-            This keeps the steps in the order they are in now. Branches, words on arrows, and special boxes will not be kept. If you then save, the saved copy will use the new list instead of the old one.
+            This keeps the steps in the order they are in now. Branches, separate chains, words on arrows, and special boxes will not be kept, and boxes that were not joined will gain arrows between them. If you then save, the saved copy will use the new list instead of the old one.
           </div>
         </div>
       )}
@@ -1462,6 +1618,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
                   setPaperPick(v);
                   if (v === "") return;
                   const paper = eligiblePapers[Number(v)];
+                  setPaperPick("");
                   if (paper) loadPaper(paper);
                 }}
                 style={{ ...fieldStyle, width: "100%", background: P.surface }}
@@ -1516,11 +1673,19 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             {extractNote.sentences.map((sent, i) => {
               const used = (extractNote.used || []).includes(i);
+              const honest = !!fcLabelFromSentence(sent.text);
               return (
                 <div key={i} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <span style={{ flex: "1 1 auto", minWidth: 0, fontSize: FONT_SIZES.label, color: P.ink2, lineHeight: 1.45 }}>{sent.text}</span>
-                  <button type="button" disabled={used || readOnly} onClick={() => addSentenceStep(i)}
-                    style={{ ...smallBtnStyle, flexShrink: 0, opacity: used ? 0.5 : 1 }}>
+                  <span style={{ flex: "1 1 auto", minWidth: 0, fontSize: FONT_SIZES.label, color: P.ink2, lineHeight: 1.45 }}>
+                    {sent.text}
+                    {!honest && (
+                      <span style={{ display: "block", color: P.faint }}>
+                        This sentence cannot be shortened honestly, so it cannot become a step on its own. Write the step in your own words below.
+                      </span>
+                    )}
+                  </span>
+                  <button type="button" disabled={used || readOnly || !honest} onClick={() => addSentenceStep(i)}
+                    style={{ ...smallBtnStyle, flexShrink: 0, opacity: used || !honest ? 0.5 : 1 }}>
                     {used ? "Added" : "Use this as a step"}
                   </button>
                 </div>
@@ -1535,8 +1700,8 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
         <div className={dsPanelD2} style={{ order: isMobile ? 3 : 1, flex: "1 1 auto", minWidth: 0, maxWidth: isMobile ? "none" : "calc(100% - 374px)", background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 14, boxShadow: P.shadowSm, backgroundImage: `radial-gradient(${P.line2} 1px, transparent 1.2px)`, backgroundSize: "22px 22px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
             <button type="button" onClick={fitZoom} style={smallBtnStyle}>Fit whole diagram</button>
-            <button type="button" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.3, Math.round((z - 0.1) * 100) / 100))} style={smallBtnStyle}>Zoom out</button>
-            <span style={{ fontSize: FONT_SIZES.caption, color: P.faint, minWidth: 44, textAlign: "center" }}>{`${Math.round(zoom * 100)}%`}</span>
+            <button type="button" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.1, Math.round((z - 0.1) * 100) / 100))} style={smallBtnStyle}>Zoom out</button>
+            <span style={{ fontSize: FONT_SIZES.caption, color: P.faint, minWidth: 44, textAlign: "center" }}>{`${Math.round(displayScale * 100)}%`}</span>
             <button type="button" aria-label="Zoom in" onClick={() => setZoom((z) => Math.min(2, Math.round((z + 0.1) * 100) / 100))} style={smallBtnStyle}>Zoom in</button>
           </div>
           {acrossTooSmall && (
@@ -1656,6 +1821,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
                     value={step.detail}
                     onChange={(e) => updateStep(step.id, { detail: e.target.value })}
                     aria-label={`Step ${i + 1} detail`}
+                    maxLength={2000}
                     placeholder="The full sentence this step came from, or your own note"
                     disabled={readOnly}
                     style={{ ...fieldStyle, width: "100%", fontSize: 16, background: P.surface }}
@@ -1721,7 +1887,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
 
   if (dialog) {
     return (
-      <Dialog label="Diagram Studio" onClose={requestClose} width={1240} panelStyle={{ background: P.surface, color: P.ink }} initialFocus={topFocusRef}>
+      <Dialog label="Diagram Studio" onClose={requestClose} onEscape={() => { if (exportOpen) setExportOpen(false); else requestClose(); }} width={1240} panelStyle={{ background: P.surface, color: P.ink }} initialFocus={topFocusRef}>
         <div ref={topFocusRef} tabIndex={-1} style={{ overflowY: "auto", padding: 20, minHeight: 0, outline: "none" }}>
           {content}
         </div>

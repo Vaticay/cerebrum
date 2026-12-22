@@ -96,8 +96,12 @@ await test("both retry builders still build with no argument", () => {
 await test("handler hands the active structure to both retry builders", () => {
   assert.ok(src.includes("buildQualityRetrySystemPrompt({ structure: ACTIVE_STRUCTURE })"),
     "quality retry call site does not pass ACTIVE_STRUCTURE");
-  assert.ok(src.includes("buildCitationRetrySystemPrompt({ structure: ACTIVE_STRUCTURE })"),
-    "citation retry call site does not pass ACTIVE_STRUCTURE");
+  // 2026-12-22, afternoon retrieval gaps: the citation retry
+  // rides the compact messages, whose system prompt already
+  // carries the active structure, instead of rebuilding a
+  // larger full evidence prompt the legs had already refused.
+  assert.ok(src.includes("buildCitationRetryMessages(compactMessages"),
+    "citation retry does not ride the compact messages");
 });
 
 await test("every extractive call site passes the mode in ctx", () => {

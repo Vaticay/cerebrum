@@ -903,7 +903,7 @@ await test("regression pin: the search empty state structure and honesty copy ar
   const noFallbackBody = "No paper cleared the relevance bar, and no fallback answer could be built from the papers on that run.";
   assert.ok(appSrc.includes(noSourcesBody), "the no sources honesty sentence changed");
   assert.ok(appSrc.includes(noFallbackBody), "the no fallback honesty sentence changed");
-  assert.ok(appSrc.indexOf("<AnswerDiagnostics") < at, "the audit trail must render ahead of the empty state card");
+  assert.ok(appSrc.indexOf("<AnswerDiagnostics t={t}") > at, "the audit trail must still render in the answer view, below the answer since the Dec 22 clutter wave");
   assert.ok(card.includes('actions={[{ label: "Search again", primary: true, onClick: retrySearch }]}'), "the empty state retry action changed");
   assert.ok(appSrc.slice(at, at + 900).includes("<QueryRetryForm"), "the empty state lost its restate the question form");
 });

@@ -25,21 +25,14 @@
  * A record that genuinely has no DOI exports an empty DOI field.
  */
 
-/* The record's DOI as the bare identifier, or "". Same normalization
- * the app applies everywhere (normalizeSourceDoi in CerebrumApp.jsx,
- * doiOf in exportExcel.js): strip a doi.org prefix and trailing
- * punctuation, then require the 10.registrant shape. */
+import { recordDoiBare } from "./doiNormalize.js";
+
+/* The record's DOI as the bare identifier, or "". The shared
+ * DOI rule (src/doiNormalize.js): every written form reads as
+ * the same paper, the doi field first, with a doi.org URL mined
+ * as the backstop for records saved before the field existed. */
 export function citationDoiOf(source) {
-  const s = source || {};
-  const fromField = String(s.doi || s.DOI || "")
-    .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "").replace(/\/+$/, "").trim().replace(/[.,;:!?)\]]+$/, "");
-  if (/^10\.\d{4,9}\//.test(fromField)) return fromField;
-  const m = String(s.url || "").match(/doi\.org\/(.+)$/i);
-  if (m && m[1]) {
-    const fromUrl = m[1].replace(/\/+$/, "").trim().replace(/[.,;:!?)\]]+$/, "");
-    if (/^10\.\d{4,9}\//i.test(fromUrl)) return fromUrl;
-  }
-  return "";
+  return recordDoiBare(source);
 }
 
 /* Already stored shredded authors (2026-12-15): RIS imports used

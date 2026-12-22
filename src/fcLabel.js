@@ -33,13 +33,16 @@
  * same chart.
  */
 
+/* Suggest and indicate leads are not filler. They are the hedge,
+   and stripping them turns a hedged finding into a plain claim in
+   the box (Dec 22 lane A, medium 9). Found and showed are stronger
+   verbs, so those leads still strip. */
 const LEAD_FILLER_RES = [
-  /^(?:the|this|these|those)\s+(?:study|studies|trial|trials|data|evidence|analysis|analyses|review|meta-analysis|findings|results)\s+(?:found|showed|show|indicate[sd]?|suggest(?:s|ed)?|demonstrate[sd]?|reveal[ed]?|confirm[ed]?|report[ed]?)\s+that\s+/i,
-  /^(?:researchers?|authors?|investigators?|scientists?|clinicians?)\s+(?:found|observed|reported|concluded|showed|demonstrate[sd]?|suggest(?:s|ed)?|note[sd]?)\s+that\s+/i,
+  /^(?:the|this|these|those)\s+(?:study|studies|trial|trials|data|evidence|analysis|analyses|review|meta-analysis|findings|results)\s+(?:found|showed|show|demonstrate[sd]?|reveal[ed]?|confirm[ed]?|report[ed]?)\s+that\s+/i,
+  /^(?:researchers?|authors?|investigators?|scientists?|clinicians?)\s+(?:found|observed|reported|concluded|showed|demonstrate[sd]?|note[sd]?)\s+that\s+/i,
   /^it\s+was\s+(?:found|observed|shown|reported|concluded|demonstrate[sd]?)\s+that\s+/i,
   /^(?:in\s+summary|overall|in\s+conclusion|taken\s+together|collectively|in\s+short)[,:]?\s+/i,
-  /^(?:these|those|the)\s+findings\s+suggest\s+that\s+/i,
-  /^this\s+(?:suggests?|indicates?|means?|implies?|demonstrates?)\s+that\s+/i,
+  /^this\s+(?:means?|demonstrates?)\s+that\s+/i,
   /* Sequence words are redundant on the canvas — the step numeral kicker
      already owns the ordering. */
   /^(?:first|next|then|after that|finally|lastly)[,:]?\s+/i,
@@ -226,21 +229,44 @@ const CITE_RE = /\[(\d+(?:\s*[-–—]\s*\d+)?(?:\s*,\s*\d+(?:\s*[-–—]\s*\d+
 
 /* Citation indices a piece of text carried, ranges expanded.
    A range wider than a hundred papers is capped at a hundred
-   entries so a corrupt marker cannot blow up the step. */
-function fcParseCites(rawStr) {
+   entries so a corrupt marker cannot blow up the step. A reversed
+   range keeps its two endpoints only, never the papers between
+   them, because the answer never cited those. When the caller
+   knows how many sources exist, a bracketed number past that
+   count is not a citation at all, so a year in brackets stays in
+   the step text where it belongs (Dec 22 lane A, medium 11). */
+function fcCiteBracketOk(inner, maxCite) {
+  if (!Number.isInteger(maxCite) || maxCite <= 0) return true;
+  return inner.split(",").every((part) =>
+    part.split(/[-–—]/).every((x) => {
+      const n = parseInt(x.trim(), 10);
+      return n >= 1 && n <= maxCite;
+    }));
+}
+function fcParseCites(rawStr, maxCite) {
   const cites = [];
   for (const m of String(rawStr || "").matchAll(CITE_RE)) {
+    if (!fcCiteBracketOk(m[1], maxCite)) continue;
     for (const part of m[1].split(",")) {
       const bits = part.split(/[-–—]/).map((x) => parseInt(x.trim(), 10));
       if (!bits.length || !(bits[0] > 0)) continue;
-      const lo = Math.min(bits[0], bits[1] || bits[0]);
-      const hi = Math.min(Math.max(bits[0], bits[1] || bits[0]), lo + 99);
-      for (let n = lo; n <= hi && cites.length < 100; n += 1) {
+      if (bits.length > 1 && bits[1] > 0 && bits[1] < bits[0]) {
+        for (const n of bits) {
+          if (!cites.includes(n) && cites.length < 100) cites.push(n);
+        }
+        continue;
+      }
+      const hi = Math.min(bits[1] || bits[0], bits[0] + 99);
+      for (let n = bits[0]; n <= hi && cites.length < 100; n += 1) {
         if (!cites.includes(n)) cites.push(n);
       }
     }
   }
   return cites;
+}
+function fcStripCites(rawStr, maxCite) {
+  return String(rawStr || "").replace(CITE_RE, (whole, inner) =>
+    fcCiteBracketOk(inner, maxCite) ? "" : whole);
 }
 
 /**
@@ -248,7 +274,8 @@ function fcParseCites(rawStr) {
  * { text, cites } where cites are the 1-based citation indices the step
  * carried (deduped, in order of appearance).
  */
-export function fcExtractSteps(text, maxSteps = 7) {
+export function fcExtractSteps(text, maxSteps = 7, sourceCount) {
+  const maxCite = Number.isInteger(sourceCount) && sourceCount > 0 ? sourceCount : undefined;
   const clean = String(text || "")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/^#{1,4}\s+/gm, "");
@@ -256,9 +283,8 @@ export function fcExtractSteps(text, maxSteps = 7) {
   const seen = new Set();
   const push = (raw) => {
     const rawStr = String(raw || "");
-    const cites = fcParseCites(rawStr);
-    const s = rawStr
-      .replace(CITE_RE, "")
+    const cites = fcParseCites(rawStr, maxCite);
+    const s = fcStripCites(rawStr, maxCite)
       .replace(/\s+/g, " ")
       .trim()
       .replace(/[.;:]+$/, "");
@@ -268,15 +294,22 @@ export function fcExtractSteps(text, maxSteps = 7) {
     }
   };
 
-  // Pass 1: explicit list items.
+  /* Pass 1: explicit list items. A list under a references heading
+     is the papers themselves, not the process, so drafting stops
+     there instead of turning citations into steps (medium 8). */
+  let inReferences = false;
   for (const ln of clean.split("\n")) {
+    if (/^\s*(references|bibliography|sources cited)\s*:?\s*$/i.test(ln)) inReferences = true;
+    if (inReferences) continue;
     const m = ln.match(/^\s*(?:\d{1,2}[.)]|[-•*–])\s+(.+)$/);
     if (m) push(m[1]);
     if (steps.length >= maxSteps) break;
   }
   // Pass 2: sequence markers ("First, … Then, …").
   if (steps.length < 2) {
-    const seqRe = /(?:^|[.!?]\s+)(first|next|then|after that|finally|lastly)[,:]?\s+([^.!?]{12,140})/gi;
+    /* Decimal aware: a point between digits is part of a number,
+       never the end of the step, so a dose keeps its fraction. */
+    const seqRe = /(?:^|[.!?]\s+)(first|next|then|after that|finally|lastly)[,:]?\s+((?:[^.!?]|\.(?=\d)){12,140})/gi;
     let m;
     while ((m = seqRe.exec(clean)) && steps.length < maxSteps) push(m[2]);
   }
@@ -365,9 +398,32 @@ function fcIdField(v, fallback) {
   return fallback;
 }
 
+/* Every citation a step carried, cleaned to whole paper numbers.
+   The box grounds to one paper, but the record keeps them all, so
+   a second paper that qualifies the step is never dropped in
+   silence (Dec 22 lane A, medium 11). */
+function fcCitesField(v) {
+  if (!Array.isArray(v)) return undefined;
+  const out = [];
+  for (const n of v) {
+    if (Number.isInteger(n) && n >= 1 && !out.includes(n) && out.length < 100) out.push(n);
+  }
+  return out.length ? out : undefined;
+}
+
+/* A paper record counts only when it names something a reader can
+   check: a title, a DOI, or a URL. An index landing on a null or
+   empty record grounds nothing (medium 12). */
+export function fcSourceRecordOk(source) {
+  if (!source || typeof source !== "object") return false;
+  return ["title", "doi", "url"].some(
+    (k) => typeof source[k] === "string" && source[k].trim().length > 0);
+}
+
 export function fcStepFromNode(n, fallbackId) {
   const sourceIdx = fcSourceIdxField(n && n.sourceIdx);
   const type = fcCoerceStepType(n && n.type);
+  const cites = fcCitesField(n && n.cites);
   return {
     id: fcIdField(n && n.id, fcIdField(fallbackId, "step")),
     label: fcStringField(n && n.label),
@@ -375,6 +431,7 @@ export function fcStepFromNode(n, fallbackId) {
     type: type === "evidence" && sourceIdx === undefined ? "process" : type,
     detail: fcStringField(n && n.detail),
     sourceIdx,
+    ...(cites ? { cites } : {}),
   };
 }
 
@@ -426,7 +483,8 @@ export function fcStepsFromChart(chart, makeId) {
   for (const root of roots) visit(root);
   const rest = all.filter((n) => !visited.has(n)).sort(byPos);
   for (const n of rest) ordered.push(n);
-  const sourceCount = fcChartSources(chart).length;
+  const chartSources = fcChartSources(chart);
+  const sourceCount = chartSources.length;
   const steps = ordered
     .filter((n) => n.type !== "start" && n.type !== "end")
     .map((n) => fcStepFromNode(n, makeId ? makeId() : undefined));
@@ -435,7 +493,8 @@ export function fcStepsFromChart(chart, makeId) {
     /* A source index that does not resolve inside the chart own
        sources grounds nothing: the step loads plain and the stale
        index is dropped rather than pointing at the wrong paper. */
-    if (step.sourceIdx !== undefined && step.sourceIdx >= sourceCount) {
+    if (step.sourceIdx !== undefined
+        && (step.sourceIdx >= sourceCount || !fcSourceRecordOk(chartSources[step.sourceIdx]))) {
       step.sourceIdx = undefined;
       if (step.type === "evidence") step.type = "process";
     }
@@ -506,6 +565,14 @@ export function fcChartNeedsConversion(chart) {
   }
   if (Object.values(outCount).some((c) => c > 1)) return true;
   if (Object.values(inCount).some((c) => c > 1)) return true;
+  /* A Start box with an arrow into it, or an End box with an arrow
+     out of it, sits in the middle of the chain. The step list drops
+     terminals, so saving would draw an arrow across the dropped
+     box that nobody drew (Dec 22 lane A, high 2). */
+  for (const n of nodes) {
+    if (n.type === "start" && (inCount[n.id] || 0) > 0) return true;
+    if (n.type === "end" && (outCount[n.id] || 0) > 0) return true;
+  }
   /* A cycle is structure the step list cannot hold. Kahn walk:
      nodes left with incoming edges after peeling roots sit on one. */
   const queue = [...ids].filter((id) => indegree.get(id) === 0);
@@ -517,22 +584,52 @@ export function fcChartNeedsConversion(chart) {
       if (indegree.get(next) === 0) queue.push(next);
     }
   }
-  return peeled < ids.size;
+  if (peeled < ids.size) return true;
+  /* Separate chains and stray boxes are structure too. The step
+     list joins every box in order, so two components would gain an
+     arrow between them on save or export. More than one connected
+     component opens read only, like a branch already does. */
+  if (ids.size > 1) {
+    const undirected = new Map([...ids].map((id) => [id, []]));
+    for (const e of edges) {
+      undirected.get(String(e.from)).push(String(e.to));
+      undirected.get(String(e.to)).push(String(e.from));
+    }
+    const seen = new Set();
+    const stack = [[...ids][0]];
+    while (stack.length) {
+      const id = stack.pop();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      for (const next of undirected.get(id)) stack.push(next);
+    }
+    if (seen.size < ids.size) return true;
+  }
+  return false;
 }
 
 /* Split source text into plain sentences, keeping the citation
    indices each sentence carried. Used to show the user the exact
    text an extraction worked from when it found too little. */
-export function fcSplitSentences(text) {
+export function fcSplitSentences(text, sourceCount) {
+  const maxCite = Number.isInteger(sourceCount) && sourceCount > 0 ? sourceCount : undefined;
+  /* Abbreviations carry points that end no sentence. Park them
+     behind a placeholder while splitting, then restore them, so
+     the picker offers whole sentences instead of fragments. List
+     markers come off first for the same reason (medium 10). */
+  const ABBREV_RE = /\b(e\.g|i\.e|fig|figs|dr|mr|mrs|ms|prof|vs|approx|no|vol|pp|al)\./gi;
   const clean = String(text || "")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/^#{1,4}\s+/gm, "")
+    .replace(/^\s*(?:\d{1,2}[.)]|[-•*])\s+/gm, "")
+    .replace(ABBREV_RE, (m) => m.replace(/\./g, "\u0001"))
     .replace(/\n+/g, " ");
   const out = [];
   const parts = clean.split(/(?<=[.!?])\s+/);
   for (const part of parts) {
-    const cites = fcParseCites(part);
-    const s = String(part).replace(CITE_RE, "").replace(/\s+/g, " ").trim().replace(/[.;:]+$/, "");
+    const restored = part.replace(/\u0001/g, ".");
+    const cites = fcParseCites(restored, maxCite);
+    const s = fcStripCites(restored, maxCite).replace(/\s+/g, " ").trim().replace(/[.;:]+$/, "");
     if (s.length >= 8) out.push({ text: s, cites });
   }
   return out;
@@ -573,7 +670,8 @@ export function fcBuildChain(steps, direction, makeNode, sources) {
     const label = fcStringField(step.label);
     const detail = fcStringField(step.detail);
     let sourceIdx = fcSourceIdxField(step.sourceIdx);
-    if (sourceCount !== null && sourceIdx !== undefined && sourceIdx >= sourceCount) {
+    if (sourceCount !== null && sourceIdx !== undefined
+        && (sourceIdx >= sourceCount || !fcSourceRecordOk(sources[sourceIdx]))) {
       sourceIdx = undefined;
     }
     let type = fcCoerceStepType(step.type);
@@ -582,10 +680,13 @@ export function fcBuildChain(steps, direction, makeNode, sources) {
     const extra = {};
     if (detail) extra.detail = detail;
     if (sourceIdx !== undefined) extra.sourceIdx = sourceIdx;
+    const cites = fcCitesField(step.cites);
+    if (cites) extra.cites = cites;
     const across = direction === "across";
     const node = makeNode(type, across ? cursor : 420, across ? 120 : cursor, label, extra);
     node.type = type;
     if (sourceIdx === undefined) delete node.sourceIdx;
+    if (!cites) delete node.cites;
     /* Duplicate step ids still build distinct nodes, so the chain
        edge joins two steps instead of pointing at itself. */
     let nodeId = "dsn-" + fcIdField(step.id, `step${i + 1}`);
