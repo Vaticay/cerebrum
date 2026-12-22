@@ -870,6 +870,9 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
   const [extractNote, setExtractNote] = useState(boot.note);
   const [readOnly, setReadOnly] = useState(boot.readOnly);
   const [zoom, setZoom] = useState(1);
+  /* Until the reader zooms by hand, the picture opens fitted to
+     its frame. A load or a direction change hands fitting back. */
+  const zoomTouchedRef = useRef(false);
   const canvasBoxRef = useRef(null);
   const saveInFlightRef = useRef(false);
   const exportWrapRef = useRef(null);
@@ -931,7 +934,10 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
   const built = dsBuild(steps, direction, activeSources);
   const nodes = built.nodes;
   const edges = built.edges;
-  const bounds = fcBounds(nodes, 48);
+  /* Phone pad is 16 a side, not 48 (next8 lane D, Dec 22 2026).
+     At 320 the old pad drew a 296 wide picture inside a 258 wide
+     panel, so its right edge sat at x327 in a clipped frame. */
+  const bounds = fcBounds(nodes, isMobile ? 16 : 48);
   const selectedStep = steps.find((s) => s.id === selectedId) || null;
   const selectedSource = selectedStep && typeof selectedStep.sourceIdx === "number" && Array.isArray(activeSources)
     ? activeSources[selectedStep.sourceIdx] || null
@@ -997,6 +1003,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
     historyCoalesceRef.current = { key: "", at: 0 };
     setReadOnly(snap.readOnly);
     setSelectedId(snap.steps.length ? snap.steps[0].id : null);
+    zoomTouchedRef.current = false;
     setExtractNote(snap.extractNote || null);
     if (snap.baseline != null) baselineRef.current = snap.baseline;
     setSaveState("idle");
@@ -1046,6 +1053,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
     storedDirectionRef.current = nextStoredDirection;
     directionChosenRef.current = false;
     const nextReadOnly = !!opts.readOnly;
+    zoomTouchedRef.current = false;
     setSteps(next);
     setTitle(opts.title || "");
     setActiveSources(nextSources);
@@ -1342,6 +1350,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
   };
 
   const fitZoom = () => {
+    zoomTouchedRef.current = true;
     const box = canvasBoxRef.current;
     const w = box ? box.clientWidth : 0;
     if (!w || !bounds.w) return;
@@ -1373,9 +1382,29 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
     } else if (tr.mode === "pinch" && e.touches.length === 2) {
       const a = e.touches[0], b = e.touches[1];
       const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-      if (tr.d > 0) setZoom(Math.min(2, Math.max(0.1, tr.z * (d / tr.d))));
+      if (tr.d > 0) { zoomTouchedRef.current = true; setZoom(Math.min(2, Math.max(0.1, tr.z * (d / tr.d)))); }
     }
   };
+
+  /* Opening fit (next8 lane D, Dec 22 2026): a loaded diagram
+     wider than its frame opened at 100 percent with its right
+     side cut off, and only the Fit button said so. Until the
+     reader zooms by hand, the zoom fits the frame width, capped
+     at 100 percent so a small diagram never blows up. */
+  useEffect(() => {
+    if (!steps.length || !bounds.w) return undefined;
+    const applyFit = () => {
+      if (zoomTouchedRef.current) return;
+      const box = canvasBoxRef.current;
+      const w = box ? box.clientWidth : 0;
+      if (!w) return;
+      const fit = Math.min(1, w / bounds.w);
+      setZoom((z) => (Math.abs(z - fit) < 0.005 ? z : fit));
+    };
+    applyFit();
+    window.addEventListener("resize", applyFit);
+    return () => window.removeEventListener("resize", applyFit);
+  }, [bounds.w, steps.length, direction, isMobile]);
 
   /* The canvas draws at the zoom it claims. A fixed wide floor
      used to override zoom out and Fit on a phone, so the percent
@@ -1497,12 +1526,12 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
             {!isMobile && <span style={groupLabelStyle}>Arrange</span>}
             <div role="group" aria-label="Which way the steps run" style={{ display: "inline-flex", border: `1px solid ${P.line2}`, borderRadius: RADIUS.sm, padding: 3, gap: 2 }}>
               <button type="button" aria-pressed={direction === "down"}
-                onClick={() => { if (direction !== "down") { pushHistory(); directionChosenRef.current = true; setDirection("down"); setSaveState("idle"); } }}
+                onClick={() => { if (direction !== "down") { pushHistory(); directionChosenRef.current = true; zoomTouchedRef.current = false; setDirection("down"); setSaveState("idle"); } }}
                 style={{ minHeight: 48, padding: "0 14px", borderRadius: RADIUS.sm, border: "none", cursor: "pointer", fontSize: FONT_SIZES.label, fontWeight: 500, fontFamily: "var(--cb-font)", background: direction === "down" ? accent : "transparent", color: direction === "down" ? at : P.ink, transition: "background-color 200ms var(--cb-ease), color 200ms var(--cb-ease)" }}>
                 Top to bottom
               </button>
               <button type="button" aria-pressed={direction === "across"}
-                onClick={() => { if (direction !== "across") { pushHistory(); directionChosenRef.current = true; setDirection("across"); setSaveState("idle"); } }}
+                onClick={() => { if (direction !== "across") { pushHistory(); directionChosenRef.current = true; zoomTouchedRef.current = false; setDirection("across"); setSaveState("idle"); } }}
                 style={{ minHeight: 48, padding: "0 14px", borderRadius: RADIUS.sm, border: "none", cursor: "pointer", fontSize: FONT_SIZES.label, fontWeight: 500, fontFamily: "var(--cb-font)", background: direction === "across" ? accent : "transparent", color: direction === "across" ? at : P.ink, transition: "background-color 200ms var(--cb-ease), color 200ms var(--cb-ease)" }}>
                 Left to right
               </button>
@@ -1622,9 +1651,12 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
         </div>
       )}
 
-      {/* Source choices, the Start group of the toolbar */}
+      {/* Source choices, the Start group of the toolbar. It waits
+          under the picture (next8 lane D, Dec 22 2026). Loaded,
+          its four buttons held the first screen and the diagram
+          sat under the fold at 320. */}
       {!dialog && (
-        <div className={dsPanelD1} style={{ display: "flex", flexDirection: "column", gap: 10, order: studioEmpty ? 3 : 0 }}>
+        <div className={dsPanelD1} style={{ display: "flex", flexDirection: "column", gap: 10, order: studioEmpty ? 3 : 2 }}>
           <span style={groupLabelStyle}>Start</span>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {!studioEmpty && (
@@ -1707,7 +1739,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
       {/* Extraction found too little: say so, show the source text, and
           let the user pick sentences from it as steps. */}
       {extractNote && (
-        <div className="cb-ds-detail" style={{ background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 14, display: "flex", flexDirection: "column", gap: 10, order: studioEmpty ? 1 : 0 }}>
+        <div className="cb-ds-detail" style={{ background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 14, display: "flex", flexDirection: "column", gap: 10, order: 1 }}>
           <div style={{ fontSize: FONT_SIZES.body, color: P.ink, lineHeight: 1.5 }}>
             {steps.length === 0
               ? "We could not find any steps in this text. It may be written as long sentences with no list. The text is below. Press Use this as a step next to any sentence you want in your diagram."
@@ -1742,14 +1774,14 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
       )}
 
       {/* Main area */}
-      <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", flexWrap: isMobile ? "wrap" : "nowrap", gap: 14, alignItems: "stretch", order: studioEmpty ? 2 : 0 }}>
+      <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", flexWrap: isMobile ? "wrap" : "nowrap", gap: 14, alignItems: "stretch", order: studioEmpty ? 2 : 1 }}>
         <div className={dsPanelD2} style={{ order: 1, flex: "1 1 auto", minWidth: 0, width: isMobile ? "100%" : undefined, maxWidth: isMobile ? "100%" : "calc(100% - 374px)", boxSizing: "border-box", background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 14, boxShadow: P.shadowSm, backgroundImage: `radial-gradient(${P.line2} 1px, transparent 1.2px)`, backgroundSize: "22px 22px" }}>
           {!studioEmpty && (
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
             <button type="button" onClick={fitZoom} style={smallBtnStyle}>Fit whole diagram</button>
-            <button type="button" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.1, Math.round((z - 0.1) * 100) / 100))} style={smallBtnStyle}>Zoom out</button>
+            <button type="button" aria-label="Zoom out" onClick={() => { zoomTouchedRef.current = true; setZoom((z) => Math.max(0.1, Math.round((z - 0.1) * 100) / 100)); }} style={smallBtnStyle}>Zoom out</button>
             <span style={{ fontSize: FONT_SIZES.caption, color: P.faint, minWidth: 44, textAlign: "center" }}>{`${Math.round(displayScale * 100)}%`}</span>
-            <button type="button" aria-label="Zoom in" onClick={() => setZoom((z) => Math.min(2, Math.round((z + 0.1) * 100) / 100))} style={smallBtnStyle}>Zoom in</button>
+            <button type="button" aria-label="Zoom in" onClick={() => { zoomTouchedRef.current = true; setZoom((z) => Math.min(2, Math.round((z + 0.1) * 100) / 100)); }} style={smallBtnStyle}>Zoom in</button>
           </div>
           )}
           {acrossTooSmall && (
@@ -1757,7 +1789,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
               <span style={{ fontSize: FONT_SIZES.body, color: P.ink2, lineHeight: 1.45 }}>
                 {`This diagram runs left to right, and at this size its words are about ${Math.max(1, Math.round(labelPx))} px tall, too small to read. Zoom in or switch it to Top to bottom.`}
               </span>
-              <button type="button" onClick={() => setZoom((z) => Math.min(2, z * 1.5))} style={smallBtnStyle}>Zoom in</button>
+              <button type="button" onClick={() => { zoomTouchedRef.current = true; setZoom((z) => Math.min(2, z * 1.5)); }} style={smallBtnStyle}>Zoom in</button>
             </div>
           )}
           <div ref={canvasBoxRef} onTouchStart={onCanvasTouchStart} onTouchMove={onCanvasTouchMove} style={{ overflow: "auto", overscrollBehavior: "contain", touchAction: "none", maxHeight: isMobile ? "62vh" : "76vh" }}>
@@ -1938,7 +1970,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
       )}
       </div>
       {isMobile && !studioEmpty && (
-        <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, lineHeight: 1.4 }}>
+        <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, lineHeight: 1.4, order: 3 }}>
           {quotaLine}
         </div>
       )}

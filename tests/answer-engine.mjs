@@ -1216,8 +1216,8 @@ test("synthesis adapters keep the abort armed through the body read", () => {
     const start = apiSrc.indexOf(fnName);
     assert.ok(start > 0, fnName + "not found");
     // Strip line comments so the check sees code, not prose about the fix.
-    const body = apiSrc.slice(start, start + 4000).replace(/\/\/[^\n]*/g, "");
-    const fetchIdx = body.indexOf("await fetch(");
+    const body = apiSrc.slice(start, start + 9000).replace(/\/\/[^\n]*/g, "");
+    const fetchIdx = Math.max(body.indexOf("await fetch("), body.indexOf("return fetch("));
     const jsonIdx = body.indexOf("await r.json()");
     assert.ok(fetchIdx > 0 && jsonIdx > fetchIdx, fnName + ": fetch/json structure changed");
     assert.ok(
@@ -1243,7 +1243,7 @@ test("pre-work fetchers keep the abort armed through the body read", () => {
     assert.ok(start > 0, fnName + " not found");
     // Strip line comments so the check sees code, not prose about the fix.
     const body = apiSrc.slice(start, start + 6000).replace(/\/\/[^\n]*/g, "");
-    const fetchIdx = body.indexOf("await fetch(");
+    const fetchIdx = Math.max(body.indexOf("await fetch("), body.indexOf("return fetch("));
     assert.ok(fetchIdx > 0, fnName + ": fetch structure changed");
     // Find the body-read: r.json(), res.json(), res.text()
     const readIdx = Math.min(

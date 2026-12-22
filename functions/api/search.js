@@ -444,11 +444,19 @@ export function compatLegTimeoutMs(label, waveTimeoutMs) {
  * reasoning models: they spend completion tokens reasoning before any
  * visible response exists, so the flat 2048 cap could be consumed
  * entirely by reasoning and the leg failed "response too short" with a
- * healthy provider behind it. gpt-oss legs get double the cap; every
- * other Workers AI model keeps 2048. */
+ * healthy provider behind it. The headroom has to sit ABOVE the
+ * answer budget, not in a cap the answer budget already sits under:
+ * a medium answer asks 1,800 tokens, the old min(1800, 4096) handed
+ * the leg 1,800, and reasoning ate the answer on the 2026-12-22
+ * fingers probe (wave 5, response too short at 2,257 ms). Gpt oss
+ * legs now get double the answer budget up to 4,096; every other
+ * Workers AI model keeps the answer budget up to 2,048. */
 export function cfCompletionBudget(model, maxTok) {
-  const cap = /^@cf\/openai\/gpt-oss/.test(String(model || "")) ? 4096 : 2048;
-  return Math.min(maxTok, cap);
+  const want = Math.max(0, Math.floor(Number(maxTok) || 0));
+  if (/^@cf\/openai\/gpt-oss/.test(String(model || ""))) {
+    return Math.min(want * 2, 4096);
+  }
+  return Math.min(want, 2048);
 }
 
 /* Delayed rescue shape (fleet hardening, 2026-10-13). When every wave
@@ -765,6 +773,47 @@ export function rescueDeadlineFor(requestDeadlineMs, factCheckOn) {
  * time, never as sources that answered with zero. */
 export const POST_RETRIEVAL_PREP_MS = 1500;
 export const MIN_RETRIEVAL_SLICE_MS = 1500;
+/* VALIDATION TIME BUDGET (2026-12-22, next8 Lane A). The retrieval
+ * slice above only guarantees wave 1 its window if everything
+ * between retrieval and wave 1 fits POST_RETRIEVAL_PREP_MS, but the
+ * validation stage carried a flat 6,000 ms budget anchored to
+ * nothing. On the f6bda1d fingers and spicy probes validation
+ * spent 4,222 and 4,547 ms failing open, wave 1 opened with under
+ * MIN_WAVE_WINDOW_MS left and never fired, waves 2 and 3 went with
+ * it, and only the rescue pair and the final sweep trio raced a
+ * fleet whose wave 2 bench never got a turn. Validation is
+ * advisory over gate cleared papers, so its budget is now derived
+ * from the same landmarks as the slice: the stage ends early
+ * enough that post validation prep plus a full wave window still
+ * fit before the synthesis deadline, capped at the old 6,000 ms.
+ * Under VALIDATION_MIN_BUDGET_MS no leg gets a real chance and
+ * the stage fails open at once, labeled, instead of burning the
+ * window proving it. */
+export const VALIDATION_STAGE_MAX_MS = 6000;
+export const VALIDATION_MIN_BUDGET_MS = 800;
+export function validationStageBudgetMs(nowMs, requestDeadlineMs, factCheckOn) {
+  const now = Number(nowMs);
+  if (!Number.isFinite(now)) return VALIDATION_STAGE_MAX_MS;
+  const latestEnd = synthesisDeadlineFor(now, requestDeadlineMs, factCheckOn)
+    - MIN_WAVE_WINDOW_MS - POST_RETRIEVAL_PREP_MS;
+  return Math.max(0, Math.min(VALIDATION_STAGE_MAX_MS, Math.floor(latestEnd - now)));
+}
+/* BRIEF AFFORDABILITY (2026-12-22, next8 Lane A): the evidence
+ * brief is speculative spend ahead of wave 2, three extraction
+ * calls on a wave 2 model. Its old gate asked only that more
+ * than the tail reserve remained, and each extraction retried a
+ * transient refusal three times, so a rate limited brief leg
+ * burned up to nine synthesis subrequests and wave 2 planned
+ * against an empty ledger, every leg a budget skip. The brief
+ * now runs single attempt and starts only when the tail reserve,
+ * its own three calls, and a minimum wave 2 breadth all stay
+ * funded after it. */
+export const BRIEF_EXTRACTION_CALLS = 3;
+export const BRIEF_WAVE2_MIN_LEGS = 4;
+export function briefAffordable(remaining) {
+  return Math.floor(Number(remaining) || 0)
+    >= SUBREQUEST_TAIL_RESERVE + BRIEF_EXTRACTION_CALLS + BRIEF_WAVE2_MIN_LEGS;
+}
 export function retrievalDeadlineFor(requestStartMs, requestDeadlineMs, factCheckOn) {
   return synthesisDeadlineFor(requestStartMs, requestDeadlineMs, factCheckOn)
     - MIN_WAVE_WINDOW_MS - POST_RETRIEVAL_PREP_MS;
@@ -3677,6 +3726,13 @@ export function isNonLiterature(p) {
 // changes stored panels, so warm rows from before this
 // wave stop serving. Old rows orphaned, never deleted,
 // answer key only.
+// v62 (2026-12-22, next8 Lane A): validation time is anchored
+// to the synthesis deadline so wave 1 keeps its window, gpt oss
+// Workers AI legs get reasoning headroom above the answer
+// budget, and a payload refusal retries slim once, so answers
+// that shipped extractive can ship written and warm rows from
+// before this wave stop serving. Old rows orphaned, never
+// deleted, answer key only.
 // v61 (2026-12-22, next7): the foot bridge gains the
 // peroneal posture vocabulary and an answer the claim
 // check leaves with no cited source degrades instead of
@@ -3688,7 +3744,11 @@ export function isNonLiterature(p) {
 // plan change answer text, so warm rows from before
 // this wave stop serving. Old rows orphaned, never
 // deleted, answer key only.
-const CACHE_SCHEMA_VERSION = "v61";
+// v62 (2026-12-22, next8): validation budget anchored
+// to the synthesis deadline so wave 1 opens, fingers
+// pattern papers leave the shelf, and nine fresh batch
+// topics gain bridges, so warm rows stop serving.
+const CACHE_SCHEMA_VERSION = "v62";
 
 // The canonical scholarly source list's display names, comma
 // joined, derived from functions/lib/product.js (2026-10-14,
@@ -5133,9 +5193,20 @@ const CONCEPT_GROUPS = [
   // literatures alone. Asker variants share a word with the
   // head phrase so the bridge picker skips them and takes the
   // field names.
+  // Next8 Lane C: bare eyes water, eyes sting, and eyes
+  // tear up left this group. Live, why do my eyes water
+  // when wind blows in my face resolved the onion group
+  // on eyes water alone, retrieval sent lachrymatory
+  // factor, and the answer served none with 75 gathered.
+  // Every asker phrase here now names the onion or the
+  // cutting, the spicy nose rekey in the same shape. A
+  // wind question keeps its own tearing literature.
   ["make your eyes water", "lachrymatory factor",
-   "syn-propanethial s-oxide", "eyes water", "eyes sting",
-   "eyes tear up", "lachrymatory volatiles", "onion lachrymator"],
+   "syn-propanethial s-oxide", "eyes water when you cut",
+   "onions make your eyes", "cutting onions eyes",
+   "eyes sting when cutting onions",
+   "eyes sting and water", "chop an onion",
+   "lachrymatory volatiles", "onion lachrymator"],
   ["paws in and out", "kneading behaviour",
    "forelimb treading", "with her paws", "with his paws",
    "kneading behavior", "cat kneading", "cats kneading", "kneading"],
@@ -5256,11 +5327,19 @@ const CONCEPT_GROUPS = [
   ["popcorn pop", "pericarp rupture", "steam pressure",
    "popcorn pops", "popcorn kernels pop", "kernels pop",
    "popcorn popping", "kernel moisture", "popping temperature"],
+  // Next8 Lane B: fingertips go wrinkly is the same plain
+  // ask in other words and spelled no member, so no bridge
+  // and no shelf ordering fired for it. The go wrinkly
+  // forms join the tail, behind the field words. Bare
+  // fingerprint and forensic words stay out, so
+  // identification questions keep their own literature.
   ["fingers wrinkle up", "water immersion wrinkling",
    "finger wrinkling", "fingers get wrinkly",
    "fingers wrinkle", "wrinkly fingers in water",
    "aquatic wrinkling", "sympathetic vasoconstriction",
-   "wrinkle test"],
+   "wrinkle test", "fingers go wrinkly",
+   "fingertips go wrinkly", "fingertips wrinkle",
+   "wrinkly fingers"],
   ["see someone else yawn", "contagious yawning",
    "yawn contagion", "seeing someone yawn",
    "someone else yawn", "yawn when we see",
@@ -5308,6 +5387,73 @@ const CONCEPT_GROUPS = [
    "polyphenol oxidase", "banana peels get brown",
    "peels get brown spots", "banana peel browning",
    "ethylene ripening banana", "banana browning"],
+  // Next8 Lane C fresh batch, live on f6bda1d. Nine of
+  // ten plain questions had no bridge and cited the
+  // collision shelf or nothing. Same ordering as next6:
+  // asker phrase first, field names directly behind it
+  // sharing no word with the head, other phrasings in
+  // the tail, bare collision words left out.
+  ["hiccups after eating", "gastric distension",
+   "phrenic nerve reflex", "get hiccups after eating",
+   "hiccups when i eat", "hiccups when eating",
+   "singultus", "diaphragm spasm hiccup",
+   "vagus nerve hiccup"],
+  ["soda fizz when you open", "carbon dioxide solubility",
+   "pressure release bubbles", "fizzy drink bubble",
+   "fizz when you open the bottle",
+   "soda fizzes when opened", "carbonated drink bubbles",
+   "dissolved carbon dioxide", "bubble nucleation soda",
+   // Gate tail in the forms papers print standing alone,
+   // the nasal secretion shape from next7: a carbonation
+   // abstract writing carbon dioxide dissolved and bubbles
+   // nucleate never spells the phrases above and failed
+   // the single concept abstract test in this lane drill.
+   "carbon dioxide dissolved", "bubbles nucleate",
+   "carbonated drink", "pressure release"],
+  ["ears pop on a plane", "eustachian tube",
+   "middle ear pressure", "ears pop when flying",
+   "ears pop when the plane", "ear popping on a plane",
+   "ears pop during takeoff", "middle ear barotrauma",
+   "pressure equalization ear"],
+  ["bruise change color", "hemoglobin degradation",
+   "biliverdin bilirubin", "bruise changes colour",
+   "bruise turn yellow", "bruise turns yellow",
+   "ecchymosis color change", "hemosiderin bruise",
+   "bruise color change"],
+  ["salt melt ice", "freezing point depression",
+   "deicing brine", "salt melts ice",
+   "icy sidewalk melt", "salt on icy sidewalk",
+   "sodium chloride deicing", "colligative freezing",
+   "brine freezing point"],
+  ["legs shake after", "muscle fatigue tremor",
+   "motor unit fatigue", "legs shaking after workout",
+   "muscles shake when i exercise",
+   "muscles shake after exercise",
+   "leg tremor after exercise",
+   "enhanced physiological tremor",
+   "neuromuscular fatigue tremor"],
+  ["eyes water when wind", "reflex tearing",
+   "corneal trigeminal", "eyes water in the wind",
+   "wind make my eyes", "wind makes my eyes water",
+   "eyes tear up in wind", "lacrimation wind",
+   "tear evaporation wind",
+   // Gate tail, same shape: a tearing abstract writing
+   // lacrimation and tear evaporation alone never spells
+   // the phrases above.
+   "lacrimation", "tear evaporation",
+   "ocular surface drying", "corneal sensory"],
+  ["dogs tilt their heads", "meaningful verbal stimuli",
+   "lateralised mental functions",
+   "dog tilt its head when i talk",
+   "tilt their heads when you talk",
+   "canine head tilting attention",
+   "head tilting meaningful words",
+   "dog head tilt speech"],
+  ["coffee keep me awake", "adenosine receptor antagonist",
+   "sleep pressure caffeine", "coffee keeps me awake",
+   "drinking coffee at night", "caffeine keep you awake",
+   "coffee at night awake", "adenosine a2a receptor",
+   "caffeine sleep homeostasis"],
   // 2026-11-02 (Wave 1A, fever cluster D2): the fever and
   // sickness bridges. The shipped fever specimen ("Why do we
   // get a fever when we are sick?") resolved NO group for
@@ -6008,6 +6154,14 @@ export const CONCEPT_GROUP_FAMILIES = [
   // exactly as before.
   { terms: ["foot fall asleep", "asleep"] },
   { terms: ["birds puff up", "puff"] },
+  // Next8 Lane C: salt melt ice also resolves salt to
+  // the dietary sodium group and coffee keep me awake
+  // also resolves coffee to the caffeine synonyms, so
+  // the gate would judge the phrase plus a second
+  // concept the question states once. Same family shape
+  // as foot and birds above.
+  { terms: ["salt melt ice", "salt"] },
+  { terms: ["coffee keep me awake", "coffee"] },
 ];
 
 /* The family a concept belongs to, or -1: the concept's own
@@ -8851,6 +9005,19 @@ function organismTopicFromConcepts(query, dynLookup, fallbackTopic, anchorPhrase
     out.push(t);
   };
   for (const t of fallbackTopic || []) push(t, false);
+  // Next8 Lane C: a curated phrase concept the question
+  // spells carries its field names into the topic side
+  // quoted. The addition passes below drop phrases, so
+  // why does my dog tilt its head when i talk shipped a
+  // structured query of tilt or head or talk with no
+  // meaningful verbal stimuli in it, while the plural
+  // phrasing kept the whole group. The bridge terms are
+  // the field names only, never the asker phrase.
+  try {
+    for (const term of phraseConceptBridgeTerms(query, dynLookup, [])) {
+      push('"' + term + '"', false);
+    }
+  } catch { /* bridge phrases are a source, not a requirement */ }
   try {
     for (const g of questionConceptGroups(query, gateDynLookup(query, dynLookup))) {
       // An organism headed group is the anchor's own
@@ -11751,7 +11918,9 @@ const BRIDGE_MECHANISM_TOPICS = [
   {
     name: "fingers wrinkle",
     phrases: ["fingers wrinkle up", "fingers get wrinkly",
-      "fingers wrinkle", "wrinkly fingers"],
+      "fingers wrinkle", "wrinkly fingers",
+      "fingers go wrinkly", "fingertips go wrinkly",
+      "fingertips wrinkle"],
     // Next7 Lane 3: the chain in the order it happens, so
     // the prompt can name the steps instead of leaving the
     // model to summarise timing and topography papers.
@@ -11763,11 +11932,32 @@ const BRIDGE_MECHANISM_TOPICS = [
     facets: [
       /\b(water immersion|immersion in water|aquatic wrinkling|water immersed)\b/,
       /\b(sympathetic|vasoconstriction|blood vessels? (constrict|tighten|narrow))\b/,
-      /\b(glabrous skin|finger wrinkling|skin buckles|pulp volume|skin volume|volume (falls|drops)|loss of volume|skin folds)\b/,
-      /\b(median nerve|nerve function|intact nerves?|sweat ducts?|sweat glands?|eccrine)\b/,
+      // Next8 Lane B: the chain words in the forms papers
+      // print them. Skin volume buckling and volume loss
+      // missed the buckles and volume falls forms, and the
+      // probe wrinkle test paper names a digital nerve,
+      // which read as no nerve facet at all, leaving it
+      // under the two facet seating line beside the
+      // sympathetic paper.
+      /\b(glabrous skin|finger wrinkling|skin buckl\w*|surface buckl\w*|buckling into folds|pulp volume|skin volume|volume (falls|drops|loss)|loss of (pulp )?volume|skin folds)\b/,
+      /\b(median nerve|digital nerves?|nerve function|intact nerves?|sweat ducts?|sweat glands?|eccrine)\b/,
       /\b(grip (on wet|efficiency|strength)|wet objects|wrinkle test|traction|handling wet)\b/,
     ],
-    off: /\b(nanocellulose|carbon nanotube|liquid crystal|thin film|conductive polymer|strain sensor|nonuniform growth)\b/,
+    // Next8 Lane B: live on f6bda1d the extractive answer
+    // cited three and the wrinkling topography pattern
+    // repeatability paper led it, teaching overlaying
+    // fingertip images to compare wrinkle pairs. Its
+    // abstract prints vasoconstriction and grip, so facet
+    // counts seated it as mechanism and the off list,
+    // materials collisions only, never named it. Pattern
+    // repeatability, fingerprint, and forensic titles name
+    // that other literature outright, so they read off
+    // class at title level like every topic here: they
+    // leave the slice once two mechanism papers stand and
+    // rank last on a thin draw. Fingerprint identification
+    // questions match no phrase above, so their shelf is
+    // never ordered by this entry.
+    off: /\b(nanocellulose|carbon nanotube|liquid crystal|thin film|conductive polymer|strain sensor|nonuniform growth|repeatability|topograph\w*|fingerprint\w*|forensic\w*|dermatoglyph\w*|ridge patterns?|wrinkl\w* patterns?|pattern (consistency|matching|identification))\b/,
   },
   {
     name: "goosebumps cold",
@@ -11900,6 +12090,133 @@ const BRIDGE_MECHANISM_TOPICS = [
       /\b(brown pigments?|brown spots spread|oxygen)\b/,
     ],
     off: /\b(epilepsy|peptic ulcer|cold tolerance|embodiment|vulnerability and resilience)\b/,
+  },
+  // Next8 Lane C fresh batch topics, live on f6bda1d.
+  // Each shape below cited the off class named here, or
+  // nothing, while the mechanism papers sat outside the
+  // shelf. Ants worked live and has no topic here.
+  {
+    name: "hiccups eating",
+    phrases: ["hiccups after eating", "hiccups when i eat",
+      "hiccups when eating", "get hiccups after"],
+    facets: [
+      /\b(gastric distension|stomach (stretches|stretching|distension)|swallowed air)\b/,
+      /\b(vagus|phrenic)\b/,
+      /\b(reflex arc|brainstem|medulla)\b/,
+      /\b(diaphragm (spasm|contraction)|involuntary diaphragm)\b/,
+      /\b(glottis closes|glottis closure|singultus)\b/,
+    ],
+    off: /\b(cancer related|dexamethasone|acupuncture|epidural|chemotherapy|gallbladder|aripiprazole|pontine hemorrhage)\b/,
+  },
+  {
+    name: "soda fizz",
+    phrases: ["soda fizz when you open", "fizzy drink bubble",
+      "fizz when you open", "soda fizzes"],
+    facets: [
+      /\b(dissolved carbon dioxide|carbon dioxide dissolved|dissolved gas)\b/,
+      /\b(pressure (drops|release|falls)|drops the pressure)\b/,
+      /\b(carbon dioxide solubility|solubility falls|henry law|supersaturated)\b/,
+      /\b(bubbles? (nucleate|form|rise|escape)|bubble nucleation|gas escapes)\b/,
+      /\b(carbonated (drink|beverage)|carbonation)\b/,
+    ],
+    off: /\b(beetles|cola market|bottle plant|water rocketry|soda bottle explosion|obesity in children|firecracker)\b/,
+  },
+  {
+    name: "ears pop plane",
+    phrases: ["ears pop on a plane", "ears pop when flying",
+      "ears pop when the plane", "ear popping on a plane",
+      "ears pop during takeoff"],
+    facets: [
+      /\b(eustachian tube)\b/,
+      /\b(middle ear pressure|pressure equaliz\w*|equalizes)\b/,
+      /\b(cabin pressure|ambient pressure|altitude)\b/,
+      /\b(swallow\w*|yawning|tube opens)\b/,
+      /\b(barotrauma|eardrum|tympanic membrane)\b/,
+    ],
+    off: /\b(sagittal planes|occlusal plane|pop bow|earables|nanoindentation|pop in behavior|vertical angle)\b/,
+  },
+  {
+    name: "bruise color",
+    phrases: ["bruise change color", "bruise changes colour",
+      "bruise turn yellow", "bruise turns yellow",
+      "bruise change colour"],
+    facets: [
+      /\b(hemoglobin degradation|hemoglobin is degraded|blood.*broken down|red blood cells are)\b/,
+      /\b(biliverdin)\b/,
+      /\b(bilirubin)\b/,
+      /\b(hemosiderin|macrophages clear|phagocytosed)\b/,
+      /\b(ecchymosis|blood (leaked|extravasat\w*)|broken vessels)\b/,
+    ],
+    off: /\b(ndyag|laser|spectrophotometric|child physical abuse|computer aided|apples|comfrey|bruise visibility scale|smartphone photography)\b/,
+  },
+  {
+    name: "salt melt ice",
+    phrases: ["salt melt ice", "salt melts ice",
+      "icy sidewalk melt", "salt on icy sidewalk"],
+    facets: [
+      /\b(freezing point depression|freezing point.*lower|lower the freezing point|depress\w* the freezing point)\b/,
+      /\b(brine)\b/,
+      /\b(sodium chloride|dissolved.*ions|ions lower)\b/,
+      /\b(colligative|dissolves in|dissolving into)\b/,
+      /\b(deicing|melts into|ice melts|below zero)\b/,
+    ],
+    off: /\b(asphalt mixtures|mn\(iii\)|manganese|microplastics|salinization|freeze desalination|heterogeneous ice nucleation|salt shooter)\b/,
+  },
+  {
+    name: "legs shake workout",
+    phrases: ["legs shake after", "legs shaking after workout",
+      "muscles shake when i exercise",
+      "muscles shake after exercise"],
+    facets: [
+      /\b(muscle fatigue|fatigued muscle|neuromuscular fatigue)\b/,
+      /\b(motor units?|motor unit discharge)\b/,
+      /\b(tremor|shaking)\b/,
+      /\b(force steadiness|firing rates|recruits larger)\b/,
+      /\b(metabolite|calcium handling|recovers)\b/,
+    ],
+    off: /\b(restless legs|bite their nails|supplement use|de stressing|personality traits|pregnancy)\b/,
+  },
+  {
+    name: "eyes water wind",
+    phrases: ["eyes water when wind", "eyes water in the wind",
+      "wind make my eyes", "wind makes my eyes water",
+      "eyes tear up in wind"],
+    facets: [
+      /\b(reflex tearing|lacrimation|lacrimal gland)\b/,
+      /\b(corneal trigeminal|corneal sensory|trigeminal nerve endings)\b/,
+      /\b(tear film|tear evaporation|evaporation from the tear)\b/,
+      /\b(ocular surface (drying|dry)|dries the ocular|surface drying)\b/,
+      /\b(wind|moving air|protective tears|extra tears)\b/,
+    ],
+    off: /\b(lachrymatory|onions?|syn propanethial|intravitreal|cerium oxide|plastics and human health)\b/,
+  },
+  {
+    name: "dogs tilt heads",
+    phrases: ["dogs tilt their heads",
+      "dog tilt its head when i talk",
+      "tilt their heads when you talk",
+      "tilt its head when i talk"],
+    facets: [
+      /\b(meaningful (verbal|words)|object names|object label)\b/,
+      /\b(attention|memory retrieval)\b/,
+      /\b(lateralised|lateralized|brain)\b/,
+      /\b(head tilting|tilt their heads|tilted their heads)\b/,
+      /\b(human speech|verbal stimulus|words mean)\b/,
+    ],
+    off: /\b(vestibular|cervical spinal|head up tilt|arterial hemodynamics|cuteness|baroreflex|paraspinal)\b/,
+  },
+  {
+    name: "coffee awake",
+    phrases: ["coffee keep me awake", "coffee keeps me awake",
+      "drinking coffee at night", "caffeine keep you awake"],
+    facets: [
+      /\b(adenosine receptor antagonist|antagonizes adenosine|blocks.*adenosine|adenosine a1|adenosine a2a)\b/,
+      /\b(adenosine accumulates|sleep pressure)\b/,
+      /\b(arousal|wakefulness|homeostatic)\b/,
+      /\b(evening|at night|hours later|delayed sleep|delays sleep)\b/,
+      /\b(slow wave|sleep onset|lightens.*sleep)\b/,
+    ],
+    off: /\b(energy drink consumption|medical students|prevalence, attitudes|sundown syndrome|bruxism|long distance drivers|examination)\b/,
   },
 ];
 
@@ -16023,7 +16340,7 @@ export function programmaticValidationPasses(rawQuery, papers, dynLookup) {
  * directions stated: the citation gate never yields to the
  * validator, and the validator never has to meet the gate's
  * evidence standard because it cannot override it. */
-export async function llmValidatePapers(rawQuery, papers, token, dynLookup, env, diagOut, callImpl, ledger = null) {
+export async function llmValidatePapers(rawQuery, papers, token, dynLookup, env, diagOut, callImpl, ledger = null, timing = null) {
   if (!papers.length) return papers;
 
   // PASS 1A + 1B: the programmatic passes (free, instant), shared
@@ -16079,6 +16396,23 @@ export async function llmValidatePapers(rawQuery, papers, token, dynLookup, env,
       diagOut.llmBudgetSkipped = true;
       diagOut.llmUnvalidated = true;
       if (phaseSpent) diagOut.validationTrimmed = true;
+    }
+    return survivors;
+  }
+  // Time budget (2026-12-22, next8 Lane A): the handler anchors
+  // the stage to the synthesis deadline (validationStageBudgetMs)
+  // and hands the remainder down as timing.budgetMs. Under the
+  // minimum no leg gets a real chance, so the pass fails open at
+  // once, labeled as a budget skip, and the window it would have
+  // burned stays with wave 1. The programmatic survivors ship
+  // either way; the validator is advisory over gate cleared
+  // papers and never worth the synthesis window.
+  if (timing && Number.isFinite(Number(timing.budgetMs))
+      && Number(timing.budgetMs) < VALIDATION_MIN_BUDGET_MS) {
+    if (diagOut) {
+      diagOut.llmBudgetSkipped = true;
+      diagOut.llmUnvalidated = true;
+      diagOut.validationTrimmed = true;
     }
     return survivors;
   }
@@ -16150,7 +16484,7 @@ export async function llmValidatePapers(rawQuery, papers, token, dynLookup, env,
     // unparseable reply, fails open to the survivors below, exactly
     // the old single leg behavior.
     const doCall = typeof callImpl === "function" ? callImpl : defaultValidationCall;
-    const legResult = await doCall(messages, token, env, undefined, ledger);
+    const legResult = await doCall(messages, token, env, timing || undefined, ledger);
     if (!legResult) {
       // Stage allowance (2026-10-14): a null here can mean the
       // phase's allowance ran out mid loop (the first leg spent
@@ -30232,7 +30566,7 @@ export function buildFalsificationBullets({ papers, verdict, newestYear }) {
  * validation (short, non-empty . NOT the multi-thousand-char answer floors
  * that would reject a 200-token claim list) and a short timeout.
  */
-export async function postChatCompletion({ url, key, model, messages, maxTokens, timeoutMs = 10000, extraHeaders = {}, ledger = null }) {
+export async function postChatCompletion({ url, key, model, messages, maxTokens, timeoutMs = 10000, extraHeaders = {}, ledger = null, maxAttempts = 3 }) {
   // Nuance #28: prompt-size cap at the single choke point every OpenAI-
   // shaped call in this file funnels through. A token bomb is truncated
   // (never silently . the caller is told) before it can buy inference.
@@ -30249,7 +30583,7 @@ export async function postChatCompletion({ url, key, model, messages, maxTokens,
   return callWithCircuit(
     breaker,
     (attempt) => postChatCompletionOnce({ url, key, model, messages: clamped, maxTokens, timeoutMs, extraHeaders, ledger }),
-    { maxAttempts: 3, baseMs: 400, capMs: 4000 }
+    { maxAttempts: Math.max(1, Math.floor(Number(maxAttempts) || 3)), baseMs: 400, capMs: 4000 }
   );
 }
 
@@ -31300,6 +31634,30 @@ export function buildCitationRetrySystemPrompt({ structure = "" } = {}) {
  * tail, the same shape the minimum support retry already
  * uses. Nothing about acceptance changes: the candidate still
  * needs real markers and still runs the strip passes. */
+/* slimMessagesForPayloadRetry (2026-12-22, next8 Lane A): the
+ * shape a compat leg retries once with after a payload too large
+ * refusal. The fingers probe lost its pollinations leg to HTTP
+ * 413 on the compact prompt, which runs to 16,000 chars, while
+ * the anonymous tier refuses well under that. The slim shape
+ * keeps the system head, where the mechanism contract leads, the
+ * first papers in the evidence block, and the tail of the user
+ * turn, where the question and the citation instruction sit. The
+ * middle of the evidence block is what goes. Citation numbering
+ * is untouched: the papers that survive keep their numbers, and
+ * a marker for a cut paper is stripped downstream like any other
+ * unsupported marker. Total stays under 6,500 chars. */
+export function slimMessagesForPayloadRetry(messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  return list.map((m, i) => {
+    const content = String((m && m.content) || "");
+    if (i === list.length - 1 && list.length > 1) {
+      const head = content.slice(0, 3200);
+      const tail = content.slice(-1400);
+      return { ...m, content: head + "\n\n" + tail };
+    }
+    return { ...m, content: content.slice(0, 1600) };
+  });
+}
 export function buildCitationRetryMessages(messages) {
   const list = Array.isArray(messages) ? messages : [];
   return list.map((m, i) => i === list.length - 1
@@ -40908,6 +41266,18 @@ async function runSearchPipeline(pctx) {
       validationHealthIdx = stageHealth.length;
       ledger.setStage("validation");
       const evidenceBeforeValidation = evidencePapers;
+      // Time budget (2026-12-22, next8 Lane A): anchored to the
+      // synthesis deadline so the stage cannot spend the wave 1
+      // window failing open, the fingers and spicy probe shape.
+      // The leg reserve scales with the budget so a short stage
+      // still gives its first leg a real chance instead of the
+      // clamp floor.
+      const validationBudgetMs = validationStageBudgetMs(Date.now(), requestDeadline, !!(settings && settings.factCheck));
+      const validationTiming = {
+        budgetMs: validationBudgetMs,
+        reservePerLegMs: validationBudgetMs >= 4000 ? 1750 : 600,
+        floorMs: 400,
+      };
       const validationStage = await runStage(
         "validation",
         // Follow up mode validates against the effective query
@@ -40917,8 +41287,8 @@ async function runSearchPipeline(pctx) {
         // question it is handed, so the raw follow up fragment
         // would empty the evidence set a second time here
         // (2026-11-15, follow up trace lane).
-        () => llmValidatePapers(isFollowupMode ? searchQuery : query, evidencePapers, openRouterKey(env), _dynForValidation, env, validationDiag, undefined, ledger),
-        { timeoutMs: 6000, fallback: evidencePapers, health: stageHealth }
+        () => llmValidatePapers(isFollowupMode ? searchQuery : query, evidencePapers, openRouterKey(env), _dynForValidation, env, validationDiag, undefined, ledger, validationTiming),
+        { timeoutMs: Math.max(1, validationBudgetMs), fallback: evidencePapers, health: stageHealth }
       );
       evidencePapers = validationStage.value || evidencePapers;
       // WAVE FOURTEEN (2026-10-14, brief item 1, the fix): the
@@ -41015,7 +41385,18 @@ async function runSearchPipeline(pctx) {
     // final, already-validated list so we only spend the Crossref lookups on
     // papers that will actually be shown, and never blocks longer than the
     // per-DOI timeout inside checkRetraction.
-    if (evidencePapers.length > 0) {
+    // Time gate (2026-12-22, next8 Lane A): this round is the
+    // opportunistic second net and yields first on tight draws,
+    // in time as in subrequests. When the prep left before wave
+    // 1 must open is under 1,200 ms, the round stands down and
+    // the trim is recorded; the title marker screen upstream
+    // already caught the declared retractions.
+    const prepLeftMs = validationStageBudgetMs(Date.now(), requestDeadline, !!(settings && settings.factCheck))
+      + POST_RETRIEVAL_PREP_MS;
+    if (evidencePapers.length > 0 && prepLeftMs < 1200) {
+      validationDiag.validationTrimmed = true;
+    }
+    if (evidencePapers.length > 0 && prepLeftMs >= 1200) {
       try {
         ledger.setStage("retraction");
         const retractionRound = await flagRetractions(evidencePapers, 8, ledger);
@@ -42686,9 +43067,9 @@ async function runSearchPipeline(pctx) {
       // trickle its body past the timeout. Default 18s -> 12s to match.
       const t = setTimeout(() => c.abort(), timeoutMs);
       const unlinkWave = linkWaveAbort(c, waveSignal);
-      try {
+      const attempt = async (sendMsgs) => {
         ledger.spend();
-        const r = await fetch(provider.url, {
+        return fetch(provider.url, {
           method: "POST",
           // Keyless rows (pollinations) send no Authorization
           // header . there is no key to bear . and identify the
@@ -42699,10 +43080,23 @@ async function runSearchPipeline(pctx) {
             ? { "Content-Type": "application/json" }
             : { "Content-Type": "application/json", Authorization: "Bearer " + provider.key },
           body: JSON.stringify(provider.keyless
-            ? { model, temperature: 0.3, max_tokens: maxTok, messages: msgs, referrer: "askcerebrum.org" }
-            : { model, temperature: 0.3, max_tokens: maxTok, messages: msgs }),
+            ? { model, temperature: 0.3, max_tokens: maxTok, messages: sendMsgs, referrer: "askcerebrum.org" }
+            : { model, temperature: 0.3, max_tokens: maxTok, messages: sendMsgs }),
           signal: c.signal,
         });
+      };
+      try {
+        let r = await attempt(msgs);
+        if (!r.ok && r.status === 413) {
+          // Payload too large (2026-12-22, next8 Lane A): the
+          // fingers probe lost this leg to a 413 on the compact
+          // prompt. One slim retry, same leg, same deadline: the
+          // question and the first papers survive, the middle of
+          // the evidence block goes. A second refusal throws
+          // below with its own status, exactly as before.
+          try { await r.text(); } catch { /* body is not needed */ }
+          r = await attempt(slimMessagesForPayloadRetry(msgs));
+        }
         if (!r.ok) {
           let bodyText = "";
           try { bodyText = (await r.text()).slice(0, 100); } catch (cbErr) { console.error("[Cerebrum] search.js if: bodyText = (await r.text()).slice(0, 100); }:", cbErr); }
@@ -42946,7 +43340,10 @@ async function runSearchPipeline(pctx) {
       if (pv) {
         const pm = PROVIDER_MODELS[pv.id] || {};
         const m = (pm.w2 && pm.w2[pm.w2.length - 1]) || (pm.w1 && pm.w1[0]);
-        if (m) legs.push(cleanLeg(postChatCompletion({ url: pv.url, key: pv.key, model: m, messages: msgs, maxTokens: 300, timeoutMs: 10000, ledger })));
+        // Single attempt (2026-12-22, next8 Lane A): the brief
+        // is speculative, and a retrying extraction on a rate
+        // limited leg burned wave 2's ledger ahead of wave 2.
+        if (m) legs.push(cleanLeg(postChatCompletion({ url: pv.url, key: pv.key, model: m, messages: msgs, maxTokens: 300, timeoutMs: 10000, ledger, maxAttempts: 1 })));
       }
       if (legs.length === 0) return Promise.reject(new Error("brief: no provider available"));
       return Promise.any(legs);
@@ -43705,10 +44102,12 @@ async function runSearchPipeline(pctx) {
         const briefWaitMs = Math.min(4000, Math.max(0, msLeft() - 6000), Math.max(0, synthesisWindowMs(synthesisDeadline, Date.now()) - MIN_WAVE_WINDOW_MS));
         const r = await Promise.race([
           // Subrequest budget: the brief is speculative spend ahead
-          // of the wave it feeds. It starts only while more than the
-          // post synthesis tail reserve remains; otherwise wave 2
-          // races without it, exactly as when the brief times out.
-          ledger.remaining() > SUBREQUEST_TAIL_RESERVE ? startBrief() : Promise.resolve(null),
+          // of the wave it feeds. It starts only while the tail
+          // reserve, its own extraction calls, and a minimum wave
+          // 2 breadth all stay funded after it (briefAffordable);
+          // otherwise wave 2 races without it, exactly as when the
+          // brief times out.
+          briefAffordable(ledger.remaining()) ? startBrief() : Promise.resolve(null),
           new Promise((res) => setTimeout(() => res(null), briefWaitMs)),
         ]);
         if (r && r.text) { briefText = r.text; briefClaims = r.claims || []; }

@@ -263,7 +263,7 @@ await test("BSF4 serve shape: gate concepts unchanged, tail rides its oil rung o
 
 await test("BSF3 filed unbuilt: trace unchanged", () => {
   assert.equal(buildStructuredQuery(BSF3),
-    "(\"gallus gallus\" OR \"Gallus gallus\" OR chicken) AND (kitchen OR scraps OR old OR fat OR grubs OR rubbish OR chip OR feed)");
+    "(\"gallus gallus\" OR \"Gallus gallus\" OR chicken) AND (kitchen OR scraps OR old OR fat OR grubs OR rubbish OR chip OR \"food waste\" OR \"organic waste\" OR feed)");
 });
 
 await test("MNP2 filed unbuilt: trace unchanged", () => {

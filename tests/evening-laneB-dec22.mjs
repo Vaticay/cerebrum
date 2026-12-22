@@ -118,9 +118,9 @@ await test("empty studio leads with steps and hides finish and quota", () => {
   assert.ok(flow.includes("const studioEmpty = steps.length === 0;"), "no empty studio state");
   assert.ok(flow.includes("{!studioEmpty && (") && flow.includes("quotaLine"),
     "quota still shows before a step exists");
-  assert.ok(flow.includes("order: studioEmpty ? 2 : 0"),
+  assert.ok(flow.includes("order: studioEmpty ? 2 : 1"),
     "main area does not lead while the studio is empty");
-  assert.ok(flow.includes("order: studioEmpty ? 3 : 0"),
+  assert.ok(flow.includes("order: studioEmpty ? 3 : 2"),
     "start choices do not wait below the steps while empty");
 });
 

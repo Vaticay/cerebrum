@@ -1103,7 +1103,7 @@ await test("the trace summary and stage wiring name the new tier (source pins)",
   // entry above stays as history.
   // PIN UPDATED (2026-10-22, logic audit repair wave 1): v53,
   // the gate one standard wave.
-  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v61";'), "CACHE_SCHEMA_VERSION is not v61");
+  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v62";'), "CACHE_SCHEMA_VERSION is not v62");
 });
 
 console.log(`\nsearch-wave-sixteen: ${passed} passed, ${failures.length} failed`);

@@ -74,7 +74,7 @@ check("empty state intake has exactly one input",
   typeof deskEmpty.intake.inputPlaceholder === "string" && typeof deskEmpty.intake.inputLabel === "string");
 check("empty state intake has exactly two secondary actions",
   deskEmpty.intake.actions.length === 2 &&
-  deskEmpty.intake.actions.map((a) => a.label).join(",") === "Open the library,Paste worked steps");
+  deskEmpty.intake.actions.map((a) => a.label).join(",") === "Library,Paste worked steps" /* next8 lane D cut the chip label */);
 const ex = deskEmpty.intake.example;
 check("example has three steps and the break sits after the second",
   ex.steps.length === 3 && ex.breakAfter === 1);

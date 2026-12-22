@@ -177,7 +177,10 @@ button.lrPanel:focus-visible{outline:2px solid var(--lrAccent);outline-offset:2p
   .lrSub{font-size:15px;line-height:1.45;margin-top:8px}
   .lrAsk{margin-top:14px;padding:13px 12px 10px}
   .lrAskRow{flex-wrap:nowrap;gap:5px;margin-top:9px}
-  .lrChip{flex:0 0 auto;font-size:10.5px;padding:8px 5px}
+  /* Words cut so the chips read at 12px (next8 lane D,
+       Dec 22 2026). At 10.5px with 5px padding the labels
+       touched the pill edges at 320. */
+  .lrChip{flex:0 0 auto;font-size:12px;padding:8px 10px}
   .lrSubmit{width:38px;height:38px;min-width:38px;min-height:38px}
   .lrNova{margin-top:11px;padding:11px 2px 0;gap:11px}
   .lrNovaMark{width:38px;height:38px}
@@ -587,9 +590,9 @@ export default function TutorDesk({ data, onOpenItem, onAsk, onIntakeAction, onO
     ? (intake.actions || []).find((a) => a.id === "steps")
     : null;
   const shortcut = stepsAction
-    ? { label: "Check my steps instead", onClick: () => onIntakeAction && onIntakeAction(stepsAction) }
+    ? { label: "Check my steps", onClick: () => onIntakeAction && onIntakeAction(stepsAction) }
     : onNewWork
-      ? { label: "Check my steps instead", onClick: () => onNewWork("algebra") }
+      ? { label: "Check my steps", onClick: () => onNewWork("algebra") }
       : null;
   const extraActions = isEmpty
     ? (intake.actions || [])

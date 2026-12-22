@@ -229,7 +229,7 @@ await test("postChatCompletion clamps prompts and retries transient via the brea
   const wrapper = src.slice(start, once);
   assert.match(wrapper, /clampMessages/, "prompt-size cap at the choke point");
   assert.match(wrapper, /callWithCircuit/, "breaker + retry around the raw call");
-  assert.match(wrapper, /maxAttempts: 3/, "bounded retries");
+  assert.match(wrapper, /maxAttempts = 3/, "bounded retries by default, single attempt only where a caller asks (next8 Lane A brief)");
   const raw = src.slice(once, once + 6000);
   assert.match(raw, /err\.retryAfter/, "Retry-After surfaced from the provider response");
   assert.match(raw, /err\.status = r\.status/, "HTTP status attached so the classifier sees it");

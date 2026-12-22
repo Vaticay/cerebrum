@@ -194,8 +194,8 @@ await test("control: cheese taught answer holds, no fingers scaffold leaks", () 
 });
 
 await test("cache schema bumped so the warm dodge stops serving", () => {
-  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v61";'),
-    "cache schema is not v61");
+  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v62";'),
+    "cache schema is not v62");
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

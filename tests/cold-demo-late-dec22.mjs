@@ -19,7 +19,7 @@ await test("desk ask chips fit one line whole on a narrow phone", () => {
   assert.ok(src.includes("@media (max-width:380px)"), "no narrow phone rule for the desk ask row");
   assert.ok(/\.lrAskRow\{[^}]*flex-wrap:nowrap/.test(narrow), "ask row wraps and pushes the example off screen at 320");
   assert.ok(/\.lrChip\{[^}]*flex:0 0 auto/.test(narrow), "chips can still shrink below their words");
-  assert.ok(/\.lrChip\{[^}]*font-size:10\.5px/.test(narrow), "chip words do not fit one line at 320");
+  assert.ok(/\.lrChip\{[^}]*font-size:12px/.test(narrow), "chip words do not fit one line at 320"); /* next8 lane D cut the labels so 12px fits */
 });
 
 /* The empty Diagram Studio was reordered so steps and canvas lead

@@ -204,6 +204,19 @@ const CSS = `
   .dv .dv-algebra-row .dv-note{order:3;flex:1 1 100%;margin:8px 0 0 44px}
   .dv .dv-algebra-row .dv-margin-meta{order:4;padding:6px 0 0 44px}
   .dv .dv-algebra-row .dv-steptools{order:5;flex:1 1 100%;margin:2px 0 0 44px}
+  /* The chain row gets the same ordering (next8 lane D, Dec 22
+     2026). Kind and Rests on wrapped under Remove there, so they
+     read as part of the step below. Statement lines lead, verdict
+     notes follow, the margin meta stands over the tools. */
+  .dv .dv-row.dv-chain-row{border-bottom:1px solid var(--hairline);padding-bottom:8px}
+  .dv .dv-row.dv-chain-row:last-child{border-bottom:none}
+  .dv .dv-chain-row .dv-main{display:contents}
+  .dv .dv-chain-row .dv-main>.dv-stepline{order:2;flex:1 1 calc(100% - 26px);min-width:0;padding:18px 0 0 18px}
+  .dv .dv-chain-row .dv-main>.dv-stepline:not(:first-child){padding-top:4px}
+  .dv .dv-chain-row .dv-main>.dv-note{order:2;flex:1 1 100%;margin:8px 0 0 44px}
+  .dv .dv-chain-row .dv-main>.dv-note.dv-verdictnote{order:3}
+  .dv .dv-chain-row .dv-margin-meta{order:4;padding:6px 0 0 44px}
+  .dv .dv-chain-row .dv-steptools{order:5;flex:1 1 100%;margin:2px 0 0 44px}
   .dv .dv-breakrow .dv-rulecell{display:none}
   .dv .dv-breaknote{order:1;flex:1 1 100%;padding:14px 8px 4px}
   .dv .dv-breakmain{order:2;flex:1 1 100%;padding:6px 8px 14px}
@@ -216,6 +229,10 @@ const CSS = `
   .dv .dv-algebra-row .dv-note{margin-left:38px}
   .dv .dv-algebra-row .dv-margin-meta{padding-left:38px}
   .dv .dv-algebra-row .dv-steptools{margin-left:38px}
+  .dv .dv-chain-row .dv-main>.dv-stepline{padding-left:12px}
+  .dv .dv-chain-row .dv-main>.dv-note{margin-left:38px}
+  .dv .dv-chain-row .dv-margin-meta{padding-left:38px}
+  .dv .dv-chain-row .dv-steptools{margin-left:38px}
   .dv h1{font-size:31px}
   .dv .dv-purpose{font-size:15.5px;margin-top:10px}
   .dv .dv-modes{gap:10px;margin-top:8px}
@@ -659,7 +676,7 @@ function SaveFailedNote({ failed }) {
 function EvidenceCounts({ data, evidence, doi, onCheckAgain = null }) {
   if (doi !== undefined && evidenceDoiNoteText(doi)) {
     return (
-      <p className="dv-note">
+      <p className="dv-note dv-verdictnote">
         <span className="dv-tag">Evidence</span>
         {evidenceDoiNoteText(doi)}
       </p>
@@ -689,7 +706,7 @@ function EvidenceCounts({ data, evidence, doi, onCheckAgain = null }) {
     if (denominator) text += " " + denominator;
   }
   return (
-    <p className="dv-note">
+    <p className="dv-note dv-verdictnote">
       <span className="dv-tag">Evidence</span>
       {text}
       {onCheckAgain && ev.status === "collecting" ? (
@@ -1050,7 +1067,7 @@ function ChainWorking({ problem, theme = "light", onWork = null, saveFailed = fa
             const shifted = firstBroken >= 0 && i > firstBroken;
             const rows = [];
             rows.push(
-              <div className={"dv-row dv-checked" + (isSupported ? " dv-supported" : "") + (isBroken ? " dv-broken-row" : "")} key={"row" + i}>
+              <div className={"dv-row dv-chain-row dv-checked" + (isSupported ? " dv-supported" : "") + (isBroken ? " dv-broken-row" : "")} key={"row" + i}>
                 <div className="dv-marginsp dv-margin-meta">
                   <p className="dv-note" style={{ marginTop: 0 }}>
                     <span className="dv-tag">{kindLabel(s)}</span>
@@ -1151,26 +1168,26 @@ function ChainWorking({ problem, theme = "light", onWork = null, saveFailed = fa
                     </>
                   )}
                   {s.kind === "claim" && claimData === null && (
-                    <p className="dv-note">
+                    <p className="dv-note dv-verdictnote">
                       <span className="dv-tag">Checking</span>
                       Reading what other papers say about this paper.
                     </p>
                   )}
                   {s.kind === "claim" && claimData && claimData.failed && (
-                    <p className="dv-note" aria-live="polite">
+                    <p className="dv-note dv-verdictnote" aria-live="polite">
                       <span className="dv-tag">Cannot check</span>
                       {claimFailureText(claimData.failureKind)}
                       <button type="button" className="dv-checkagain" onClick={() => setChainRetry((n) => n + 1)}>Check again</button>
                     </p>
                   )}
                   {isCannot && !(s.kind === "claim" && claimData && claimData.failed) && (
-                    <p className="dv-note" aria-live="polite">
+                    <p className="dv-note dv-verdictnote" aria-live="polite">
                       <span className="dv-tag">Cannot check</span>
                       {st.reason}
                     </p>
                   )}
                   {st.state === "supported" && (
-                    <p className="dv-note dv-supportednote">
+                    <p className="dv-note dv-supportednote dv-verdictnote">
                       <span className="dv-tag">Supported</span>
                       {st.reason}
                     </p>

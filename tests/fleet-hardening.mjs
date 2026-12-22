@@ -415,7 +415,7 @@ await test("the demoted pair races in the final wave, not the early waves (Job 4
 await test("gpt-oss legs get double the completion budget for reasoning", () => {
   assert.equal(cfCompletionBudget("@cf/openai/gpt-oss-20b", 6000), 4096);
   assert.equal(cfCompletionBudget("@cf/openai/gpt-oss-120b", 6000), 4096);
-  assert.equal(cfCompletionBudget("@cf/openai/gpt-oss-20b", 3000), 3000, "a smaller request keeps its own budget");
+  assert.equal(cfCompletionBudget("@cf/openai/gpt-oss-20b", 1800), 3600, "headroom sits above the answer budget, not in a cap under it (next8 Lane A)");
   assert.equal(cfCompletionBudget("@cf/meta/llama-4-scout-17b-16e-instruct", 6000), 2048, "non reasoning legs keep 2048");
   assert.equal(cfCompletionBudget("@cf/meta/llama-4-scout-17b-16e-instruct", 1000), 1000);
   assert.ok(src.includes("max_tokens: cfCompletionBudget(model, maxTok)"), "callCF must use the per-model budget");

@@ -86,7 +86,7 @@ export const deskEmpty = {
     inputLabel: "Ask a question",
     receivedNote: "Received. It joins today's desk.",
     actions: [
-      { id: "paper", label: "Open the library" },
+      { id: "paper", label: "Library" },
       { id: "steps", label: "Paste worked steps" },
     ],
     example: {

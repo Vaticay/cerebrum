@@ -43,7 +43,7 @@ await test("desk at 320 tightens to one chip line", () => {
   const narrow = src.slice(src.indexOf("@media (max-width:380px)"));
   assert.ok(/\.lrHead\{font-size:31px/.test(narrow), "head still display size at 320");
   assert.ok(/\.lrAskRow\{flex-wrap:nowrap/.test(narrow), "ask chips still wrap to two rows at 320");
-  assert.ok(/\.lrChip\{[^}]*font-size:10.5px/.test(narrow), "chip words do not fit one line at 320");
+  assert.ok(/\.lrChip\{[^}]*font-size:12px/.test(narrow), "chip words do not fit one line at 320"); /* next8 lane D cut the labels so 12px fits */
 });
 
 /* Nova residual at 320: Examine it together at y 735, below
