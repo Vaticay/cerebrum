@@ -154,6 +154,8 @@ const CSS = `
 .dv .dv-restson select{font-family:inherit;font-size:14px;color:var(--ink);background:var(--card);border:1px solid var(--edge);border-radius:10px;padding:8px 10px;min-height:44px;max-width:100%}
 .dv .dv-evmeta a{color:var(--gold);text-underline-offset:3px}
 .dv .dv-note .dv-tag{font-size:11.5px;font-weight:500;letter-spacing:.12em;text-transform:uppercase;color:var(--gold);margin-right:10px}
+.dv .dv-fieldlabel{font-size:11.5px;font-weight:500;letter-spacing:.12em;text-transform:uppercase;color:var(--gold);margin:16px 0 2px 42px}
+.dv .dv-fieldlabel:first-child{margin-top:2px}
 .dv .dv-breakrow{display:flex;align-items:stretch;flex-wrap:wrap;background:rgba(217,138,95,0.09);border:1px solid rgba(217,138,95,0.35);border-radius:14px;margin:12px -10px;padding:4px 10px}
 .dv .dv-breaknote{flex:1 1 260px;order:2;padding:14px 18px 16px 8px}
 .dv .dv-breakrow .dv-rulecell{order:1}
@@ -1327,6 +1329,13 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
     };
   });
   const [claimForm, setClaimForm] = useState(initialClaimForm);
+  /* The untouched example does not check itself (lane C next
+     Dec 22). Opening claim mode fired a check on words the
+     reader never typed, and a failed return read Cannot check
+     at a stranger. Typing, or loading an example on purpose,
+     arms the check. A restored form of their own checks at
+     once, since it is not the example. */
+  const [claimTouched, setClaimTouched] = useState(false);
   const [claimSaveFailed, setClaimSaveFailed] = useState(false);
   /* The reason the loaded example brought with it. Editing the
    * claim or the paper clears the reason only while it still
@@ -1406,7 +1415,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
      the old verdict behind at once. */
   const claimData = claimDataStored && claimDataStored.key === claimKey ? claimDataStored : null;
   useEffect(() => {
-    if (mode !== "claim" || suspended) return undefined;
+    if (mode !== "claim" || suspended || (claimReadsAsExample && !claimTouched)) return undefined;
     let cancelled = false;
     let timer = null;
     let tries = 0;
@@ -1461,7 +1470,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
     return () => { cancelled = true; if (timer) clearTimeout(timer); };
     // The claim key carries everything the check depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, claimKey, suspended, claimRetry]);
+  }, [mode, claimKey, suspended, claimRetry, claimReadsAsExample, claimTouched]);
   const claimResult = claimData ? claimData.result : null;
   const claimEvidence = claimData && claimData.evidence
     ? claimData.evidence
@@ -1726,6 +1735,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
     setClaimCutNotes((prev) => (prev[field] === note ? prev : { ...prev, [field]: note }));
   };
   const setClaimField = (field, value) => {
+    setClaimTouched(true);
     const cap = field === "doi" ? DOI_CAP : STATEMENT_CAP;
     const capped = cappedText(value, cap);
     if (capped.length < cap) {
@@ -1756,6 +1766,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
     setClaimDisputed(false);
   };
   const loadExample = (c) => {
+    setClaimTouched(true);
     /* Loading an example is one of the two moments the kept
      * claim form clears. Starting over is the other. */
     if (!demo && saveResultFailed(clearStoredClaimForm())) setClaimSaveFailed(true);
@@ -1984,8 +1995,8 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
             <p className="dv-note" style={{ marginTop: 18 }}>
               <span className="dv-tag">Your claim</span>
               {claimReadsAsExample
-                ? "The claim and the paper start as an example. Type yours over them. The count below is about the paper. It does not compare the words of your claim with the paper."
-                : "This is your claim and its paper. The count below is about the paper. It does not compare the words of your claim with the paper."}
+                ? "Example. Type yours over it. The count is about the paper, not your words."
+                : "Your claim and its paper. The count is about the paper, not your words."}
             </p>
             <div className="dv-steps">
               <div className={"dv-row" + (claimResult ? " dv-checked" : "") + (claimResult && claimResult.state === "supported" ? " dv-supported" : "") + (claimBroken ? " dv-broken-row" : "")}>
@@ -1996,6 +2007,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                   }
                 />
                 <div className="dv-main">
+                  <div className="dv-fieldlabel">Claim</div>
                   <div className="dv-stepline">
                     <span className={"dv-no" + (claimBroken ? " dv-broken-no" : "")}>01</span>
                     <textarea
@@ -2022,6 +2034,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                       Paper: {claimForm.title}
                     </p>
                   ) : null}
+                  <div className="dv-fieldlabel">Paper DOI</div>
                   <div className="dv-stepline" style={{ marginTop: 4 }}>
                     <span className="dv-no" aria-hidden="true" />
                     <textarea
@@ -2044,6 +2057,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                       {claimCutNotes.doi}
                     </p>
                   )}
+                  <div className="dv-fieldlabel">Why you believe it</div>
                   <div className="dv-stepline" style={{ marginTop: 4 }}>
                     <span className="dv-no" aria-hidden="true" />
                     <textarea
@@ -2064,7 +2078,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                       {claimCutNotes.justification}
                     </p>
                   )}
-                  {!claimData && (
+                  {!claimData && !(claimReadsAsExample && !claimTouched) && (
                     <p className="dv-note">
                       <span className="dv-tag">Checking</span>
                       Reading what other papers say about this paper.

@@ -25,7 +25,7 @@ export const deskToday = {
      state, so the moment a learner held anything the home stopped
      accepting new work. */
   ask: {
-    inputPlaceholder: "Why do axolotls regrow their hearts?",
+    inputPlaceholder: "Why do axolotls regrow hearts?",
     inputLabel: "Ask a question",
     receivedNote: "Received. It joins today's desk.",
   },
@@ -82,7 +82,7 @@ export const deskEmpty = {
   intake: {
     heading: "What are we figuring out?",
     purpose: "Ask a question and get an answer built from published papers.",
-    inputPlaceholder: "Why do axolotls regrow their hearts?",
+    inputPlaceholder: "Why do axolotls regrow hearts?",
     inputLabel: "Ask a question",
     receivedNote: "Received. It joins today's desk.",
     actions: [

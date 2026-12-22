@@ -4899,7 +4899,18 @@ const CONCEPT_GROUPS = [
    "exercise related transient abdominal pain",
    "abdominal pain during exercise", "side stitch",
    "stitch in your side", "stitch in the side",
-   "stitch in his side", "stitch in her side"],
+   "stitch in his side", "stitch in her side",
+   // 2026-12-22 (next wave, Lane B live retest): the field
+   // prints its name hyphenated, Exercise-Related Transient
+   // Abdominal Pain in the live funnel titles, and multiword
+   // members match paper text as exact substrings, so the
+   // unhyphenated member engaged neither title nor abstract
+   // and stitch cited 0 on both live phrasings while the
+   // exact papers sat in the gathered pool. Tail only: the
+   // retrieval pickers and the structured cap read the head,
+   // so shipped retrieval strings stay byte identical and
+   // only the gate and topic filter gain the printed form.
+   "exercise-related transient abdominal pain"],
   ["sky look orange", "rayleigh scattering",
    "atmospheric scattering", "sky looks orange",
    "sky turn orange", "sky turns orange", "sky is orange",
@@ -4911,7 +4922,16 @@ const CONCEPT_GROUPS = [
   ["grass is cut", "green leaf volatiles", "leaf volatiles",
    "freshly cut grass", "cut grass smell",
    "smell of cut grass", "grass after mowing",
-   "mown grass"],
+   "mown grass",
+   // 2026-12-22 (next wave, Lane B live retest): the field
+   // also prints its name singular, a defensive green leaf
+   // volatile and Green Leaf Volatile Profiling in the live
+   // cited titles, and the plural member never substring
+   // matches the singular form in a title or abstract.
+   // Tail only, same discipline as the stitch group above:
+   // retrieval strings unchanged, gate and topic filter
+   // gain the printed form.
+   "green leaf volatile", "leaf volatile"],
   // 2026-11-02 (Wave 1A, fever cluster D2): the fever and
   // sickness bridges. The shipped fever specimen ("Why do we
   // get a fever when we are sick?") resolved NO group for
@@ -16723,7 +16743,11 @@ function buildWeakEvidenceAnswer(items, pool, ctx, quality) {
         ? "*This summary was assembled from the sources below. You've used this period's AI answers; they renew next month.*"
         : gateReason === "uncited-answer"
           ? "*The AI answer did not cite its sources, so it was set aside. The sources above are the closest matches. Read them directly rather than relying on stitched together sentences.*"
-          : "*Cerebrum's AI providers were temporarily unavailable, so no summary was assembled. The sources above are the closest matches. Read them directly rather than relying on stitched together sentences.*";
+          : gateReason === "subject-rebuild"
+            ? "*The first answer cited papers that did not engage the question's subject, so it was set aside and this list was rebuilt over the closest papers that do. Read them directly rather than relying on stitched together sentences.*"
+            : gateReason === "claim-check-degrade"
+              ? "*The claim check could not support the first answer, so it was set aside and this list was built directly from the papers. Read them directly rather than relying on stitched together sentences.*"
+              : "*Cerebrum's AI providers were temporarily unavailable, so no summary was assembled. The sources above are the closest matches. Read them directly rather than relying on stitched together sentences.*";
   md += "\n" + closing;
   return md;
 }
@@ -18118,7 +18142,11 @@ export function buildExtractiveSynthesis(papers, briefClaims, ctx = {}) {
           ? "*This summary was assembled from the sources below. You've used this period's AI answers; they renew next month. Verify each claim against its cited source.*"
           : gateReason === "uncited-answer"
             ? "*This summary was assembled from the sources below. The AI answer did not cite its sources, so it was replaced with one built directly from the papers. Verify each claim against its cited source.*"
-            : "*Drafted directly from the sources below. Cerebrum's AI providers were " +
+            : gateReason === "subject-rebuild"
+              ? "*This summary was assembled from the sources below. The first answer cited papers that did not engage the question's subject, so it was replaced with one built directly from the papers that do. Verify each claim against its cited source.*"
+              : gateReason === "claim-check-degrade"
+                ? "*This summary was assembled from the sources below. The claim check could not support the first answer, so it was replaced with one built directly from the papers. Verify each claim against its cited source.*"
+                : "*Drafted directly from the sources below. Cerebrum's AI providers were " +
               "temporarily unavailable, so this summary was assembled from the papers without AI synthesis. " +
               "Verify each claim against its cited source.*";
     md += "\n" + closingLine;
@@ -18323,6 +18351,42 @@ export function publicStageHealth(stageHealth) {
  * healthy answers degraded. */
 export function stageHealthDegraded(stageHealth) {
   return Array.isArray(stageHealth) && stageHealth.some((s) => s && s.ok === false);
+}
+
+/* citationDepthRetryPlan (2026-12-22, next wave Lane D): when a
+ * written answer cites fewer distinct sources than the floor
+ * the synthesis prompt already states (3, or the whole pool
+ * when the pool is smaller), one depth retry may fire. The
+ * night batch measured the two shapes the old exactly one
+ * rule missed: q07 cited 1 of 3 citable papers and the retry
+ * stood down as degraded because validation had failed, a
+ * stage whose failure keeps the gate cleared pool exactly as
+ * it was and says nothing about whether a second draft can
+ * cite it better; q09 cited 2 of 12 and no retry existed
+ * below the floor at all. Retrieval failure still blocks,
+ * because a pool gathered through a failed retrieval is not
+ * a pool a retry should be asked to cite deeper. Budget and
+ * the close window block exactly as before, and a one paper
+ * pool never fires: no retry can cite a second source the
+ * shelf does not hold. Pure, so the eligibility is pinned
+ * apart from the race it gates. */
+export function citationDepthRetryPlan({ citedBefore, evidenceCount, stageHealth, ledgerRemaining, msLeft } = {}) {
+  const cited = Number.isFinite(citedBefore) ? Math.max(0, Math.floor(citedBefore)) : 0;
+  const pool = Number.isFinite(evidenceCount) ? Math.max(0, Math.floor(evidenceCount)) : 0;
+  const target = Math.min(3, pool);
+  const base = { fire: false, target, acceptMin: cited + 1, reason: null };
+  if (pool < 2 || cited < 1) return { ...base, reason: "pool-thin" };
+  if (cited >= target) return { ...base, reason: "already-depth" };
+  const retrievalFailed = Array.isArray(stageHealth)
+    && stageHealth.some((s) => s && s.name === "retrieval" && s.ok === false);
+  if (retrievalFailed) return { ...base, reason: "degraded" };
+  if (Number.isFinite(ledgerRemaining) && ledgerRemaining <= SUBREQUEST_TAIL_RESERVE) {
+    return { ...base, reason: "budget" };
+  }
+  if (Number.isFinite(msLeft) && msLeft <= RETRY_RACE_CLOSE_MS) {
+    return { ...base, reason: "no-time" };
+  }
+  return { ...base, fire: true };
 }
 
 // ── Claim text utilities ────────────────────────────────────────
@@ -19949,6 +20013,30 @@ function joinAnswerSections(blocks) {
     }
   }
   return parts.join("\n\n").trim();
+}
+
+/* dropEmptyAnswerSections (2026-12-22, next wave Lane D): a
+ * headed section whose body citation stripping or claim
+ * removal emptied ships as a bare heading over the next
+ * heading, the q06 and q09 shape in the night batch, where
+ * the only short answer sentence lost its citation and the
+ * heading stood over nothing. The heading goes, the rest of
+ * the answer stands word for word. The floor every
+ * mechanical pass here keeps: an answer that is only empty
+ * headings stands unchanged, because dropping them would
+ * manufacture an empty answer. The bibliography tail is
+ * never sectionized. */
+export function dropEmptyAnswerSections(answer) {
+  const text = String(answer || "");
+  if (!text) return text;
+  const boundary = answerBodyBeforeBibliography(text);
+  const tail = text.slice(boundary.length);
+  const blocks = sectionizeAnswer(boundary);
+  const kept = blocks.filter((b) => !b.heading || b.lines.join("\n").trim().length > 0);
+  if (kept.length === blocks.length) return text;
+  const joined = joinAnswerSections(kept);
+  if (!joined) return text;
+  return joined + tail;
 }
 
 /* WAVE EIGHT (2026-10-14, seventh panel, Job 4b): the short
@@ -26600,6 +26688,7 @@ export function buildSearchRecord(input) {
           retryModel: typeof ms.retryModel === "string" ? ms.retryModel : null,
           citedAfter: typeof ms.citedAfter === "number" ? ms.citedAfter : null,
           singleSource: !!ms.singleSource,
+          target: typeof ms.target === "number" ? ms.target : null,
           reason: typeof ms.reason === "string" ? ms.reason : null,
         };
       } else if (recordFunnel && recordFunnel.cited === 1) {
@@ -30193,7 +30282,24 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
       const txt = (j?.choices?.[0]?.message?.content || "").trim();
       try {
         const clean = txt.replace(/```json|```/g, "").trim();
-        const parsed = JSON.parse(clean);
+        let parsed = null;
+        try {
+          parsed = JSON.parse(clean);
+        } catch {
+          /* A leg that wraps its JSON in prose has still
+           * answered the contract in substance. The live mirror
+           * chain read groq unparsed at 292 characters beside an
+           * openrouter 429, and the whole resolution fell to the
+           * deterministic floor. Extract the outermost object
+           * and judge it by the same intent test, so wrapped
+           * answers count and true non answers still read
+           * unparsed. */
+          const start = clean.indexOf("{");
+          const end = clean.lastIndexOf("}");
+          if (start >= 0 && end > start) {
+            try { parsed = JSON.parse(clean.slice(start, end + 1)); } catch { parsed = null; }
+          }
+        }
         if (parsed && typeof parsed.intent === "string") {
           legOutcomes[name] = "ok";
           return parsed;
@@ -37475,6 +37581,24 @@ async function runSearchPipeline(pctx) {
         resolvedSearchQuery = null;
       }
     }
+    /* The mirror guard: a resolved form that keeps the thread
+     * topic and drops the new substance has answered the
+     * previous question again. That is the live mirror chain
+     * failure in proposal form, a topic only resolution for a
+     * wiping question. The proposal is stood down and the
+     * deterministic thread form, topic first with the new
+     * substance as keywords, is searched instead. Matching is
+     * by stem so wiping resolved as wipe still counts. */
+    if (threadContext.dependent && resolvedSearchQuery
+        && Array.isArray(threadContext.newTerms) && threadContext.newTerms.length >= 2) {
+      const proposal = resolvedSearchQuery.toLowerCase();
+      const stemOf = (w) => String(w).replace(/(ing|ed|es|s)$/, "");
+      const kept = threadContext.newTerms.filter((w) =>
+        proposal.includes(w) || (stemOf(w).length >= 3 && proposal.includes(stemOf(w))));
+      if (kept.length < Math.min(2, threadContext.newTerms.length)) {
+        resolvedSearchQuery = null;
+      }
+    }
 
     // The routing story up to the branch, recorded at the one
     // point where every input to it is final (fragment follow up
@@ -37629,6 +37753,7 @@ async function runSearchPipeline(pctx) {
 
       // Launch a parallel deep search for NEW sources (15 second timeout)
       let deepPapers = [];
+      let deepDiag = null;
       try {
         const deepResult = await Promise.race([
           gatherPapers(deepQuery, {
@@ -37641,13 +37766,20 @@ async function runSearchPipeline(pctx) {
             db: env.DB,
             env,
             ledger,
+            /* The same retrieval slice the fresh branch runs
+             * under, so the gather returns its partial pool with
+             * its diagnostic instead of being raced to death at
+             * 15 seconds with nothing recorded. */
+            deadlineMs: retrievalDeadlineFor(requestT0, requestDeadline, !!(settings && settings.factCheck)),
           }),
           new Promise((_, reject) => setTimeout(() => reject(new Error("deep search timeout")), 15000)),
         ]);
         deepPapers = (deepResult && deepResult.papers) || [];
+        deepDiag = (deepResult && deepResult._diag) || null;
       } catch {
         // Deep search timed out or failed . continue with reused sources only
         deepPapers = [];
+        deepDiag = { fatalError: "deep search timed out or failed" };
       }
 
       if (followupDiag) followupDiag.deepSearchFound = deepPapers.length;
@@ -37675,11 +37807,18 @@ async function runSearchPipeline(pctx) {
         reused.push(p);
       }
 
-      gResult = { 
-        papers: reused, 
-        _isFollowup: true, 
+      /* The deep gather diagnostic rides the result the way
+       * the fresh branch diagnostic does. Discarding it here
+       * is why the live mirror follow up reported
+       * databasesAnswered null, sourcesQueried null, and an
+       * empty funnel after searching twelve papers deep: the
+       * databases were asked and the record said nothing. */
+      gResult = {
+        papers: reused,
+        _isFollowup: true,
         _intent: intent.kind,
         _deepSearchFound: deepPapers.length,
+        ...(deepDiag ? { _diag: deepDiag } : {}),
       };
     } else {
       // Fresh search. If the LLM resolver gave us a resolved query, prefer
@@ -42766,27 +42905,35 @@ async function runSearchPipeline(pctx) {
     // the same one retry under the same guards (not degraded,
     // more than the tail reserve remaining, followup mode still
     // exempt because its citations rest on the previous turn).
+    // CITATION DEPTH (2026-12-22, next wave Lane D): the retry
+    // floor is the prompt floor, 3 distinct cited sources or
+    // the whole pool when smaller, judged by
+    // citationDepthRetryPlan. The night batch cited 1 of 3
+    // with the retry blocked by a validation failure alone,
+    // and 2 of 12 with no retry below the floor at all. A
+    // candidate replaces the draft only when it cites more
+    // distinct sources than the draft did, after the same
+    // strips and coverage gate, so depth is never bought
+    // with a citation the binding would strip.
     if (aiOK && useEvidence && evidencePapers.length >= 2 && !isFollowupMode) {
       const citedBefore = distinctCitedCount(answer, evidencePapers.length);
-      if (citedBefore === 1) {
-        minSupportOutcome = { citedBefore, retried: false, retryModel: null, citedAfter: citedBefore, singleSource: true, reason: null };
+      const depthPlan = citationDepthRetryPlan({
+        citedBefore,
+        evidenceCount: evidencePapers.length,
+        stageHealth,
+        ledgerRemaining: ledger.remaining(),
+        msLeft: synthesisDeadline - Date.now(),
+      });
+      if (citedBefore >= 1 && citedBefore < depthPlan.target) {
+        minSupportOutcome = { citedBefore, retried: false, retryModel: null, citedAfter: citedBefore, singleSource: citedBefore === 1, target: depthPlan.target, reason: null };
         try {
-          if (stageHealthDegraded(stageHealth)) {
-            minSupportOutcome.reason = "degraded";
-          } else if (ledger.remaining() <= SUBREQUEST_TAIL_RESERVE) {
-            minSupportOutcome.reason = "budget";
-          } else if ((synthesisDeadline - Date.now()) <= RETRY_RACE_CLOSE_MS) {
-            // Wave sixteen (item 5): the retry is a synthesis
-            // spend; when its close window no longer fits
-            // inside the synthesis deadline, the time belongs
-            // to the fact check's reserved window, and the
-            // outcome says so instead of firing late.
-            minSupportOutcome.reason = "no-time";
+          if (!depthPlan.fire) {
+            minSupportOutcome.reason = depthPlan.reason;
           } else {
             const winnerEntry = [...aiAttempts].reverse().find((a) => a && a.ok && typeof a.model === "string");
             const winnerLabel = winnerEntry ? winnerEntry.model : null;
             const retryMsgs = (compactMessages || messages).map((m, i, arr) => i === arr.length - 1
-              ? { ...m, content: m.content + "\n\nCite at least two different sources inline for the answer's key claims, using the numbered sources above." }
+              ? { ...m, content: m.content + "\n\nCite at least " + depthPlan.target + " different sources inline for the answer's key claims, using the numbered sources above. Cite each source only for a claim that source itself supports." }
               : m);
             minSupportOutcome.retried = true;
             const r = await plannedRetryRace(retryMsgs, maxTokens, 12000, 7, winnerLabel ? [winnerLabel] : []);
@@ -42800,9 +42947,9 @@ async function runSearchPipeline(pctx) {
               candidate = applyConceptCoverageGate(candidate, evidencePapers, query, gateDyn2).text;
               const citedAfter = distinctCitedCount(candidate, evidencePapers.length);
               minSupportOutcome.citedAfter = citedAfter;
-              if (citedAfter >= 2) {
+              if (citedAfter >= depthPlan.acceptMin) {
                 answer = candidate;
-                minSupportOutcome.singleSource = false;
+                minSupportOutcome.singleSource = citedAfter === 1;
                 minSupportOutcome.reason = "recovered";
               } else {
                 minSupportOutcome.reason = "retry-kept-original";
@@ -43344,7 +43491,7 @@ async function runSearchPipeline(pctx) {
           sourcesQueried: publicSourcesQueried(),
           relevanceGatedOut,
           ambiguity,
-          aiGateReason: null,
+          aiGateReason: "claim-check-degrade",
         });
         if (extZ) {
           answer = extZ;
@@ -44216,7 +44363,7 @@ async function runSearchPipeline(pctx) {
                     query: searchQuery, mode, queryAnalysis: analyzeQuery(searchQuery), answerLength,
                     dynLookup: gateDynServe, isNameSearch, isFollowupMode,
                     sourcesQueried: publicSourcesQueried(), relevanceGatedOut, ambiguity,
-                    aiGateReason: null,
+                    aiGateReason: "subject-rebuild",
                   });
                   if (extServe) {
                     answer = extServe;
@@ -44324,7 +44471,7 @@ async function runSearchPipeline(pctx) {
                       query: searchQuery, mode, queryAnalysis: analyzeQuery(searchQuery), answerLength,
                       dynLookup: gateDynThin, isNameSearch, isFollowupMode,
                       sourcesQueried: publicSourcesQueried(), relevanceGatedOut, ambiguity,
-                      aiGateReason: null,
+                      aiGateReason: "subject-rebuild",
                     });
                     if (extThin) {
                       answer = extThin;
@@ -45169,6 +45316,13 @@ async function runSearchPipeline(pctx) {
     // one ship time cleanup EVERY answer crosses, including the
     // extractive path, which never passes through postProcessAnswer.
     answer = deDash(answer);
+    // Empty headed sections drop at the same ship point
+    // (2026-12-22, next wave Lane D): citation stripping can
+    // empty a section after every earlier pass has read it,
+    // and the bare heading shipped over the next heading on
+    // q06 and q09. This is the one cleanup every answer
+    // crosses, so the drop lives here.
+    try { answer = dropEmptyAnswerSections(answer); } catch { /* same */ }
     answer = italicizeScientificTerms(answer, query);
 
     // INTELLIGENCE UPGRADE (2026-10-08): smart follow-up questions generated

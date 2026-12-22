@@ -283,7 +283,7 @@ await test("deDash rewrites pairs, clauses, and ranges as a person would", () =>
 
 await test("the ship paths run deDash: post process, run last, both cache serves", () => {
   assert.ok(searchSrc.includes("answer = deDash(answer);"), "postProcessAnswer does not deDash");
-  assert.ok(searchSrc.includes("answer = deDash(answer);\n    answer = italicizeScientificTerms(answer, query);"),
+  assert.ok(/answer = deDash\(answer\);[\s\S]{0,600}answer = italicizeScientificTerms\(answer, query\);/.test(searchSrc),
     "the pipeline run last point does not deDash before italicizing");
   // The cache serves deDash the trust builder's bound body
   // (earlyTrust/laterTrust.answer, the stored text with its

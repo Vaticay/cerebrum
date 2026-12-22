@@ -155,9 +155,9 @@ await test("the claim form says its lines are the reader's to write over", () =>
      was rewritten in plain words. Intent intact: one line above
      the form says its lines are the reader's to write over the
      example, and that what stands there is what gets checked. */
-  assert.ok(surfaceSrc.includes("The claim and the paper start as an example."),
+  assert.ok(surfaceSrc.includes("Example. Type yours over it."),
     "claim mode does not explain its form in one line");
-  assert.ok(surfaceSrc.includes("Type yours over them.") && surfaceSrc.includes("The count below is about the paper."),
+  assert.ok(surfaceSrc.includes("Type yours over it.") && surfaceSrc.includes("The count is about the paper, not your words."),
     "claim mode does not tell the reader to write over the example");
 });
 

@@ -47,7 +47,7 @@ await test("answer head wears no stance verdict when none was measured", () => {
   assert.ok(/support \+ sc\.qualify \+ sc\.contest === 0/.test(line), "share line still prints no clear signal with no measured stance");
   const kf = src.slice(src.indexOf("function KeyFigures"), src.indexOf("/* ── VerdictReadout: DEPRECATED"));
   assert.ok(/sc\.support \+ sc\.qualify \+ sc\.contest === 0/.test(kf), "answer head still prints no clear signal with no measured stance");
-  assert.ok(/noMeasuredStance && furtherTotal === 0/.test(kf), "answer head repeats the byline cited count");
+  assert.ok(/if \(noMeasuredStance\) return singleSourceLine/.test(kf), "answer head repeats the byline cited count");
 });
 
 /* A plain question underlined nearly every word of the first

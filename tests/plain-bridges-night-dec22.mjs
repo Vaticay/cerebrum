@@ -158,6 +158,133 @@ for (const c of CASES) {
   }
 }
 
+/* Next wave Dec 22, live retest of the five bridges on
+ * production 8bc2eae, probesB b01 to b05, two phrasings
+ * each. Bread, sky, and colder reached mechanism papers.
+ * Stitch cited 0 on both phrasings and grass cited 0 on
+ * the yard phrasing. The stitch funnel gathered the exact
+ * field papers and excluded them as weak: their titles
+ * spell the field name hyphenated, Exercise-Related
+ * Transient Abdominal Pain, and multiword group members
+ * match paper text as exact substrings, so the
+ * unhyphenated member never engaged title or abstract and
+ * the single backed concept gate refused the exact
+ * papers. The grass papers production did cite spell the
+ * field name singular, a defensive green leaf volatile,
+ * Green Leaf Volatile Profiling, which the plural member
+ * likewise never substring matches. The pins below hold
+ * both printed forms as group tail members: gate and
+ * topic filter read the whole group, while the retrieval
+ * pickers and the structured cap read the head, so the
+ * shipped retrieval strings stay byte identical. */
+const PRINTED_FORM_CASES = [
+  {
+    name: "side stitch hyphenated field name",
+    questions: [
+      "Why do I get a sharp stitch in my side if I run right after eating a big meal?",
+      "Why do I get a stitch in my side when I run after eating?",
+    ],
+    on: [
+      {
+        title: "Effect of Ingested Fluid Composition on Exercise-Related Transient Abdominal Pain",
+        abstract: "Exercise-related transient abdominal pain was measured during running after participants drank fluids of different composition. Pain in the side was more common after hypertonic drinks and after eating a large meal before exercise.",
+        relevance: 58, topicalScore: 50, year: 2005, citations: 40,
+      },
+      {
+        title: "A challenging diagnosis of exercise-related transient abdominal pain",
+        abstract: "Exercise-related transient abdominal pain is a sharp pain in the side during running. Eating before exercise makes it more likely, and it eases when running stops.",
+        relevance: 56, topicalScore: 48, year: 2020, citations: 5,
+      },
+    ],
+    off: {
+      title: "Efficacy of pediatric hydrocele treated with laparoscopic sharp syringe needle with stitch",
+      abstract: "A sharp syringe needle with stitch was used in laparoendoscopic surgery for pediatric hydrocele in 180 children. Operative times were brief, hospital stay was one day, and no recurrences were reported.",
+      relevance: 62, topicalScore: 50, year: 2014, citations: 8,
+    },
+  },
+  {
+    /* Gate level only for grass: production cited both
+     * singular papers on the freshly cut phrasing, so the
+     * printed form engagement is the proven claim. Whether
+     * a thin abstract also survives the topic filter
+     * majority count on the yard phrasing is shelf depth,
+     * another lane, and this pin does not claim it. */
+    name: "cut grass singular field name",
+    gateOnly: true,
+    questions: [
+      "Why does the yard smell so strong right after the grass is cut?",
+      "Why does freshly cut grass smell so strong?",
+    ],
+    on: [
+      {
+        title: "Disruption of olfactory perception in the Empoasca onukii Matsuda by a defensive green leaf volatile, (Z)-3-hexenal.",
+        abstract: "A defensive green leaf volatile, (Z)-3-hexenal, reduced antennal responses in the tea green leafhopper. The compound is released within minutes when leaf tissue is damaged and carries the strong smell of damaged leaves.",
+        relevance: 58, topicalScore: 50, year: 2024, citations: 6,
+      },
+      {
+        title: "Green Leaf Volatile Profiling Reveals Ripening-Stage- and Tissue-Specific Patterns in Rosaceae Berries.",
+        abstract: "Green leaf volatile profiles differed between berry leaves and fruit. Grassy aldehydes were the main predicted contributors to aroma, consistent with release from damaged leaf tissue.",
+        relevance: 56, topicalScore: 48, year: 2025, citations: 2,
+      },
+    ],
+    off: {
+      title: "Right there in the front yard?",
+      abstract: "An essay on front yards, neighbourhood memory, and the smell of summer evenings in the American South, with grass, porches, and family stories.",
+      relevance: 60, topicalScore: 48, year: 2021, citations: 2,
+    },
+  },
+];
+
+for (const c of PRINTED_FORM_CASES) {
+  for (const q of c.questions) {
+    await test(`${c.name} printed form citable, live off shape not: ${q}`, () => {
+      if (c.gateOnly) {
+        const std = S.citationGateStandard(q, null);
+        for (const p of c.on) {
+          assert.ok(S.paperClearsCitationGate(p, std),
+            `on paper does not clear gate: ${p.title}`);
+        }
+        assert.ok(!S.paperClearsCitationGate(c.off, std),
+          `off paper clears gate: ${c.off.title}`);
+        return;
+      }
+      const citable = citableTitles(q, [...c.on, c.off]);
+      for (const p of c.on) {
+        assert.ok(citable.includes(p.title),
+          `on paper not citable: ${p.title} in ${JSON.stringify(citable)}`);
+      }
+      assert.ok(!citable.includes(c.off.title),
+        `off paper citable: ${JSON.stringify(citable)}`);
+    });
+  }
+}
+
+await test("printed form tail members leave retrieval strings unchanged", () => {
+  const stitch = "Why do I get a sharp stitch in my side if I run right after eating a big meal?";
+  assert.deepEqual(S.phraseConceptBridgeTerms(stitch, null, []),
+    ["exercise related transient abdominal pain", "abdominal pain during exercise"]);
+  assert.equal(S.focusedPhraseBridgeQuery(stitch, null),
+    "exercise related transient abdominal pain abdominal pain during exercise");
+  const grass = "Why does the yard smell so strong right after the grass is cut?";
+  assert.deepEqual(S.phraseConceptBridgeTerms(grass, null, []),
+    ["green leaf volatiles", "leaf volatiles"]);
+  assert.equal(S.focusedPhraseBridgeQuery(grass, null),
+    "green leaf volatiles leaf volatiles strong smell cut");
+});
+
+await test("controls: printed forms resolve no bridge on collision questions", () => {
+  const controls = [
+    ["how do surgeons stitch a wound closed", "exercise-related transient abdominal pain"],
+    ["why does thunder rumble after lightning", "green leaf volatile"],
+  ];
+  for (const [q, field] of controls) {
+    const bridge = S.phraseConceptBridgeTerms(q, null, []);
+    assert.ok(!bridge.includes(field), `${q} bridged to ${field}: ${JSON.stringify(bridge)}`);
+    const sq = S.buildStructuredQuery(q, null).toLowerCase();
+    assert.ok(!sq.includes(field), `${q} structured query carries ${field}: ${sq}`);
+  }
+});
+
 await test("controls: bare collision words resolve no new bridge", () => {
   const controls = [
     ["why does thunder rumble after lightning", "green leaf volatiles"],

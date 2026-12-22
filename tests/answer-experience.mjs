@@ -442,7 +442,7 @@ await test("no bare Degraded chip — pipeline honesty lives in diagnostics", ()
 
 await test("claim spine: cited paragraphs record claims, rail inverts them", () => {
   assert.match(appSrc, /className="cb-claim/, "claim wrapper missing");
-  assert.match(appSrc, /className="cb-claim-refs"/, "claim reference gutter missing");
+  assert.match(appSrc, /className=\{"cb-claim-refs"/, "claim reference gutter missing");
   assert.match(appSrc, /claimSink\.push\(\{ claim: claimNo, cites: paraCites \}\)/, "claim spine not recorded");
   assert.match(appSrc, /Supports claim/, "rail claim-support line missing");
   assert.match(appSrc, /data-rel="supports"|data-rel="qualifies"|data-rel="conflicts"/, "ledger data-rel contract missing");

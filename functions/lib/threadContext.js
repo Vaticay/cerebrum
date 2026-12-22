@@ -170,6 +170,26 @@ const CORRECTION = /^(that|this|it)['’]?s\s+(wrong|incorrect|not right|false)|
 const META = /\b(what about|how about|tell me more|more about|expand on|elaborate|clarify|go deeper|dig deeper|you (said|mentioned|wrote|missed|forgot)|main point|main finding|focus on|and what|what else|anything else)\b/i;
 const BACK_REF = /\b(it|its|that|this|they|them|their|those|these|he|she|his|her|him|the (effect|result|finding|dose|risk|benefit|timing|amount|duration|frequency|same|one|other)|same (thing|way|effect))\b/i;
 const DUMMY_IT = /^(is|was)\s+it\s+(true|false|possible|likely)\s+that\b|^what\s+is\s+it\s+like\b|^how\s+is\s+it\s+that\b/i;
+const DUMMY_WEATHER = /\bit\s+(rains?|snows?|hails?|thunders?)\b/i;
+/* Framing modifiers that name no substance of their own. They
+ * stay in the standalone question the synthesis reads, and out
+ * of the keyword search form and the new substance list, where
+ * they would only compete for anchor slots. */
+const FRAMING_NEW = new Set([
+  "only", "few", "straight", "right", "back", "again", "much",
+  "more", "less", "very", "just", "really", "actually",
+]);
+/* Change predicates a subject pronoun can carry back to the
+ * thread: the thing fogs, returns, wears off, clears. A plain
+ * work or help predicate is not here, because that shape names
+ * no thread event and a new subject can ride behind it. */
+const CHANGE_PREDICATE = new Set([
+  "fog", "fogs", "come", "comes", "return", "returns", "wear",
+  "wears", "fade", "fades", "clear", "clears", "build", "builds",
+  "drop", "drops", "rise", "rises", "fall", "falls", "stop",
+  "stops", "start", "starts", "change", "changes", "happen",
+  "happens",
+]);
 
 function isSmallTalk(q) {
   if (SMALL_TALK.test(q)) return true;
@@ -200,7 +220,7 @@ export function resolveThreadContext(query, history) {
     dependent: false, kind: "new", reason: "no thread",
     prevQuestion: "", prevAnswer: "", answerSubstance: "",
     citedSources: [], citedTitles: [], topicTerms: [], angleTerms: [],
-    searchQuery: q, standaloneQuestion: q,
+    newTerms: [], searchQuery: q, standaloneQuestion: q,
   };
   if (!q || !turns.length) return empty;
 
@@ -255,6 +275,18 @@ export function resolveThreadContext(query, history) {
   const angleTerms = content.filter((w) => ANGLE.has(w));
   const newWords = content.filter((w) => !historyVocab.has(w));
   const newNonAngle = newWords.filter((w) => !ANGLE.has(w) && !GENERIC.has(w));
+  /* The new substance this turn brings, in the order it was
+   * asked, framing modifiers out. This list is what retrieval
+   * and synthesis must not lose: wiping, towel, and seconds on
+   * the live mirror chain, food and slower on a melatonin
+   * chain. It rides the result whether or not the turn turns
+   * out dependent, so the handler can audit a resolver
+   * proposal against it. */
+  const newTerms = [];
+  for (const w of newWords) {
+    if (FRAMING_NEW.has(w) || newTerms.includes(w)) continue;
+    newTerms.push(w);
+  }
 
   /* A capitalized word the thread has never used, arriving as
    * the subject rather than after a locating preposition, is a
@@ -269,6 +301,36 @@ export function resolveThreadContext(query, history) {
     if (["in", "for", "from", "at", "to", "near"].includes(before)) continue;
     newProperSubjects.push(w);
   }
+  /* Every capitalized word the thread has never used, locating
+   * preposition or not. The substantive and elliptical branches
+   * below read this stricter list: a place name after in is a
+   * new subject arriving, not context for the old one. */
+  const capitalizedNew = [];
+  for (let i = 1; i < rawWords.length; i++) {
+    const w = rawWords[i].replace(/[^A-Za-z]/g, "");
+    if (!/^[A-Z][a-z]{2,}$/.test(w) && !/^[A-Z]{3,}$/.test(w)) continue;
+    if (historyVocab.has(w.toLowerCase())) continue;
+    capitalizedNew.push(w);
+  }
+  /* Strong anaphora: the pronoun is doing work only the thread
+   * can fill. An object pronoun after a verb (wiping it,
+   * clearing it, mixing it, taking it) points at the thread
+   * thing however many new words ride beside it. A subject
+   * pronoun carrying a change predicate the thread already
+   * named, or a change verb of its own (it fogs back up, it
+   * wears off), does the same. Dummy it shapes are out: it
+   * rains is weather, not a back reference. */
+  const objectAnaphora =
+    /\b(?!does\b|did\b|is\b|was\b|has\b|have\b|can\b|could\b|would\b|should\b|will\b|what\b|why\b|how\b|when\b|where\b|if\b|than\b|with\b|for\b|about\b|into\b|on\b|in\b|at\b|to\b|from\b|by\b|and\b|but\b|so\b|then\b|that\b|this\b)[a-z]+\s+(it|them)\b/i.test(q);
+  const subjectMatch = q.match(/\b(?:does|did|is|was|has|have|can|could|would|will)\s+(it|that|they)\s+([a-z]+)/i);
+  const subjectAnaphora = !!subjectMatch && !DUMMY_WEATHER.test(q) &&
+    (historyVocab.has(subjectMatch[2].toLowerCase()) ||
+      CHANGE_PREDICATE.has(subjectMatch[2].toLowerCase()));
+  const substantiveFollowup =
+    BACK_REF.test(q) && !DUMMY_IT.test(q) && !DUMMY_WEATHER.test(q) &&
+    capitalizedNew.length === 0 && words.length <= 26 &&
+    newNonAngle.length >= 2 && topicTerms.length >= 1 &&
+    (objectAnaphora || subjectAnaphora);
 
   let dependent = false;
   let kind = "new";
@@ -293,8 +355,22 @@ export function resolveThreadContext(query, history) {
     } else {
       reason = "meta opener naming a new subject";
     }
+  } else if (substantiveFollowup) {
+    /* The live mirror chain shape: a follow up that brings its
+     * own substance. The cap below refused dependence once a
+     * turn carried more than three new non angle words, so
+     * wiping, dry, towel, clear, and seconds read as a new
+     * subject, while the classifier still routed the turn down
+     * the deep follow up branch on its opener and pronoun. The
+     * turn then got neither the thread prompt nor a standalone
+     * form, and the prior answer topic swallowed the new ask.
+     * Strong anaphora settles dependence instead, and the new
+     * substance is carried by name from here on. */
+    dependent = true;
+    kind = "followup";
+    reason = "substantive follow up on the thread";
   } else if (
-    BACK_REF.test(q) && !DUMMY_IT.test(q) &&
+    BACK_REF.test(q) && !DUMMY_IT.test(q) && !DUMMY_WEATHER.test(q) &&
     newProperSubjects.length === 0 &&
     words.length <= 22 &&
     newNonAngle.length <= 3 &&
@@ -304,7 +380,7 @@ export function resolveThreadContext(query, history) {
     kind = "followup";
     reason = "pronoun or deictic back reference";
   } else if (
-    words.length <= 14 && newProperSubjects.length === 0 &&
+    words.length <= 14 && capitalizedNew.length === 0 && !DUMMY_WEATHER.test(q) &&
     (/^(and|but|so|also)\b/i.test(q) || /^(in|for|with|without|during|after|before|at|on)\b/i.test(q)) &&
     newNonAngle.length <= 3
   ) {
@@ -312,7 +388,7 @@ export function resolveThreadContext(query, history) {
     kind = "followup";
     reason = "elliptical fragment";
   } else if (
-    words.length <= 14 && content.length > 0 && newProperSubjects.length === 0 &&
+    words.length <= 14 && content.length > 0 && capitalizedNew.length === 0 &&
     content.every((w) => ANGLE.has(w) || GENERIC.has(w) || historyVocab.has(w))
   ) {
     dependent = true;
@@ -323,22 +399,39 @@ export function resolveThreadContext(query, history) {
   if (!dependent) {
     return {
       ...empty, reason, prevQuestion, prevAnswer, answerSubstance,
-      citedSources, citedTitles, topicTerms, angleTerms,
+      citedSources, citedTitles, topicTerms, angleTerms, newTerms,
     };
   }
 
   const current = new Set(tokens(q));
   const added = topicTerms.filter((w) => !current.has(w)).slice(0, 6);
-  const searchQuery = added.length ? `${q} ${added.join(" ")}` : q;
+  /* A substantive follow up searches as keywords, thread topic
+   * first, new substance behind it. The raw sentence form put
+   * the asking words first and trailed the topic behind them,
+   * and retrieval judged that hybrid with dry as its subject
+   * concept and seconds as a mandatory anchor, so the shelf
+   * filled with dry skin and dry mount collisions while mirror
+   * and fog held no concept at all. Topic first keeps the
+   * thread concepts in the judged set, and the new substance
+   * rides as keywords beside them. Angle and fragment follow
+   * ups keep the sentence form they already prove out on. */
+  const searchQuery = substantiveFollowup
+    ? [...topicTerms, ...newTerms.filter((w) => !GENERIC.has(w) && !topicTerms.includes(w))]
+        .slice(0, 12).join(" ")
+    : (added.length ? `${q} ${added.join(" ")}` : q);
   const standaloneQuestion =
     `Previous question: ${prevQuestion} ` +
     (topicTerms.length ? `Topic: ${topicTerms.join(" ")}. ` : "") +
-    `Follow up on that same topic: ${q}`;
+    `Follow up on that same topic: ${q}` +
+    (newTerms.length
+      ? ` New substance in this follow up: ${newTerms.join(" ")}. ` +
+        "Answer that new substance in the thread context, not the previous question again."
+      : "");
 
   return {
     dependent: true, kind, reason, prevQuestion, prevAnswer,
     answerSubstance, citedSources, citedTitles, topicTerms,
-    angleTerms, searchQuery, standaloneQuestion,
+    angleTerms, newTerms, searchQuery, standaloneQuestion,
   };
 }
 
@@ -359,6 +452,13 @@ export function threadPromptBlock(thread, query) {
   }
   if (thread.citedTitles && thread.citedTitles.length) {
     lines.push(`Papers already cited in this thread: ${thread.citedTitles.slice(0, 6).join("; ")}`);
+  }
+  if (thread.newTerms && thread.newTerms.length) {
+    lines.push(
+      `New substance in this follow up: ${thread.newTerms.join(" ")}. ` +
+      "Answer that new substance first, in the thread context above. " +
+      "Do not answer the previous question again instead of it."
+    );
   }
   lines.push(`Standalone form of the follow up: ${thread.standaloneQuestion}`);
   lines.push(`The follow up as asked: ${String(query || "").trim()}`);

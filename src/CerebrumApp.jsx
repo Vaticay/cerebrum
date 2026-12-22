@@ -5491,7 +5491,7 @@ function renderAnswer(text, sources, P, accent, hoverCite, setHoverCite, activeC
       : ev && ev.status === "unsupported" ? "needs source" : null;
     return (
       <div key={pi} className="cb-claim cb-assemble-para" data-claim={claimNo || undefined} style={{ margin: "0 0 22px" }}>
-        <div className="cb-claim-refs" role="group" aria-label={`Cites references ${paraCites.join(", ")}`}>
+        <div className={"cb-claim-refs" + (stampGlyph ? "" : " cb-claim-refs-nostamp")} role="group" aria-label={`Cites references ${paraCites.join(", ")}`}>
           {stampGlyph && (
             <span className="cb-stamp" title={stampLabel} aria-label={stampLabel} style={{ color: stampTone }}>
               <Icon name={stampGlyph} size={15} />
@@ -6074,10 +6074,13 @@ function KeyFigures({ t, P }) {
   if (sc.qualify > 0) parts.push(<span key="qual">{sc.qualify} qualif{sc.qualify === 1 ? "ies" : "y"} it</span>);
   if (sc.contest > 0) parts.push(<span key="con"><span style={{ color: clay, fontWeight: 500 }}>{sc.contest}</span> contest{sc.contest === 1 ? "s" : ""} it</span>);
   if (sc.unclear > 0 && !noMeasuredStance) parts.push(<span key="unc">{sc.unclear} no clear signal</span>);
-  /* The byline above already prints the cited count, so with no
-     measured stance and nothing further to add this line would
-     only repeat it. The single source warning still stands. */
-  if (noMeasuredStance && furtherTotal === 0 && !singleSourceLine) return null;
+  /* The byline above already prints the cited count and any
+     further reading, so with no measured stance this line would
+     only repeat them. The single source warning still stands
+     on its own (lane C next Dec 22). */
+  if (noMeasuredStance) return singleSourceLine ? (
+    <div style={{ maxWidth: "none", margin: "0 0 16px", padding: 0 }}>{singleSourceLine}</div>
+  ) : null;
   return (
     <div style={{ maxWidth: "none", margin: "0 0 16px", padding: 0 }}>
       <div style={{ fontSize: 13, color: P.ink2, fontVariantNumeric: "tabular-nums", lineHeight: 1.55 }}>
@@ -23484,7 +23487,7 @@ function ConsentGate({ P, accent, at, user, hasAcceptedBefore, onAccepted }) {
         border: `1px solid ${P.line2}`, borderRadius: RADIUS.viewport, outline: "none",
         boxShadow: SHADOW.xl(P),
         padding: isMobile ? "20px 20px 18px" : "32px 34px 26px",
-        fontFamily: "var(--cb-font)", maxHeight: "94dvh", overflowY: "auto",
+        fontFamily: "var(--cb-font)", maxHeight: "94dvh", display: "flex", flexDirection: "column", overflow: "hidden",
       }}
     >
         {/* Plate registration marks (2026-10-13): the gate speaks the
@@ -23508,7 +23511,7 @@ function ConsentGate({ P, accent, at, user, hasAcceptedBefore, onAccepted }) {
             <h2 id="cb-consent-title" style={{ fontSize: FONT_SIZES.section, fontWeight: 500, letterSpacing: TYPE.heading.letterSpacing, margin: "0 0 12px", fontFamily: "var(--cb-font)" }}>
               That's completely fine
             </h2>
-            <p style={{ fontSize: FONT_SIZES.label, color: P.ink2, lineHeight: 1.65, margin: "0 0 20px" }}>
+            <p style={{ fontSize: FONT_SIZES.label, color: P.ink2, lineHeight: 1.65, margin: "0 0 20px", flex: "1 1 auto", minHeight: 0, overflowY: "auto" }}>
               Cerebrum can't be used without agreeing to these terms. That isn't a pressure tactic, it's just what the agreement is for. Your agreement has not been stored, because you did not give it. You can come back any time. If something in the documents is the reason you said no, {link("mailto:dusty@askcerebrum.org", "tell us which part")}. That's genuinely useful feedback.
             </p>
             <button onClick={() => setDeclined(false)} className="cb-press" style={{
@@ -23528,7 +23531,7 @@ function ConsentGate({ P, accent, at, user, hasAcceptedBefore, onAccepted }) {
                 : "Cerebrum is free and collects as little as it can. Three short points before your first search."}
             </p>
 
-            <ul style={{ margin: "16px 0 0", padding: 0 }}>
+            <ul style={{ margin: "16px 0 0", padding: "0 4px 0 0", flex: "1 1 auto", minHeight: 0, overflowY: "auto" }}>
               {point("Answers are written by AI, not by scientists",
                 "A language model summarizes papers it retrieved a moment ago. It can misread a study, merge two findings, or cite the wrong source in fluent, confident prose. Every claim is a lead to check, not a finding to quote.")}
               {point("This is not medical, legal, or financial advice",
@@ -23537,6 +23540,11 @@ function ConsentGate({ P, accent, at, user, hasAcceptedBefore, onAccepted }) {
                 "Every answer links to the papers behind it. Those links are the point of the product: if something matters, open it and read the original.")}
             </ul>
 
+            {/* The agree footer stays in view while the points
+                scroll above it, so at 320 the checkbox and the
+                button are never below the fold with no hint
+                (lane C next Dec 22). */}
+            <div className="cb-consent-foot" style={{ flexShrink: 0 }}>
             <div style={{ borderTop: `1px solid ${P.line}`, marginTop: 4, paddingTop: 16 }}>
               <label style={{ display: "flex", alignItems: "flex-start", gap: 11, cursor: "pointer" }}>
                 <input
@@ -23577,6 +23585,7 @@ function ConsentGate({ P, accent, at, user, hasAcceptedBefore, onAccepted }) {
                 background: "transparent", color: P.ink2, border: `1px solid ${P.line2}`,
                 fontSize: FONT_SIZES.label, fontWeight: 500, fontFamily: "var(--cb-font)",
               }}>Decline</button>
+            </div>
             </div>
 
           </>
@@ -26530,10 +26539,12 @@ function App({ profileHandle = null, initialView = null } = {}) {
   // scroll div — see the `page`/`scroll` style notes in makeStyles() for why.
   const [scrollProg, setScrollProg] = useState(0);
   const [showScrollTop, setShowScrollTop] = useState(false);
-  /* Sources FAB visibility: shown near the top and while scrolling up,
-     hidden while scrolling down through an answer so it never sits on the
-     text being read. transform/opacity-only show/hide (see S.mobSrcBtn). */
-  const [fabVisible, setFabVisible] = useState(true);
+  /* Sources FAB visibility: hidden at the answer head, where the
+     toolbar already offers Sources in words and the button sat on
+     answer text, and hidden while scrolling down. It returns only
+     deep in a long answer while scrolling back up (lane C next
+     Dec 22). transform/opacity-only show/hide (see S.mobSrcBtn). */
+  const [fabVisible, setFabVisible] = useState(false);
   const lastScrollY = useRef(0);
   useEffect(() => {
     /* Isolated via rAF: scroll fires at 60-120Hz; setState on every event
@@ -26549,7 +26560,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
         const top = window.scrollY || doc.scrollTop || 0;
         setScrollProg(max > 0 ? top / max : 0);
         setShowScrollTop(top > 400);
-        const showFab = top < 140 || top <= lastScrollY.current;
+        const showFab = top > 600 && top <= lastScrollY.current;
         lastScrollY.current = top;
         setFabVisible((v) => (v === showFab ? v : showFab));
       });
@@ -28728,12 +28739,12 @@ function App({ profileHandle = null, initialView = null } = {}) {
           clear the 64px nav plus inset. */}
       {isMobile && <style>{`body{padding-bottom:calc(72px + env(safe-area-inset-bottom)) !important;}`}</style>}
       {isMobile && (() => {
-        const VIEW_TITLES = { search: "Search", document: "Documents", studio: "Diagrams", trending: "Science news", investigations: "Answers", library: "Library", collections: "Library", usage: "Plan", inbox: "Inbox", people: "People", settings: "Settings", profile: "Profile", learn: "Nova" };
-        let headerTitle = VIEW_TITLES[view] || "Cerebrum";
-        if (view === "search" && turns.length > 0 && (history || []).length > 0) {
-          const recent = [...history].sort((a, b) => (b.lastOpened || b.ts || 0) - (a.lastOpened || a.ts || 0))[0];
-          if (recent && recent.title) headerTitle = recent.title;
-        }
+        const VIEW_TITLES = { search: "Ask", document: "Documents", studio: "Diagrams", trending: "Science news", investigations: "Answers", library: "Library", collections: "Library", usage: "Plan", inbox: "Inbox", people: "People", settings: "Settings", profile: "Profile", learn: "Nova" };
+        /* The bar names the place, not the question. The answer
+           headline below already carries the question in full, so
+           repeating a truncated copy in the bar spent the first
+           screen saying it twice (lane C next Dec 22). */
+        const headerTitle = VIEW_TITLES[view] || "Cerebrum";
         const unreadCount = (threads || []).reduce((n, t) => n + (t.unreadCount || (t.unread ? 1 : 0)), 0);
         return (
           <React.Fragment>
@@ -33930,9 +33941,14 @@ button.cb-cite { min-height: 0; min-width: 0; }
   .cb-claim-refs {
     /* M15 (2026-10-19): no rule under every cited paragraph; the refs
        stack plainly above the claim in the collapsed rail. */
-    text-align: left; border-right: none;
+    text-align: left; border-right: none; justify-content: flex-start;
     padding: 0 0 6px; margin-bottom: 2px;
   }
+  /* With no stamp the refs only repeat the inline citation marks
+     in the paragraph, and flex pushed them to the right edge as a
+     floating mark above the text. The stamp keeps its row. The
+     plain numbers wait for the wide rail (lane C next Dec 22). */
+  .cb-claim-refs-nostamp { display: none; }
 }
 
 /* Evidence ledger rows: hairline-separated, no cards, no nesting. */

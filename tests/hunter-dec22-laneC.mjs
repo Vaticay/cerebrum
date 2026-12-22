@@ -75,7 +75,7 @@ await test("phone touch floor never stretches the inline citation mark", () => {
 });
 
 await test("studio steps panel can shrink inside the phone dialog", () => {
-  assert.ok(/order: isMobile \? 1 : 2, width: isMobile \? "auto" : 360, flexShrink: 0, minWidth: 0, maxWidth: "100%"/.test(studioSrc));
+  assert.ok(/order: 2, width: isMobile \? "auto" : 360, flexShrink: 0, minWidth: 0, maxWidth: "100%"/.test(studioSrc));
 });
 
 await test("adding a step puts the cursor in the new step", () => {

@@ -1481,18 +1481,20 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
           <div style={{ fontSize: FONT_SIZES.section, fontWeight: 500, color: P.ink, lineHeight: 1.3 }}>Diagram Studio</div>
         )}
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <input
+          <textarea
             value={title}
             maxLength={200}
-            onChange={(e) => { pushHistory("title"); setTitle(e.target.value); setSaveState("idle"); }}
+            rows={String(title || "").length > 38 ? 2 : 1}
+            onChange={(e) => { pushHistory("title"); setTitle(e.target.value.replace(/\n/g, " ")); setSaveState("idle"); }}
+            onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
             placeholder="Give your diagram a title"
             aria-label="Give your diagram a title"
             disabled={readOnly}
-            style={{ ...fieldStyle, flex: "1 1 180px", minWidth: 0, background: P.surface }}
+            style={{ ...fieldStyle, flex: "1 1 180px", minWidth: 0, background: P.surface, resize: "none", lineHeight: 1.4, overflowWrap: "anywhere" }}
           />
           {!studioEmpty && (
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <span style={groupLabelStyle}>Arrange</span>
+            {!isMobile && <span style={groupLabelStyle}>Arrange</span>}
             <div role="group" aria-label="Which way the steps run" style={{ display: "inline-flex", border: `1px solid ${P.line2}`, borderRadius: RADIUS.sm, padding: 3, gap: 2 }}>
               <button type="button" aria-pressed={direction === "down"}
                 onClick={() => { if (direction !== "down") { pushHistory(); directionChosenRef.current = true; setDirection("down"); setSaveState("idle"); } }}
@@ -1509,11 +1511,11 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
           )}
           {dialog && !studioEmpty && (
             <button type="button" onClick={() => guardLoad("a new diagram", resetStudio)} style={btnStyle}>
-              Make a diagram in Diagram Studio
+              New diagram
             </button>
           )}
           <div style={{ display: "flex", flexDirection: "column", gap: 4, marginLeft: "auto" }}>
-            {!studioEmpty && <span style={groupLabelStyle}>Finish</span>}
+            {!studioEmpty && !isMobile && <span style={groupLabelStyle}>Finish</span>}
             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
               {!studioEmpty && (
               <div ref={exportWrapRef} style={{ position: "relative" }}>
@@ -1544,7 +1546,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
             </div>
           </div>
         </div>
-        {!studioEmpty && (
+        {!studioEmpty && !isMobile && (
         <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, lineHeight: 1.4 }}>
           {quotaLine}
         </div>
@@ -1695,7 +1697,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
       {dialog && (
         <div style={{ fontSize: FONT_SIZES.label, color: P.faint, lineHeight: 1.5 }}>
           {boot.usedAnswer
-            ? "This diagram came from this answer. Read each step, fix any words that are wrong, then press Save."
+            ? (isMobile ? "From this answer. Check the steps, then press Save." : "This diagram came from this answer. Read each step, fix any words that are wrong, then press Save.")
             : initial
               ? `You reopened a saved diagram: ${initial.title || title || "Untitled diagram"}`
               : "Add steps in the Steps list, then press Save when you are ready."}
@@ -1741,7 +1743,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
 
       {/* Main area */}
       <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", flexWrap: isMobile ? "wrap" : "nowrap", gap: 14, alignItems: "stretch", order: studioEmpty ? 2 : 0 }}>
-        <div className={dsPanelD2} style={{ order: isMobile ? 3 : 1, flex: "1 1 auto", minWidth: 0, maxWidth: isMobile ? "none" : "calc(100% - 374px)", background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 14, boxShadow: P.shadowSm, backgroundImage: `radial-gradient(${P.line2} 1px, transparent 1.2px)`, backgroundSize: "22px 22px" }}>
+        <div className={dsPanelD2} style={{ order: 1, flex: "1 1 auto", minWidth: 0, maxWidth: isMobile ? "none" : "calc(100% - 374px)", background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 14, boxShadow: P.shadowSm, backgroundImage: `radial-gradient(${P.line2} 1px, transparent 1.2px)`, backgroundSize: "22px 22px" }}>
           {!studioEmpty && (
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
             <button type="button" onClick={fitZoom} style={smallBtnStyle}>Fit whole diagram</button>
@@ -1820,13 +1822,13 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
 
         {/* The one step list, always visible. Each row owns its label,
             kind, detail, and source as one unit. */}
-        <div className={dsPanelD2} style={{ order: isMobile ? 1 : 2, width: isMobile ? "auto" : 360, flexShrink: 0, minWidth: 0, maxWidth: "100%", boxSizing: "border-box", background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 14, boxShadow: P.shadowSm }}>
+        <div className={dsPanelD2} style={{ order: 2, width: isMobile ? "auto" : 360, flexShrink: 0, minWidth: 0, maxWidth: "100%", boxSizing: "border-box", background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 14, boxShadow: P.shadowSm }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
             <span style={{ ...TYPE.subhead, color: P.ink, flex: "1 1 auto" }}>Steps, in order</span>
             <button type="button" onClick={undo} disabled={!past.length} style={{ ...smallBtnStyle, opacity: past.length ? 1 : 0.5 }}>Undo</button>
             <button type="button" onClick={redo} disabled={!future.length} style={{ ...smallBtnStyle, opacity: future.length ? 1 : 0.5 }}>Redo</button>
           </div>
-          {!studioEmpty && (
+          {!studioEmpty && !isMobile && (
           <div style={{ fontSize: FONT_SIZES.label, color: P.faint, lineHeight: 1.55, marginBottom: 10 }}>
             The picture is drawn from this list, in order. Step 1 is at the top, and an arrow joins each step to the next one. Pick Plain step for your own words, or Step backed by a paper when the words come from a paper.
           </div>
@@ -1855,24 +1857,27 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
                         ground color), so the list and the picture
                         read as one instrument. */}
                     <span aria-hidden="true" style={{ width: 21, height: 21, borderRadius: RADIUS.pill, background: P.ink, color: P.bg, fontSize: 11, fontWeight: 500, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0, fontVariantNumeric: "tabular-nums", fontFamily: "var(--cb-font)" }}>{i + 1}</span>
-                    <input
+                    <textarea
                       value={step.label}
-                      onChange={(e) => updateStep(step.id, { label: e.target.value })}
+                      rows={Math.min(3, Math.max(1, Math.ceil(String(step.label || "").length / 26)))}
+                      onChange={(e) => updateStep(step.id, { label: e.target.value.replace(/\n/g, " ") })}
+                      onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
                       aria-label={`Step ${i + 1} label`}
                       maxLength={FC_LABEL_MAX}
                       disabled={readOnly}
                       placeholder="Write this step in a few words"
-                      style={{ ...fieldStyle, flex: "1 1 auto", minWidth: 0, fontSize: 16, background: P.surface }}
+                      style={{ ...fieldStyle, flex: "1 1 auto", minWidth: 0, fontSize: 16, background: P.surface, resize: "none", lineHeight: 1.4, overflowWrap: "anywhere" }}
                     />
                   </div>
-                  <input
+                  <textarea
                     value={step.detail}
+                    rows={Math.min(4, Math.max(1, Math.ceil(String(step.detail || "").length / 34)))}
                     onChange={(e) => updateStep(step.id, { detail: e.target.value })}
                     aria-label={`Step ${i + 1} detail`}
                     maxLength={2000}
                     placeholder="The full sentence this step came from, or your own note"
                     disabled={readOnly}
-                    style={{ ...fieldStyle, width: "100%", fontSize: 16, background: P.surface }}
+                    style={{ ...fieldStyle, width: "100%", fontSize: 16, background: P.surface, resize: "none", lineHeight: 1.45, overflowWrap: "anywhere" }}
                   />
                   {stepSource && (
                     <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, lineHeight: 1.4 }}>
@@ -1900,13 +1905,13 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
           </div>
         </div>
 
-      {/* Selected step detail. It lives inside the main flex area: on a
-          phone it orders between the step editor and the canvas, so a
-          tap on a node shows its detail without scrolling past the
-          picture (mobile Bug 2). On a wide screen it wraps onto its
-          own full width row under both. */}
+      {/* Selected step detail. It lives inside the main flex area
+          under the picture and the step list at every width. The
+          picture leads on a phone now (lane C next Dec 22): the
+          canvas top sat near y 2000 at 390, so the first screen
+          held controls and steps and no diagram at all. */}
       {selectedStep && (selectedStep.detail || selectedSource) && (
-        <div key={selectedStep.id} className="cb-ds-detail" style={{ order: isMobile ? 2 : 3, flex: isMobile ? undefined : "1 1 100%", background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+        <div key={selectedStep.id} className="cb-ds-detail" style={{ order: 3, flex: isMobile ? undefined : "1 1 100%", background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
           <div style={{ fontSize: FONT_SIZES.label, fontWeight: 500, color: P.ink }}>More about the step you picked</div>
           {selectedStep.detail && (
             <div style={{ fontSize: FONT_SIZES.body, color: P.ink, lineHeight: 1.55 }}>{selectedStep.detail}</div>
@@ -1930,6 +1935,11 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
         </div>
       )}
       </div>
+      {isMobile && !studioEmpty && (
+        <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, lineHeight: 1.4 }}>
+          {quotaLine}
+        </div>
+      )}
     </div>
   );
 

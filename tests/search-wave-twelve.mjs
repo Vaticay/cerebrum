@@ -185,7 +185,7 @@ async function runScenario(query, opts = {}) {
       if (body.includes("rigorous scientific fact-checker")) {
         return chatRes(scenFactCheck || "no verdict available");
       }
-      if (body.includes("Cite at least two different sources inline")) {
+      if (/Cite at least (?:two|\d+) different sources inline/.test(body)) {
         return chatRes(scenRetryAnswer || scenAnswer);
       }
       if (body.includes("literature search specialist")) {

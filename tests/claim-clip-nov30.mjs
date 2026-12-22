@@ -87,7 +87,7 @@ await test("Enter cannot land a newline in a DOI", () => {
 await test("the fix touches no wording and no desktop rule", () => {
   assert.ok(surfaceSrc.includes("Type a claim and the paper it came from."),
     "the claim purpose line changed");
-  assert.ok(surfaceSrc.includes("The claim and the paper start as an example."),
+  assert.ok(surfaceSrc.includes("Example. Type yours over it."),
     "the claim form line changed");
   assert.ok(surfaceSrc.includes(".dv .dv-wrap{max-width:960px;margin:0 auto;padding:44px 32px 140px}"),
     "the desktop wrap rule changed");

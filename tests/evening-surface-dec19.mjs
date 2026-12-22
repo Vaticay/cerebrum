@@ -136,7 +136,7 @@ const sliceBetween = (src, startText, endText) => {
     sliceBetween(home, "const startWorking", "useEffect(() => {\n    if (!startRequest").includes("clearClaimForm"));
   pin("H3 example label stands only while the form reads as an example (static)",
     surface.includes("claimReadsAsExample") &&
-    surface.includes("The claim and the paper start as an example.") &&
+    surface.includes("Example. Type yours over it.") &&
     /claimReadsAsExample\s*\?/.test(surface));
 }
 

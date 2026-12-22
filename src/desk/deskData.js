@@ -273,7 +273,7 @@ export function buildDeskData({ saved = [], history = [], collections = [], away
     heading: "What are we figuring out?",
     purpose: "Ask a question and get an answer built from published papers.",
     ask: {
-      inputPlaceholder: "Why do axolotls regrow their hearts?",
+      inputPlaceholder: "Why do axolotls regrow hearts?",
       inputLabel: "Ask a question",
       receivedNote: "Received. It joins today's desk.",
     },
