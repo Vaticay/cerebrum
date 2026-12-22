@@ -1822,6 +1822,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
 
         {/* The one step list, always visible. Each row owns its label,
             kind, detail, and source as one unit. */}
+        {!studioEmpty && (
         <div className={dsPanelD2} style={{ order: 2, width: isMobile ? "auto" : 360, flexShrink: 0, minWidth: 0, maxWidth: "100%", boxSizing: "border-box", background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 14, boxShadow: P.shadowSm }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
             <span style={{ ...TYPE.subhead, color: P.ink, flex: "1 1 auto" }}>Steps, in order</span>
@@ -1904,6 +1905,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
             </button>
           </div>
         </div>
+        )}
 
       {/* Selected step detail. It lives inside the main flex area
           under the picture and the step list at every width. The

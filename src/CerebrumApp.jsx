@@ -27854,7 +27854,12 @@ function App({ profileHandle = null, initialView = null } = {}) {
     // nav press while it was up, and any future full-screen overlay would do
     // the same silently. Navigation is the one action that must always win,
     // so anything covering the shell is dismissed before the destination
-    // changes rather than being left to each case to remember.
+    // changes rather than being left to each case to remember. The
+    // sign in sheet is one of those overlays: a guest who tapped
+    // Inbox and then a tab under the sheet landed on the new view
+    // with the Inbox sheet still on top of it (cold demo next3
+    // Dec 22, lane C). Gated cases below reopen it with their note.
+    setAuthOpen(false); setAuthNote(null); setAuthReturnTo(null);
     switch (key) {
       case "new": newSession(); setView("search"); break;
       case "desk": setView("desk"); break;
@@ -28425,8 +28430,12 @@ function App({ profileHandle = null, initialView = null } = {}) {
      themselves live in functions/lib/proEntitlement.js and
      are unchanged. */
   const stageFreeTier = !(proStatus?.tier === "pro" || user?.isPro || proStatus?.tier === "lite" || proStatus?.isLite);
+  /* The placeholder never repeats a chip standing under the
+     field (cold demo next3 Dec 22, lane C): it draws from past
+     the three chips, so one screen never says one question
+     twice. */
   const stagePlaceholderQs = [
-    ...stageInquiries.map((ex) => ex.q),
+    ...(deckHasContent ? (ASK_MODE_EXAMPLES[askMode] || []).slice(3) : FIRST_RUN_QUESTIONS.slice(3)).map((ex) => ex.q),
     ...(stageFreeTier ? ["Free allowance: 50 AI answers every 5 days."] : []),
   ];
   /* The footer strip's traced claim turns over daily: deterministic
@@ -28762,7 +28771,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
           clear the 64px nav plus inset. */}
       {isMobile && <style>{`body{padding-bottom:calc(72px + env(safe-area-inset-bottom)) !important;}`}</style>}
       {isMobile && (() => {
-        const VIEW_TITLES = { search: "Ask", document: "Documents", studio: "Diagrams", trending: "Science news", investigations: "Answers", library: "Library", collections: "Library", usage: "Plan", inbox: "Inbox", people: "People", settings: "Settings", profile: "Profile", learn: "Nova" };
+        const VIEW_TITLES = { desk: "Home", derive: "Checker", search: "Ask", document: "Documents", studio: "Diagrams", trending: "Science news", investigations: "Answers", library: "Library", collections: "Library", usage: "Plan", inbox: "Inbox", people: "People", settings: "Settings", profile: "Profile", learn: "Nova" };
         /* The bar names the place, not the question. The answer
            headline below already carries the question in full, so
            repeating a truncated copy in the bar spent the first
@@ -29441,6 +29450,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                 action={<UIButton P={P} accent={accent} at={at} variant="primary" onClick={() => setView("search")}>Ask a question</UIButton>} />
             ) : (
               <>
+                {saved.length + history.length > 3 && (<>
                 <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 18, alignItems: "center" }}>
                   <div style={{ flex: "1 1 240px", minWidth: 0 }}>
                     <UIField P={P} accent={accent} value={libraryQuery} onChange={setLibraryQuery}
@@ -29460,6 +29470,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   <SegControl small value={libraryKind} onChange={setLibraryKind} P={P} accent={accent} ariaLabel="What to show"
                     options={[{ id: "all", label: "Everything" }, { id: "papers", label: `Papers (${saved.length})` }, { id: "answers", label: `Answers (${history.length})` }]} />
                 </div>
+                </>)}
                 {libraryKind === "papers" && saved.length === 0 && (
                   <WorkspaceEmpty P={P} accent={accent} icon="bookmark" className="cb-lib-empty"
                     title="No papers kept yet"

@@ -235,7 +235,7 @@ export function benchOpeningLines(facts) {
          the current sitting was the stale bench a stranger met
          first. A due review above stays present tense, because
          that sitting really is happening now. */
-      lines.push("From my notebook archive: " + facts.onBench.title + benchWhen + ". I have not written a new bench note since. We work with what is on the shelf.");
+      lines.push("From my archive" + benchWhen + ". Nothing newer yet.");
     }
     else lines.push("On the bench: " + facts.onBench.title + benchWhen + ".");
   }

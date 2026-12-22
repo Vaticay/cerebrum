@@ -3526,7 +3526,16 @@ export function isNonLiterature(p) {
 // the restriction literature the ladder's forms never
 // returned; gathered pools and cited sets change for cached
 // questions of that shape.
-const CACHE_SCHEMA_VERSION = "v56";
+// v57 (2026-12-22, next3 Lane D): the version sat at v56
+// while the November and December waves changed retrieval
+// bridges, gating, shelf order and answer shapes, so a warm
+// answer row could keep serving pre wave text until it aged
+// out. The bump retires those rows by key alone. Old rows
+// are orphaned, never deleted, and only the answer cache
+// key carries this version: the query intelligence key and
+// the paper learning key keep their own versions, so no
+// learned paper or expansion state is lost with the answers.
+const CACHE_SCHEMA_VERSION = "v57";
 
 // The canonical scholarly source list's display names, comma
 // joined, derived from functions/lib/product.js (2026-10-14,
@@ -4980,11 +4989,61 @@ const CONCEPT_GROUPS = [
   // fog and bare mirror stay out: weather fog, brain fog,
   // and mirror neurons are other literatures, so only the
   // phrase forms key this group.
-  ["condensation", "dew point", "fog up",
+  // Next3 Lane A: fogging rides second and dew point and
+  // humid air leave the group. Live on c4af976 every
+  // executed lane string carried dew point and the citation
+  // sorted legs returned the meteorology classics, so the
+  // shelf held dew collection, natural gas dew point,
+  // precipitation isotopes, and fog recurrences in
+  // Azerbaijan, and the gate killed all of them. A dew
+  // point touch is not engagement with fog on a surface,
+  // so the group no longer credits it at the gate either.
+  ["condensation", "fogging", "fog up",
    "mirror fogging", "surface condensation", "fogged mirror",
    "mirror fog", "fog bathroom mirror", "bathroom mirror fog",
-   "fogging", "condenses", "condensing", "anti fogging",
-   "water vapor condensation", "humid air"],
+   "condenses", "condensing", "anti fogging", "antifogging",
+   "water vapor condensation"],
+  // 2026-12-22 (next3 Lane B, fresh standard batch): five
+  // plain mechanism questions in one batch never engaged
+  // the mechanism, because the asker phrase had no bridge
+  // to the field words and the fallback expansion only
+  // paraphrased the surface. Cheese stretchy cited 0 with
+  // plant cheese perception nearest, shower voice cited a
+  // film review and a smart shower, birds puffing cited
+  // one chicken immune paper, a foot falling asleep cited
+  // sit to stand tests on the fall and sit collision, and
+  // a balloon on hair cited hair dye and a heart valve
+  // balloon while the answer named triboelectric charging
+  // from background alone. Each group follows the moon
+  // ordering: the asker phrase first, the field names
+  // directly behind it sharing no word with the phrase so
+  // the bridge pickers take them, then the other phrasings
+  // people use. Bare collision words stay out: cheese,
+  // shower, voice, birds, foot, fall, sit, balloon, and
+  // hair each name other literatures on their own, so only
+  // the phrase forms key these groups.
+  ["cheese get stretchy", "casein network", "stretchability",
+   "cheese gets stretchy", "melted cheese so stretchy",
+   "cheese stretch when", "cheese meltability",
+   "mozzarella stretching", "stretchy melted cheese",
+   "cheese is stretchy"],
+  ["voice sound better in the shower", "bathroom acoustics",
+   "room reverberation", "voice sounds better in the shower",
+   "singing in the shower", "sound better singing in the shower",
+   "singing sound better in the bathroom", "shower acoustics",
+   "reverberation time"],
+  ["birds puff up", "feather erection", "plumage insulation",
+   "birds fluff up", "bird puff up", "feathers puff up",
+   "fluff up their feathers", "ptiloerection",
+   "feather fluffing"],
+  ["foot fall asleep", "transient paresthesia",
+   "nerve compression", "foot falls asleep",
+   "leg fall asleep", "leg falls asleep",
+   "pins and needles", "limb fall asleep", "paresthesia"],
+  ["balloon stick to your hair", "triboelectric charging",
+   "electrostatic attraction", "balloon sticks to your hair",
+   "hair stick to a balloon", "balloon stick to the wall",
+   "stick to your hair", "static electricity"],
   // 2026-11-02 (Wave 1A, fever cluster D2): the fever and
   // sickness bridges. The shipped fever specimen ("Why do we
   // get a fever when we are sick?") resolved NO group for
@@ -5669,6 +5728,22 @@ export const CONCEPT_GROUP_FAMILIES = [
   // The feeding substrate, stated as the oil the scraps
   // carry and as the scraps themselves (BSF4 trace, above).
   { terms: ["waste oil", "scraps"] },
+  // 2026-12-22 (next3 Lane B, fresh standard batch): a
+  // phrase concept can carry a collision word inside it.
+  // Foot fall asleep also resolves asleep to the sleep
+  // group, and birds puff up also resolves puff to the
+  // swelling group, so the gate judged the phrase plus a
+  // second concept the question never asked about and the
+  // exact mechanism papers, paresthesia and feather
+  // erection, engaged one of two and died. The family
+  // entries name the phrase group and the subsumed word
+  // group as one concept stated once: engaging the phrase
+  // counts the subsumed word. A sleep question with no
+  // limb phrase and a swelling question with no bird
+  // phrase carry only one family concept and are judged
+  // exactly as before.
+  { terms: ["foot fall asleep", "asleep"] },
+  { terms: ["birds puff up", "puff"] },
 ];
 
 /* The family a concept belongs to, or -1: the concept's own
@@ -9428,6 +9503,15 @@ export function buildStructuredQuery(query, dynLookup) {
     .filter((t) => !((t === "dry" || t === "towel" || t === "seconds"
       || t === "clear" || t === "briefly")
       && isMirrorFogShapeQuery(query)))
+    // Next3 Lane A, q03 first question: the structured form
+    // ANDed bathroom, hot, and mirror beside the phrase
+    // group, words the antifogging papers never carry, so
+    // the boolean engines returned the bathroom collision
+    // shelf on the first question too. The phrase group
+    // already carries mirror and fog. Retrieval only.
+    .filter((t) => !((t === "bathroom" || t === "hot"
+      || t === "mirror" || t === "shower")
+      && isMirrorFogShapeQuery(query)))
     // Named phrase questions (2026-12-22, next2 Lane 2): a
     // token anchor whose only group is itself and its
     // inflections, right and strong on the live grass run,
@@ -9527,6 +9611,19 @@ export function buildStructuredQuery(query, dynLookup) {
     if (members.length === 7 && !members.includes("condensation")
         && set.has("condensation") && isMirrorFogShapeQuery(query)) {
       members[6] = "condensation";
+    }
+    // Next3 Lane A: phrase first rendering still fills the
+    // cap with fog phrases and leaves the single surface
+    // word fogging out. On this shape fogging takes the
+    // last phrase slot, condensation keeping its own.
+    if (isMirrorFogShapeQuery(query) && set.has("fogging")
+        && !members.includes("fogging")) {
+      for (let i = members.length - 1; i >= 0; i--) {
+        if (members[i] !== "condensation" && members[i].includes(" ")) {
+          members[i] = "fogging";
+          break;
+        }
+      }
     }
     return "(" + members.map((m) => (m.includes(" ") ? '"' + m + '"' : m)).join(" OR ") + ")";
   });
@@ -11040,7 +11137,11 @@ export function isMirrorFogShapeQuery(query) {
 // in its own relevance order, the moon composition, and
 // OpenAlex keeps the plain lane string.
 export function mirrorFogLaneBoolean() {
-  return 'condensation AND ("dew point" OR fogging OR mirror)';
+  // Next3 Lane A: dew point out. The boolean legs sort by
+  // citations, and condensation with dew point is the
+  // meteorology and natural gas literature at scale. The
+  // surface words keep the leg on fogging glass.
+  return "condensation AND (fogging OR antifogging OR mirror OR glazing)";
 }
 
 export function isMechanismShapeQuery(query) {
@@ -11290,7 +11391,9 @@ export function foundationalFormQuery(rawQuery, dynLookup) {
     // name the fog and the towel, not the process, and a
     // citation sorted leg on them returns the collision
     // shelf. The founding form is the field names.
-    if (isMirrorFogShapeQuery(rawQuery)) return "condensation dew point";
+    // Next3 Lane A: the founding form names the surface
+    // process, not dew point, for the boolean reason above.
+    if (isMirrorFogShapeQuery(rawQuery)) return "fogging condensation";
     const concepts = questionCentralConcepts(rawQuery, dynLookup);
     if (!Array.isArray(concepts) || concepts.length === 0) return null;
     const subject = concepts.find((c) => c && c.subject && c.term)
@@ -14364,7 +14467,24 @@ export function topicOverlapFilter(rawQuery, papers, dynLookup) {
     // citable at the gate: the invariant this accounting has
     // always claimed, now true in both directions.
     const filterConcepts = strongCentralConcepts(questionCentralConcepts(rawQuery, dynLookup));
+    // Next3 Lane A, mirror fog surface standard: the subject
+    // group touch alone admits any condensation paper, and
+    // condensation is also meteorology, natural gas, and
+    // precipitation isotopes. The question is about a
+    // surface. On this shape a survivor must name the
+    // surface side of the process, fogging, a mirror, glass,
+    // glazing, or droplets, in title or abstract. The live
+    // dew shelf names none of them. Scoped to the shape;
+    // every other question keeps the accounting below.
+    const mirrorSurface = isMirrorFogShapeQuery(rawQuery);
     const survivors = papers.filter((p) => {
+      if (mirrorSurface) {
+        const hay = ((p.title || "") + " " + (usableAbstract(p) || p.abstract || "")).toLowerCase();
+        if (!/\b(fogging|antifogging|anti fogging|mirrors?|glass|glazing|droplets?)\b/.test(hay)) {
+          p._filteredReason = "Paper engages condensation with no surface, fogging, mirror, glass, or droplet engagement . a different condensation literature";
+          return false;
+        }
+      }
       const hits = groupTouches(p, resolvedGroups);
       const conceptHits = filterConcepts.length > 0 ? centralConceptHits(p, filterConcepts).total : 0;
       if (hits === 0 && conceptHits === 0) {
@@ -18540,6 +18660,22 @@ export function reconcileRetrievalStageRecord(stageHealth, diag, paperCount) {
   return stageHealth;
 }
 
+/* synthesisLegsFromAttempts(attempts): the legs that ran,
+ * read off the attempt trail. A leg carries a model label
+ * and a wave: numeric for the synthesis waves and rescues,
+ * a word for the planned retry races (quality, citation,
+ * depth). Summary stamps carry a wave and no model, and the
+ * diagnostics stamp carries neither, so neither is a leg.
+ * Counting only numeric waves made every retry leg
+ * invisible in the synthesis stage record (2026-12-22,
+ * next3 Lane D): legs, failedLegs, budgetSkippedLegs and
+ * parkedLegs all undercounted a run whose retries raced. */
+export function synthesisLegsFromAttempts(attempts) {
+  return (Array.isArray(attempts) ? attempts : []).filter((a) =>
+    a && typeof a.model === "string"
+    && (typeof a.wave === "number" || typeof a.wave === "string"));
+}
+
 /* publicStageHealth: the one public serialization of the stage
  * health records. Every response that ships stageHealth goes through
  * here, so the shape can never drift between the main assembly and
@@ -18575,6 +18711,9 @@ export function publicStageHealth(stageHealth) {
       o.winner = s.winner || null;
       o.winnerMs = s.winnerMs != null ? s.winnerMs : null;
       o.legs = s.legs || 0;
+      // Retry legs are a named subset of legs (2026-12-22,
+      // next3 Lane D), present only when a retry race ran.
+      if (s.retryLegs) o.retryLegs = s.retryLegs;
       o.failedLegs = s.failedLegs || [];
       // Planner trimmed legs ride under their own count (Job 4),
       // present only when the planners actually trimmed any.
@@ -21269,6 +21408,39 @@ export function paperConceptGroupHits(paper, groups) {
   return hits;
 }
 
+/* paperConceptGroupMemberHits(paper, groups): how many
+ * distinct gate members of the question concept groups a
+ * paper engages, counted the gate way (typed gate set,
+ * multi word members as phrases, single words as whole
+ * tokens). Group coverage alone ties a paper engaging one
+ * mechanism word with a paper engaging the perception
+ * vocabulary around it: on the colder question the
+ * azobenzene thermal conductivity paper and the human skin
+ * temperature perception paper each touched every group,
+ * and raw score order seated the azobenzene paper first
+ * while the skin paper sat uncited (probesB b04b,
+ * 2026-12-22). Member depth is the shelf ranking tiebreak
+ * inside equal coverage. It never gates: a mechanism only
+ * paper stays citable when it is all the shelf holds. */
+export function paperConceptGroupMemberHits(paper, groups) {
+  const p = paper || {};
+  const hay = ((p.title || "") + " " + (usableAbstract(p) || "")).toLowerCase();
+  if (!hay.trim()) return 0;
+  const tokens = new Set(hay.split(/[^a-z0-9]+/).filter(Boolean));
+  const seen = new Set();
+  let hits = 0;
+  for (const rawGroup of groups || []) {
+    const group = gateConceptSetFor(rawGroup);
+    for (const member of group) {
+      const m = String(member || "").toLowerCase();
+      if (!m || seen.has(m)) continue;
+      seen.add(m);
+      if (m.indexOf(" ") !== -1 ? hay.includes(m) : tokens.has(m)) hits++;
+    }
+  }
+  return hits;
+}
+
 /* ── The citation standard below two groups (2026-10-14, fourth
  * panel) ───────────────────────────────────────────────────────
  * The both concepts standard above only engages when the question
@@ -21493,7 +21665,7 @@ export function subjectConceptGroup(query, groups, dynLookup) {
   if (isMirrorFogShapeQuery(query)) {
     for (const g of groups) {
       if (g && typeof g.has === "function"
-          && g.has("condensation") && g.has("dew point")) return g;
+          && g.has("condensation") && g.has("fogging")) return g;
     }
   }
   const q = String(query || "");
@@ -23899,6 +24071,7 @@ export function orderCitedSliceByCoverage(papers, query, dynLookup) {
   // rank after every distinct paper: coverage decides among
   // distinct works first, the pool's order after.
   const seenKeys = new Set();
+  const typedGroups = groups.filter((g) => typedConceptGroup(g));
   const decorated = list.map((p, i) => {
     const keys = paperDedupeKeys(p);
     const dup = keys.some((k) => seenKeys.has(k));
@@ -23917,12 +24090,25 @@ export function orderCitedSliceByCoverage(papers, query, dynLookup) {
     // order within each class.
     let sys = 0;
     try { sys = isSystematicOrSurveyPaper(p) ? 1 : 0; } catch { sys = 0; }
-    return { p, i, dup, sys, hits: paperConceptGroupHits(p, groups) };
+    // Member depth (2026-12-22, next3 Lane D): inside equal
+    // group coverage, the paper engaging more distinct gate
+    // members of a typed concept group ranks ahead, so the
+    // temperature perception paper seats ahead of mechanism
+    // word papers on the colder question. Typed groups only:
+    // they are where the tables distinguish a mechanism word
+    // from the vocabulary around it, and counting depth over
+    // every group reordered the PCR shelf enough to drop a
+    // cited source in the wave twelve handler fixture.
+    // Coverage and the systematic class still decide first,
+    // pool order last.
+    return { p, i, dup, sys, hits: paperConceptGroupHits(p, groups),
+      depth: paperConceptGroupMemberHits(p, typedGroups) };
   });
   decorated.sort((a, b) =>
     (a.dup === b.dup ? 0 : a.dup ? 1 : -1) ||
     (b.sys - a.sys) ||
     (b.hits - a.hits) ||
+    (b.depth - a.depth) ||
     (a.i - b.i));
   return decorated.map((x) => x.p);
 }
@@ -33264,7 +33450,7 @@ async function gatherPapersBody(rawQuery, opts) {
           // words every general round already drowned on.
           // The lane core is the field names instead.
           lanePush("condensation");
-          lanePush("dew point");
+          lanePush("fogging");
         } else if (methodShape && methodLaneUsesExpandedCore(topThree)) {
           for (const t of methodLaneCoreTerms(rawQuery, dynLookup)) lanePush(t);
         } else {
@@ -33296,7 +33482,7 @@ async function gatherPapersBody(rawQuery, opts) {
               : moonShape
                 ? ["horizon", "perceived size"]
                 : mirrorShape
-                  ? ["fogging", "mirror"]
+                  ? ["mirror", "glass"]
                 : exposureShape
                   ? (restrictionExposurePhrases(rawQuery, dynLookup) || [])
                   : ["assay", "determination", "measurement", "method"];
@@ -34197,6 +34383,19 @@ async function gatherPapersBody(rawQuery, opts) {
     const t = esc(term);
     const s = esc(stem(term));
     let group = conceptSetFor(term, dynLookup);
+    // Next3 Lane A: bare fog and bare mirror resolve to no
+    // group by design, phrase forms only, so the scorer
+    // credited an antifogging paper with zero gate hits and
+    // topical score 0 on the mirror question itself. On the
+    // mirror fog shape the pair is already proven by the
+    // shape test, so fog and mirror match through the
+    // condensation group here. Scorer only, shape scoped:
+    // weather fog and brain fog never reach this branch.
+    if ((term === "fog" || term === "mirror")
+        && isMirrorFogShapeQuery(rawQuery)) {
+      const hand = CONCEPT_LOOKUP.get("fog bathroom mirror");
+      if (hand) group = hand;
+    }
     // WAVE EIGHT (2026-10-14, seventh panel, Job 1): when no
     // concept group resolves, the SYNONYMS set is the term's
     // group — the same bridge the citation standard's central
@@ -43408,7 +43607,7 @@ async function runSearchPipeline(pctx) {
               ? { ...m, content: m.content + "\n\nCite at least " + depthPlan.target + " different sources inline for the answer's key claims, using the numbered sources above. Cite each source only for a claim that source itself supports." }
               : m);
             minSupportOutcome.retried = true;
-            const r = await plannedRetryRace(retryMsgs, maxTokens, 12000, 7, winnerLabel ? [winnerLabel] : [], undefined, { requireCitations: true, freshLegs: true });
+            const r = await plannedRetryRace(retryMsgs, maxTokens, 12000, "depth", winnerLabel ? [winnerLabel] : [], undefined, { requireCitations: true, freshLegs: true });
             if (r && typeof r.answer === "string") {
               minSupportOutcome.retryModel = r.model || null;
               let candidate = postProcessAnswer(r.answer);
@@ -43471,7 +43670,7 @@ async function runSearchPipeline(pctx) {
     // without founder access . now the "How this was built" autopsy shows
     // the winner, every losing leg, and each leg's short failure reason.
     // No keys or request internals, just model labels, timings, errors.)
-    const synthLegs = aiAttempts.filter((a) => a && typeof a.wave === "number" && typeof a.model === "string");
+    const synthLegs = synthesisLegsFromAttempts(aiAttempts);
     // The winner is named only when its draft actually SHIPPED
     // (2026-10-14, fifth panel, Job 3c). The old rule named the
     // first ok leg whenever the fallback was not the uncited one,
@@ -43519,6 +43718,7 @@ async function runSearchPipeline(pctx) {
       winner: synthWinner ? String(synthWinner.model) : null,
       winnerMs: synthWinner && synthWinner.ms != null ? synthWinner.ms : null,
       legs: synthLegs.length,
+      retryLegs: synthLegs.filter((a) => typeof a.wave === "string").length,
       // failedLegs lists legs that actually RACED and failed
       // (2026-10-14, fifth panel, Job 4): planner stamps for legs
       // the budget could not fund (plannedSkip) never raced, and
@@ -43542,6 +43742,7 @@ async function runSearchPipeline(pctx) {
         .slice(0, 12)
         .map((a) => ({
           model: String(a.model),
+          wave: a.wave,
           ms: a.ms != null ? a.ms : null,
           error: String(a.error || "").slice(0, 120),
         })),

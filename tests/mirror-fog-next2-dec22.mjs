@@ -75,15 +75,15 @@ for (const q of QUESTIONS) {
     const bridge = S.phraseConceptBridgeTerms(q, null, []);
     assert.ok(bridge.includes("condensation"),
       `no condensation in bridge ${JSON.stringify(bridge)}`);
-    assert.ok(bridge.includes("dew point"),
-      `no dew point in bridge ${JSON.stringify(bridge)}`);
+    assert.ok(bridge.includes("fogging"),
+      `no fogging in bridge ${JSON.stringify(bridge)}`);
     const focused = (S.focusedPhraseBridgeQuery(q, null) || "").toLowerCase();
-    assert.ok(focused.includes("condensation") && focused.includes("dew point"),
+    assert.ok(focused.includes("condensation") && focused.includes("fogging"),
       `focused query lacks field words: ${focused}`);
     assert.ok(!/\b(dry|towel|seconds|desiccation)\b/.test(focused),
       `focused query carries the towel state: ${focused}`);
     const sq = S.buildStructuredQuery(q, null).toLowerCase();
-    assert.ok(sq.includes("condensation") && sq.includes("dew point"),
+    assert.ok(sq.includes("condensation") && sq.includes("fogging"),
       `structured query lacks field words: ${sq}`);
     assert.ok(!sq.includes("desiccation"),
       `structured query still ANDs the dry group: ${sq}`);
@@ -104,10 +104,12 @@ for (const q of QUESTIONS) {
 await test("lane boolean and founding form carry the field names", () => {
   assert.equal(typeof S.mirrorFogLaneBoolean, "function",
     "mirrorFogLaneBoolean is not exported");
+  // Next3 Lane A superseded the dew point strings after the
+  // live draw shelved meteorology classics. Surface words now.
   assert.equal(S.mirrorFogLaneBoolean(),
-    'condensation AND ("dew point" OR fogging OR mirror)');
+    "condensation AND (fogging OR antifogging OR mirror OR glazing)");
   assert.equal(S.foundationalFormQuery(SEARCH_FORM, null),
-    "condensation dew point");
+    "fogging condensation");
 });
 
 await test("lane wiring: shape, boolean legs, yield held for the lane", () => {
@@ -190,8 +192,8 @@ await test("controls: bare fog and mirror words resolve no bridge, open no lane"
   for (const q of controls) {
     assert.equal(S.isMirrorFogShapeQuery(q), false, `lane opened on ${q}`);
     const bridge = S.phraseConceptBridgeTerms(q, null, []);
-    assert.ok(!bridge.includes("dew point"),
-      `${q} bridged to dew point: ${JSON.stringify(bridge)}`);
+    assert.ok(!bridge.includes("fogging"),
+      `${q} bridged to fogging: ${JSON.stringify(bridge)}`);
   }
 });
 
@@ -405,7 +407,7 @@ await test("drill: field word retrieval answers the wiping, cited multiple", asy
     });
     assert.equal(res.status, 200);
     const j = await res.json();
-    assert.ok(urls.some((u) => /condensation/.test(u) && /dew/.test(u)),
+    assert.ok(urls.some((u) => /condensation/.test(u) && /fogging/.test(u)),
       "no executed query carried the field words");
     assert.equal(j.synthesisMode, "ai",
       `served ${j.synthesisMode}: ${String(j.answer || "").slice(0, 240)}`);

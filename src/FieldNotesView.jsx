@@ -484,9 +484,6 @@ export default function FieldNotesView({ P, accent, at, onNavigate, initialEntry
               <p style={{ fontSize: 14, color: REGISTER_GOLD, margin: "0 0 6px" }}>{onBench.dateLabel} · {onBench.threadTitle}</p>
               <h2 style={{ ...serif, fontSize: 26, fontWeight: 500, lineHeight: 1.25, margin: "0 0 10px" }}>{onBench.title}</h2>
               <p style={{ ...serif, fontSize: 16, lineHeight: 1.6, color: REGISTER_INK.ink72, margin: 0 }}>{onBench.body.split(". ")[0]}.</p>
-              {onBenchStale && (
-                <p style={{ fontSize: 14, lineHeight: 1.55, color: REGISTER_INK.ink72, margin: "10px 0 0" }}>No new bench note since {onBench.dateLabel}. Her notebook observations, not answers. No papers sit under them.</p>
-              )}
             </div>
             <div style={{ display: "grid", gap: 10 }}>
               <button onClick={() => (facts.onBenchWhy === "review" ? openReview(onBench.id) : openEntry(onBench.id))} style={goldBtn}>Examine it together</button>
@@ -587,7 +584,7 @@ export default function FieldNotesView({ P, accent, at, onNavigate, initialEntry
       <div style={{ marginTop: 38 }}>
         <p style={eyebrow}>BENCH NOTES</p>
         <p style={{ ...serif, fontSize: 16, lineHeight: 1.6, color: REGISTER_INK.ink72, margin: "0 0 14px" }}>{facts.notesStale
-          ? "Written " + entries[entries.length - 1].dateLabel + " to " + entries[0].dateLabel + ". No new note since. These are her notebook observations, not answers. No papers sit under them, so examine them the way she would. With suspicion."
+          ? "Written " + entries[entries.length - 1].dateLabel + " to " + entries[0].dateLabel + ". Notebook observations, not answers. No papers under them."
           : "Nova writes up each sitting as a dated note. These are her notebook observations, not answers. No papers sit under them. Open one and she will examine it with you."}</p>
         <div style={{ display: "grid", gap: 12 }}>
           {entries.map((entry, i) => {
