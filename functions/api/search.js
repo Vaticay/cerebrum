@@ -4914,11 +4914,25 @@ const CONCEPT_GROUPS = [
   ["sky look orange", "rayleigh scattering",
    "atmospheric scattering", "sky looks orange",
    "sky turn orange", "sky turns orange", "sky is orange",
-   "orange at sunset", "sunset colors", "blue sky"],
+   "orange at sunset", "sunset colors", "blue sky",
+   // 2026-12-22 (second next, Lane 4): printed on point forms
+   // from the live funnel, Why The Sky Is Blue and Sky color
+   // near the horizon. Tail only, retrieval head unchanged.
+   // The broad scattering members are typed related below, so
+   // Greece climatology and an exoplanet spectrum no longer
+   // clear the gate on scattering alone.
+   "sky is blue", "sky color near the horizon", "sunset sky", "sky at sunset"],
   ["feel colder than", "thermal conductivity",
    "thermal effusivity", "feels colder than",
    "metal feel colder", "metal feels colder",
-   "cold to the touch", "heat conduction"],
+   "cold to the touch", "heat conduction",
+   // 2026-12-22 (second next, Lane 4): the on point paper the
+   // live answer left uncited prints temperature perception
+   // and thermal effusivity. Tail only. Thermal conductivity
+   // and heat conduction are typed related below, so azobenzene
+   // polymers and sugar alcohols no longer clear the gate on
+   // conductivity alone.
+   "temperature perception", "feels cold"],
   ["grass is cut", "green leaf volatiles", "leaf volatiles",
    "freshly cut grass", "cut grass smell",
    "smell of cut grass", "grass after mowing",
@@ -4932,6 +4946,45 @@ const CONCEPT_GROUPS = [
    // retrieval strings unchanged, gate and topic filter
    // gain the printed form.
    "green leaf volatile", "leaf volatile"],
+  // 2026-12-22 (second next, Lane 4 thin shelf): night batch
+  // q02 onion cited 1 and q05 cat paws cited 2, and neither
+  // question had a bridge at all. Retrieval sent eyes cut
+  // onions dinner and blanket cats push paws, so the field
+  // papers never gathered and the shelf filled with collisions.
+  // Same moon ordering: asker phrase first, field names directly
+  // behind it inside every cap, other phrasings in the tail.
+  // Bare onion, eyes, cat, and paws stay out, each names other
+  // literatures alone. Asker variants share a word with the
+  // head phrase so the bridge picker skips them and takes the
+  // field names.
+  ["make your eyes water", "lachrymatory factor",
+   "syn-propanethial s-oxide", "eyes water", "eyes sting",
+   "eyes tear up", "lachrymatory volatiles", "onion lachrymator"],
+  ["paws in and out", "kneading behaviour",
+   "forelimb treading", "with her paws", "with his paws",
+   "kneading behavior", "cat kneading", "cats kneading", "kneading"],
+  // 2026-12-22 (next2 Lane 1, q04 towel follow up): mirror
+  // fog had no bridge at all. Live, the follow up search form
+  // hot shower fog bathroom mirror wiping dry towel clear
+  // seconds gathered 35, shelved 7 collisions (bathroom hot
+  // tap bacteria, pelvic hot shower therapy, wiping galvanized
+  // steel, suction cup bathing), and finalList read 0 because
+  // no condensation paper ever reached the shelf. The field
+  // writes condensation, dew point, and fogging. The field
+  // names head the group, inside every cap, because several
+  // asker phrases share this group and a later asker phrase
+  // would otherwise be picked ahead of dew point as a bridge
+  // term. Then the phrasings people use, including the
+  // keyword search form
+  // the follow up branch builds, fog bathroom mirror. Bare
+  // fog and bare mirror stay out: weather fog, brain fog,
+  // and mirror neurons are other literatures, so only the
+  // phrase forms key this group.
+  ["condensation", "dew point", "fog up",
+   "mirror fogging", "surface condensation", "fogged mirror",
+   "mirror fog", "fog bathroom mirror", "bathroom mirror fog",
+   "fogging", "condenses", "condensing", "anti fogging",
+   "water vapor condensation", "humid air"],
   // 2026-11-02 (Wave 1A, fever cluster D2): the fever and
   // sickness bridges. The shipped fever specimen ("Why do we
   // get a fever when we are sick?") resolved NO group for
@@ -5395,6 +5448,60 @@ const CONCEPT_LOOKUP = (() => {
   return map;
 })();
 
+/* Curated phrase groups the question names outright
+ * (2026-12-22, next2 Lane 2, grass shelf death). A plain
+ * question that spells a multi word member of a hand group,
+ * grass is cut, stitch in my side, bread go stale, has named
+ * that concept in the asker's own words, and the group carries
+ * the field names for it. Every consumer that resolves
+ * concepts word by word is blind to that naming unless it runs
+ * this scan, the same scan questionConceptGroups and the
+ * structured builder already run. One entry per distinct
+ * group, the earliest phrase the question spells. */
+export function curatedPhraseGroupsInQuestion(query) {
+  // Measurement questions keep their own subject machinery:
+  // the method lane reads central concepts to build its core
+  // terms, and a phrase group seated as subject there spends
+  // the lane budget on its members and pushes the organism
+  // concept out, the white rot fungus shape. Those questions
+  // judge exactly as before this scan existed.
+  try { if (detectMeasurementIntent(query)) return []; } catch { /* scan stands */ }
+  const qLower = String(query || "").toLowerCase();
+  const out = [];
+  const seen = new Set();
+  for (const group of CONCEPT_GROUPS) {
+    let best = null;
+    for (const member of group) {
+      if (member.indexOf(" ") === -1 || !qLower.includes(member)) continue;
+      if (!best || qLower.indexOf(member) < qLower.indexOf(best)) best = member;
+    }
+    if (!best) continue;
+    const set = CONCEPT_LOOKUP.get(best);
+    if (!set || seen.has(set)) continue;
+    seen.add(set);
+    out.push({ phrase: best, group: set });
+  }
+  return out.sort((a, b) => qLower.indexOf(a.phrase) - qLower.indexOf(b.phrase));
+}
+
+/* A group whose members are only the key word and its own
+ * inflections carries no vocabulary bridge at all: yard alone,
+ * strong and strongs. The fallback builder mints these for
+ * uncovered words so retrieval can test membership, but as a
+ * gating concept such a group only demands the asker's literal
+ * word back from the literature. sameInflection is the
+ * fallback builder's own test, read here at call time. */
+export function isInflectionOnlyConceptGroup(key, set) {
+  if (!key || !set || typeof set[Symbol.iterator] !== "function") return false;
+  const k = String(key).toLowerCase();
+  if (k.indexOf(" ") !== -1) return false;
+  for (const member of set) {
+    const m = String(member || "").toLowerCase();
+    if (!m || m.indexOf(" ") !== -1 || !sameInflection(k, m)) return false;
+  }
+  return true;
+}
+
 // ── Typed relations inside concept groups (2026-10-23, logic
 // audit L1-8) ────────────────────────────────────────────────
 // The flat groups above were read as equivalence sets by every
@@ -5457,6 +5564,42 @@ export const CONCEPT_GROUP_RELATIONS = [
     broader: [],
     related: ["behavior", "behaviour", "behavioral", "behavioural",
       "activity level", "activity levels"],
+  },
+  {
+    // 2026-12-22 (second next, Lane 4): sky and colder junk
+    // citations, probesB b03 and b04 live. Atmospheric
+    // scattering certified Greece sky climatology and heat
+    // conduction is the same broad shape. Typed related, they
+    // keep widening retrieval and the topic filter and never
+    // satisfy the gate alone. Rayleigh scattering and thermal
+    // conductivity stay gate words on purpose: they are the
+    // mechanism names, and a mechanism paper whose abstract
+    // uses only the field word failed the gate when they were
+    // typed related in this lane first pass, pinned by the
+    // plain bridges sky paper. Exoplanet and azobenzene papers
+    // engaging only the mechanism word therefore remain
+    // citable. That residual is shelf ranking, named in the
+    // lane report, not fixed by narrowing the mechanism.
+    head: "sky look orange",
+    synonyms: ["sky look orange", "sky looks orange",
+      "sky turn orange", "sky turns orange", "sky is orange",
+      "orange at sunset", "sunset colors", "blue sky",
+      "sky is blue", "sky color near the horizon", "sunset sky", "sky at sunset",
+      "rayleigh scattering"],
+    narrower: [],
+    broader: [],
+    related: ["atmospheric scattering"],
+  },
+  {
+    head: "feel colder than",
+    synonyms: ["feel colder than", "thermal effusivity",
+      "thermal conductivity",
+      "feels colder than", "metal feel colder",
+      "metal feels colder", "cold to the touch",
+      "temperature perception", "feels cold"],
+    narrower: [],
+    broader: [],
+    related: ["heat conduction"],
   },
 ];
 
@@ -6424,6 +6567,14 @@ export function focusedPhraseBridgeQuery(query, dynLookup) {
     // the gate still judges the same concepts, and the bat
     // paper still fails it on stomach alone.
     if ((term === "eat" || term === "eaten") && isStomachSoundMechanismQuery(query)) continue;
+    // Next2 Lane 1, mirror fog: dry, towel, seconds, and
+    // clear state the towel, the tool, the duration, and the
+    // outcome in words the condensation papers do not use.
+    // Trailing them asks the plain engines for the collision
+    // shelf the live q04 run shelved. Retrieval only: the
+    // gate still judges the same concepts.
+    if ((term === "dry" || term === "towel" || term === "seconds" || term === "clear")
+        && isMirrorFogShapeQuery(query)) continue;
     if (wordCount + 1 > 8) break;
     parts.push(term);
     carried.add(term);
@@ -9268,6 +9419,28 @@ export function buildStructuredQuery(query, dynLookup) {
     // Retrieval only, scoped to this shape: the gate judges
     // the same concepts it judged before.
     .filter((t) => !((t === "eat" || t === "eaten") && isStomachSoundMechanismQuery(query)))
+    // Next2 Lane 1, mirror fog: the live structured form
+    // ANDed the dry group with shower, seconds, and bathroom,
+    // so the boolean engines were asked for desiccation
+    // papers about a towel. Dry, towel, and seconds are not
+    // anchors on this shape. Retrieval only, scoped here:
+    // the gate judges the same concepts it judged before.
+    .filter((t) => !((t === "dry" || t === "towel" || t === "seconds"
+      || t === "clear" || t === "briefly")
+      && isMirrorFogShapeQuery(query)))
+    // Named phrase questions (2026-12-22, next2 Lane 2): a
+    // token anchor whose only group is itself and its
+    // inflections, right and strong on the live grass run,
+    // is a scene or degree word the fallback minted, not a
+    // constraint the literature can meet beside the phrase
+    // rung that already carries the concept. ANDing it
+    // starved gathering to 34 papers from 6 databases.
+    // Anchors with real alternates, and bare anchors with no
+    // group at all, smell on this question, keep their rung.
+    .filter((t) => !(usablePhraseAnchors.length > 0
+      && !detectMeasurementIntent(query)
+      && dynLookup && dynLookup.has(t)
+      && isInflectionOnlyConceptGroup(t, dynLookup.get(t))))
     .slice(0, Math.max(0, 4 - usablePhraseAnchors.length));
   const groups = [...usablePhraseAnchors, ...tokenAnchors].map((t) => {
     let set = conceptSetFor(t, dynLookup);
@@ -9344,6 +9517,16 @@ export function buildStructuredQuery(query, dynLookup) {
     if (members.length === 7 && !members.includes("borborygmus")
         && set.has("borborygmus") && isStomachSoundMechanismQuery(query)) {
       members[6] = "borborygmus";
+    }
+    // Next2 Lane 1, mirror fog: the same crowding in the
+    // mirror group. Phrase first rendering fills the cap
+    // with dew point and the fog phrases and pushes the
+    // single field word condensation out of the executed
+    // query. On this shape only, the last slot is reserved
+    // for it. Every other rung renders exactly as before.
+    if (members.length === 7 && !members.includes("condensation")
+        && set.has("condensation") && isMirrorFogShapeQuery(query)) {
+      members[6] = "condensation";
     }
     return "(" + members.map((m) => (m.includes(" ") ? '"' + m + '"' : m)).join(" OR ") + ")";
   });
@@ -10646,6 +10829,10 @@ export const MECHANISM_ENGAGEMENT_WORDS = [
   // primary test read them as no engagement.
   "motility", "peristalsis", "contraction", "contractile",
   "motor complex",
+  // Next2 Lane 1, mirror fog: the condensation process
+  // words, so a lane paper on droplet condensation carries
+  // mechanism engagement instead of tier 0.
+  "condensation", "fogging",
 ];
 
 // One regex over the vocabulary: word boundary, any listed
@@ -10816,6 +11003,44 @@ export function isMoonIllusionShapeQuery(query) {
 // composition, and OpenAlex keeps the plain lane string.
 export function moonIllusionLaneBoolean() {
   return '"moon illusion" AND ("apparent size" OR horizon OR "perceived size")';
+}
+
+// Mirror fog shape (2026-12-22, next2 Lane 1, q04 towel
+// follow up): a question naming a mirror beside a fog word
+// asks why condensation forms on the glass, and the
+// literature that answers it files itself under
+// condensation and dew point, words the asker never uses.
+// Live, the general rung shelved seven collisions and no
+// condensation paper, every rescue round trimmed on budget,
+// and the answer served No papers found on a shelf the gate
+// correctly refused. This shape opens the foundational lane
+// the way the moon shape does, with the field names as its
+// boolean, so one leg reaches the condensation literature
+// even when the general rounds drown. The shape is tight:
+// the mirror word plus a fog or condensation word, and a
+// camera, lens, or photo frame stays optics, not bathroom
+// physics, and does not fire. Weather fog, brain fog, and
+// a bathroom mirror size question spell no pair and do not
+// fire either. The keyword search form the follow up branch
+// builds, hot shower fog bathroom mirror wiping dry towel
+// clear seconds, carries the same pair and fires.
+export function isMirrorFogShapeQuery(query) {
+  const lc = String(query || "").toLowerCase().replace(/\s+/g, " ").trim();
+  if (!lc || !/\bmirrors?\b/.test(lc)) return false;
+  if (/\b(camera|lens|photos?|photographs?|pictures?|telescope|neurons?)\b/.test(lc)) return false;
+  return /\b(fog|fogs|fogging|fogged|condensation|condenses|condensing|steamed up|steams up)\b/.test(lc);
+}
+
+// The lane boolean for the mirror fog shape: the field name
+// is the point, constrained by the terms that keep it on
+// surfaces. Bare condensation alone reads chemistry and
+// lung papers at scale; dew point, fogging, or mirror
+// beside it keeps the leg on the physics the question asks
+// about. Europe PMC reads it in citation order and PubMed
+// in its own relevance order, the moon composition, and
+// OpenAlex keeps the plain lane string.
+export function mirrorFogLaneBoolean() {
+  return 'condensation AND ("dew point" OR fogging OR mirror)';
 }
 
 export function isMechanismShapeQuery(query) {
@@ -11061,6 +11286,11 @@ export function foundationalFormQuery(rawQuery, dynLookup) {
     // field name, the form Europe PMC ranks the illusion
     // papers themselves under.
     if (isMoonIllusionShapeQuery(rawQuery)) return '"moon illusion"';
+    // Next2 Lane 1, mirror fog: the asker's subject words
+    // name the fog and the towel, not the process, and a
+    // citation sorted leg on them returns the collision
+    // shelf. The founding form is the field names.
+    if (isMirrorFogShapeQuery(rawQuery)) return "condensation dew point";
     const concepts = questionCentralConcepts(rawQuery, dynLookup);
     if (!Array.isArray(concepts) || concepts.length === 0) return null;
     const subject = concepts.find((c) => c && c.subject && c.term)
@@ -12378,6 +12608,28 @@ export function verifyPaperConstraints(paper, analysis) {
       });
       if (hitTerms.length > 0) partialHits.push("\"" + hitTerms.join(" ") + "\" without \"" + c.phrase + "\"");
     }
+    // Phrase group mention (2026-12-22, next2 Lane 2): the
+    // partial test above looks each constraint term up alone,
+    // and a phrase keyed group is invisible to single word
+    // lookup, grass alone resolves no group. The Zea mays
+    // green leaf volatiles paper mentions no literal term of
+    // yard smell strong or right grass cut, so it judged
+    // off topic and died here while naming the field concept
+    // the question itself spells, grass is cut. A paper
+    // mentioning a multi word member of a curated phrase
+    // group the question names has engaged that concept in
+    // the field's own words, the same concept mention the
+    // term test above already earns partial for.
+    try {
+      for (const entry of curatedPhraseGroupsInQuestion(analysis.originalQuery || "")) {
+        const member = [...entry.group].find((m) =>
+          m.indexOf(" ") !== -1 && textMentionsPhrase(text, m, []));
+        if (member) {
+          partialHits.push("\"" + member + "\" for \"" + entry.phrase + "\"");
+          break;
+        }
+      }
+    } catch { /* the term verdict stands */ }
     if (partialHits.length > 0) {
       verdict = "partial";
       explanation = "Mentions " + partialHits.join("; ") + ". About an adjacent topic, not the requested one.";
@@ -13992,7 +14244,21 @@ export function topicOverlapFilter(rawQuery, papers, dynLookup) {
   // coverage) keep the singleton based accounting below, byte for
   // byte, so they retrieve exactly as before.
   const resolvedGroups = gateConceptGroups(rawQuery, dynLookup);
-  if (resolvedGroups.length >= 2) {
+  // Single named phrase group (2026-12-22, next2 Lane 2):
+  // after the gating lookup stopped admitting inflection only
+  // fallback groups beside a named phrase concept, the grass
+  // question resolves exactly one gating group, its subject.
+  // The singleton accounting below would weigh yard, smell,
+  // strong, and right as majority concepts and kill the green
+  // leaf volatiles papers a second way. A lone subject group
+  // the question names as a curated phrase runs the grouped
+  // accounting instead, subject touch and all. Every other
+  // single group question keeps the singleton accounting.
+  const lonePhraseSubject = resolvedGroups.length === 1
+    && curatedPhraseGroupsInQuestion(rawQuery).length > 0
+    ? subjectConceptGroup(rawQuery, resolvedGroups, dynLookup)
+    : null;
+  if (resolvedGroups.length >= 2 || (lonePhraseSubject && lonePhraseSubject === resolvedGroups[0])) {
     // Subject touch standard (2026-10-14): this grouped accounting
     // mirrors the citation gate's standard (see the header above
     // and subjectConceptGroup), so it inherits the subject rule in
@@ -14002,7 +14268,8 @@ export function topicOverlapFilter(rawQuery, papers, dynLookup) {
     // here, exactly as it may not be cited. Without this a subject
     // only paper would be filtered out of the pool before the
     // gate's corrected standard could ever admit it.
-    const subjectGroup = subjectConceptGroup(rawQuery, resolvedGroups, dynLookup);
+    const subjectGroup = lonePhraseSubject
+      || subjectConceptGroup(rawQuery, resolvedGroups, dynLookup);
     // WAVE EIGHT (2026-10-14, seventh panel, Job 1): the touch
     // counting itself. paperConceptGroupHits matches whole
     // tokens, so a paper saying "sprain" never touched the
@@ -20915,13 +21182,38 @@ export function gateDynLookup(query, dynLookup) {
   // question. Model groups still add retrieval; they never
   // set the gating standard. Unmarked lookups (hand tables,
   // fallback groups, caller fixtures) pass through unchanged.
+  let effective = dynLookup;
   if (dynLookup._liveModelVia) {
     try {
       const det = buildDynLookup(buildDeterministicFallbackGroups(query, centralContentTerms(query)));
-      return det && det.size > 0 ? det : null;
+      effective = det && det.size > 0 ? det : null;
     } catch { return null; }
   }
-  return dynLookup;
+  if (!effective) return null;
+  // Phrase named questions (2026-12-22, next2 Lane 2): when
+  // the question spells a curated phrase group outright, that
+  // group is the concept the literature answers, and fallback
+  // groups with no alternates beyond inflection, yard, right,
+  // strong and strongs on the live grass run, are the scene
+  // and degree words around it. Admitted as gating groups
+  // they inverted the standard: yard became the subject, the
+  // green leaf volatiles review touched only 1 of 4 groups,
+  // and the shelf died with the exact papers on it. Such
+  // groups still ride retrieval through the original lookup;
+  // they simply never gate beside a named phrase concept.
+  // Groups carrying real alternates, and questions naming no
+  // phrase group, the creatine shape, judge exactly as before.
+  try {
+    if (curatedPhraseGroupsInQuestion(query).length > 0) {
+      const entries = [...effective];
+      if (entries.some(([key, set]) => isInflectionOnlyConceptGroup(key, set))) {
+        const kept = new Map(entries.filter(([key, set]) =>
+          !isInflectionOnlyConceptGroup(key, set)));
+        return kept.size > 0 ? kept : null;
+      }
+    }
+  } catch { /* the unfiltered gating lookup stands */ }
+  return effective;
 }
 
 // The groups that count for gating, per the precedence rule above.
@@ -21187,6 +21479,23 @@ const SUBJECT_CAUSATIVE_FRAME =
 // header above for the routes and why they are conservative.
 export function subjectConceptGroup(query, groups, dynLookup) {
   if (!Array.isArray(groups) || groups.length === 0) return null;
+  // Next2 Lane 1, mirror fog: on this shape the condensation
+  // group is the subject, by the question's own fog phrase.
+  // The keyword search form also resolves the dry group from
+  // the towel state, and with no subject identified the
+  // topic filter demanded a touch of both groups, so a
+  // condensation paper that never says dry or desiccation
+  // died in the passes while clearing the citation gate.
+  // The dry group is a modifier here, not a second concept
+  // the paper must engage. Tight by construction: the shape
+  // needs the mirror and fog pair, and the group returned
+  // is the one carrying the field names.
+  if (isMirrorFogShapeQuery(query)) {
+    for (const g of groups) {
+      if (g && typeof g.has === "function"
+          && g.has("condensation") && g.has("dew point")) return g;
+    }
+  }
   const q = String(query || "");
   const qLower = q.toLowerCase().replace(/\s+/g, " ").trim();
   if (!qLower) return null;
@@ -21276,6 +21585,30 @@ export function subjectConceptGroup(query, groups, dynLookup) {
     if (!bareEntity) return null;
     return earliestGroupInText(spanTokens.join(" "), groups);
   }
+
+  // Route 2b: a curated phrase group the question names
+  // outright (2026-12-22, next2 Lane 2). Grass is cut in the
+  // yard question, stitch in my side, bread go stale: the
+  // asker has spelled the concept, and the group carries the
+  // field names the literature answers with. Route 3 below
+  // reads the lead key phrase and landed on yard, the scene
+  // word, so the subject touch standard protected the front
+  // yard essay and barred the green leaf volatiles papers.
+  // A named phrase group outranks the lead phrase guess. The
+  // organism and causative routes above still win, and a
+  // causative clause that yielded no subject above still
+  // yields none, because that return already happened.
+  try {
+    for (const entry of curatedPhraseGroupsInQuestion(q)) {
+      if (groups.includes(entry.group)) return entry.group;
+      // Rebuilt group sets, the handler path copies groups,
+      // match by content the way the typed relations do.
+      const match = groups.find((g) => g && typeof g.has === "function"
+        && g.has(entry.phrase)
+        && [...entry.group].some((m) => m.indexOf(" ") !== -1 && g.has(m) && m !== entry.phrase));
+      if (match) return match;
+    }
+  } catch { /* route 3 stands */ }
 
   // Route 3: the lead key phrase of a non causative question.
   if (analysis && analysis.questionType !== "comparison") {
@@ -29699,9 +30032,72 @@ export function buildCitationRetryMessages(messages) {
           "\n\nA previous draft of this answer carried no citations at all. " +
           "Write the answer again and cite the papers inline as [1], [2], etc. " +
           "after the claims they support, using only the numbered papers above. " +
-          "Every key claim needs a citation.",
+          "Every key claim needs a citation. " +
+          // q07 stitch shape (2026-12-22, second next wave Lane 3):
+          // the draft taught a general mechanism the ETAP papers
+          // do not report, so under the contract it could not
+          // cite it and wrote it uncited instead. The retry names
+          // the honest move: a claim no numbered paper supports
+          // comes out, it does not ship without a marker.
+          "Drop any claim no numbered paper supports instead of writing it uncited.",
       }
     : { ...m });
+}
+
+/* plannedRetryLabels (2026-12-22, second next wave Lane 3, q07
+ * stitch): the planned retry roster, built in one place. The
+ * old inline roster omitted the nvidia bucket entirely, so a
+ * request whose only live wave 1 bucket was nvidia retried on
+ * every bucket except the one that had just answered, and it
+ * carried no fresh model from any bucket, so the citation
+ * retry reraced the exact legs that had just failed. Base
+ * seats keep the old order with nvidia seated after groq.
+ * freshLegs adds each bucket's wave 2 model as a second seat:
+ * the wave planner picks breadth first across buckets, so a
+ * second seat only fires when the allowance covers every base
+ * seat first. Model names mirror PROVIDER_MODELS in the
+ * handler; a name with no active provider never seats. */
+export function plannedRetryLabels({ providerIds = [], token = false, cfBound = false, cfModel = "@cf/openai/gpt-oss-20b", freshLegs = false } = {}) {
+  const has = (id) => Array.isArray(providerIds) && providerIds.includes(id);
+  const labels = [];
+  if (has("groq")) labels.push("groq:openai/gpt-oss-120b");
+  if (has("nvidia")) labels.push("nvidia:meta/llama-3.3-70b-instruct");
+  if (cfBound) labels.push(cfModel);
+  if (token) labels.push(OR_FREE_MODELS[2]);
+  if (has("gemini")) labels.push("gemini:gemini-3.8-flash");
+  if (has("mistral")) labels.push("mistral:mistral-small-latest");
+  if (has("groq2")) labels.push("groq2:openai/gpt-oss-120b");
+  if (has("gemini2")) labels.push("gemini2:gemini-3.8-flash");
+  if (has("pollinations")) labels.push("pollinations:openai-fast");
+  if (freshLegs) {
+    if (has("groq")) labels.push("groq:openai/gpt-oss-20b");
+    if (has("nvidia")) labels.push("nvidia:qwen/qwen2.5-7b-instruct");
+    if (has("gemini")) labels.push("gemini:gemini-3.5-flash-lite");
+    if (has("mistral")) labels.push("mistral:open-mistral-nemo");
+    if (has("groq2")) labels.push("groq2:openai/gpt-oss-20b");
+    if (has("gemini2")) labels.push("gemini2:gemini-3.5-flash-lite");
+  }
+  return [...new Set(labels)];
+}
+
+/* excludeDeadRetryLabels (2026-12-22, second next wave Lane 3,
+ * q07 stitch): a leg that failed THIS request instantly and
+ * deterministically is dead for a retry seconds later on a
+ * prompt of the same size. Pollinations refused the compact
+ * prompt with HTTP 413 and mistral answered HTTP 429 inside
+ * 200 ms in wave 1; the citation retry then spent planner
+ * allowance reracing both. Those two classes leave the roster.
+ * Timeout legs stay: the retry close can be longer than the
+ * 3,000 ms wave cap that killed them. Parked stamps stay: the
+ * guard skips them at no cost. A fresh model in the same
+ * bucket is a different label and stays seated. */
+export function excludeDeadRetryLabels(labels, attempts) {
+  const dead = new Set();
+  for (const a of Array.isArray(attempts) ? attempts : []) {
+    if (!a || a.ok === true || a.parked === true || typeof a.model !== "string") continue;
+    if (/\bHTTP (?:413|429)\b/.test(String(a.error || ""))) dead.add(a.model);
+  }
+  return (Array.isArray(labels) ? labels : []).filter((label) => !dead.has(label));
 }
 
 /* scoreAnswerQuality (2026-10-23, audit L4-5): the score is a
@@ -29865,10 +30261,27 @@ export function scoreAnswerQuality(answer, query, opts = {}) {
 // Rejects with AggregateError (like Promise.any) when every leg fails, so
 // existing errMsgs(agg) handling works unchanged. Attaches raceBestScore and
 // raceBestPool to the winner for operator observability.
+/* UNCITED_GRACE_MS (2026-12-22, second next wave Lane 3, q07
+ * stitch): in evidence mode an uncited draft is a defective
+ * draft, not a winner. The old race started the short grace on
+ * the first success whatever it carried, counted uncited
+ * finishers toward maxFinishers, and aborted the legs still
+ * in flight, so one fast uncited draft could close a wave
+ * ahead of a cited leg seconds behind it and suppress every
+ * later wave. An uncited first finisher now holds the race
+ * open for this longer window waiting for a cited finisher;
+ * the window still bounds the wait, so a wave whose cited leg
+ * never comes hands the uncited draft to the citation retry
+ * with budget left. A requireCitations race (the citation
+ * retry itself, whose close window already bounds it) never
+ * closes on an uncited finisher at all. */
+export const UNCITED_GRACE_MS = 3500;
 export async function raceBest(calls, query, graceMs = 1500, maxFinishers = 3, opts = {}) {
   const list = Array.isArray(calls) ? calls : [];
   if (list.length === 0) throw new AggregateError([], "raceBest: no legs");
   if (list.length === 1) return list[0];
+  const evidenceMode = !!((opts.papers && opts.papers.length > 0) || opts.requireCitations);
+  const carriesCitations = (r) => /\[\d+\]/.test(String((r && r.answer) || ""));
   // LLM-AS-JUDGE (2026-10-07): when the top two heuristic scores are within
   // JUDGE_MARGIN points, the heuristic can't reliably tell them apart . a
   // cheap judge model breaks the tie. opts.judge is an async
@@ -29908,6 +30321,18 @@ export async function raceBest(calls, query, graceMs = 1500, maxFinishers = 3, o
       // order. When no finisher passes, the pool stands as a
       // fallback and the winner is flagged, so the serve gates
       // downstream know the draft never earned eligibility.
+      // Cited drafts outrank uncited ones outright in evidence
+      // mode (Lane 3, q07): an uncited draft only stands when
+      // no cited finisher exists, as the fallback the citation
+      // retry then works on. It never beats a cited draft on
+      // fluency score.
+      if (evidenceMode) {
+        const citedPool = scored.filter((e) => carriesCitations(e.s));
+        if (citedPool.length > 0 && citedPool.length < scored.length) {
+          scored.length = 0;
+          scored.push(...citedPool);
+        }
+      }
       if (opts.papers && scored.length > 1) {
         for (const entry of scored) {
           try {
@@ -29960,14 +30385,31 @@ export async function raceBest(calls, query, graceMs = 1500, maxFinishers = 3, o
     const checkDone = () => {
       if (settled) return;
       if (successes.length + failures.length >= list.length) finish();
-      else if (successes.length >= maxFinishers) finish();
+      // Uncited finishers do not count toward maxFinishers in
+      // evidence mode (Lane 3, q07): three fast uncited drafts
+      // must not close the race ahead of a cited leg still in
+      // flight. Cited finishers keep the early close.
+      else if (evidenceMode
+        ? successes.filter(carriesCitations).length >= maxFinishers
+        : successes.length >= maxFinishers) finish();
     };
 
     const onSuccess = (r) => {
       if (settled) return;
       successes.push(r);
-      if (successes.length === 1 && !graceTimer) {
-        graceTimer = setTimeout(finish, Math.max(0, graceMs));
+      if (!graceTimer) {
+        if (!evidenceMode || carriesCitations(r)) {
+          graceTimer = setTimeout(finish, Math.max(0, graceMs));
+        } else if (!opts.requireCitations) {
+          // First finisher is uncited: hold the race open for
+          // the longer uncited window (see UNCITED_GRACE_MS).
+          // A cited finisher inside it wins the pool above; if
+          // none comes, the uncited draft stands for the retry.
+          graceTimer = setTimeout(finish, Math.max(0, graceMs, UNCITED_GRACE_MS));
+        }
+        // requireCitations: no timer from an uncited finisher.
+        // The caller's close window bounds the race, and every
+        // leg settling still finishes it through checkDone.
       }
       checkDone();
     };
@@ -32764,9 +33206,15 @@ async function gatherPapersBody(rawQuery, opts) {
   // that parse one, the exposure composition. See
   // isMoonIllusionShapeQuery for the record behind it.
   const moonShape = isMoonIllusionShapeQuery(rawQuery);
+  // Mirror fog shape (2026-12-22, next2 Lane 1): the mirror
+  // condensation question gets the lane too, with the field
+  // names as its boolean on the two engines that parse one,
+  // the moon composition. See isMirrorFogShapeQuery for the
+  // record behind it.
+  const mirrorShape = isMirrorFogShapeQuery(rawQuery);
 
   const runFoundationalLane = async () => {
-    if (mechanismShape || methodShape || healthShape || comparisonShape || exposureShape || moonShape) {
+    if (mechanismShape || methodShape || healthShape || comparisonShape || exposureShape || moonShape || mirrorShape) {
       const laneCoreTerms = [];
       const laneSeen = new Set();
       const lanePush = (term) => {
@@ -32810,6 +33258,13 @@ async function gatherPapersBody(rawQuery, opts) {
           // core is the field names instead.
           lanePush("moon illusion");
           lanePush("apparent size");
+        } else if (mirrorShape) {
+          // Next2 Lane 1, mirror fog: the ranked fill on
+          // this shape is fog, hot, and wiping, the surface
+          // words every general round already drowned on.
+          // The lane core is the field names instead.
+          lanePush("condensation");
+          lanePush("dew point");
         } else if (methodShape && methodLaneUsesExpandedCore(topThree)) {
           for (const t of methodLaneCoreTerms(rawQuery, dynLookup)) lanePush(t);
         } else {
@@ -32840,6 +33295,8 @@ async function gatherPapersBody(rawQuery, opts) {
               ? ["ratio"]
               : moonShape
                 ? ["horizon", "perceived size"]
+                : mirrorShape
+                  ? ["fogging", "mirror"]
                 : exposureShape
                   ? (restrictionExposurePhrases(rawQuery, dynLookup) || [])
                   : ["assay", "determination", "measurement", "method"];
@@ -32901,7 +33358,7 @@ async function gatherPapersBody(rawQuery, opts) {
           // same boolean composition, its boolean carrying
           // the quoted field name. One boolean variable for
           // both shapes so the legs can never drift apart.
-          const laneBoolean = exposureShape && exposureBoolean ? exposureBoolean : moonShape ? moonIllusionLaneBoolean() : null;
+          const laneBoolean = exposureShape && exposureBoolean ? exposureBoolean : moonShape ? moonIllusionLaneBoolean() : mirrorShape ? mirrorFogLaneBoolean() : null;
           const laneCalls = laneBoolean ? [
             europePMC(laneBoolean, 12, ledger, { sort: "CITED desc" }),
             pubmed(laneBoolean, 12, ncbiKey, ledger, { structuredQuery: laneBoolean }),
@@ -32972,7 +33429,7 @@ async function gatherPapersBody(rawQuery, opts) {
           diag.foundationalLane = {
             query: laneQuery,
             foundingQuery: foundingForm || null,
-            shape: methodShape ? "method" : mechanismShape ? "mechanism" : healthShape ? "health" : comparisonShape ? "comparison" : exposureShape ? "exposure" : moonShape ? "moon-illusion" : "method",
+            shape: methodShape ? "method" : mechanismShape ? "mechanism" : healthShape ? "health" : comparisonShape ? "comparison" : exposureShape ? "exposure" : moonShape ? "moon-illusion" : mirrorShape ? "mirror-fog" : "method",
             count: laneResults.reduce(
               (n, r) => n + (r.status === "fulfilled" ? (r.value || []).length : 0), 0),
           };
@@ -33135,7 +33592,8 @@ async function gatherPapersBody(rawQuery, opts) {
   const laneShapeAhead = isMechanismShapeQuery(rawQuery) || detectMeasurementIntent(rawQuery)
     || isFamousHealthShapeQuery(rawQuery) || !!pairedOmicsComparison(rawQuery)
     || isRestrictionExposureShape(rawQuery, dynLookup)
-    || isMoonIllusionShapeQuery(rawQuery);
+    || isMoonIllusionShapeQuery(rawQuery)
+    || isMirrorFogShapeQuery(rawQuery);
   const yieldConcept = beginCascadeYield(totalAfterRaw, SUBREQUEST_RUNG_COST, onTopicAfterRawFullStandard === 0 && !laneShapeAhead);
   if (onTopicAfterRaw < RETRIEVAL_CITABLE_FLOOR && _budgetLeft() && (yieldConcept || roomOrTrim("concept-expanded-fallback", SUBREQUEST_RUNG_COST))) {
     if (yieldConcept) diag.cascadeYield = "concept-expanded-fallback";
@@ -41404,24 +41862,23 @@ async function runSearchPipeline(pctx) {
      * caller's acceptance test decides what ships. Returns the
      * raceBest winner { answer, model } or null when no leg
      * could fire. */
-    const plannedRetryRace = async (msgs, maxTok, timeoutMs, wave, excludeLabels = [], closeWindowMs = RETRY_RACE_CLOSE_MS) => {
-      const labels = [];
-      if (activeProviders.some((p) => p.id === "groq")) labels.push("groq:openai/gpt-oss-120b");
-      if (cfBound) labels.push(CF_WAVE1[0]);
-      if (token) labels.push(OR_FREE_MODELS[2]);
-      if (activeProviders.some((p) => p.id === "gemini")) labels.push("gemini:gemini-3.8-flash");
-      if (activeProviders.some((p) => p.id === "mistral")) labels.push("mistral:mistral-small-latest");
-      // 2026-10-25 (free legs wave): the second key buckets join
-      // the retry race on the same models as their first keys —
-      // a retry is exactly the moment the first key's pool has
-      // just failed, so the separate pool is worth its seat here.
-      if (activeProviders.some((p) => p.id === "groq2")) labels.push("groq2:openai/gpt-oss-120b");
-      if (activeProviders.some((p) => p.id === "gemini2")) labels.push("gemini2:gemini-3.8-flash");
-      // 2026-11-29 (pollinations reprobe): the keyless bucket joins
-      // the retry race last, on its one proven model . a retry is
-      // the moment the keyed pools have just failed, which is the
-      // exact seat a separate per IP pool is worth.
-      if (activeProviders.some((p) => p.id === "pollinations")) labels.push("pollinations:openai-fast");
+    const plannedRetryRace = async (msgs, maxTok, timeoutMs, wave, excludeLabels = [], closeWindowMs = RETRY_RACE_CLOSE_MS, opts = {}) => {
+      // Roster from the shared builder (2026-12-22, second next
+      // wave Lane 3, q07 stitch): nvidia seated, fresh wave 2
+      // seats when the caller asks, and legs that failed this
+      // request instantly (HTTP 413 or 429) trimmed from this
+      // request's own trail instead of reraced on the same
+      // prompt seconds later. The second key buckets and the
+      // keyless pollinations seat keep their places in the
+      // builder.
+      const roster = plannedRetryLabels({
+        providerIds: activeProviders.map((p) => p.id),
+        token: !!token,
+        cfBound,
+        cfModel: CF_WAVE1[0],
+        freshLegs: !!(opts && opts.freshLegs),
+      });
+      const labels = excludeDeadRetryLabels(roster, aiAttempts);
       // Per retry abort + closed flag (2026-10-16, finding 12):
       // the legs below race with 12,000 ms timeouts against a
       // 5,000 ms close window, so a closed race's legs used to
@@ -41434,8 +41891,14 @@ async function runSearchPipeline(pctx) {
       // AI legs no signal can cancel.
       const retryAbort = new AbortController();
       const retryRaceState = { closed: false };
+      // Fresh seats fill seats the dead trim and the caller's
+      // exclusions emptied; they do not double the race. The
+      // cap is the old roster size plus the nvidia seat, so a
+      // healthy base roster races exactly as before and a
+      // trimmed one backfills with fresh models (Lane 3, q07).
       const descriptors = labels
         .filter((label) => !excludeLabels.includes(label))
+        .slice(0, 9)
         .map((label) => ({
           label,
           bucket: synthesisBucketForLabel(label),
@@ -41450,7 +41913,16 @@ async function runSearchPipeline(pctx) {
       // rescue a defective draft, not to hold the stage open
       // to its deadline; on closure the caller keeps the
       // draft it already has.
-      const retryResult = await raceWithCloseWindow(raceBest(legs, query, 500), closeWindowMs);
+      // Evidence mode rides the retry race (Lane 3, q07): the
+      // papers make uncited finishers ineligible to close or
+      // win the race, and requireCitations (the citation and
+      // depth retries, whose candidate is worthless uncited)
+      // keeps the race open inside its close window until a
+      // cited draft lands or every leg settles.
+      const retryResult = await raceWithCloseWindow(raceBest(legs, query, 500, 3, {
+        ...(useEvidence ? { papers: evidencePapers } : {}),
+        requireCitations: !!(opts && opts.requireCitations),
+      }), closeWindowMs);
       if (retryResult === "closed") {
         // Flag FIRST, so any leg settling from this point on
         // drops its bookkeeping, then abort the legs the
@@ -42680,7 +43152,7 @@ async function runSearchPipeline(pctx) {
           // with a 12s cap like the quality retry above.
           // WAVE TEN (item 15): planned retry race, as above.
           try {
-            const r = await plannedRetryRace(retryMsgs2, maxTokens, 12000, "citation", [], closeMs);
+            const r = await plannedRetryRace(retryMsgs2, maxTokens, 12000, "citation", [], closeMs, { requireCitations: true, freshLegs: true });
             const cleaned = r && typeof r.answer === "string" ? postProcessAnswer(r.answer) : "";
             // Accepted only when it fixed the defect: real citations
             // to the shelf. A longer uncited draft is not an upgrade.
@@ -42936,7 +43408,7 @@ async function runSearchPipeline(pctx) {
               ? { ...m, content: m.content + "\n\nCite at least " + depthPlan.target + " different sources inline for the answer's key claims, using the numbered sources above. Cite each source only for a claim that source itself supports." }
               : m);
             minSupportOutcome.retried = true;
-            const r = await plannedRetryRace(retryMsgs, maxTokens, 12000, 7, winnerLabel ? [winnerLabel] : []);
+            const r = await plannedRetryRace(retryMsgs, maxTokens, 12000, 7, winnerLabel ? [winnerLabel] : [], undefined, { requireCitations: true, freshLegs: true });
             if (r && typeof r.answer === "string") {
               minSupportOutcome.retryModel = r.model || null;
               let candidate = postProcessAnswer(r.answer);

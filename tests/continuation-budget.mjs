@@ -179,7 +179,10 @@ ok("the close clamps at the standard close and floors at zero at the reserve edg
 ok("the citation repair carries the bounded close and the fact check gate is untouched", () => {
   assert.ok(src.includes("retryCloseWindowMs(msLeft(), !!(settings && settings.factCheck))"),
     "the citation repair does not compute its bounded close");
-  assert.ok(src.includes('plannedRetryRace(retryMsgs2, maxTokens, 12000, "citation", [], closeMs)'),
+  // PIN UPDATED (2026-12-22, second next wave Lane 3, q07
+  // stitch): the bounded close still rides the call, now with
+  // requireCitations and fresh legs behind it.
+  assert.ok(src.includes('plannedRetryRace(retryMsgs2, maxTokens, 12000, "citation", [], closeMs, { requireCitations: true, freshLegs: true })'),
     "the citation repair race does not receive the bounded close");
   assert.ok(src.includes("if (closeMs < MIN_RETRY_CLOSE_MS) return null;"),
     "the repair has no stand down for a close with no real chance");

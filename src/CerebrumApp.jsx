@@ -9989,7 +9989,29 @@ function menuArrowKeys(e) {
 
 function ToolbarOverflow({ P, accent, items }) {
   const [open, setOpen] = useState(false);
+  const [menuShift, setMenuShift] = useState(0);
   const wrapRef = useRef(null);
+  const menuRef = useRef(null);
+  /* 2026-12-22 (second next, Lane 4 hunter, local 320 render):
+     the menu is right aligned to its trigger, and at 320 the
+     answer toolbar wraps so More lands at the left edge. The
+     menu opened mostly off screen, a sliver of each row
+     showing. Measure on open and shift it back inside the
+     viewport, 8px clear of either edge. */
+  useEffect(() => {
+    if (!open) { setMenuShift(0); return; }
+    const menu = menuRef.current;
+    if (!menu || typeof window === "undefined") return;
+    const r = menu.getBoundingClientRect();
+    const wrap = wrapRef.current ? wrapRef.current.getBoundingClientRect() : r;
+    let shift = 0;
+    /* The article clips at its own left edge, so clamping to
+       the viewport alone still cut the row icons. Align to
+       the trigger left edge when the menu would cross it. */
+    if (r.left < wrap.left) shift = wrap.left - r.left;
+    else if (r.right > window.innerWidth - 8) shift = window.innerWidth - 8 - r.right;
+    if (shift) setMenuShift(shift);
+  }, [open ]);
   useEffect(() => {
     if (!open) return undefined;
     const onDown = (e) => { if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false); };
@@ -10015,9 +10037,10 @@ function ToolbarOverflow({ P, accent, items }) {
         </span>
       </button>
       {open && (
-        <div role="menu" aria-label="More answer actions" className="cb-fade" onKeyDown={menuArrowKeys}
+        <div ref={menuRef} role="menu" aria-label="More answer actions" className="cb-fade" onKeyDown={menuArrowKeys}
           style={{
-            position: "absolute", right: 0, top: "calc(100% + 8px)", minWidth: 224, zIndex: Z.menu,
+            position: "absolute", right: 0, top: "calc(100% + 8px)", minWidth: 224, maxWidth: "calc(100vw - 16px)", zIndex: Z.menu,
+            transform: menuShift ? `translateX(${menuShift}px)` : undefined,
             background: P.dark ? "#14161a" : "#ffffff",
             border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 6,
             boxShadow: "none",
@@ -29207,7 +29230,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                       placeholder. The first person product placeholder
                       ("I remember the whole thread") is gone. */}
                   <div style={{ ...S.followShell, ...(hover === "f" ? S.searchShellActive : {}) }} onMouseEnter={() => setHover("f")} onMouseLeave={() => setHover("")}>
-                    <input style={S.searchInput} value={input} data-cb-followup="true" aria-label={followUpTopicQ(turns) ? `Follow up question on ${followUpTopicQ(turns).slice(0, 80)}` : "Follow up question"} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.isComposing || (e.nativeEvent && e.nativeEvent.isComposing) || e.keyCode === 229) return; if (e.key === "Enter" && (e.metaKey || e.ctrlKey || !e.shiftKey)) ask(input, { predictMode: true }); }} placeholder="Ask a follow up" />
+                    <input style={S.searchInput} value={input} data-cb-followup="true" aria-label={followUpTopicQ(turns) ? `Follow up question on ${followUpTopicQ(turns).slice(0, 80)}` : "Follow up question"} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.isComposing || (e.nativeEvent && e.nativeEvent.isComposing) || e.keyCode === 229) return; if (e.key === "Enter" && (e.metaKey || e.ctrlKey || !e.shiftKey)) ask(input, { predictMode: true }); }} placeholder="Follow up" />
                     <button onClick={() => imageInputRef.current?.click()} title="Attach an image" aria-label="Attach an image" style={{ background: "none", border: "none", cursor: "pointer", color: attachedImage ? accent : P.faint, display: "flex", alignItems: "center", padding: 4, flexShrink: 0 }}><Icon name="image" size={17} /></button>
                     <MicButton onTranscript={(t) => setInput(t)} getInput={() => input} accent={accent} P={P} />
                     <button style={S.searchBtn} onClick={() => ask(input, { predictMode: true })}>Ask</button>
@@ -29421,7 +29444,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                 <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 18, alignItems: "center" }}>
                   <div style={{ flex: "1 1 240px", minWidth: 0 }}>
                     <UIField P={P} accent={accent} value={libraryQuery} onChange={setLibraryQuery}
-                      placeholder="Search by title, author, journal, or collection" aria-label="Search your library" />
+                      placeholder="Search your library" aria-label="Search your library" />
                   </div>
                   {/* A library sorts by when you saved it or by how old the
                       work is — two genuinely different questions, and the

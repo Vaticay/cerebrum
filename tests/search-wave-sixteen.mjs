@@ -1060,7 +1060,11 @@ await test("the retry race closes on its window: slow legs close, fast legs land
   // the citation repair passes a reserve bounded close
   // (retryCloseWindowMs) so its success cannot spend the fact
   // check reserve. Both halves of the new shape are pinned.
-  assert.ok(src.includes("raceWithCloseWindow(raceBest(legs, query, 500), closeWindowMs)"),
+  // PIN UPDATED (2026-12-22, second next wave Lane 3, q07
+  // stitch): the retry race now carries evidence mode into
+  // raceBest so an uncited finisher cannot close or win it;
+  // the close window shape itself is unchanged.
+  assert.ok(src.includes("raceWithCloseWindow(raceBest(legs, query, 500, 3, {"),
     "plannedRetryRace does not close on the window");
   assert.ok(src.includes("closeWindowMs = RETRY_RACE_CLOSE_MS"),
     "plannedRetryRace's default close is no longer the standard close");

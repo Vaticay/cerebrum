@@ -86,7 +86,7 @@ await test("adding a step puts the cursor in the new step", () => {
 
 await test("follow up placeholder reads whole on a phone", () => {
   assert.ok(!/placeholder=\{followUpTopicQ\(turns\) \? `Follow up on/.test(appSrc));
-  assert.ok(/placeholder="Ask a follow up"/.test(appSrc));
+  assert.ok(/placeholder="Follow up"/.test(appSrc));
 });
 
 await test("string suggestions never render as blank chips", () => {

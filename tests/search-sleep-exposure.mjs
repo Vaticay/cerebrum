@@ -123,7 +123,7 @@ await test("other shapes' questions stay out of the shape", () => {
 });
 
 await test("the lane gate carries the shape and its legs carry the boolean", () => {
-  assert.ok(/if \(mechanismShape \|\| methodShape \|\| healthShape \|\| comparisonShape \|\| exposureShape \|\| moonShape\)/.test(src),
+  assert.ok(/if \(mechanismShape \|\| methodShape \|\| healthShape \|\| comparisonShape \|\| exposureShape \|\| moonShape \|\| mirrorShape\)/.test(src),
     "the foundational lane gate does not include the exposure shape");
   assert.ok(/europePMC\(laneBoolean, 12, ledger, \{ sort: "CITED desc" \}\)/.test(src) && src.includes("exposureShape && exposureBoolean ? exposureBoolean"),
     "the Europe PMC exposure leg lost its citation order or its boolean");

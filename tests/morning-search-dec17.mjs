@@ -155,9 +155,9 @@ await test("malformed authorsFull and source values do not throw or match as obj
   assert.deepEqual(paperTitles("object", [odd]), []);
 });
 
-await test("search placeholder still promises title, author, journal, or collection", () => {
+await test("search placeholder fits the phone and names the library", () => {
   assert.ok(
-    appSource.includes('placeholder="Search by title, author, journal, or collection"'),
+    appSource.includes('placeholder="Search your library"'),
     "Library search placeholder changed"
   );
 });

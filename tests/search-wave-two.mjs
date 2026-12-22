@@ -143,14 +143,13 @@ const ROTATION_PHRASINGS = [
 // topic filter's never zero fallback returned its input
 // untouched whenever its test emptied the set (a junk singleton
 // survived it too). Filters are now monotone, remove only, so
-// survival is earned by the overlap test itself. Two phrasings
-// (marked FILTERED below) resolve too little shared vocabulary
-// for this paper to pass on merit; they are pinned as filtered,
-// and the pipeline level never zero policy (an emptied shelf
-// ships the retrieval state) lives in the handler, not here.
-const ROTATION_FILTERED = new Set([
-  "why do farmers rotate crops instead of planting the same thing every year",
-]);
+// survival is earned by the overlap test itself.
+// PIN UPDATED (2026-12-22, next2 Lane 2): the rotate crops
+// phrasing names the curated phrase group outright, so that
+// group is the subject and the rotation paper survives on a
+// subject touch earned on merit, the grass shelf fix. No
+// phrasing is pinned filtered now.
+const ROTATION_FILTERED = new Set([]);
 for (const q of ROTATION_PHRASINGS) {
   await test(`shipped query carries rotation vocabulary: ${q.slice(0, 44)}...`, () => {
     const sq = buildStructuredQuery(q.toLowerCase());
@@ -194,14 +193,12 @@ const MIMOSA_PHRASINGS = [
 ];
 
 // PIN UPDATED (2026-10-23, wave 3 lane S3, L3-7): same
-// monotone filter change as the rotation loop above. The
-// "sensitive plant" phrasing shares too little vocabulary with
-// the paper for the overlap test itself; it survived only
-// through the removed never zero fallback and is now pinned
-// as filtered.
-const MIMOSA_FILTERED = new Set([
-  "what makes the sensitive plant close up when something brushes against it",
-]);
+// monotone filter change as the rotation loop above.
+// PIN UPDATED (2026-12-22, next2 Lane 2): the sensitive plant
+// phrasing names the curated phrase group outright, so the
+// Mimosa paper survives on a subject touch earned on merit,
+// the grass shelf fix. No phrasing is pinned filtered now.
+const MIMOSA_FILTERED = new Set([]);
 for (const q of MIMOSA_PHRASINGS) {
   await test(`shipped query carries the plant's field vocabulary: ${q.slice(0, 44)}...`, () => {
     const sq = buildStructuredQuery(q.toLowerCase());

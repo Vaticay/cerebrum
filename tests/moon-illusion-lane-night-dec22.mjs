@@ -115,7 +115,7 @@ await test("lane wiring: shape, boolean legs, yield held for the lane", () => {
     "gather never detects the moon shape");
   assert.ok(/mechanismShape \|\| methodShape \|\| healthShape \|\| comparisonShape \|\| exposureShape \|\| moonShape/.test(src),
     "moon shape does not open the foundational lane");
-  assert.ok(src.includes("const laneBoolean = exposureShape && exposureBoolean ? exposureBoolean : moonShape ? moonIllusionLaneBoolean() : null"),
+  assert.ok(src.includes("const laneBoolean = exposureShape && exposureBoolean ? exposureBoolean : moonShape ? moonIllusionLaneBoolean() : mirrorShape ? mirrorFogLaneBoolean() : null"),
     "boolean lane legs do not carry the moon boolean");
   assert.ok(/laneShapeAhead = [^;]*isMoonIllusionShapeQuery\(rawQuery\)/.test(src),
     "concept round can still take the cascade yield ahead of the lane");

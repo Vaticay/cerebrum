@@ -567,6 +567,9 @@ await test("no render decides its viewport mode from a one shot width read", asy
     { file: "cerebrumField.js", frag: "Math.max(1, window.innerWidth)", count: 1 },
     // Scroll lock measures the scrollbar width at the moment it locks.
     { file: "scrollLock.js", frag: "window.innerWidth - document.documentElement.clientWidth", count: 1 },
+    // The answer More menu measures its rect on open and shifts
+    // itself back inside the viewport at phone widths.
+    { file: "CerebrumApp.jsx", frag: "r.right > window.innerWidth - 8", count: 1 },
   ];
   const files = [];
   const walk = async (dir, prefix) => {

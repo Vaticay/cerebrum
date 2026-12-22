@@ -369,11 +369,16 @@ await test("a live marked lookup is recomputed deterministically at the gate; an
   const live = buildDynLookup(groups);
   assert.equal(live._liveModelVia, "openrouter", "the live provenance mark was not recorded");
   const gated = gateDynLookup(q, live);
-  const det = buildDynLookup(buildDeterministicFallbackGroups(q, centralContentTerms(q)));
-  assert.deepEqual([...gated.keys()].sort(), [...det.keys()].sort(),
-    "the gate did not recompute the deterministic lookup for a live marked input");
+  // The question spells a curated phrase group, fold their
+  // leaves, and every deterministic fallback group is inflection
+  // only, so the gating lookup stands down and the curated
+  // group judges alone, the grass shelf shape. Live model
+  // groups still never set the standard.
+  assert.equal(gated, null,
+    "the gate let live or inflection only groups judge beside a named phrase concept");
+  const q2 = "why do leaves change color in autumn";
   const unmarked = buildDynLookup([{ term: "leaves", alternates: ["leaflets"] }]);
-  assert.equal(gateDynLookup(q, unmarked), unmarked, "an unmarked lookup no longer passes through");
+  assert.equal(gateDynLookup(q2, unmarked), unmarked, "an unmarked lookup no longer passes through");
 });
 
 // ═══════════════════════════════════════════════════════════
