@@ -97,7 +97,10 @@ await test("library tabs fit the phone", () => {
   const src = read("src/CerebrumApp.jsx");
   const tabs = src.slice(src.indexOf('aria-label="Library sections"'), src.indexOf('aria-label="Library sections"') + 1600);
   assert.ok(/padding: isMobile \? "10px 8px" : "12px 16px"/.test(tabs), "library tabs still desktop padded on the phone");
-  assert.ok(/fontSize: isMobile \? 13 : FONT_SIZES\.label/.test(tabs), "library tab labels still full size on the phone");
+  // Superseded next7 lane D Dec 22 2026: label size moved to CSS,
+  // 12px at phone widths so the count stops orphaning.
+  assert.ok(tabs.includes('className="cb-lib-tab-label"'), "library tab label lost its class");
+  assert.ok(src.includes(".cb-lib-tab-label { font-size: 12px; }"), "library tab labels still full size on the phone");
 });
 
 console.log(`\ncold-demo-next5-dec22-laneC: ${passed} passed, ${failures.length} failed`);

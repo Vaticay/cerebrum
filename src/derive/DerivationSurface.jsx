@@ -192,6 +192,18 @@ const CSS = `
   .dv .dv-row .dv-rulecell{order:1}
   .dv .dv-row .dv-main{order:2}
   .dv .dv-marginsp.dv-margin-meta{display:flex;flex:1 1 100%;order:3;padding:2px 0 10px 44px}
+  /* The step reason belongs to its step (next7 lane D, Dec 22
+     2026). The margin column wrapped under the whole step on
+     the phone, so the reason sat under Remove and read as
+     part of the step below. The main column releases its
+     children and the reason orders over the tools. */
+  .dv .dv-row.dv-algebra-row{border-bottom:1px solid var(--hairline);padding-bottom:8px}
+  .dv .dv-row.dv-algebra-row:last-child{border-bottom:none}
+  .dv .dv-algebra-row .dv-main{display:contents}
+  .dv .dv-algebra-row .dv-stepline{order:2;flex:1 1 calc(100% - 26px);min-width:0;padding:18px 0 0 18px}
+  .dv .dv-algebra-row .dv-note{order:3;flex:1 1 100%;margin:8px 0 0 44px}
+  .dv .dv-algebra-row .dv-margin-meta{order:4;padding:6px 0 0 44px}
+  .dv .dv-algebra-row .dv-steptools{order:5;flex:1 1 100%;margin:2px 0 0 44px}
   .dv .dv-breakrow .dv-rulecell{display:none}
   .dv .dv-breaknote{order:1;flex:1 1 100%;padding:14px 8px 4px}
   .dv .dv-breakmain{order:2;flex:1 1 100%;padding:6px 8px 14px}
@@ -200,6 +212,10 @@ const CSS = `
   .dv .dv-wrap{padding:62px 16px 130px}
   .dv .dv-eyebrow{margin-bottom:8px}
   .dv .dv-marginsp.dv-margin-meta{padding-left:40px}
+  .dv .dv-algebra-row .dv-stepline{padding-left:12px}
+  .dv .dv-algebra-row .dv-note{margin-left:38px}
+  .dv .dv-algebra-row .dv-margin-meta{padding-left:38px}
+  .dv .dv-algebra-row .dv-steptools{margin-left:38px}
   .dv h1{font-size:31px}
   .dv .dv-purpose{font-size:15.5px;margin-top:10px}
   .dv .dv-modes{gap:10px;margin-top:8px}
@@ -1895,7 +1911,7 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
                 rows.push(
                   <div
                     className={
-                      "dv-row" + (results ? " dv-checked" : "") +
+                      "dv-row dv-algebra-row" + (results ? " dv-checked" : "") +
                       (isSupported ? " dv-supported" : "") +
                       (isBroken ? " dv-broken-row" : "") +
                       (isUnverified ? " dv-unverified" : "")

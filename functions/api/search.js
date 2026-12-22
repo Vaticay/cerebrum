@@ -990,6 +990,32 @@ export function citationRetryGateOpen(msLeftMs, factCheckOn) {
   return left - closeMs >= CITATION_RETRY_ASSEMBLY_RESERVE_MS;
 }
 
+/* MECHANISM DODGE RETRY PLAN (2026-12-22, next7 Lane 3,
+ * fingers probe3). The dodge retry inherited the quality
+ * retry gate: token, msLeft over 9000, and a full
+ * RETRY_RACE_CLOSE_MS of synthesis window left. With the
+ * fact check on, the synthesis deadline already holds
+ * back the 6000ms check reserve and the 2500ms assembly
+ * reserve, so that last condition needs msLeft over
+ * 13500 at the decision point. Probe3 decided near
+ * msLeft 8900 with mechanism papers seated, a dodging
+ * draft in hand, and no retry legs in the stage record.
+ * The dodge is a defective draft of the same standing as
+ * the uncited draft the citation repair already rescues
+ * on the request budget alone, so it gets the same
+ * arithmetic: the close is bounded by retryCloseWindowMs
+ * so the fact check reserve survives, the race fires
+ * only when that bounded close is a real chance, and the
+ * assembly reserve stands after it. At the probe reading
+ * the close is 2634ms, longer than the winning leg took. */
+export function mechanismDodgeRetryPlan(msLeftMs, factCheckOn) {
+  const left = Math.max(0, Math.floor(Number(msLeftMs) || 0));
+  const closeMs = retryCloseWindowMs(left, factCheckOn);
+  const fire = closeMs >= MIN_RETRY_CLOSE_MS
+    && left - closeMs >= CITATION_RETRY_ASSEMBLY_RESERVE_MS;
+  return { fire, closeMs };
+}
+
 /* Plan the delayed rescue from the recorded attempt trail. Pure over
  * its inputs plus the leg health store, with an injectable clock, so
  * the contract is testable without running the pipeline:
@@ -3651,7 +3677,18 @@ export function isNonLiterature(p) {
 // changes stored panels, so warm rows from before this
 // wave stop serving. Old rows orphaned, never deleted,
 // answer key only.
-const CACHE_SCHEMA_VERSION = "v60";
+// v61 (2026-12-22, next7): the foot bridge gains the
+// peroneal posture vocabulary and an answer the claim
+// check leaves with no cited source degrades instead of
+// shipping single source wording over zero cited, the
+// spicy nose group keys on running nose phrasings so
+// gustatory rhinitis papers gather instead of risk
+// models, and fingers mechanism facets, the step
+// scaffold, the admission reading, and the dodge retry
+// plan change answer text, so warm rows from before
+// this wave stop serving. Old rows orphaned, never
+// deleted, answer key only.
+const CACHE_SCHEMA_VERSION = "v61";
 
 // The canonical scholarly source list's display names, comma
 // joined, derived from functions/lib/product.js (2026-10-14,
@@ -5169,10 +5206,22 @@ const CONCEPT_GROUPS = [
    "birds fluff up", "bird puff up", "feathers puff up",
    "fluff up their feathers", "ptiloerection",
    "feather fluffing"],
+  // Next7 Lane 1: the posture literature writes peroneal
+  // nerve palsy, common peroneal, paraesthesia and
+  // ectopic impulse, and often never prints transient
+  // paresthesia or nerve compression at all. Live probe2
+  // finalList read 1 while the posture series and the
+  // cross legged case reports teach the same mechanism.
+  // Peroneal nerve rides inside the structured cap, the
+  // rest widen the gate set only. Bridge picks stay the
+  // first two field names, unchanged.
   ["foot fall asleep", "transient paresthesia",
-   "nerve compression", "foot falls asleep",
+   "nerve compression", "peroneal nerve",
+   "pins and needles", "foot falls asleep",
    "leg fall asleep", "leg falls asleep",
-   "pins and needles", "limb fall asleep", "paresthesia"],
+   "limb fall asleep", "paresthesia", "paraesthesia",
+   "paraesthesiae", "common peroneal", "fibular head",
+   "neurapraxia", "neuropraxia", "ectopic impulse"],
   ["balloon stick to your hair", "triboelectric charging",
    "electrostatic attraction", "balloon sticks to your hair",
    "hair stick to a balloon", "balloon stick to the wall",
@@ -5224,10 +5273,29 @@ const CONCEPT_GROUPS = [
    "condensation trails", "white lines behind them",
    "planes leave white trails", "aircraft contrails",
    "contrail persistence", "exhaust plume ice crystals"],
-  ["eat spicy food", "gustatory rhinitis",
-   "trigeminal activation", "eating spicy food",
-   "hot peppers make my nose", "nose runs when eating spicy",
-   "capsaicin nasal secretion", "gustatory rhinorrhea"],
+  // Next7 Lane 2: the exact probe, why does spicy food
+  // make my nose run, spelled no member of this group, so
+  // retrieval never got the field words and cited clinical
+  // risk models instead. Every asker phrase here now names
+  // the running nose itself. Bare eating spicy food left
+  // the group: it resolved on health risk questions and
+  // bridged them to gustatory rhinitis, the inverse
+  // collision. A risk question keeps its risk literature.
+  ["spicy food make my nose run", "gustatory rhinitis",
+   "trigeminal activation", "nose run when i eat spicy",
+   "nose runs when eating spicy", "hot peppers make my nose",
+   "peppers make my nose run", "spicy food makes my nose run",
+   "nose runs when i eat spicy", "capsaicin nasal secretion",
+   "gustatory rhinorrhea",
+   // The outcome phrase as papers print it standing alone.
+   // The gate judges this phrase concept on its own and
+   // asks for a member in the abstract; a nasal secretion
+   // abstract that never spells the full phrases above
+   // failed that test and left one citable mechanism
+   // paper where the shelf held two. Bare capsaicin stays
+   // out: it would expand capsaicin cream questions into
+   // this group in the structured query.
+   "nasal secretion"],
   ["ice float", "density anomaly of water",
    "water expands on freezing", "ice floats",
    "ice stay on top", "floating ice density",
@@ -6868,6 +6936,17 @@ export function focusedPhraseBridgeQuery(query, dynLookup) {
     // fog detection, and laparoscopic lens wiping. The
     // bridge words condensation and fogging already carry
     // the process. Retrieval only, same as above.
+    // Next7 Lane 1: asleep is the sleep collision the
+    // phrase family already subsumes, and legged and
+    // cross are frame fragments the posture papers spell
+    // cross legged or sitting. Trailing them poisoned the
+    // plain string on both foot phrasings live, transient
+    // paresthesia nerve compression asleep legged cross,
+    // and the shelf seated one citable paper. The field
+    // names alone are the focused string. Retrieval only.
+    if ((term === "asleep" || term === "legged" || term === "cross"
+        || term === "sit" || term === "sitting")
+        && bridgeMechanismTopic(query) === "foot fall asleep") continue;
     if ((term === "dry" || term === "towel" || term === "seconds" || term === "clear"
         || term === "hot" || term === "bathroom" || term === "shower"
         || term === "fog" || term === "wiping" || term === "foggy"
@@ -11630,11 +11709,11 @@ const BRIDGE_MECHANISM_TOPICS = [
     phrases: ["foot fall asleep", "foot falls asleep",
       "leg fall asleep", "leg falls asleep", "limb fall asleep"],
     facets: [
-      /\b(nerve compression|compressed nerve|compress\w* (a |the )?(peripheral )?nerve|limb compression)\b/,
-      /\b(transient paresthesia|pins and needles)\b/,
-      /\b(sitting|cross\w* (the )?legs|prolonged sitting|pressure)\b/,
-      /\b(blocks signals|nerve conduction|ectopic firing|sensory axons)\b/,
-      /\b(sensation returns|after release|tingling)\b/,
+      /\b(nerve compression|compressed nerve|compress\w* (a |the )?(peripheral |peroneal )?nerve|limb compression|peroneal nerve (palsy|neuropathy)|common peroneal|fibular head compression|compression of the (left |right )?peroneal)\b/,
+      /\b(transient paresthesia|pins and needles|paraesthesiae|paraesthesia|paresthesia)\b/,
+      /\b(sitting|cross\w* (the )?legs|cross legged|leg crossing|seated|posture|prolonged sitting|pressure)\b/,
+      /\b(blocks signals|nerve conduction|conduction block|neurapraxia|neuropraxia|ectopic (firing|impulse\w*)|sensory axons)\b/,
+      /\b(sensation returns|after release|tingling|numbness|foot drop)\b/,
     ],
     off: /\b(post acute sequelae|sars cov|diabetic peripheral neuropathy|pain location|sit to stand|fall risk)\b/,
   },
@@ -11673,12 +11752,20 @@ const BRIDGE_MECHANISM_TOPICS = [
     name: "fingers wrinkle",
     phrases: ["fingers wrinkle up", "fingers get wrinkly",
       "fingers wrinkle", "wrinkly fingers"],
+    // Next7 Lane 3: the chain in the order it happens, so
+    // the prompt can name the steps instead of leaving the
+    // model to summarise timing and topography papers.
+    // Every step is conditional on the papers in front of
+    // the model. The probe shelf carried vasoconstriction,
+    // sweat glands, and grip strength in its abstracts, and
+    // the answer still opened with an admission.
+    steps: "For this question the mechanism chain to teach first, in order and only where the papers carry each step, is water reaching the sweat duct openings in fingertip skin, a sympathetic nerve signal, sympathetic vasoconstriction narrowing the small blood vessels, skin volume under the surface falling as the pulp loses blood, and the surface buckling into folds. Grip or traction on wet objects comes after the chain, only where the papers support it. A step no paper carries is named as missing after the steps the papers do carry, never invented and never led with.",
     facets: [
-      /\b(water immersion|immersion in water|aquatic wrinkling)\b/,
-      /\b(sympathetic|vasoconstriction|blood vessels? constrict)\b/,
-      /\b(glabrous skin|finger wrinkling|skin buckles|pulp volume)\b/,
-      /\b(median nerve|nerve function|intact nerves?|sweat ducts?)\b/,
-      /\b(grip (on wet|efficiency)|wet objects|wrinkle test)\b/,
+      /\b(water immersion|immersion in water|aquatic wrinkling|water immersed)\b/,
+      /\b(sympathetic|vasoconstriction|blood vessels? (constrict|tighten|narrow))\b/,
+      /\b(glabrous skin|finger wrinkling|skin buckles|pulp volume|skin volume|volume (falls|drops)|loss of volume|skin folds)\b/,
+      /\b(median nerve|nerve function|intact nerves?|sweat ducts?|sweat glands?|eccrine)\b/,
+      /\b(grip (on wet|efficiency|strength)|wet objects|wrinkle test|traction|handling wet)\b/,
     ],
     off: /\b(nanocellulose|carbon nanotube|liquid crystal|thin film|conductive polymer|strain sensor|nonuniform growth)\b/,
   },
@@ -11753,8 +11840,11 @@ const BRIDGE_MECHANISM_TOPICS = [
     name: "spicy nose",
     phrases: ["nose run when i eat spicy",
       "nose runs when eating spicy",
+      "nose runs when i eat spicy",
       "peppers make my nose run",
-      "spicy food make my nose run"],
+      "hot peppers make my nose",
+      "spicy food make my nose run",
+      "spicy food makes my nose run"],
     facets: [
       /\b(gustatory rhinitis|gustatory rhinorrhea)\b/,
       /\b(capsaicin|trpv1)\b/,
@@ -11762,7 +11852,14 @@ const BRIDGE_MECHANISM_TOPICS = [
       /\b(nasal (secretion|glands)|rhinorrhea|running nose)\b/,
       /\b(spicy food|hot peppers?|eating)\b/,
     ],
-    off: /\b(turnover|revenue|recommendation techniques|food web|coffee aroma|pea ingredients|healthy eating|aroma compound|electronic nose|flavor image|flavour image)\b/,
+    // Next7 Lane 2: the live cited shelf was clinical risk
+    // models, a rhinoplasty infection nomogram and an
+    // esophageal malignancy survey, beside electronic nose
+    // and tongue aroma papers in further reading. Those
+    // titles name their literatures outright and now read
+    // off class, so they leave the shelf once mechanism
+    // papers seat and rank last on a thin draw.
+    off: /\b(turnover|revenue|recommendation techniques|food web|coffee aroma|pea ingredients|healthy eating|aroma compounds?|electronic nose|electronic tongue|e-nose|e-tongue|odor-active|volatile compounds|volatile aroma|flavor image|flavour image|predicting risk|risk of infection|predisposing factors|esophageal malignancy|rhinoplasty|nomogram)\b/,
   },
   {
     name: "ice float",
@@ -11824,8 +11921,22 @@ export function bridgeMechanismFacets(paper, query) {
   const entry = bridgeMechanismEntry(query);
   if (!entry) return 0;
   const p = paper || {};
-  const hay = (String(p.title || "") + " " + (usableAbstract(p) || p.abstract || "")).toLowerCase();
+  // Hyphens read as spaces (next7 Lane 3): the probe shelf
+  // titled its second paper Water-Immersion Finger
+  // Wrinkling, and the water immersion facet missed the
+  // hyphenated form the literature actually prints.
+  const hay = (String(p.title || "") + " " + (usableAbstract(p) || p.abstract || ""))
+    .toLowerCase().replace(/[-‐-―]/g, " ");
   return entry.facets.filter((re) => re.test(hay)).length;
+}
+
+// The step scaffold for a bridge topic that carries one
+// (next7 Lane 3, fingers first). Null for every other
+// question, mirror and cheese included, so no chain leaks
+// onto a question it does not belong to.
+export function bridgeMechanismSteps(query) {
+  const entry = bridgeMechanismEntry(query);
+  return entry && entry.steps ? entry.steps : null;
 }
 
 export function bridgeMechanismOffClass(paper, query) {
@@ -11925,8 +12036,15 @@ export function isMechanismTeachQuery(query) {
 // answer itself. Facets taught later do not cure either:
 // the brief is mechanism first, then evidence, with
 // admission only for the part papers truly miss.
+// Next7 Lane 3 widened the admission reading on the live
+// fingers specimen: the opening said the retrieved source
+// materials do not detail, plural materials and the verb
+// detail, and the shipped pattern read neither, so the
+// admission half of the penalty never landed. The second
+// sentence shape, the retrieved papers focus instead on,
+// is the same dodge in its other wording.
 const MECHANISM_ADMISSION_OPEN_RE =
-  /\b(?:retrieved (?:papers|sources|source material|studies)|source material|papers (?:retrieved|here|below)|studies (?:retrieved|here))\b[^.]{0,160}\b(?:do(?:es)? not|did not|not directly|discuss\w*|address\w*|cover\w*|study|studies|measure\w*|examine\w*)\b|\bdo(?:es)? not (?:directly )?(?:explain|measure|address|answer|examine|study|cover)\b|\bnot directly (?:explain\w*|measur\w*|address\w*|answer\w*|examin\w*|studi\w*)\b|\bi could not find\b[^.]{0,80}\b(?:explanation|mechanism|answer)\b/i;
+  /\b(?:retrieved (?:papers|sources|source materials?|studies)|source materials?|papers (?:retrieved|here|below)|studies (?:retrieved|here))\b[^.]{0,160}\b(?:do(?:es)? not|did not|not directly|discuss\w*|address\w*|cover\w*|study|studies|measure\w*|examine\w*|detail\w*|describe\w*|explain\w*)\b|\bdo(?:es)? not (?:directly )?(?:explain|measure|address|answer|examine|study|cover|detail|describe)\b|\bnot directly (?:explain\w*|measur\w*|address\w*|answer\w*|examin\w*|studi\w*|detail\w*|describ\w*)\b|\b(?:retrieved )?(?:papers|sources|studies) focus instead\b|\bi could not find\b[^.]{0,80}\b(?:explanation|mechanism|answer)\b/i;
 
 export function mechanismTeachVerdict(answer, query, papers) {
   const entry = bridgeMechanismEntry(query);
@@ -11946,10 +12064,24 @@ export function mechanismTeachVerdict(answer, query, papers) {
   // the model opening. Read past it before judging.
   const opening = short.replace(
     /^One retrieved study is the only source cited for this answer[^.]*\.\s*/i, "");
-  const firstTwo = opening.split(/(?<=[.!?])\s+/).slice(0, 2).join(" ");
-  const admissionFirst = MECHANISM_ADMISSION_OPEN_RE.test(firstTwo);
-  const shortLc = short.toLowerCase();
+  const sentences = opening.split(/(?<=[.!?])\s+/).slice(0, 2);
+  const shortLc = short.toLowerCase().replace(/[-‐-―]/g, " ");
   const taughtFacets = entry.facets.filter((re) => re.test(shortLc)).length;
+  // Admission first means the admission leads (next7
+  // Lane 3). An admission in the second sentence after a
+  // first sentence that already taught at least two
+  // mechanism facets is the contract working as written,
+  // mechanism first and the missing part named after, and
+  // it is not punished as an opening dodge.
+  let admissionFirst = false;
+  for (let i = 0; i < sentences.length; i++) {
+    if (!MECHANISM_ADMISSION_OPEN_RE.test(sentences[i])) continue;
+    const before = sentences.slice(0, i).join(" ")
+      .toLowerCase().replace(/[-‐-―]/g, " ");
+    const taughtBefore = entry.facets.filter((re) => re.test(before)).length;
+    admissionFirst = taughtBefore < 2;
+    break;
+  }
   return {
     applies: true,
     facetPapers,
@@ -20847,12 +20979,43 @@ export function scopeSingleSourceAnswer(answer) {
       if (!lines.some((ln) => ln.includes(SCOPE_LINE))) lines.unshift(SCOPE_LINE);
       out.push({ heading: block.heading, lines });
     } else if (/disagree/i.test(block.headingText || h)) {
-      out.push({ heading: block.heading, headingText: block.headingText, lines: ["With one cited source, there is no second retrieved finding for it to disagree with, so no disagreement can be shown."] });
+      out.push({ heading: block.heading, headingText: block.headingText, lines: [SINGLE_SOURCE_DISAGREEMENT_LINE] });
     } else {
       out.push(block);
     }
   }
   return joinAnswerSections(out);
+}
+
+/* Scope wording follows the FINAL cited count (2026-12-22,
+ * next7 Lane 1). Scoping runs before the claim check, on
+ * the draft's cited count. The check can then remove the
+ * only cited sentence, or one of two, and the scope line
+ * kept describing the draft: live probe2 shipped ai with
+ * cited 0, sources empty, and the single source scope
+ * line standing over both. The reverse drop, two cited
+ * to one, shipped with no scope line at all. This pass
+ * runs at assembly on the shipped text: exactly one
+ * cited gains or keeps the scope, any other count loses
+ * the scope line and the scoped disagreement sentence.
+ * Markers never move here, so the cited set the verdict,
+ * confidence and gaps counted is the set that ships. */
+export const SINGLE_SOURCE_DISAGREEMENT_LINE =
+  "With one cited source, there is no second retrieved finding for it to disagree with, so no disagreement can be shown.";
+export function reconcileSingleSourceScope(answer, citedCount) {
+  const text = String(answer || "");
+  const n = Math.max(0, Math.floor(Number(citedCount) || 0));
+  if (n === 1) {
+    return text.includes(SINGLE_SOURCE_SCOPE_LINE)
+      ? text : scopeSingleSourceAnswer(text);
+  }
+  if (!text.includes(SINGLE_SOURCE_SCOPE_LINE) &&
+      !text.includes(SINGLE_SOURCE_DISAGREEMENT_LINE)) return text;
+  return text
+    .split(SINGLE_SOURCE_SCOPE_LINE).join("")
+    .split(SINGLE_SOURCE_DISAGREEMENT_LINE).join("")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n");
 }
 
 /* Citation eligibility restricted to the shown set
@@ -25106,6 +25269,14 @@ export function buildEvidenceGaps({ papers, citedPapers, sourcesQueried, relevan
   // is wider than the cited set, this line carries the cited truth.
   if (citedN === 1 && n > 1) {
     gaps.push("The answer rests on a single source. One paper is one study's report, not a literature, so treat its claims as unconfirmed until a second source backs them.");
+  }
+  // Zero cited (2026-12-22, next7 Lane 1): the pool line
+  // below counts what cleared the bar, and beside a cited
+  // count of zero it read as the answer resting on that
+  // one source. Name the cited count itself first, so
+  // every count on the response tells the same story.
+  if (citedKnown && citedN === 0 && n > 0) {
+    gaps.push("The answer cites no source. Papers were found, but none stands behind the claims above, so treat this as unconfirmed.");
   }
   // Method intent (2026-10-14): a measurement question with no
   // method paper in the pool has a specific, nameable limit —
@@ -31036,10 +31207,11 @@ export const MECHANISM_TEACH_TEXT =
  * delayed rescue legs and the minimum support retry). One
  * constructor, shared by every leg that consumes the compact
  * messages, and it embeds the shared contract above. */
-export function buildCompactSystemPrompt({ id = "", mechanismShape = false, lengthHint = "", structure = "", existenceRule = "" } = {}) {
+export function buildCompactSystemPrompt({ id = "", mechanismShape = false, mechanismSteps = "", lengthHint = "", structure = "", existenceRule = "" } = {}) {
   return id +
     (mechanismShape
       ? "MECHANISM QUESTION . READ THIS FIRST. " + MECHANISM_TEACH_TEXT + " "
+        + (mechanismSteps ? mechanismSteps + " " : "")
       : "") +
     "Write a structured scientific answer. The first section answers the question directly, then the evidence sections support it. " +
     "Synthesize claims across papers instead of listing papers one by one. Teach the answer as plain facts about the world, the way a knowledgeable assistant explains it: mechanism and cause in ordinary language, citations attached as support. Do not frame sentences around papers ('a study found'); name a paper inside a sentence only where papers disagree or a single weak source carries the claim. Cite inline as [1], [2] at the end of the sentence a source supports, and only for claims that source actually reports. " +
@@ -41353,7 +41525,9 @@ async function runSearchPipeline(pctx) {
             "background at most: never present a reported value as the answer to how the quantity is measured.\n\n"
           : "") +
         (mechanismTeach
-          ? "MECHANISM QUESTION . READ THIS FIRST. " + MECHANISM_TEACH_TEXT + "\n\n"
+          ? "MECHANISM QUESTION . READ THIS FIRST. " + MECHANISM_TEACH_TEXT
+            + (bridgeMechanismSteps(query) ? " " + bridgeMechanismSteps(query) : "")
+            + "\n\n"
           : "") +
         (evidenceIsThin && !mechanismTeach
           ? "THIN EVIDENCE \u2014 READ THIS FIRST. Only a few of the papers below genuinely address this question; " +
@@ -41785,7 +41959,9 @@ async function runSearchPipeline(pctx) {
         "and write the answer itself, starting directly with the scientific content.\n" +
         "10. EXISTENCE SCOPE: if the question asks whether any papers report something and none of the sources in front of you does, the only honest negative is 'I could not find one in the papers retrieved here. That is not proof that none exists.' A field wide negative ('no paper does X', 'the literature does not contain X', 'no study has done X') FAILS, in any section." +
         (mechanismTeach
-          ? " 11. MECHANISM FIRST: the short answer opens with the mechanism steps the papers carry, in plain words. Opening with what the papers do not cover FAILS.]"
+          ? " 11. MECHANISM FIRST: the short answer opens with the mechanism steps the papers carry, in plain words. Opening with what the papers do not cover FAILS."
+            + (bridgeMechanismSteps(query) ? " " + bridgeMechanismSteps(query) : "")
+            + "]"
           : "]")
       : "\n\n[MECHANICAL ENFORCEMENT . your response is post-processed:\n" +
         "1. BANNED PHRASES (stripped): 'further research is needed', 'plays a crucial role', 'in conclusion', 'in summary', " +
@@ -41888,7 +42064,9 @@ async function runSearchPipeline(pctx) {
         // which race on these messages, receive the same named
         // safeguard blocks.
         const compactSystem = buildCompactSystemPrompt({
-          id: ID, mechanismShape: mechanismTeach, lengthHint, structure: ACTIVE_STRUCTURE,
+          id: ID, mechanismShape: mechanismTeach,
+          mechanismSteps: bridgeMechanismSteps(query) || "",
+          lengthHint, structure: ACTIVE_STRUCTURE,
           // The existence rule in the wording the serving prompts
           // already carry (logic audit L4-1, landed before this
           // lane): passed in here so the compact call site states
@@ -44214,24 +44392,40 @@ async function runSearchPipeline(pctx) {
       // 2026-09-12: the retry race costs up to 12s . only when the global
       // budget has room. A good-enough answer delivered on time beats a
       // marginally better one delivered late.
-      // Wave sixteen (item 5): the retry must also fit inside
-      // the synthesis window — its close window
-      // (RETRY_RACE_CLOSE_MS) has to fit before the synthesis
-      // deadline, so a post winner retry spends synthesis
-      // time, never the fact check's reserved window behind
-      // the deadline.
-      if ((mechanismDodge || (qualityScore < 35 && !draftPassesBinding)) && token && msLeft() > 9000 && (synthesisDeadline - Date.now()) > RETRY_RACE_CLOSE_MS) {
-        // Build a retry prompt that's EXTREMELY explicit about what went wrong
-        const retrySystemPrompt = buildQualityRetrySystemPrompt({ structure: ACTIVE_STRUCTURE });
-
-        const retryMsgs = [
-          { role: "system", content: retrySystemPrompt },
-          { role: "user", content: "Sources:\n\n" + evidence + "\n\n---\nQuestion: " + query +
-            "\n\n[Your answer will be quality-scored. Previous attempt scored " + qualityScore + "/100. Beat it." +
-            (mechanismDodge
-              ? " The previous attempt dodged the mechanism: it opened with what the papers do not cover or taught comparisons instead of the mechanism steps the papers above carry. Open the short answer with those steps in plain words, cite the mechanism papers for the steps they teach, and put any admission after the mechanism, only for a part the papers truly miss.]"
-              : "]") },
-        ];
+      // Wave sixteen (item 5): the quality retry must also
+      // fit inside the synthesis window, its close window
+      // (RETRY_RACE_CLOSE_MS) before the synthesis deadline,
+      // so it spends synthesis time, never the fact check
+      // reserve behind the deadline.
+      // Next7 Lane 3: the mechanism dodge retry leaves that
+      // gate. On fingers probe3 the gate needed msLeft over
+      // 13500 with the fact check on and the decision sat
+      // near 8900, so a proven dodge shipped unretried. The
+      // dodge plan prices a bounded close against the
+      // request budget instead, the citation repair
+      // arithmetic, and the race rides the compact messages
+      // the serving legs already carried, fresh seats and
+      // citations required, instead of the full evidence
+      // prompt the free fleet refuses for size.
+      const dodgePlan = mechanismDodge
+        ? mechanismDodgeRetryPlan(msLeft(), !!(settings && settings.factCheck))
+        : { fire: false, closeMs: RETRY_RACE_CLOSE_MS };
+      const qualityRetryFires = qualityScore < 35 && !draftPassesBinding
+        && token && msLeft() > 9000
+        && (synthesisDeadline - Date.now()) > RETRY_RACE_CLOSE_MS;
+      const dodgeRetryFires = mechanismDodge && dodgePlan.fire;
+      if (dodgeRetryFires || qualityRetryFires) {
+        const retryMsgs = dodgeRetryFires
+          ? (compactMessages || messages).map((m, i, arr) => i === arr.length - 1
+            ? { ...m, content: String((m && m.content) || "") +
+              "\n\nA previous draft of this answer dodged the mechanism: it opened with what the papers do not cover instead of teaching the steps the papers above carry. Write the answer again. Open the short answer with those mechanism steps in plain words, cite the mechanism papers for the steps they teach, and put any admission after the mechanism, only for a part the papers truly miss. " +
+              (bridgeMechanismSteps(query) || "") }
+            : { ...m })
+          : [
+            { role: "system", content: buildQualityRetrySystemPrompt({ structure: ACTIVE_STRUCTURE }) },
+            { role: "user", content: "Sources:\n\n" + evidence + "\n\n---\nQuestion: " + query +
+              "\n\n[Your answer will be quality-scored. Previous attempt scored " + qualityScore + "/100. Beat it.]" },
+          ];
         // 2026-09-12: this was a SEQUENTIAL for-loop over 3 models with
         // 18s timeouts each . up to 54s of tail latency when the first
         // answer scored badly. Now a single race (12s cap): first model to
@@ -44240,17 +44434,25 @@ async function runSearchPipeline(pctx) {
         // (plannedRetryRace above) — cross bucket, park checked,
         // recorded — not three OpenRouter legs through Promise.any.
         try {
-          const r = await plannedRetryRace(retryMsgs, maxTokens, 12000, "quality");
+          const r = dodgeRetryFires
+            ? await plannedRetryRace(retryMsgs, maxTokens, 12000, "quality", [],
+              dodgePlan.closeMs, { requireCitations: true, freshLegs: true })
+            : await plannedRetryRace(retryMsgs, maxTokens, 12000, "quality");
           if (r && typeof r.answer === "string") {
             const retryProcessed = postProcessAnswer(r.answer);
             const retryScore = scoreAnswerQuality(retryProcessed, query, { papers: evidencePapers });
             // A retry that teaches the mechanism replaces a
             // dodging draft even at a near score: binding
             // rewards summary wording, and the dodge
-            // penalty alone may not cover the gap.
+            // penalty alone may not cover the gap. A retry
+            // that dodges again never replaces the draft,
+            // whatever it scores (next7 Lane 3): swapping
+            // one admission opening for another is not a
+            // repair.
             const retryDodges = mechanismTeachVerdict(retryProcessed, query, evidencePapers).dodges;
-            if (retryScore > qualityScore
-                || (mechanismDodge && !retryDodges && retryScore >= qualityScore - 10)) {
+            if (mechanismDodge
+              ? (!retryDodges && retryScore >= qualityScore - 10)
+              : retryScore > qualityScore) {
               answer = retryProcessed;
             }
           }
@@ -45987,6 +46189,34 @@ async function runSearchPipeline(pctx) {
       } catch { /* the degrade must never break the serve */ }
     }
 
+    // FINAL CITED FLOOR (2026-12-22, next7 Lane 1). The
+    // citation flip above holds the invariant at synthesis
+    // time: an AI answer with no citation markers does not
+    // ship as an AI answer. The claim check removal and the
+    // zero support strip run after that flip, and they can
+    // remove the only cited sentence while the central
+    // claim stands uncited, so neither the gut test nor
+    // the zero support central test fires. Live probe2
+    // shipped exactly that: ai, cited 0, sources empty,
+    // the single source scope line over zero cited, and a
+    // fact check panel counting a claim the shipped text
+    // no longer carried. The invariant is retested here,
+    // after every removal that can empty the cited set and
+    // before the subject serve, the verdict, confidence,
+    // gaps and record derive their counts. The degrade is
+    // the shared closure: extractive over the citable
+    // papers with its own wording trace, or the honest no
+    // evidence state, so sources, counts, verdict,
+    // confidence, fact check inventory and single source
+    // wording all describe the answer that ships.
+    if (aiOK && useEvidence && evidencePapers.length > 0 &&
+        distinctCitedCount(answer, evidencePapers.length) === 0) {
+      try {
+        degradeAnswerToExtractiveOrNoEvidence(
+          "the claim check removed the answer's only cited claim");
+      } catch { /* the degrade must never break the serve */ }
+    }
+
     // ── WAVE SIXTEEN (2026-10-14, eighth panel, item 1): THE
     // SUBJECT SERVE ──
     // The last step, where the reader is decided: the final
@@ -46811,7 +47041,10 @@ async function runSearchPipeline(pctx) {
             disagreementVerdict = settled.verdict;
             literatureConflicts = settled.conflicts;
           }
-          if (finalCited.length === 0) break;
+          // A drop to zero cited recomputes too (2026-12-22,
+          // next7 Lane 1): breaking here left the pre binder
+          // confidence line claiming cited evidence over an
+          // answer the binders had just emptied of markers.
           let recomputed = buildConfidenceLine(finalCited, disagreementVerdict, {
             degraded: !!extractiveOK || stageHealthDegraded(stageHealth),
             extractive: !!extractiveOK,
@@ -46825,7 +47058,7 @@ async function runSearchPipeline(pctx) {
             existenceNegative: answerAssertsRetrievalNegative(answer, query),
           });
           const citeMatchesFinal = (answer.match(/\[\d+\]/g) || []).length;
-          recomputed = calibrateConfidenceScore(recomputed, {
+          if (finalCited.length > 0) recomputed = calibrateConfidenceScore(recomputed, {
             strippedCitations: (unsupportedStripped || []).length,
             totalCitations: citeMatchesFinal + (unsupportedStripped || []).length,
             integrityFlags: integrityFlagCount(factCheckResult),
@@ -46850,6 +47083,26 @@ async function runSearchPipeline(pctx) {
     // and a drop to zero must lose it, so the shipped gaps rebuild
     // from the final cited set here, before the cache write and
     // the response read them.
+    // SCOPE LAST (2026-12-22, next7 Lane 1): the single
+    // source scope line was written on the draft's cited
+    // count, before the claim check and the binders. A
+    // drop to one gains it here, a drop to zero or a
+    // recovery to two loses it, and the min support record
+    // label follows the same final count. Markers do not
+    // move, so the verdict and confidence above stand.
+    try {
+      if (aiOK && useEvidence) {
+        const finalCitedCount = labelUncitedSources(sourceList, answer)
+          .filter((x) => x && !x.uncited).length;
+        answer = reconcileSingleSourceScope(answer, finalCitedCount);
+        if (minSupportOutcome) {
+          minSupportOutcome.singleSource = finalCitedCount === 1;
+          minSupportOutcome.scopedBody = finalCitedCount === 1;
+        } else if (finalCitedCount === 1) {
+          minSupportOutcome = { singleSource: true, scopedBody: true };
+        }
+      }
+    } catch { /* the reconcile must never break the serve */ }
     try { evidenceGaps = buildGapsForCited(); } catch { /* the first build stands */ }
     // ---- CACHE WRITE (D1) ----
     // (Runs after the fact check since 2026-10-14, defect 9; moved
@@ -47027,9 +47280,16 @@ async function runSearchPipeline(pctx) {
     let smartFollowUps = [];
     try {
       if (useEvidence && evidencePapers.length > 0) {
-        const fuTemporal = analyzeTemporalConsensus(evidencePapers, literatureConflicts);
-        const fuSamples = extractSampleSizes(evidencePapers);
-        smartFollowUps = generateSmartFollowUps(evidencePapers, evidenceGaps, fuTemporal, fuSamples);
+        // Follow ups read the cited set (2026-12-22, next7
+        // Lane 1): the pool count called a zero cited answer
+        // single source on live probe2, and a wide pool
+        // citing one paper never got the follow up at all.
+        const citedForFollowUps = labelUncitedSources(sourceList, answer)
+          .map((x, i) => (x && !x.uncited ? evidencePapers[i] : null))
+          .filter(Boolean);
+        const fuTemporal = analyzeTemporalConsensus(citedForFollowUps, literatureConflicts);
+        const fuSamples = extractSampleSizes(citedForFollowUps);
+        smartFollowUps = generateSmartFollowUps(citedForFollowUps, evidenceGaps, fuTemporal, fuSamples);
       }
     } catch {}
 

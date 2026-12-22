@@ -1923,7 +1923,7 @@ export function generateSmartFollowUps(papers, gaps, temporal, sampleData) {
   if (list.length === 1) {
     followUps.push({
       q: "What do other researchers say? This answer rests on a single source.",
-      why: "Only one source cleared the relevance bar.",
+      why: "The answer cites one source.",
     });
   }
   

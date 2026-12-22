@@ -169,6 +169,7 @@ import { setCookie, getCookie, relativeTime, APP_VERSION, APP_VERSION_LABEL, api
 import { mergeLibraryLists, isSyncConflictError } from "./librarySync.js";
 import { useKeyboardInset } from "./keyboardInset.js";
 import { historyNav } from "./historyNav.js";
+import { latestLibraryAnswer, latestSessionAnswer } from "./latestAnswer.js";
 
 /* Pro-only investigation templates. */
 import { INVESTIGATION_TEMPLATES, templateQuestions } from "./investigationTemplates.js";
@@ -12005,18 +12006,18 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
             strip at caption size. The counts themselves are the
             honest ones computed above. */}
         <div className="cb-query-meta" style={{ color: P.faint }}>
-          <span>Asked {new Date(t.ts || Date.now()).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</span>
-          <span aria-hidden="true">·</span>
-          <span>{citedCount} paper{citedCount === 1 ? "" : "s"} cited{furtherCount > 0 ? ` · ${furtherCount} further reading` : ""}</span>
+          <span className="cb-meta-fact">Asked {new Date(t.ts || Date.now()).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</span>
+          <span className="cb-meta-fact"><span aria-hidden="true">· </span>{citedCount} paper{citedCount === 1 ? "" : "s"} cited{furtherCount > 0 ? ` · ${furtherCount} further reading` : ""}</span>
+          {done && minRead > 0 && <span className="cb-meta-fact"><span aria-hidden="true">· </span>{minRead} min read</span>}
           {user && saveState && (
-            <><span aria-hidden="true">·</span>
+            <span className="cb-meta-fact"><span aria-hidden="true">· </span>
             {saveState === "saving" && <span>Saving…</span>}
             {saveState === "saved" && <span>Saved</span>}
             {saveState === "error" && (
               <button onClick={retrySave || (() => {})} style={{ fontSize: FONT_SIZES.caption, color: statusBad(P), background: "none", border: "none", cursor: "pointer", padding: 0, textDecoration: "underline", minHeight: 44 }}>
                 Couldn't save · Retry
               </button>
-            )}</>
+            )}</span>
           )}
         </div>
         </div>
@@ -12058,18 +12059,13 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
             line below the badge — pushed down, never overlapping. `S.toolbar`
             itself dropped `position: absolute` (see its own comment) to
             become a normal flow item this row can actually wrap. */}
-        {((t.sources && t.sources.length > 0) || (done && t.answer)) && (
-          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12, marginTop: 10, marginBottom: 18, paddingBottom: 14, borderBottom: `1px solid ${P.line}` }}>
-            {t.sources && t.sources.length > 0 ? (
-              <div>
-                {/* Pass 2: the article's label is operational — "Answer",
-                    reading time, cited-paper count. The database coverage
-                    and pipeline honesty now live in the Answer diagnostics
-                    disclosure below the toolbar; they are no longer a badge
-                    row. */}
-                <span className="cb-readout-label" style={{ color: P.faint }}>{minRead > 0 ? `${minRead} min read` : "Answer"}</span>
-              </div>
-            ) : <span />}
+        {/* Reading time rides the meta line over the answer now
+            (next7 lane D, Dec 22 2026). It stood alone on its
+            own row over the actions, so prose started two rows
+            late on the phone. One actions row is all that
+            stands here, and only once there is an answer. */}
+        {done && t.answer && (
+          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-start", alignItems: "center", gap: 12, marginTop: 2, marginBottom: 12, paddingBottom: 10, borderBottom: `1px solid ${P.line}` }}>
             {/* Pass 2: the toolbar is a quiet strip of text actions — Copy
                 answer, Share, Evidence index — plus the More menu. No
                 pills, no icon-only buttons. Print / Paper / Diagram / Listen
@@ -29367,9 +29363,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
             tier={proStatus?.tier || (user?.isPro ? "pro" : "free")}
             resetSignal={studioResetNonce}
             navGuardRef={studioNavGuardRef}
-            latestAnswer={(turns.length && turns[turns.length - 1].answer)
-              ? { title: turns[turns.length - 1].q || "Your last answer", answerText: turns[turns.length - 1].answer, sources: turns[turns.length - 1].sources || [] }
-              : null}
+            latestAnswer={latestSessionAnswer(turns) || latestLibraryAnswer(history)}
             savedPapers={saved}
             diagrams={flowcharts}
             onSave={saveDiagramRecord}
@@ -29455,7 +29449,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                       padding: isMobile ? "10px 8px" : "12px 16px", textAlign: "left", cursor: "pointer", fontFamily: "var(--cb-font)",
                       minHeight: 48,
                     }}>
-                    <div style={{ fontSize: isMobile ? 13 : FONT_SIZES.label, lineHeight: 1.35, color: on ? P.ink : P.faint }}>{c.label} · {c.count}</div>
+                    <div className="cb-lib-tab-label" style={{ lineHeight: 1.35, color: on ? P.ink : P.faint }}>{c.label} <span className="cb-lib-tab-count">· {c.count}</span></div>
                   </button>
                 );
               })}
@@ -34168,6 +34162,17 @@ body.cb-motion-off .cb-lib-card:hover { transform: none; }
 @media (max-width: 480px) {
   .cb-lib-tabs { flex-wrap: nowrap !important; }
   .cb-lib-tab { flex: 1 1 0 !important; padding-left: 10px !important; padding-right: 10px !important; }
+  .cb-lib-tab-label { font-size: 12px; }
+}
+.cb-meta-fact { white-space: nowrap; }
+.cb-lib-tab-count { white-space: nowrap; }
+@media (min-width: 481px) {
+  .cb-lib-tab-label { font-size: 14px; }
+}
+@media (max-width: 380px) {
+  .cb-controls { gap: 0; }
+  .cb-ctlbtn { padding: 0 7px; }
+  .cb-query-meta { gap: 6px; }
 }
 
 /* ── Today in Science polish, 2026-10-28 ──

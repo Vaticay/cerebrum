@@ -1490,7 +1490,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
             placeholder="Give your diagram a title"
             aria-label="Give your diagram a title"
             disabled={readOnly}
-            style={{ ...fieldStyle, flex: "1 1 180px", minWidth: 0, background: P.surface, resize: "none", lineHeight: 1.4, overflowWrap: "anywhere" }}
+            style={{ ...fieldStyle, flex: "1 1 180px", minWidth: 0, maxWidth: "100%", background: P.surface, resize: "none", lineHeight: 1.4, overflowWrap: "anywhere" }}
           />
           {!studioEmpty && (
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -1743,7 +1743,7 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
 
       {/* Main area */}
       <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", flexWrap: isMobile ? "wrap" : "nowrap", gap: 14, alignItems: "stretch", order: studioEmpty ? 2 : 0 }}>
-        <div className={dsPanelD2} style={{ order: 1, flex: "1 1 auto", minWidth: 0, maxWidth: isMobile ? "none" : "calc(100% - 374px)", background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 14, boxShadow: P.shadowSm, backgroundImage: `radial-gradient(${P.line2} 1px, transparent 1.2px)`, backgroundSize: "22px 22px" }}>
+        <div className={dsPanelD2} style={{ order: 1, flex: "1 1 auto", minWidth: 0, width: isMobile ? "100%" : undefined, maxWidth: isMobile ? "100%" : "calc(100% - 374px)", boxSizing: "border-box", background: P.surface, border: `1px solid ${P.line}`, borderRadius: RADIUS.lg, padding: 14, boxShadow: P.shadowSm, backgroundImage: `radial-gradient(${P.line2} 1px, transparent 1.2px)`, backgroundSize: "22px 22px" }}>
           {!studioEmpty && (
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
             <button type="button" onClick={fitZoom} style={smallBtnStyle}>Fit whole diagram</button>

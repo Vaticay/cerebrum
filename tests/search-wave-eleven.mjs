@@ -257,8 +257,8 @@ await test("CACHE_SCHEMA_VERSION is v57 with both wave eleven chain entries, v44
   // side honesty wave. The v50 entry stays as history below.
   // PIN UPDATED (2026-10-15, wave seventeen): v52, the
   // citation depth wave. The v51 entry stays as history below.
-  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v60";'),
-    "CACHE_SCHEMA_VERSION was not bumped to v60");
+  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v61";'),
+    "CACHE_SCHEMA_VERSION was not bumped to v61");
   assert.ok(/\/\/ v51 \(2026-10-14, wave sixteen\)/.test(src),
     "the v51 chain entry is missing its dated reason");
   assert.ok(/\/\/ v50 \(2026-10-14, wave fifteen\)/.test(src),

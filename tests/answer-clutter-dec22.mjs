@@ -16,8 +16,12 @@ await test("phone head keeps one count line before the answer", () => {
   assert.ok(!head.includes("<AnswerDiagnostics"), "diagnostics still stack before the answer");
 });
 await test("toolbar label does not repeat the cited count", () => {
-  const bar = between('className="cb-readout-label"', 'role="toolbar"');
-  assert.ok(!bar.includes("sourceCountsLabel(t.sources)"), "toolbar still repeats source counts");
+  // Superseded next7 lane D Dec 22 2026: the readout label row is
+  // gone whole, reading time rides the meta line, so no label can
+  // repeat the cited count over the actions.
+  assert.ok(!app.includes('className="cb-readout-label"'), "lone readout label row is back");
+  const meta = between('className="cb-query-meta"', 'className="cb-answer-wrap"');
+  assert.ok(meta.includes("min read"), "reading time left the meta line");
 });
 await test("diagnostics and meter sit below the answer body", () => {
   const body = app.indexOf('className="cb-answer-body"');
