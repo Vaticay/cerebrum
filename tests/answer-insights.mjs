@@ -126,7 +126,7 @@ await test("funnelExclusions counts duplicates as gathered minus deduped", () =>
   const rows = funnelExclusions({ gathered: 100, deduped: 80, excludedWeak: 60, excludedNonEnglish: 2, excludedRetracted: 0, cited: 8 });
   assert.equal(rows.find((r) => r.reason === "Duplicates").count, 20);
   assert.equal(rows.find((r) => r.reason === "Weak match").count, 60);
-  assert.equal(rows.find((r) => r.reason === "Non-English").count, 2);
+  assert.equal(rows.find((r) => r.reason === "Not in English").count, 2);
   const retracted = rows.find((r) => r.reason === "Retracted");
   assert.equal(retracted.count, 0);
   assert.ok(/never silently dropped/.test(retracted.note), "retracted row must say what happens instead");

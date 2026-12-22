@@ -168,9 +168,15 @@ await test("the opening reads the real stores and stamps the visit", () => {
 
 group("Resident speaker routing (presence plan Part 1, staged for the tab)");
 await test("the glyph substitution retires only for resident speaker mounts", () => {
-  assert.ok(riveSrc.includes("size < 120"), "the glyph threshold for ordinary mounts moved");
-  assert.ok(riveSrc.includes("!props.residentFigure"), "the resident speaker exemption is missing from the routing");
-  assert.ok(riveSrc.includes("NovaGlyph"), "the glyph itself was removed instead of kept for chrome");
+  /* PIN UPDATED 2026-12-22, intent intact and widened: the owner
+     named the flat bar mark still standing in for Nova and
+     ordered it gone, so the substitution this pin once bounded
+     to ordinary mounts is deleted for every mount. Resident
+     speaker mounts keep her figure, and now so does every other
+     mount; the head mark stays chrome only. */
+  assert.ok(!riveSrc.includes("size < 120"), "the glyph threshold is back in the routing");
+  assert.ok(!riveSrc.includes("<NovaGlyph"), "NovaCanvas renders the flat mark instead of her figure");
+  assert.ok(riveSrc.includes("<NovaFigure"), "NovaCanvas no longer renders her figure");
 });
 await test("NovaLive forwards the resident figure flag and nothing else opts in yet", () => {
   assert.ok(learnSrc.includes("residentFigure = false"), "NovaLive does not accept the flag");

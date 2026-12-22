@@ -6957,7 +6957,8 @@ function looksLikeFollowupText(q) {
   const s = q.toLowerCase().trim();
   if (s.length < 8) return true;
   return /^(but|and|also|what about|how about|explain|tell me more|more on|also,|actually|wait|no,)/i.test(s)
-      || /\b(you (forgot|missed)|the (paper|study|source|answer)|that (paper|study|source|answer)|this (paper|study))\b/i.test(s);
+      || /\b(you (forgot|missed)|the (paper|study|source|answer)|that (paper|study|source|answer)|this (paper|study))\b/i.test(s)
+      || /\b(it|that|this|they|them|those)\b/i.test(s);
 }
 // REMOVED (this round): a global `useWheelScrollTakeover()` hook used to sit
 // here, hand-rolling site-wide wheel scrolling by intercepting every wheel
@@ -11784,7 +11785,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
     setVote(v);
     fetch("/api/vote", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answerId: t.answerId, vote: v }) })
       .then((r) => {
-        if (r.status === 401) { toast("Sign in to have your vote counted."); return; }
+        if (r.status === 401) { setVote(null); toast("Sign in to have your vote counted."); return; }
         if (!r.ok) throw new Error("vote failed");
         toast(v === "up" ? "Thanks. That helps rank this answer." : "Noted. This answer won't be reused.");
       })
@@ -12211,6 +12212,12 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
               P={P} accent={accent}>
               <QueryRetryForm P={P} accent={accent} onAsk={adjustQuery} id={`cb-retry-${t.answerId || "turn"}`} />
             </AnswerStateCard>
+          ) : done && !synthFailed && !answerText.trim() ? (
+            <AnswerStateCard kicker="No answer came out" tone="warn"
+              title="No written answer could be built on that run."
+              body="The search finished without answer text to show. One more run usually writes it."
+              actions={[{ label: "Search again", primary: true, onClick: retrySearch }]}
+              P={P} accent={accent} />
           ) : synthFailed && sources.length === 0 ? (
             /* Synthesis failed and the fallback carried no papers. The
                backend still builds an intelligent no-results answer (what
@@ -12249,15 +12256,21 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
                 {renderAnswer(stripFallbackChrome(tierText || shown), t.sources, P, accent, hoverCite, setHoverCite, activeCite, setActiveCite, claimSink, () => setEvidenceOpen(true), evidenceMap, extractQueryTerms(t.q || ""))}
               </div>
             </>
-          ) : t.synthesisMode === "extractive" && evidenceView !== "table" ? (
+          ) : t.synthesisMode === "extractive" ? (
             <>
               <AnswerStateCard kicker="Assembled from sources" tone="warn"
                 title="This answer was assembled from source passages, not written."
                 body="No AI wrote this text. It was put together from passages in the papers below, so in places the wording is the papers own wording. Check anything that matters against the cited papers."
                 P={P} accent={accent} />
-              <div style={{ marginTop: 16 }}>
-                {renderAnswer(tierText || shown, t.sources, P, accent, hoverCite, setHoverCite, activeCite, setActiveCite, claimSink, () => setEvidenceOpen(true), evidenceMap, extractQueryTerms(t.q || ""))}
-              </div>
+              {evidenceView === "table" ? (
+                <div role="tabpanel" className="cb-ar-panel" id={viewTabUid + "-panel"} aria-labelledby={viewTabUid + "-tab-table"} style={{ marginTop: 16 }}>
+                  <EvidenceTableAnswerView t={t} P={P} accent={accent} onOpenPaper={(n) => onOpenPaper(t, n)} />
+                </div>
+              ) : (
+                <div style={{ marginTop: 16 }}>
+                  {renderAnswer(tierText || shown, t.sources, P, accent, hoverCite, setHoverCite, activeCite, setActiveCite, claimSink, () => setEvidenceOpen(true), evidenceMap, extractQueryTerms(t.q || ""))}
+                </div>
+              )}
             </>
           ) : evidenceView === "table" ? (
             /* Evidence table view: the same studies as rows, columns follow
@@ -12275,7 +12288,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
         {/* View switch: prose vs evidence table. Only once the answer has
             settled and there are sources to tabulate. Quiet segmented
             control — 14px normal case, no chrome. */}
-        {done && !synthFailed && !connFailed && sources.length > 0 && (
+        {done && !synthFailed && !connFailed && answerText.trim() && sources.length > 0 && (
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 14, marginBottom: 2 }}>
             <span style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>View:</span>
             <div role="tablist" aria-label="Answer view" onKeyDown={tabListKeyDown} style={{ display: "inline-flex", border: `1px solid ${P.line}`, borderRadius: 0, overflow: "hidden" }}>
@@ -12303,7 +12316,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
                 above already owns the failure plainly. An extractive
                 (non-AI) fallback is a different kind of object than a failed
                 AI one, and the byline must not call it a failure either. */}
-            <span style={S.aiTag}>{(t.sources || []).length === 0 ? "No sources found" : t.synthesisMode === "none" ? "Not a written answer · verify against cited sources" : t.synthesisMode === "extractive" ? "Drafted from sources · verify against cited sources" : "AI synthesized · verify against cited sources"}</span>
+            <span style={S.aiTag}>{(t.sources || []).length === 0 ? "No sources found" : t.synthesisMode === "none" ? "Not a written answer · verify against cited sources" : t.synthesisMode === "extractive" ? "Drafted from sources · verify against cited sources" : t.synthesisMode === "ai" ? "AI synthesized · verify against cited sources" : "Generated by Cerebrum · verify against cited sources"}</span>
             {t.impact && (
               <span style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}
                 title="Estimated from this search's synthesis tokens and published per token energy figures. Providers do not report actual usage, so this is an estimate. The method is written out in How this was built.">
@@ -26548,8 +26561,15 @@ function App({ profileHandle = null, initialView = null } = {}) {
     /* Nova hears the search start (2026-10-15): her thinking face rides
        the progress room until the outcome emit below lands her. */
     emitSearchNova("start");
+    /* The follow up payload (2026-12-22): every prior turn rides
+       with its question, the substance of its answer, and the
+       papers it cited, bounded so a long thread cannot crowd
+       out the question itself. The server resolves pronouns and
+       fragments against this thread, so nothing here may drop
+       the cited shelf or the answer text the follow up stands
+       on. */
     const prior = [];
-    turns.slice(-10).forEach((t) => { prior.push({ role: "user", content: t.q }); prior.push({ role: "assistant", content: t.answer, sources: t.sources || [] }); });
+    turns.slice(-10).forEach((t) => { prior.push({ role: "user", content: t.q }); prior.push({ role: "assistant", content: String(t.answer || "").slice(0, 4000), sources: (t.sources || []).slice(0, 12) }); });
     /* The search has no client-side timeout today: on a stalled mobile
        connection the loader spins until the browser itself gives up, which
        can look like a hang rather than a failure. Bound it — a slow
@@ -28620,7 +28640,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
               {[
                 { key: "desk", label: "Home", icon: "table" },
                 { key: "new", label: "Ask", icon: "search" },
-                { key: "learn", label: "Nova", icon: "cortex" },
+                { key: "learn", label: "Nova", glyph: true },
                 { key: "library", label: "Library", icon: "bookmark" },
                 { key: "inbox", label: "Inbox", icon: "mail", badge: unreadCount },
               ].map((t) => {

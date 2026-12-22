@@ -58,13 +58,12 @@
      composed figure simply changes lid state.
 
    Size law: the figure measures its visible height. Above
-   200 she stands full figure. From 120 to 200 the framing
-   crops to head and shoulders on the same canvas. Below 120
-   NovaCanvas already routes to the approved glyph; the one
-   mount that still reaches this component small, the flow
-   mount, gets the crop framing too. The recut head glyph
-   from this artwork is a separate art approval and is NOT
-   snuck in here: the existing glyph stands until then. */
+   200 she stands full figure. At 200 and below the framing
+   crops to head and shoulders on the same canvas, at every
+   size a mount asks for. The flat bar mark that used to
+   stand in for her below 120 retired on 2026-12-22 on the
+   owner's order; the small head mark in NovaGlyph.jsx is
+   chrome only and never replaces her where she speaks. */
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { REGISTER_GOLD, REGISTER_GOLD_BRIGHT } from "./registerTokens.js";

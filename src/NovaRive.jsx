@@ -47,7 +47,6 @@
 import React from "react";
 import { NovaBubble } from "./NovaSpeech.jsx";
 import { NovaFigure } from "./NovaFigure.jsx";
-import { NovaGlyph } from "./NovaGlyph.jsx";
 
 /* ── The contract ─────────────────────────────────────────────
    State machine: Nova_Controller.
@@ -404,26 +403,17 @@ function NovaCanvas(props) {
   const flowMount = bubbleVariant === "flow";
   const talkingNow = speech ? !!speech.talking : false;
 
-  /* The small mark (audit wave step 8, 2026-11-01): below 120px
-     she renders as the flat glyph (NovaGlyph.jsx, the locked
-     values) inside the caller's own framing box, so no caller's
-     layout moves; the bubble still renders beside it exactly as
-     it does beside the figure. The band from 120 to 200 keeps
-     the figure as it renders today, and 200 and above is
-     untouched. The flow mount, the search home's greeting
-     figure, was the first exclusion: the home's Nova is held
-     for the owner's ruling (steps 3 and 7), so this routing
-     does not decide her there.
-     The resident speaker exemption (2026-11-12, staged with The
-     Bench and not yet shipped): a mount that passes
-     residentFigure is a place where she is the speaker, not a
-     nav mark, so the glyph substitution retires for that mount
-     and her cropped face renders at speaker sizes, the way the
-     bust framing already crops her at 200 and below. Nav icons
-     and other chrome mounts pass nothing and stay glyphs. The
-     Bench tab is the first mount to opt in; other surfaces opt
-     in only under the presence plan's own ship order. */
-  const smallMark = size < 120 && !flowMount && !props.residentFigure;
+  /* Her figure at every size (2026-12-22): below 120px this
+     canvas used to substitute a flat mark, one dark circle cut
+     by one gold bar, drawn for the retired drop form. The owner
+     named it still standing in for her and ordered it gone.
+     The substitution is deleted whole: a mount that renders
+     Nova renders her figure, cropped by the framing below at
+     small sizes, and the small head mark in NovaGlyph.jsx is
+     chrome only now, for the nav and the Desk panel where no
+     figure stands. The residentFigure prop callers still pass
+     is accepted and no longer changes anything, because there
+     is nothing left to be exempt from. */
 
   /* Framing. "full" and "panel" give the figure a box in its
      own proportions: the canvas is 480 by 640 and the drop
@@ -463,11 +453,7 @@ function NovaCanvas(props) {
   );
   return (
     <span ref={anchorRef} className="cb-nova-sprite" style={flowMount ? { display: "contents" } : { position: "relative", display: "inline-flex" }}>
-      {smallMark ? (
-        <span style={{ width: w, height: h, maxWidth: "100%", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-          <NovaGlyph size={h} />
-        </span>
-      ) : fullBody ? (
+      {fullBody ? (
         <span style={{ width: w, height: h, maxWidth: "100%", display: "block", ...(flowMount ? { gridArea: "bust", justifySelf: "start" } : null) }}>
           {figure}
         </span>

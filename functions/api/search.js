@@ -1,4 +1,5 @@
 import { contextAction, answerFromContext, previousAnswer } from "../lib/conversation.js";
+import { resolveThreadContext, threadPromptBlock } from "../lib/threadContext.js";
 // Cerebrum backend - Cloudflare Pages Function.
 // Full rewrite for stability. Queries the canonical scholarly source
 // list (functions/lib/product.js) in parallel, races video proxies,
@@ -1514,6 +1515,26 @@ export const SUBREQUEST_EXHAUSTED_REASON = "subrequest budget exhausted";
 // ceiling only; the total cap still binds it.
 export const SUBREQUEST_RETRIEVAL_ALLOWANCE =
   SUBREQUEST_LIMIT - SUBREQUEST_POST_RETRIEVAL_COST - SUBREQUEST_ANSWER_RESERVE - SUBREQUEST_TAIL_RESERVE;
+// The cascade yield's own ceiling (2026-12-22, answer synthesis
+// lane). The yield was built for an empty shelf, where the budget
+// has no answer left to protect, and it had no ceiling at all:
+// grants under it were honored up to the total cap. Two later
+// widenings armed it on shelves that DO hold papers (the starved
+// concept round, the foundational lane on a full shelf), and the
+// concept round it funds fires up to six queries across three
+// engines. Live on 2026-12-22, a plain houseplants question
+// reached synthesis with the ledger at 50 of 50, every one of 34
+// synthesis legs budget skipped, and the extractive tier served a
+// question retrieval had already answered with 25 shelf papers.
+// The yield may now spend the validation share, because
+// validation is advisory and its papers ship without it, and
+// nothing more: the post retrieval block, authorization, the
+// synthesis race, and the tail stay funded no matter what the
+// rescue round finds. On a truly empty shelf the same bound
+// holds, because a rescue that finds papers needs the synthesis
+// race funded to write from them.
+export const SUBREQUEST_YIELD_ALLOWANCE =
+  SUBREQUEST_RETRIEVAL_ALLOWANCE + SUBREQUEST_VALIDATION_ALLOWANCE;
 
 export function createSubrequestLedger(limit = SUBREQUEST_LIMIT) {
   const cap = Math.max(1, Math.floor(Number(limit) || SUBREQUEST_LIMIT));
@@ -1532,6 +1553,23 @@ export function createSubrequestLedger(limit = SUBREQUEST_LIMIT) {
    * cap, so a small test ledger still bounds the phase. */
   const validationCeiling = Math.max(0,
     Math.min(SUBREQUEST_VALIDATION_ALLOWANCE, cap));
+  /* The cascade yield ceiling for this ledger's cap, derived the
+   * same way as SUBREQUEST_YIELD_ALLOWANCE: the retrieval ceiling
+   * plus the validation share, which is the total cap less the
+   * post retrieval, authorization, synthesis race, and tail
+   * shares. Grants under an armed yield stop here. */
+  const yieldCeiling = Math.max(0,
+    cap - SUBREQUEST_POST_RETRIEVAL_COST - SUBREQUEST_AUTHORIZE_COST
+    - SUBREQUEST_SYNTHESIS_RACE_COST - SUBREQUEST_TAIL_RESERVE);
+  /* The absolute line validation grants may never cross, whatever
+   * its phase allowance still holds: authorization, the synthesis
+   * race, and the tail are funded before the advisory stage
+   * spends. A yield round that already spent the validation share
+   * leaves validation nothing, and the papers ship unvalidated
+   * rather than unwritten. */
+  const validationAbsoluteCeiling = Math.max(0,
+    cap - SUBREQUEST_AUTHORIZE_COST - SUBREQUEST_SYNTHESIS_RACE_COST
+    - SUBREQUEST_TAIL_RESERVE);
   let usedCount = 0;
   let stage = "other";
   const byStage = {};
@@ -1608,7 +1646,12 @@ export function createSubrequestLedger(limit = SUBREQUEST_LIMIT) {
       retrievalRefused++;
       throw new Error("Too many subrequests by single Worker invocation (retrieval phase budget)");
     }
-    if (inValidationPhase() && validationUsed + n > validationCeiling) {
+    if (inRetrievalPhase() && yieldOn && usedCount + n > yieldCeiling) {
+      retrievalRefused++;
+      throw new Error("Too many subrequests by single Worker invocation (retrieval phase budget)");
+    }
+    if (inValidationPhase() && (validationUsed + n > validationCeiling
+      || usedCount + n > validationAbsoluteCeiling)) {
       validationRefused++;
       throw new Error("Too many subrequests by single Worker invocation (validation phase budget)");
     }
@@ -1709,6 +1752,9 @@ export function createSubrequestLedger(limit = SUBREQUEST_LIMIT) {
     retrievalHeadroom() {
       if (inRetrievalPhase() && !yieldOn) {
         return Math.max(0, Math.min(cap - usedCount, retrievalCeiling - usedCount));
+      }
+      if (inRetrievalPhase() && yieldOn) {
+        return Math.max(0, Math.min(cap - usedCount, yieldCeiling - usedCount));
       }
       return Math.max(0, cap - usedCount);
     },
@@ -4712,6 +4758,38 @@ const CONCEPT_GROUPS = [
    "delayed sleep wake phase", "eveningness", "morningness"],
   ["cold", "common cold", "rhinovirus", "upper respiratory infection",
    "upper respiratory tract infection", "respiratory infection"],
+  // 2026-12-22 (answer relevance lane, goosebumps probe): the
+  // asker's word had no bridge to the literature's word. The
+  // shelf top was piloerection reviews, the gate judged the
+  // subject on goosebumps and goosebump alone, and every
+  // piloerection paper engaged zero or one judged concept and
+  // died in the passes or at the gate. The one citable paper
+  // said cold chills plus goosebumps and answered a different
+  // question. Bare chills is deliberately not a member: it
+  // names the fever and aesthetic senses as often as this one.
+  ["goosebumps", "goosebump", "gooseflesh", "piloerection",
+   "pilomotor", "arrector pili"],
+  // The trigger half of the same probe: papers write fear and
+  // emotional arousal where the asker writes scared, and no
+  // group joined them, so the emotional piloerection literature
+  // could not engage the question's second trigger at all.
+  ["scared", "fear", "fears", "afraid", "fright", "fearful",
+   "emotional arousal"],
+  // 2026-12-22 (answer relevance lane, moon probe): the aspect
+  // the question turns on is spelled as a phrase, look bigger,
+  // and the literature writes apparent size and moon illusion.
+  // No group joined them, the judged concepts came out moon
+  // plus sky, and a Moon based camera paper cleared on those
+  // two words with no aspect engagement. The phrase members
+  // are the keys: a question spelling the aspect resolves this
+  // group, and the gate's aspect rule below reads it. Bare
+  // bigger and larger are deliberately not members: degree
+  // words grade any property, and a larger field of view is
+  // not the aspect this question asks about.
+  ["look bigger", "looks bigger", "appear bigger", "appears bigger",
+   "look larger", "looks larger", "appear larger", "appears larger",
+   "apparent size", "perceived size", "size illusion",
+   "moon illusion", "horizon illusion", "visual illusion"],
   // 2026-11-02 (Wave 1A, fever cluster D2): the fever and
   // sickness bridges. The shipped fever specimen ("Why do we
   // get a fever when we are sick?") resolved NO group for
@@ -5401,7 +5479,20 @@ export function hasNegationLead(term) {
   for (const phrase of EXPANSION_NEGATION_PHRASES) {
     if (t === phrase || t.startsWith(phrase + " ")) return true;
   }
-  return EXPANSION_NEGATION_LEADS.has(t.split(" ")[0]);
+  // 2026-12-22 (answer synthesis lane): the negation does not have
+  // to lead. A plain stomach growl question carried a validated
+  // group keyed "have not eaten", and the structured query ANDed
+  // that phrase and its alternates as a required rung no paper
+  // phrases, so the run ended with no citable literature. A whole
+  // word negation token anywhere in the term marks the same
+  // absence the lead form does. Whole word matching keeps
+  // "nitrogen fixation" and closed "non" compounds safe, exactly
+  // as the lead test did.
+  // A named thing can carry the word without meaning an absence.
+  // The touch me not plant is Mimosa pudica, and dropping its group
+  // lost the field vocabulary for that question.
+  if (t.includes("touch me not") || t.includes("touch-me-not")) return false;
+  return t.split(" ").some((w) => EXPANSION_NEGATION_LEADS.has(w));
 }
 
 // Wording accepted in an expansion term or alternate (2026-10-22,
@@ -20281,6 +20372,17 @@ const CENTRAL_TERM_CLOSED_CLASS = new Set([
   // three are closed class by any grammar: a paper sharing only
   // "enough" with the question shares nothing.
   "enough", "easier", "else",
+  // 2026-12-22 (answer synthesis lane): the quantity and
+  // evaluative words of plain questions. "is it bad for you to
+  // crack your knuckles a lot" shipped a structured query ANDing
+  // (lot OR lots) as a required rung and ended with no citable
+  // literature, because "lot" earned anchor standing from the
+  // short word boost alone. A paper sharing only "lot" or "bad"
+  // with the question shares nothing, the same closed class
+  // reasoning as "enough" above. Phrase anchors keep their words
+  // whole, so a named phrase carrying one of these still anchors
+  // as a phrase.
+  "lot", "lots", "bad", "good",
 ]);
 
 export function centralContentTerms(query) {
@@ -20901,6 +21003,35 @@ export function questionCentralConcepts(query, dynLookup) {
       }
     }
   }
+  // Disjunctive alternative top up (2026-12-22, answer
+  // relevance lane): key phrase heads pick one side of an
+  // either or question. On the goosebumps probe the phrases
+  // yielded goosebumps plus cold and the second trigger the
+  // asker named, scared, never entered the judged set, so
+  // emotional piloerection papers had one concept they could
+  // engage and the two concept rule barred them however on
+  // topic they were. A central content term named after or
+  // is an alternative the asker spelled out, so it joins the
+  // judged set and engaging either alternative counts. The
+  // top up is only that: no or, no addition, because adding
+  // every central term would judge papers against every word
+  // of the question and two loose engagements would clear
+  // collisions the heads standard correctly bars. Degree and
+  // quantity filler never joins, and the set stays capped at
+  // five concepts. The two concept count itself is
+  // untouched; a paper still needs two engagements.
+  {
+    const orSegments = q.toLowerCase().split(/\bor\b/).slice(1);
+    if (orSegments.length > 0) {
+      const afterOr = new Set(orSegments.join(" ").split(/[^a-z0-9]+/).filter(Boolean));
+      for (const t of centralContentTerms(q)) {
+        if (concepts.length >= 5) break;
+        if (!afterOr.has(t) || isQueryFillerWord(t)) continue;
+        if (concepts.some((c) => c.term === t || (c.group && c.group.has(t)))) continue;
+        push(t, groupFor(t), false);
+      }
+    }
+  }
   // Top up from the phrases' own words when the heads alone leave
   // fewer than two concepts: a concept that is not a phrase head
   // (the sleep question's "cold" rides behind "likely" in its
@@ -21239,6 +21370,15 @@ export function gateJudgedConcepts(std) {
   return judged;
 }
 
+// Comparatives that can carry a spelled aspect phrase (see
+// ASPECT ENGAGEMENT in paperClearsCitationGate). Degree words
+// only, the same class the query filler screen names.
+const ASPECT_COMPARATIVE_WORDS = new Set([
+  "bigger", "larger", "smaller", "greater", "higher", "lower",
+  "stronger", "weaker", "faster", "slower", "easier", "harder",
+  "better", "worse",
+]);
+
 // Whether one paper clears the standard (exemptions — anchor,
 // existence — are the callers', applied before this).
 // WAVE EIGHT (2026-10-14, seventh panel, Job 1b): when the
@@ -21548,6 +21688,38 @@ export function paperClearsCitationGate(paper, standard) {
             if (realEngaged) verdict = true;
           }
         } catch { /* the standard's own verdict stands */ }
+      }
+    }
+    // ASPECT ENGAGEMENT (2026-12-22, answer relevance lane,
+    // moon probe): when the question spells its aspect as a
+    // comparative phrase, look bigger, that phrase concept is
+    // the point of the question, and engaging the subject plus
+    // the setting without it is off question however clean the
+    // two concept count looks. The Moon based camera paper
+    // cleared on moon plus sky exactly that way and shipped as
+    // the sole cited source of an answer admitting it did not
+    // address the question. So a verdict earned without
+    // engaging any aspect phrase concept does not stand. The
+    // rule is narrow by construction: only a multi word
+    // concept term carrying a comparative counts as an aspect
+    // concept, a bare comparative head never triggers it, and
+    // engagement reads through the concept's own group, so
+    // apparent size and moon illusion satisfy look bigger.
+    // Because countOnTopicPapers judges through this same
+    // gate, a shelf of aspect free papers now reads as zero
+    // on topic during gathering and the continuation rounds
+    // keep looking instead of settling for the camera paper.
+    if (verdict) {
+      const aspectConcepts = judged.filter((c) => {
+        const toks = String((c && c.term) || "").toLowerCase().split(/[^a-z]+/).filter(Boolean);
+        return toks.length >= 2 && toks.some((t) => ASPECT_COMPARATIVE_WORDS.has(t));
+      });
+      if (aspectConcepts.length > 0
+          && !aspectConcepts.some((c) => {
+            const rec = gateRecordFor(c);
+            return !!(rec && (rec.inTitle || rec.inAbstract));
+          })) {
+        verdict = false;
       }
     }
     // TAIL DISCIPLINE (2026-10-14, wave nine): on a mechanism
@@ -36092,8 +36264,16 @@ async function runSearchPipeline(pctx) {
     const prevAssistantForResolver = Array.isArray(body.history)
       ? [...body.history].reverse().find((t) => t && t.role === "assistant")
       : null;
-    const prevSourcesForResolver =
-      (prevAssistantForResolver && Array.isArray(prevAssistantForResolver.sources))
+    /* Thread resolution (2026-12-22, follow up rewrite): the
+     * deterministic reading of whether this turn depends on the
+     * thread, what the previous question and answer established,
+     * and which cited papers the thread still holds. It runs
+     * before any model leg, so context carriage no longer waits
+     * on the resolver answering. See lib/threadContext.js. */
+    const threadContext = resolveThreadContext(query, body.history || []);
+    const prevSourcesForResolver = threadContext.citedSources.length
+      ? threadContext.citedSources
+      : (prevAssistantForResolver && Array.isArray(prevAssistantForResolver.sources))
         ? prevAssistantForResolver.sources
         : [];
 
@@ -36128,6 +36308,8 @@ async function runSearchPipeline(pctx) {
         hasNewSubstance: null,
         forceNewSearch: null,
         fragmentRescue: null,
+        threadDependent: null,
+        threadReason: null,
         isFollowupMode: null,
         branch: null,
         searchForm: null,
@@ -36228,7 +36410,13 @@ async function runSearchPipeline(pctx) {
     const prevAssistantTurn = Array.isArray(body.history)
       ? [...body.history].reverse().find((t) => t && t.role === "assistant")
       : null;
-    const prevSources = (prevAssistantTurn && Array.isArray(prevAssistantTurn.sources)) ? prevAssistantTurn.sources : [];
+    /* The held shelf is the thread shelf, not only the last
+     * assistant turn: a source free reply between research turns
+     * used to drop every cited paper the follow up stood on
+     * (2026-12-22, follow up rewrite). */
+    const prevSources = threadContext.citedSources.length
+      ? threadContext.citedSources
+      : (prevAssistantTurn && Array.isArray(prevAssistantTurn.sources)) ? prevAssistantTurn.sources : [];
     // Bug: unlike `query` (MAX_QUERY_LEN) and `history` (MAX_HISTORY_TURNS),
     // these two request-body arrays were only checked with Array.isArray .
     // no cap on array length or per-item string size. `corrections` gets
@@ -36362,10 +36550,24 @@ async function runSearchPipeline(pctx) {
       intent.kind = "followup";
       fragmentRescue = true;
     }
-    let forceNewSearch = !asksAboutExistingSources && (!!embeddedNameInFollowup || (hasNewSubstance && !strongFollowupSignal && !fragmentRescue) || wantsMorePapers);
+    /* The thread verdict (2026-12-22, follow up rewrite): a
+     * dependent question by the deterministic reading is a
+     * follow up however many new angle words it carries and
+     * however long it runs, and follow up mode no longer
+     * requires held sources. A dependent question after a
+     * source free answer searches the thread form for fresh
+     * papers instead of searching its own bare text. A named
+     * person, an explicit more papers request, and a question
+     * about the held sources keep their own routing. */
+    let threadRescue = false;
+    if (threadContext.dependent && !embeddedNameInFollowup && !wantsMorePapers && !asksAboutExistingSources) {
+      intent.kind = threadContext.kind;
+      threadRescue = true;
+    }
+    let forceNewSearch = !asksAboutExistingSources && (!!embeddedNameInFollowup || (hasNewSubstance && !strongFollowupSignal && !fragmentRescue && !threadRescue) || wantsMorePapers);
     let isFollowupMode = !forceNewSearch
       && (intent.kind === "followup" || intent.kind === "correction")
-      && (prevSources.length > 0 || pinnedSources.length > 0);
+      && (prevSources.length > 0 || pinnedSources.length > 0 || threadContext.dependent);
 
     // ════════════════════════════════════════════════════════════════
     // LLM QUERY RESOLVER INTEGRATION
@@ -36385,6 +36587,24 @@ async function runSearchPipeline(pctx) {
 
     if (resolverResult) {
       llmResolvedTopic = resolverResult.topic || null;
+
+      /* The resolver refines a follow up, it does not erase one
+       * (2026-12-22, follow up rewrite). A dependent thread
+       * verdict stands against a new search, conversational, or
+       * meta reading from the model leg: those readings are how
+       * a follow up used to be searched as a brand new query
+       * even when the thread was in the payload. A genuine
+       * question about the held sources still answers from
+       * context, and an explicit more papers request still
+       * searches fresh. */
+      if (threadContext.dependent && !wantsMorePapers && !asksAboutExistingSources
+          && ["new_search", "conversational", "meta_question"].includes(resolverResult.intent)) {
+        resolverResult.intent = "followup_related";
+        resolverResult.needs_search = true;
+        if (!resolverResult.resolved_query || resolverResult.resolved_query.length <= 5) {
+          resolverResult.resolved_query = threadContext.searchQuery;
+        }
+      }
 
       switch (resolverResult.intent) {
         case "meta_question": {
@@ -36502,6 +36722,14 @@ async function runSearchPipeline(pctx) {
     // substitution is never invisible again. No later
     // mechanical merge in this handler may overwrite the
     // audited form (see the context injection gate below).
+    /* A resolved form that names none of the thread topic has
+     * dropped the thread, whatever else it preserves. The
+     * deterministic thread form stands in its place
+     * (2026-12-22, follow up rewrite). */
+    if (threadContext.dependent && resolvedSearchQuery && threadContext.topicTerms.length
+        && !threadContext.topicTerms.some((w) => resolvedSearchQuery.toLowerCase().includes(w))) {
+      resolvedSearchQuery = threadContext.searchQuery;
+    }
     let resolvedQueryAudit = null;
     let resolvedProposal = null;
     if (resolvedSearchQuery) {
@@ -36527,6 +36755,8 @@ async function runSearchPipeline(pctx) {
       followupDiag.hasNewSubstance = !!hasNewSubstance;
       followupDiag.forceNewSearch = !!forceNewSearch;
       followupDiag.fragmentRescue = !!fragmentRescue;
+      followupDiag.threadDependent = !!threadContext.dependent;
+      followupDiag.threadReason = threadContext.reason || null;
       followupDiag.isFollowupMode = !!isFollowupMode;
     }
 
@@ -36629,7 +36859,12 @@ async function runSearchPipeline(pctx) {
       // says to prefer with a naive dedup-merge of raw previous+current
       // text. Gated on !resolvedSearchQuery so the semantically-richer
       // resolution actually wins when one exists.
-      if (!resolvedSearchQuery && Array.isArray(body.history)) {
+      if (!resolvedSearchQuery && threadContext.dependent) {
+        /* The thread form: the follow up's own words, then the
+         * topic terms from the previous question, answer, and
+         * cited titles (2026-12-22, follow up rewrite). */
+        deepQuery = threadContext.searchQuery;
+      } else if (!resolvedSearchQuery && Array.isArray(body.history)) {
         const prevUser = [...body.history].reverse().find((t) => t && t.role === "user" && (t.content || "").trim().length > 8);
         if (prevUser) {
           // Combine: the follow up's own words plus the original
@@ -36763,6 +36998,13 @@ async function runSearchPipeline(pctx) {
       const followupVerdict = !forceNewSearch
         && (intent.kind === "followup" || intent.kind === "correction")
         && !(resolverResult && resolverResult.intent === "new_search");
+      if (!resolvedSearchQuery && threadContext.dependent && followupVerdict && !wantsMorePapers) {
+        searchQuery = threadContext.searchQuery;
+        if (followupDiag) {
+          followupDiag.searchForm = "followup-form";
+          followupDiag.searchQuery = searchQuery;
+        }
+      }
       if (!resolvedSearchQuery && followupVerdict && !wantsMorePapers && Array.isArray(body.history) && body.history.length > 0) {
         const prevUser = [...body.history].reverse().find((t) => t && t.role === "user" && (t.content || "").trim().length > 10);
         if (prevUser) {
@@ -38922,7 +39164,8 @@ async function runSearchPipeline(pctx) {
               "3) If you found new sources, integrate them naturally . don't announce 'I found new papers.' " +
               "4) Answer the PRECISE thing they asked, not the general topic. " +
               "5) If their question exposes a limit of the evidence, say so plainly in one sentence, name what the sources do not cover, and answer the rest from the sources; never push forward from memory as if it were a finding. " +
-              "6) Never start with 'As I mentioned' or 'As discussed' . just advance the conversation.",
+              "6) Never start with 'As I mentioned' or 'As discussed' . just advance the conversation." +
+              (threadContext.dependent ? "\n" + fence.clean(threadPromptBlock(threadContext, query)) : ""),
       });
     }
 
@@ -39095,7 +39338,17 @@ async function runSearchPipeline(pctx) {
             );
           })
           .join("\n\n");
-        const compactHistory = historyTurns.length
+        /* The compact prompt is what the serving legs race on,
+         * and it used to carry only a truncated history beside
+         * the raw fragment, with no follow up instruction at
+         * all (2026-12-22, follow up rewrite). A dependent turn
+         * now carries the thread block: previous question,
+         * previous answer substance, cited papers, and the
+         * standalone form of the angle being asked. */
+        const threadBlock = threadContext.dependent
+          ? fence.clean(threadPromptBlock(threadContext, query)) + "\n\n"
+          : "";
+        const compactHistory = threadBlock + (historyTurns.length
           ? "Recent conversation:\n" + historyTurns.slice(-4).map((t) =>
               // Prior assistant markers are stripped for the same
               // reason as in the full history threading above: the
@@ -39103,7 +39356,7 @@ async function runSearchPipeline(pctx) {
               // evidence block that follows.
               (t.role === "user" ? "Person: " : "Cerebrum: ") + String(t.content || "").slice(0, 500).replace(/\[\d+\]/g, "")
             ).join("\n") + "\n\n"
-          : "";
+          : "");
         // One constructor for every compact consumer (2026-10-22,
         // audit L4-1): buildCompactSystemPrompt embeds the shared
         // synthesis contract, including the mechanism first

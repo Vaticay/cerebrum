@@ -264,7 +264,7 @@ const BASE = {
     "kitchen OR beetles OR recharge OR plugged",
   ],
   FEV2_STRUCTURED_OLD: "(temperature OR climate OR warming OR thermal OR heat) AND (bug OR \"stomach bug\" OR \"viral infection\" OR \"bacterial infection\" OR bugs OR pathogen OR pathogens)",
-  SLT4_PLAIN: ["white", "bad", "stuff", "but", "heart", "cardiovascular", "cardiac", "myocardial", "coronary", "chips", "salt", "sodium", "sodium chloride", "table salt", "salt intake", "sodium chloride", "dietary sodium"],
+  SLT4_PLAIN: ["white", "stuff", "but", "heart", "cardiovascular", "cardiac", "myocardial", "coronary", "chips", "salt", "sodium", "sodium chloride", "table salt", "salt intake", "sodium chloride", "dietary sodium"],
   WLK4_PLAIN: ["glucose", "diabetes", "diabetic", "insulin", "glycemic", "spikes", "around", "rice", "oryza sativa", "real", "right", "moving"],
 };
 const FEVER_GROUP_RENDER = "(fever OR \"body temperature\" OR \"set point\" OR fevers OR febrile OR pyrexia OR pyrogen)";

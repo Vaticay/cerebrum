@@ -208,6 +208,7 @@ const {
   SUBREQUEST_VALIDATION_ALLOWANCE,
   SUBREQUEST_AUTHORIZE_COST,
   SUBREQUEST_SYNTHESIS_RACE_COST,
+  SUBREQUEST_YIELD_ALLOWANCE,
   classifyLegFailure,
   isSubrequestBudgetError,
   storeSearchRecord,
@@ -682,34 +683,45 @@ await test("a grant that lands exactly on the cap is honored", () => {
     "a total that never refused keeps the original snapshot shape");
 });
 
-await test("the total binds inside the validation phase even with allowance left", () => {
+await test("validation stops before the synthesis shares even with allowance left", () => {
   const ledger = createSubrequestLedger();
   // Earlier stages spent the invocation nearly out before the
-  // block opened — the phase local shape of the live overshoot.
-  spendN(ledger, SUBREQUEST_LIMIT - 2);
+  // block opened. Validation is advisory: since 2026-12-22 its
+  // grants stop at the line that keeps authorization, the
+  // synthesis race, and the tail funded, even while its own
+  // phase allowance still holds room.
+  const mustRemain = SUBREQUEST_AUTHORIZE_COST
+    + SUBREQUEST_SYNTHESIS_RACE_COST + SUBREQUEST_TAIL_RESERVE;
+  spendN(ledger, SUBREQUEST_LIMIT - mustRemain - 2);
   ledger.beginValidationPhase();
   spendN(ledger, 2);
   assert.equal(ledger.validationSpent(), 2, "the phase spent only 2 of its allowance of 5");
-  assert.equal(ledger.used(), SUBREQUEST_LIMIT);
+  assert.equal(ledger.remaining(), mustRemain);
   assert.throws(() => ledger.spend(), /too many subrequests/i);
-  assert.equal(ledger.validationRefusals(), 0,
-    "the phase had allowance left; the refusal is the total's, not the phase's");
-  assert.equal(ledger.totalRefusals(), 1);
+  assert.equal(ledger.validationRefusals(), 1,
+    "the refusal is the synthesis line's, recorded on the phase");
+  assert.equal(ledger.totalRefusals(), 0);
   ledger.endValidationPhase();
 });
 
-await test("the cascade yield passes the retrieval ceiling but never the total", () => {
+await test("the cascade yield passes the retrieval ceiling but stops at its own", () => {
   const ledger = createSubrequestLedger();
   ledger.beginRetrievalPhase();
   ledger.setRetrievalYield(true);
-  // Every grant honored under the yield, far past the ceiling…
-  spendN(ledger, SUBREQUEST_LIMIT);
-  assert.equal(ledger.used(), SUBREQUEST_LIMIT);
+  // Grants honored under the yield, past the retrieval ceiling,
+  // up to the bounded yield ceiling (2026-12-22): the retrieval
+  // allowance plus the advisory validation share, and no more.
+  // The unbounded yield let a concept round spend the whole
+  // invocation and starve synthesis on a shelf full of papers.
+  spendN(ledger, SUBREQUEST_YIELD_ALLOWANCE);
+  assert.equal(ledger.used(), SUBREQUEST_YIELD_ALLOWANCE);
+  assert.ok(SUBREQUEST_YIELD_ALLOWANCE > SUBREQUEST_RETRIEVAL_ALLOWANCE,
+    "the yield still passes the retrieval ceiling");
   assert.equal(ledger.retrievalRefusals(), 0, "a yield grant is not a ceiling refusal");
-  // …but the platform's own limit is not the yield's to pass.
   assert.throws(() => ledger.spend(), /too many subrequests/i,
-    "the yield may pass the retrieval ceiling, never the invocation total");
-  assert.equal(ledger.totalRefusals(), 1);
+    "the yield stops at its bounded ceiling, before the synthesis shares");
+  assert.equal(ledger.retrievalRefusals(), 1);
+  assert.equal(ledger.totalRefusals(), 0);
   ledger.setRetrievalYield(false);
   ledger.endRetrievalPhase();
 });

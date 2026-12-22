@@ -74,9 +74,9 @@ export function funnelExclusions(f) {
       note: "Below the relevance floor for this question",
     },
     {
-      reason: "Non-English",
+      reason: "Not in English",
       count: f.excludedNonEnglish,
-      note: "Not checkable by an English-language reader",
+      note: "Not checkable by a reader of English",
     },
     {
       reason: "Retracted",

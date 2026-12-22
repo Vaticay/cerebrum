@@ -1,0 +1,366 @@
+/* Thread context resolution (2026-12-22, follow up rewrite).
+ *
+ * A follow up is a question whose meaning lives in the thread:
+ * "what about in kids", "does that change if I take it at night",
+ * "does it still work if you take it every single night for
+ * months". Before this module, carrying that context was
+ * contingent three times over. The classifier needed a pronoun
+ * inside eight words or a meta opener, the fragment floor needed
+ * every content word to be a known angle word inside ten words,
+ * and follow up mode itself required held sources, so a
+ * dependent question with two new angle words, or one asked
+ * after a source free answer, was searched as its own bare text
+ * whenever the resolver LLM leg refused or answered out of
+ * contract. That is the behaviour Dusty named: the follow up
+ * acted like a new query.
+ *
+ * This module resolves the thread deterministically, with no
+ * model call. It decides dependence from positive signals
+ * (meta openers, pronoun and deictic back references, elliptical
+ * fragments, corrections), extracts the topic from the previous
+ * question and, when that question is itself vague, from the
+ * previous answer substance and the cited paper titles, and
+ * builds the search form and the standalone question the rest
+ * of the pipeline runs on. A question that names its own
+ * subject, introduces a new proper noun as its subject, or is
+ * plain small talk stays new, so a topic change inside a thread
+ * still works and plain science still reaches retrieval.
+ */
+
+const STOP = new Set([
+  "what", "whats", "how", "does", "do", "did", "is", "are", "was", "were",
+  "the", "a", "an", "of", "in", "on", "for", "to", "and", "or", "with",
+  "by", "about", "tell", "me", "explain", "why", "when", "where", "which",
+  "who", "can", "you", "please", "give", "show", "find", "search", "look",
+  "up", "that", "this", "these", "those", "it", "its", "work", "works",
+  "happen", "happens", "mean", "means", "between", "into", "from", "as",
+  "at", "be", "been", "get", "got", "i", "my", "we", "our", "use", "used",
+  "using", "there", "their", "they", "them", "he", "she", "his", "her",
+  "him", "each", "every", "change", "changes", "through", "different",
+  "part", "parts", "type", "types", "kind", "example", "within", "some",
+  "other", "most", "many", "much", "very", "just", "also", "still",
+  "really", "would", "could", "should", "might", "may", "will", "shall",
+  "must", "need", "true", "false", "actually", "fact", "facts", "studies",
+  "study", "papers", "paper", "research", "let", "lets", "make", "makes",
+  "help", "helps", "helped", "keep", "keeps", "take", "takes", "took",
+  "become", "come", "comes", "if", "then", "than", "too", "so", "but",
+  "not", "no", "yes", "one", "ones", "same", "more", "less", "long",
+  "understand", "know", "think", "say", "said", "thing", "things", "way",
+  "ways", "time", "times", "day", "days", "single", "first", "second",
+]);
+
+/* Angle words ask about an aspect of a subject rather than
+ * naming one: who it is for, how much, when, how long, how
+ * safe, compared with what, by what mechanism. */
+const ANGLE = new Set([
+  "dose", "doses", "dosage", "amount", "amounts", "quantity", "milligram",
+  "milligrams", "gram", "grams", "daily", "week", "weeks", "month",
+  "months", "year", "years", "per", "timing", "often", "frequently",
+  "frequency", "duration", "morning", "evening", "night", "nightly",
+  "bedtime", "before", "after", "instead", "safe", "safety", "risk",
+  "risks", "risky", "dangerous", "harm", "harmful", "side", "someone",
+  "anyone", "everyone", "people", "person", "adult", "adults", "child",
+  "children", "kids", "kid", "teenager", "teenagers", "teens", "women",
+  "woman", "men", "man", "pregnant", "pregnancy", "elderly", "older",
+  "younger", "age", "ages", "best", "better", "worse", "worst", "worth",
+  "effective", "effectiveness", "start", "starts", "stop", "stops",
+  "lasting", "last", "lasts", "tolerance", "mechanism", "compared",
+  "versus", "alternative", "alternatives", "interaction", "interactions",
+  "combined", "alone", "together", "food", "empty", "stomach",
+  "high", "low", "higher",
+  "lower", "increase", "increases", "decrease", "reduce", "reduces",
+  "improve", "improves", "affect", "affects", "effect", "effects",
+  "benefit", "benefits", "outcome", "outcomes", "evidence", "trial",
+  "trials", "human", "humans", "animal", "animals", "mouse", "mice",
+  "rat", "rats", "patients", "patient", "healthy", "sick", "diabetics",
+]);
+
+const GENERIC = new Set([
+  "cause", "causes", "caused", "work", "works", "working", "help",
+  "helps", "change", "changes", "affect", "affects", "matter", "matters",
+  "apply", "applies", "happen", "happens", "use", "using", "take",
+  "taking", "give", "gives", "keep", "keeps", "still", "really",
+]);
+
+function tokens(text) {
+  return String(text || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function contentWords(text) {
+  return tokens(text).filter((w) => w.length > 2 && !STOP.has(w));
+}
+
+function stripMarkers(text) {
+  return String(text || "")
+    .replace(/\[(\d+)\]/g, "")
+    .replace(/^#{1,6}\s+.*$/gm, "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/* The substance of the previous answer: its opening sentences
+ * plus any sentence carrying a number, capped. This is what the
+ * follow up builds on, and where the topic lives when the
+ * previous question never named it. */
+function answerSubstanceOf(answer) {
+  const clean = stripMarkers(answer);
+  if (!clean) return "";
+  const sentences = clean.split(/(?<=[.!?])\s+/).filter((s) => s.trim().length > 12);
+  const picked = [];
+  for (const s of sentences.slice(0, 2)) picked.push(s.trim());
+  for (const s of sentences.slice(2)) {
+    if (picked.join(" ").length >= 560) break;
+    if (/\d/.test(s) && !picked.includes(s.trim())) picked.push(s.trim());
+  }
+  return picked.join(" ").slice(0, 700).trim();
+}
+
+function sourceKeyOf(s) {
+  return String((s && (s.doi || s.title || s.url)) || "").toLowerCase().trim();
+}
+
+/* Cited papers held by the thread. The most recent source
+ * bearing assistant turn is the shelf; an older turn joins only
+ * when its titles share vocabulary with that shelf or with the
+ * previous question, so papers from an abandoned topic do not
+ * ride along, while a source free turn (a persona reply, a
+ * summary) no longer drops the shelf on the floor. */
+export function collectCitedSources(history, prevQuestion = "", cap = 12) {
+  const turns = Array.isArray(history) ? history : [];
+  const bearing = [];
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i];
+    if (t && t.role === "assistant" && Array.isArray(t.sources) && t.sources.length > 0) {
+      bearing.push(t.sources);
+    }
+  }
+  if (!bearing.length) return [];
+  const primary = bearing[0];
+  const anchor = new Set([
+    ...contentWords(prevQuestion),
+    ...primary.flatMap((s) => contentWords(s && s.title)),
+  ]);
+  const out = [];
+  const seen = new Set();
+  const addAll = (list) => {
+    for (const s of list) {
+      const key = sourceKeyOf(s);
+      if (!key || seen.has(key) || out.length >= cap) continue;
+      seen.add(key);
+      out.push(s);
+    }
+  };
+  addAll(primary);
+  for (const older of bearing.slice(1, 3)) {
+    const shares = older.some((s) =>
+      contentWords(s && s.title).some((w) => anchor.has(w) && !ANGLE.has(w))
+    );
+    if (shares) addAll(older);
+  }
+  return out;
+}
+
+const SMALL_TALK = /^(hi|hello|hey|thanks|thank you|ok|okay|cool|great|nice|bye|goodbye|good morning|good night|how are you|appreciate it|that helps|that was helpful|got it)\b[.! ]*$/i;
+const CORRECTION = /^(that|this|it)['’]?s\s+(wrong|incorrect|not right|false)|^(actually|no,?\s+it['’]?s|correction[:,])|you\s+(got|had|were)\s+(that|this|it)\s+wrong|^wrong\b|\bthat['’]?s\s+not\s+(right|correct|true)\b/i;
+const META = /\b(what about|how about|tell me more|more about|expand on|elaborate|clarify|go deeper|dig deeper|you (said|mentioned|wrote|missed|forgot)|main point|main finding|focus on|and what|what else|anything else)\b/i;
+const BACK_REF = /\b(it|its|that|this|they|them|their|those|these|he|she|his|her|him|the (effect|result|finding|dose|risk|benefit|timing|amount|duration|frequency|same|one|other)|same (thing|way|effect))\b/i;
+const DUMMY_IT = /^(is|was)\s+it\s+(true|false|possible|likely)\s+that\b|^what\s+is\s+it\s+like\b|^how\s+is\s+it\s+that\b/i;
+
+function isSmallTalk(q) {
+  if (SMALL_TALK.test(q)) return true;
+  const content = contentWords(q);
+  if (/^(thanks|thank you)\b/i.test(q)) {
+    return content.every((w) => ["thanks", "thank", "helpful", "great", "nice", "appreciated"].includes(w));
+  }
+  if (/^(hi|hello|hey)\b/i.test(q) && q.split(/\s+/).length <= 6) {
+    return content.every((w) => ["there", "nova", "cerebrum"].includes(w));
+  }
+  return false;
+}
+
+function isSubstantiveUserTurn(content) {
+  const q = String(content || "").trim();
+  if (q.length < 4) return false;
+  if (isSmallTalk(q)) return false;
+  /* A vague question ("does it help") is still the question the
+   * thread answered; its topic is recovered from the answer and
+   * the cited titles below. */
+  return true;
+}
+
+export function resolveThreadContext(query, history) {
+  const q = String(query || "").trim();
+  const turns = Array.isArray(history) ? history : [];
+  const empty = {
+    dependent: false, kind: "new", reason: "no thread",
+    prevQuestion: "", prevAnswer: "", answerSubstance: "",
+    citedSources: [], citedTitles: [], topicTerms: [], angleTerms: [],
+    searchQuery: q, standaloneQuestion: q,
+  };
+  if (!q || !turns.length) return empty;
+
+  let prevQuestion = "";
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i];
+    if (t && t.role === "user" && isSubstantiveUserTurn(t.content)) {
+      prevQuestion = String(t.content).trim();
+      break;
+    }
+  }
+  if (!prevQuestion) return empty;
+  let prevAnswer = "";
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i];
+    if (t && t.role === "assistant" && String(t.content || "").trim()) {
+      prevAnswer = String(t.content).trim();
+      break;
+    }
+  }
+  const answerSubstance = answerSubstanceOf(prevAnswer);
+  const citedSources = collectCitedSources(turns, prevQuestion);
+  const citedTitles = citedSources.map((s) => String((s && s.title) || "")).filter(Boolean);
+
+  /* Topic terms: the previous question first. When it names
+   * fewer than two, the cited titles and the answer substance
+   * supply the subject the question left out. */
+  const topicTerms = [];
+  const addTopic = (words) => {
+    for (const w of words) {
+      if (topicTerms.length >= 6) return;
+      if (!ANGLE.has(w) && !GENERIC.has(w) && !topicTerms.includes(w)) topicTerms.push(w);
+    }
+  };
+  addTopic(contentWords(prevQuestion));
+  if (topicTerms.length < 2) {
+    const titleFreq = new Map();
+    for (const title of citedTitles) {
+      for (const w of new Set(contentWords(title))) {
+        titleFreq.set(w, (titleFreq.get(w) || 0) + 1);
+      }
+    }
+    addTopic([...titleFreq.entries()].sort((a, b) => b[1] - a[1]).map(([w]) => w));
+  }
+  if (topicTerms.length < 2) addTopic(contentWords(answerSubstance));
+
+  const historyVocab = new Set(turns.flatMap((t) => tokens(t && t.content)));
+  for (const title of citedTitles) for (const w of tokens(title)) historyVocab.add(w);
+
+  const words = q.split(/\s+/).filter(Boolean);
+  const content = contentWords(q);
+  const angleTerms = content.filter((w) => ANGLE.has(w));
+  const newWords = content.filter((w) => !historyVocab.has(w));
+  const newNonAngle = newWords.filter((w) => !ANGLE.has(w) && !GENERIC.has(w));
+
+  /* A capitalized word the thread has never used, arriving as
+   * the subject rather than after a locating preposition, is a
+   * new topic arriving. */
+  const rawWords = q.split(/\s+/);
+  const newProperSubjects = [];
+  for (let i = 1; i < rawWords.length; i++) {
+    const w = rawWords[i].replace(/[^A-Za-z]/g, "");
+    if (!/^[A-Z][a-z]{2,}$/.test(w) && !/^[A-Z]{3,}$/.test(w)) continue;
+    if (historyVocab.has(w.toLowerCase())) continue;
+    const before = (rawWords[i - 1] || "").toLowerCase().replace(/[^a-z]/g, "");
+    if (["in", "for", "from", "at", "to", "near"].includes(before)) continue;
+    newProperSubjects.push(w);
+  }
+
+  let dependent = false;
+  let kind = "new";
+  let reason = "names its own subject";
+
+  if (isSmallTalk(q)) {
+    reason = "small talk";
+  } else if (CORRECTION.test(q)) {
+    dependent = true;
+    kind = "correction";
+    reason = "correction on the previous answer";
+  } else if (META.test(q) && newProperSubjects.length < 2) {
+    /* "what about Tesla" names a new subject and nothing else;
+     * "what about in kids" and "what about long term use" ask an
+     * angle on the thread subject. */
+    const soleNewSubject =
+      content.length === 1 && newWords.length === 1 && angleTerms.length === 0;
+    if (!soleNewSubject) {
+      dependent = true;
+      kind = "followup";
+      reason = "meta opener on the thread";
+    } else {
+      reason = "meta opener naming a new subject";
+    }
+  } else if (
+    BACK_REF.test(q) && !DUMMY_IT.test(q) &&
+    newProperSubjects.length === 0 &&
+    words.length <= 22 &&
+    newNonAngle.length <= 3 &&
+    (angleTerms.length > 0 || content.some((w) => historyVocab.has(w)) || words.length <= 10)
+  ) {
+    dependent = true;
+    kind = "followup";
+    reason = "pronoun or deictic back reference";
+  } else if (
+    words.length <= 14 && newProperSubjects.length === 0 &&
+    (/^(and|but|so|also)\b/i.test(q) || /^(in|for|with|without|during|after|before|at|on)\b/i.test(q)) &&
+    newNonAngle.length <= 3
+  ) {
+    dependent = true;
+    kind = "followup";
+    reason = "elliptical fragment";
+  } else if (
+    words.length <= 14 && content.length > 0 && newProperSubjects.length === 0 &&
+    content.every((w) => ANGLE.has(w) || GENERIC.has(w) || historyVocab.has(w))
+  ) {
+    dependent = true;
+    kind = "followup";
+    reason = "angle only fragment";
+  }
+
+  if (!dependent) {
+    return {
+      ...empty, reason, prevQuestion, prevAnswer, answerSubstance,
+      citedSources, citedTitles, topicTerms, angleTerms,
+    };
+  }
+
+  const current = new Set(tokens(q));
+  const added = topicTerms.filter((w) => !current.has(w)).slice(0, 6);
+  const searchQuery = added.length ? `${q} ${added.join(" ")}` : q;
+  const standaloneQuestion =
+    `Previous question: ${prevQuestion} ` +
+    (topicTerms.length ? `Topic: ${topicTerms.join(" ")}. ` : "") +
+    `Follow up on that same topic: ${q}`;
+
+  return {
+    dependent: true, kind, reason, prevQuestion, prevAnswer,
+    answerSubstance, citedSources, citedTitles, topicTerms,
+    angleTerms, searchQuery, standaloneQuestion,
+  };
+}
+
+/* The thread block the serving prompt carries on a follow up:
+ * the previous question, what the previous answer actually
+ * established, the papers already cited, and the precise angle
+ * now being asked. Without it the compact prompt handed the
+ * model a truncated history beside a bare fragment, and the
+ * answer restarted from zero. */
+export function threadPromptBlock(thread, query) {
+  if (!thread || !thread.dependent) return "";
+  const lines = [
+    "FOLLOW UP ON THIS THREAD. The person is continuing the investigation below, not starting a new one. Answer the precise angle they just asked, build on what was already established, and do not restart the topic from zero or repeat background they already read. Where the papers in front of you do not cover this angle, say so plainly instead of filling the gap from memory. Citation numbers belong to this turn's paper list only.",
+    `Previous question: ${thread.prevQuestion}`,
+  ];
+  if (thread.answerSubstance) {
+    lines.push(`What the previous answer established: ${thread.answerSubstance}`);
+  }
+  if (thread.citedTitles && thread.citedTitles.length) {
+    lines.push(`Papers already cited in this thread: ${thread.citedTitles.slice(0, 6).join("; ")}`);
+  }
+  lines.push(`Standalone form of the follow up: ${thread.standaloneQuestion}`);
+  lines.push(`The follow up as asked: ${String(query || "").trim()}`);
+  return lines.join("\n");
+}
