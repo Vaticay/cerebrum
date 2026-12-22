@@ -6341,12 +6341,14 @@ function SearchNova({ size = 52, live = true }) {
    state machine, and the quip engine all survive the move; the
    only change across surfaces is the size prop, a canvas resize,
    not a restart. Priority: the progress room wins while a search
-   runs, then the error panel, then the answer's head, so a follow
-   up never shows two of her and the latest news always owns her.
+   runs, then the error panel, so a follow up never shows two of
+   her and the latest news always owns her. The answer head
+   offers no slot since next4 lane C: ruling B, figure only
+   where she is the speaker, and the answer is not her line.
    With no slot live she parks, invisible, in the stage's keeper
    span, still mounted. Stage changes reach her only as inputs,
    through the emitSearchNova store above, as they always did. */
-const NOVA_STAGE_PRIORITY = { busy: 3, error: 2, answer: 1 };
+const NOVA_STAGE_PRIORITY = { busy: 3, error: 2 };
 const novaStageSlots = new Map();
 const novaStageListeners = new Set();
 let novaStageSeq = 0;
@@ -12006,18 +12008,14 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
           )}
         </div>
         </div>
-        {/* Nova at the answer's head (2026-10-15): newest answer only.
-            She lands pleased or deadpan off the lifecycle emit, then
-            settles back to her resting greeting. Older answers keep
-            their heads clear. She is a resident of the current answer,
-            not a stamp on every one. The head renders a slot, not an
-            instance: the one persistent SearchNova (SearchNovaStage)
-            relocates here the moment the turn lands, so she rides
-            the assembly reveal instead of popping in, restarted,
-            after it — the old done gate is gone for exactly that
-            reason. At 100 (76 on mobile) she stands at a readable
-            size beside the question, not a 54px thumbnail. */}
-        {last && !synthFailed && <SearchNovaSlot kind="answer" size={isMobile ? 76 : 100} />}
+        {/* No Nova figure at the answer head (next4 lane C,
+            Dec 22 2026). She stood here saying nothing, beside
+            her own tab glyph: two figures on a working surface.
+            Ruling B puts her figure only where she is the
+            speaker. The answer speaks for itself, the papers
+            under it. She still rides the busy room and the
+            error panel, where the line is hers, and parks
+            invisible when the answer lands. */}
         </div>
       </div>
       {/* The verdict instrument: the measurement lands here, before the
@@ -26897,9 +26895,10 @@ function App({ profileHandle = null, initialView = null } = {}) {
         logZeroResult(question, { filtered: effEvidenceFilter !== "all", suggestions: ((data.noResults && data.noResults.reformulations) || []).length });
       }
       /* Nova hears the outcome (2026-10-15): a degraded, weak tier, or
-         empty handed answer lands her deadpan face at the answer's head;
-         a full answer lands pleased. Either way she settles back to her
-         resting greeting on her own timer. */
+         empty handed answer lands her deadpan face in the room and
+         the error panel; a full answer lands pleased there before
+         she parks. Either way she settles back to her resting
+         greeting on her own timer. */
       emitSearchNova(data.degraded || data.answerTier === "weak" || data.responseKind === "no-results" ? "degraded" : "success");
       /* RERUN WITH DIFF (2026-10-13): a baseline record stashed by
          the Search record panel or the public record page (see
@@ -28985,7 +28984,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                any in flow dialog box rest clear of the bar on
                any phone. Nothing on this surface is positioned
                over the bottom chrome. */
-            <Reveal style={{ flex: 1, minWidth: 0, width: "100%", display: "flex", flexDirection: "column", alignItems: "center", padding: isMobile ? "72px 0 calc(96px + env(safe-area-inset-bottom))" : "26px 0 56px", position: "relative" }} deps={[started, deckHasContent]} y={14} stagger={0.06} duration={0.9} descend={false}>
+            <Reveal style={{ flex: 1, minWidth: 0, width: "100%", display: "flex", flexDirection: "column", alignItems: "center", padding: isMobile ? "60px 0 calc(96px + env(safe-area-inset-bottom))" : "26px 0 56px", position: "relative" }} deps={[started, deckHasContent]} y={14} stagger={0.06} duration={0.9} descend={false}>
               {/* The home ground (Wave Zero, 2026-11-02): the
                   door's own atmosphere, mounted unconditionally
                   with the door's props, so the home sits in the
@@ -29040,13 +29039,13 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   gridTemplateColumns: "auto minmax(0, 1fr)",
                   alignItems: "center",
                   columnGap: isMobile ? SP.md : SP.lg, rowGap: SP.md,
-                  marginTop: isMobile ? SP.xl : 44,
+                  marginTop: isMobile ? SP.sm : 44,
                 }}>
                   <NovaLive size={isMobile ? 66 : 84} surface="search-home" bubbleVariant="flow" />
                   <div style={{
                     gridArea: "greeting", minWidth: 0,
                     fontFamily: "var(--cb-serif)", fontWeight: 400,
-                    fontSize: isMobile ? 30 : 44,
+                    fontSize: isMobile ? "clamp(24px, 7.5vw, 30px)" : 44,
                     lineHeight: 1.15, color: homeSurface.ink.ink,
                   }}>
                     {stageGreeting}
@@ -29069,7 +29068,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                     line (2026-11-29): the greeting, the line,
                     and the field read as one way in. The dock
                     and its empty middle are gone. */}
-                <div style={{ marginTop: SP.xl }}>
+                <div style={{ marginTop: isMobile ? SP.md : SP.xl }}>
                   {attachedImage && (
                     <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10, padding: "6px 12px 6px 6px", background: "transparent", border: `1px solid ${homeSurface.line}`, borderRadius: RADIUS.md, maxWidth: "fit-content" }}>
                       <img src={attachedImage} alt="Attached" style={{ width: 32, height: 32, borderRadius: RADIUS.md, objectFit: "cover" }} />
@@ -29118,7 +29117,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                     before Home B cut the list. It yields while
                     the user is typing their own question. */}
                 {!input.trim() && stageInquiries.length > 0 && (
-                  <div style={{ marginTop: 36 }}>
+                  <div style={{ marginTop: isMobile ? 18 : 36 }}>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                     {stageInquiries.filter((_, i) => i < 2).map((ex, i) => (
                       <button key={i} type="button"
@@ -29194,8 +29193,8 @@ function App({ profileHandle = null, initialView = null } = {}) {
                       sits over the room while the lifecycle's outcome
                       emit is still outstanding. A slot, not an instance:
                       the persistent SearchNova (SearchNovaStage) moves
-                      here at 80 when the room opens and moves on to the
-                      answer's head when it lands, never restarting. */}
+                      here at 80 when the room opens and parks when
+                      the answer lands, never restarting. */}
                   <div style={{ display: "flex", justifyContent: "center", marginBottom: 2 }}>
                     <SearchNovaSlot kind="busy" size={80} />
                   </div>
@@ -29206,8 +29205,8 @@ function App({ profileHandle = null, initialView = null } = {}) {
                 {/* The settle: for one beat after the search ends, the room
                     stays from its last snapshot with its light settling,
                     while the answer ascends into the space above it. Nova
-                    does not ride the settle; she has already moved on to
-                    the answer's head. */}
+                    does not ride the settle; she parks when the
+                    answer lands. */}
                 {diveSettle && !busy && (<div style={S.turn} aria-hidden="true">
                   <Dive P={P} accent={accent} q={diveSettle.q} contextual={diveSettle.contextual} videosLocated={diveSettle.videosLocated}
                     stream={diveSettle.stream} settling onCancel={null} />

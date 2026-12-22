@@ -232,7 +232,7 @@ await test("unconfigured tiers leave no-key trace entries, and the fallback arms
     const trace = [];
     const papers = [{ title: "A fever paper", abstract: "Fever is produced by pyrogens acting on the hypothalamus." }];
     const claims = await deepFactCheck(
-      "Fever is produced by pyrogens. It raises the set point. It is a symptom of infection.",
+      "Fever is produced by pyrogens [1]. It raises the set point [1]. It is a symptom of infection [1].",
       papers, { OPENROUTER_KEY: "test-key" }, null, trace, null, {}
     );
     assert.ok(Array.isArray(claims) && claims.length >= 2,

@@ -197,16 +197,17 @@ const CSS = `
   .dv .dv-breakmain{order:2;flex:1 1 100%;padding:6px 8px 14px}
 }
 @media (max-width:560px){
-  .dv .dv-wrap{padding:26px 16px 130px}
+  .dv .dv-wrap{padding:62px 16px 130px}
+  .dv .dv-eyebrow{margin-bottom:8px}
   .dv .dv-marginsp.dv-margin-meta{padding-left:40px}
   .dv h1{font-size:31px}
   .dv .dv-purpose{font-size:15.5px;margin-top:10px}
-  .dv .dv-modes{gap:10px;margin-top:20px}
-  .dv .dv-mode{padding:13px 14px;border-radius:14px}
+  .dv .dv-modes{gap:10px;margin-top:12px}
+  .dv .dv-mode{padding:10px 12px;border-radius:14px}
   .dv .dv-mode-name{font-size:14.5px}
-  .dv .dv-mode-no{display:block;margin:0 0 3px}
+  .dv .dv-mode-no{margin:0 8px 0 0}
   .dv .dv-mode-sub{font-size:13px}
-  .dv .dv-steps{padding:6px 14px;border-radius:16px}
+  .dv .dv-steps{padding:6px 14px;border-radius:16px;margin-top:14px}
   .dv .dv-main{padding-left:12px}
   .dv .dv-evmain{padding-left:12px}
   .dv input.dv-stmt,.dv textarea.dv-stmt,.dv .dv-stmt-static{font-size:17px}
@@ -1802,41 +1803,24 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
       <div className="dv-wrap">
         <CheckerEyebrow />
         <h1>{mode === "algebra" ? problem.title : "Check a claim against its paper"}</h1>
+        {/* Steps lead (next4 lane C, Dec 22 2026). The head was
+            a wall at y 494 on a phone before step 1: two
+            explainer lines, the story, an example note, two
+            start buttons, mode tabs. One purpose line now
+            carries the example fact, the story stays because
+            the steps rest on it, and the starts wait below
+            the steps where an escape belongs. */}
         <p className="dv-purpose">
           {mode === "algebra"
-            ? "Type your steps, one per line."
+            ? problem.starter
+              ? "Type your steps, one per line. This example has step 3 wrong on purpose."
+              : "Type your steps, one per line."
             : "Type a claim and the paper it came from."}
         </p>
-        {mode === "algebra" ? (
-          <p className="dv-note" style={{ marginTop: 8 }}>
-            It reads simple equations in one variable, like 2x + 3 = 11.
-          </p>
-        ) : null}
         <SaveFailedNote failed={saveFailed || claimSaveFailed} />
         {mode === "algebra" && problem.prompt ? (
           <p className="dv-purpose" style={{ color: "var(--ink)", marginTop: 10 }}>{problem.prompt}</p>
         ) : null}
-        {mode === "algebra" && problem.starter ? (
-          <p className="dv-note" style={{ marginTop: 10 }}>
-            <span className="dv-tag">Example</span>
-            This example has step 3 wrong on purpose.
-          </p>
-        ) : null}
-        {mode === "algebra" && problem.starter && (onStartBlank || onStartChain) ? (
-          <div className="dv-startrow">
-            {onStartBlank ? (
-              <button type="button" className="dv-load" onClick={onStartBlank}>
-                Start blank steps
-              </button>
-            ) : null}
-            {onStartChain ? (
-              <button type="button" className="dv-load" onClick={onStartChain}>
-                Start from a claim
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-
         {mode === "algebra" && isBlankWorking ? (
           <p className="dv-note" style={{ marginTop: 10 }}>
             <span className="dv-tag">Your steps</span>
@@ -1989,6 +1973,21 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
             )}
           </>
         )}
+
+        {mode === "algebra" && problem.starter && (onStartBlank || onStartChain) ? (
+          <div className="dv-startrow">
+            {onStartBlank ? (
+              <button type="button" className="dv-load" onClick={onStartBlank}>
+                Start blank steps
+              </button>
+            ) : null}
+            {onStartChain ? (
+              <button type="button" className="dv-load" onClick={onStartChain}>
+                Start from a claim
+              </button>
+            ) : null}
+          </div>
+        ) : null}
 
         {mode === "claim" && (
           <>

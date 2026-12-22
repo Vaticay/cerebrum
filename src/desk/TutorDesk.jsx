@@ -147,10 +147,17 @@ button.lrPanel:focus-visible{outline:2px solid var(--lrAccent);outline-offset:2p
   .lrNova{margin-top:0}
 }
 @media (max-width:600px){
-  .lrWrap{padding:76px 20px 120px}
-  .lrLead{margin-top:26px}
+  /* One primary on the phone (next4 lane C): the ask box
+     leads, Nova and the example follow tight, so the example
+     hint buttons end above the tab bar instead of half
+     under it at y 761. */
+  .lrWrap{padding:64px 20px 120px}
+  .lrLead{margin-top:8px}
+  .lrSub{margin-top:10px}
+  .lrAsk{margin-top:18px}
+  .lrNova{margin-top:14px;padding:14px 2px 0}
+  .lrExample{margin-top:20px;padding-top:14px}
   .lrDate{display:none}
-  .lrNova{padding:18px}
   .lrNovaMark{width:46px;height:46px}
   .lrChip{font-size:12px;padding:8px 9px;white-space:nowrap}
   .lrSubmit{width:40px;height:40px}

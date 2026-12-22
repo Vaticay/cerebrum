@@ -993,13 +993,16 @@ await test("an expired stage deadline skips every deep check tier without firing
 });
 
 await test("the handler admits the fact check on the reserve constant, the same number it reserves (2026-10-16, finding 11)", () => {
-  assert.ok(src.includes("msLeft() > FACT_CHECK_RESERVE_MS && !factCheckBudgetSkipped"),
-    "the admission gate does not read the reserve constant");
+  // PIN UPDATED (2026-12-22, next4 lane D): admission reads
+  // the stage window derived from the reserve, because rescue
+  // winners land past the request deadline.
+  assert.ok(src.includes("factWindow.admit && !factCheckBudgetSkipped"),
+    "the admission gate does not read the stage window");
   // PIN UPDATED (2026-10-23, logic audit L5-5 and L5-6): the
   // call now also hands over the claim inventory and the
   // synthesis winner, after the same reserve sized deadline.
-  assert.ok(src.includes("deepFactCheck(answer, evidencePapers, env, ledger, factCheckTrace, Date.now() + FACT_CHECK_RESERVE_MS, {"),
-    "the handler does not hand deepFactCheck a deadline sized from the reserve");
+  assert.ok(src.includes("deepFactCheck(answer, evidencePapers, env, ledger, factCheckTrace, factWindow.deadlineMs, {"),
+    "the handler does not hand deepFactCheck the stage window deadline");
 });
 
 await test("the fact check window is reserved before synthesis (the reserve arithmetic)", () => {
@@ -1082,7 +1085,7 @@ await test("the trace summary and stage wiring name the new tier (source pins)",
   // entry above stays as history.
   // PIN UPDATED (2026-10-22, logic audit repair wave 1): v53,
   // the gate one standard wave.
-  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v57";'), "CACHE_SCHEMA_VERSION is not v57");
+  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v58";'), "CACHE_SCHEMA_VERSION is not v58");
 });
 
 console.log(`\nsearch-wave-sixteen: ${passed} passed, ${failures.length} failed`);

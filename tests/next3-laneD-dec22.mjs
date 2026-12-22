@@ -124,7 +124,7 @@ await test("public stage health ships retryLegs and failed retry legs carry thei
    paper learning keys keep their own versions. */
 await test("cache schema bumped to v57 with a dated chain entry, answer key only", async () => {
   const src = read("functions/api/search.js");
-  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v57";'), "cache schema not v57");
+  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v58";'), "cache schema not v58");
   assert.ok(/\/\/ v57 \(2026-12-22/.test(src), "v57 chain entry missing its dated reason");
   assert.ok(src.includes('derivedCacheKey(query, env, "qi1")'), "query intelligence key moved");
   const oldKey = await cacheKey("does magnesium help you sleep better at night", {}, "v56-medium");

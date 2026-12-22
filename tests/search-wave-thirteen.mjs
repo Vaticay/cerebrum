@@ -478,14 +478,18 @@ const SKY_FACTCHECK_13 = JSON.stringify({ claims: [
     justification: "The second source models the blue of the daytime sky and its variation with aerosol load, which is adjacent to the whitening claim without stating the horizon effect in terms, so the support is partial rather than direct." },
 ] });
 
-await test("a request with no factCheck setting names that cause in the stage record and the search record", async () => {
+// PIN UPDATED (2026-12-22, next4 lane D): an absent setting
+// now defaults on, matching the client, so the off cause is
+// pinned through an explicit false. The absent shape is
+// pinned in next4-laneD-dec22.
+await test("a request with factCheck set false names that cause in the stage record and the search record", async () => {
   scenPapers = SKY_POOL_13;
   scenLaneEpmc = []; scenLaneOpenAlex = []; scenLaneS2 = [];
   scenAnswer = SKY_ANSWER_13;
   scenFactCheck = SKY_FACTCHECK_13;
   scenFactCheckMode = "ok";
   scenRetryAnswer = null;
-  const { data } = await runScenario("why is the sky blue", { settings: {} });
+  const { data } = await runScenario("why is the sky blue", { settings: { factCheck: false } });
   const stage = (data.stageHealth || []).find((s) => s.name === "fact-check");
   assert.ok(stage, "the fact check stage record is missing");
   assert.equal(stage.ok, null, "a stage that never attempted is recorded as something other than a skip");

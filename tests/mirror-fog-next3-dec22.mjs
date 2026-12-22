@@ -90,7 +90,7 @@ for (const q of [SEARCH_FORM, Q03]) {
 
 await test("lane boolean and founding form ask surfaces, not dew point", () => {
   assert.equal(S.mirrorFogLaneBoolean(),
-    "condensation AND (fogging OR antifogging OR mirror OR glazing)");
+    "condensation AND (fogging OR mirror OR glazing OR droplet OR droplets)");
   assert.equal(S.foundationalFormQuery(SEARCH_FORM, null),
     "fogging condensation");
   assert.equal(S.foundationalFormQuery(Q03, null),
@@ -106,8 +106,8 @@ await test("lane core and vocabulary carry no dew point", () => {
     "lane core does not push fogging");
   assert.ok(!laneBlock.includes("dew point"),
     "lane core still pushes dew point");
-  assert.ok(/mirrorShape\s*\n?\s*\? \["mirror", "glass"\]/.test(src),
-    "lane vocabulary is not mirror and glass");
+  assert.ok(/mirrorShape\s*\n?\s*\? \["droplets", "glass"\]/.test(src),
+    "lane vocabulary is not droplets and glass");
 });
 
 /* Realistic antifogging papers, modeled on the printed

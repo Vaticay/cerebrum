@@ -534,6 +534,71 @@ export const DELAYED_RESCUE_MIN_WAIT_MS = 5000;
  * (11,000 to 13,000 ms) on fact check requests. */
 export const FACT_CHECK_RESERVE_MS = 6000;
 
+/* FACT CHECK DEFAULT AND STAGE WINDOW (2026-12-22, next4 lane
+ * D, fact check not running). Measured on the saved probe
+ * payloads: 16 written ai answers across four batches, 0 with
+ * a real claim check. Skip reasons were off 9, no time 5,
+ * tiers failed 1, stage absent 1, while extractive answers
+ * ran their wording trace 6 of 7. Two plumbing faults made
+ * that shape. First, the client defaults the setting on and
+ * the deep check comment below says it defaults on for every
+ * account, but the handler treated an absent flag as off, so
+ * any caller that did not send the flag shipped unchecked
+ * with the record reading off. Absent now means on, explicit
+ * false still means off, normalized once at parse time so
+ * every downstream gate reads the same value. Second, the
+ * admission gate measured msLeft against the 19 second
+ * request deadline, but the delayed rescue and final sweep
+ * lawfully win answers up to 30 seconds past that deadline,
+ * so exactly the hardest won written answers arrived at the
+ * gate with zero left and skipped as no time (probesB q01,
+ * q04, q07, q08, q10: synthesis stages of 11 to 38 seconds,
+ * every one no time). The stage now owns its window: up to
+ * FACT_CHECK_RESERVE_MS from when the answer exists, bounded
+ * by an absolute ceiling of request deadline plus the rescue
+ * overrun plus the reserve, so the check can never extend a
+ * request past what the rescue paths already may spend plus
+ * its own named window. A window under
+ * FACT_CHECK_MIN_WINDOW_MS is not a real chance for a tier
+ * and refuses honestly instead of burning ledger units on
+ * sub second caps. The synthesis reserve arithmetic above
+ * is unchanged: early answers still hold the window back
+ * from synthesis, and late winners pay the window as tail
+ * latency, named here rather than hidden. */
+export const FACT_CHECK_MIN_WINDOW_MS = 2500;
+export function factCheckEnabledForSettings(settings) {
+  return !settings || settings.factCheck !== false;
+}
+export function factCheckStageWindow(nowMs, requestDeadlineMs) {
+  const now = Number(nowMs);
+  const ceilingMs = Number(requestDeadlineMs)
+    + DELAYED_RESCUE_OVERRUN_MS + FACT_CHECK_RESERVE_MS;
+  const deadlineMs = Math.min(now + FACT_CHECK_RESERVE_MS, ceilingMs);
+  return {
+    admit: deadlineMs - now >= FACT_CHECK_MIN_WINDOW_MS,
+    deadlineMs,
+    ceilingMs,
+  };
+}
+/* Subrequests held back from the rescue paths for the check
+ * (same lane): the immediate rescue, delayed rescue, and
+ * final sweep planned against the whole remaining ledger, so
+ * a rescue winner could leave zero for the check even when
+ * time remained (probesB ledgers closed at 0 to 3 remaining,
+ * metering and writes still to come). Three units fund the
+ * three independent tiers (Gemini, Workers AI, OpenRouter);
+ * the fallback tier fires only when room remains beyond
+ * them. The answer keeps priority: on a tight ledger the
+ * rescue still gets one leg, because an unchecked written
+ * answer beats no written answer, and the check then keeps
+ * whatever the winner leaves. */
+export const FACT_CHECK_SUBREQUEST_RESERVE = 3;
+export function factCheckRescueAllowance(remaining, factCheckOn) {
+  const left = Math.max(0, Math.floor(Number(remaining) || 0));
+  if (!factCheckOn) return left;
+  return Math.max(left - FACT_CHECK_SUBREQUEST_RESERVE, Math.min(1, left));
+}
+
 /* PER TIER SLICE INSIDE THE STAGE BUDGET (2026-10-21, answer
  * integrity lane, audit M1): inside deepFactCheck the tiers
  * fire in sequence, and each tier's own cap used to be sized
@@ -3535,7 +3600,12 @@ export function isNonLiterature(p) {
 // key carries this version: the query intelligence key and
 // the paper learning key keep their own versions, so no
 // learned paper or expansion state is lost with the answers.
-const CACHE_SCHEMA_VERSION = "v57";
+// v58 (2026-12-22, next4): mirror mechanism ranking, the
+// seven word phrase cap, and fact check defaulting on with
+// its own window change cited sets and stored panels, so
+// warm rows from before this wave stop serving. Old rows
+// orphaned, never deleted, answer key only as in v57.
+const CACHE_SCHEMA_VERSION = "v58";
 
 // The canonical scholarly source list's display names, comma
 // joined, derived from functions/lib/product.js (2026-10-14,
@@ -5002,7 +5072,10 @@ const CONCEPT_GROUPS = [
    "mirror fogging", "surface condensation", "fogged mirror",
    "mirror fog", "fog bathroom mirror", "bathroom mirror fog",
    "condenses", "condensing", "anti fogging", "antifogging",
-   "water vapor condensation"],
+   "water vapor condensation", "water vapour condensation",
+   "dropwise condensation", "droplet condensation",
+   "condensation on surfaces", "steam up", "mirror steam up",
+   "foggy mirror", "mirror foggy"],
   // 2026-12-22 (next3 Lane B, fresh standard batch): five
   // plain mechanism questions in one batch never engaged
   // the mechanism, because the asker phrase had no bridge
@@ -6648,7 +6721,16 @@ export function focusedPhraseBridgeQuery(query, dynLookup) {
     // Trailing them asks the plain engines for the collision
     // shelf the live q04 run shelved. Retrieval only: the
     // gate still judges the same concepts.
-    if ((term === "dry" || term === "towel" || term === "seconds" || term === "clear")
+    // Next4 Lane A: hot, bathroom, shower, bare fog, and
+    // wiping trail the same way and ask the plain engines
+    // for the collision shelf the live q03 and q04 runs
+    // shelved, hot fogging metallurgy, insect fogging, road
+    // fog detection, and laparoscopic lens wiping. The
+    // bridge words condensation and fogging already carry
+    // the process. Retrieval only, same as above.
+    if ((term === "dry" || term === "towel" || term === "seconds" || term === "clear"
+        || term === "hot" || term === "bathroom" || term === "shower"
+        || term === "fog" || term === "wiping")
         && isMirrorFogShapeQuery(query)) continue;
     if (wordCount + 1 > 8) break;
     parts.push(term);
@@ -9738,6 +9820,15 @@ const STOPWORDS = new Set([
 // Phrase members short enough to be a concept the asker
 // spelled as a phrase, as opposed to a whole specimen
 // question tabled as a member. Built once, on first use.
+// The cap is seven words (2026-12-22, next4 Lane B): the
+// shower voice phrase runs six words with its stopwords
+// in, voice sound better in the shower, so the five word
+// cap stripped in and the on the surface form and the
+// phrase stopped existing before any bridge scan ran.
+// Live on 9eddb93 that question served no citable
+// literature while executed strings carried only voice,
+// sound, and shower. The longest tabled specimen question
+// runs eleven words and stays out.
 let surfacePhraseMembers = null;
 function shortPhraseMembers() {
   if (surfacePhraseMembers) return surfacePhraseMembers;
@@ -9745,7 +9836,7 @@ function shortPhraseMembers() {
   for (const group of CONCEPT_GROUPS) {
     for (const member of group) {
       const words = String(member || "").toLowerCase().split(/\s+/).filter(Boolean);
-      if (words.length >= 2 && words.length <= 5) out.push(words);
+      if (words.length >= 2 && words.length <= 7) out.push(words);
     }
   }
   surfacePhraseMembers = out;
@@ -11125,7 +11216,10 @@ export function isMirrorFogShapeQuery(query) {
   const lc = String(query || "").toLowerCase().replace(/\s+/g, " ").trim();
   if (!lc || !/\bmirrors?\b/.test(lc)) return false;
   if (/\b(camera|lens|photos?|photographs?|pictures?|telescope|neurons?)\b/.test(lc)) return false;
-  return /\b(fog|fogs|fogging|fogged|condensation|condenses|condensing|steamed up|steams up)\b/.test(lc);
+  // Next4 Lane A: the plain phrasings people use include
+  // steam up and foggy beside steamed up. A mirror size or
+  // photo question still spells no pair and does not fire.
+  return /\b(fog|fogs|fogging|fogged|foggy|condensation|condenses|condensing|steam up|steams up|steamed up|steaming up)\b/.test(lc);
 }
 
 // The lane boolean for the mirror fog shape: the field name
@@ -11141,7 +11235,104 @@ export function mirrorFogLaneBoolean() {
   // citations, and condensation with dew point is the
   // meteorology and natural gas literature at scale. The
   // surface words keep the leg on fogging glass.
-  return "condensation AND (fogging OR antifogging OR mirror OR glazing)";
+  // Next4 Lane A: antifogging out, droplets in. Live on
+  // 9eddb93 the boolean asked for the antifogging product
+  // literature by name and the shelf led with coatings,
+  // while the mechanism papers file under droplet
+  // condensation on a cold surface. A coating question
+  // keeps its own words in its structured form.
+  return "condensation AND (fogging OR mirror OR glazing OR droplet OR droplets)";
+}
+
+// Mirror shelf quality (2026-12-22, next4 Lane A): reaching
+// fogging papers was next3. Live on 9eddb93 q04 cited
+// laparoscopic lens wiping, semantic recognition through
+// fogged mirrors, and an antifog hard coating, and the
+// answer admitted the papers do not examine wiping. q03
+// cited eight extractive with coating papers leading plus
+// nickel alloy hot fogging, insect fogging, and road fog
+// detection. Every one of those papers touches fog or
+// fogging. None of them teaches the mechanism the plain
+// why question asks: water vapor in humid air condensing
+// as droplets on a surface below the dew point, droplets
+// scattering light, wiping removing droplets, and humid
+// air recondensing in seconds while the surface stays
+// cold. The facets below count that teaching in title and
+// abstract. The off classes name the literatures that
+// share the fog word without the mechanism. A question
+// that itself asks about coatings, antifog products, or
+// lenses keeps that literature exactly as before: the
+// demotion is for plain why questions only.
+export function isMirrorFogProductQuery(query) {
+  const lc = String(query || "").toLowerCase();
+  return /\b(coatings?|antifog\w*|anti fog\w*|sprays?|films?|lens|lenses|laparoscop\w*|goggles|windshield|product|prevent\w*|stop\w*|keep\w* clear)\b/.test(lc);
+}
+
+const MIRROR_FOG_FACETS = [
+  /\b(water vapou?r|humid air|humidity|moist air|vapou?r)\b/,
+  /\b(dew point|cold surface|cooler surface|cool surface|cold glass|cooler glass|cold mirror|surface temperature|below the dew)\b/,
+  /\b(condens\w*[^.]{0,80}\b(droplets?|drops?)\b|(droplets?|drops?)\b[^.]{0,80}\bcondens\w*|dropwise condensation|droplet condensation)\b/,
+  /\b(scatter\w* light|light scattering|reduces light|light transmitting|light transmission|blur\w* vision|optical clarity)\b/,
+  /\b(wip\w+[^.]{0,60}\b(remov\w*|clear\w*|briefly)\b|recondens\w*|condensation reforms|fogs again|within seconds|condensation returns)\b/,
+];
+
+export function mirrorFogMechanismFacets(paper) {
+  const p = paper || {};
+  const hay = (String(p.title || "") + " " + (usableAbstract(p) || p.abstract || "")).toLowerCase();
+  return MIRROR_FOG_FACETS.filter((re) => re.test(hay)).length;
+}
+
+export function mirrorFogOffClass(paper) {
+  const p = paper || {};
+  const title = String(p.title || "").toLowerCase();
+  const hay = title + " " + (usableAbstract(p) || p.abstract || "").toLowerCase();
+  if (/\b(laparoscop\w*|intraocular|endoscop\w*|lens fogging|medical goggles)\b/.test(hay)) return "lens";
+  if (/\b(semantic|object recognition|recognizing structure|fog detection|driving images|traffic camera|computer vision)\b/.test(hay)) return "recognition";
+  if (/\b(nickel alloy|waspaloy|metallurg\w*|alloy microstructure|recrystallization)\b/.test(hay)) return "metallurgy";
+  if (/\b(insect fogging|insecticide|pesticide)\b/.test(hay)) return "insect";
+  if (/\bcoatings?\b/.test(title)) return "coating";
+  if (/\b(anti fogging technology|antifogging technology|fabrication strategies|surface and material design|superhydrophobic|superhydrophilic|wettability patterning|hydrogels?)\b/.test(hay)
+      && mirrorFogMechanismFacets(p) < 3) return "coating";
+  return null;
+}
+
+// The cited shelf for a plain mirror fog question:
+// mechanism papers lead, off class papers leave the slice
+// when at least two mechanism papers stand. Mirrors
+// orderShelfForMechanism in structure: mechanism papers
+// the pool holds beyond the slice pull in ahead of the
+// off class tail, the shelf never grows, and nothing
+// outside the pool is pulled. With fewer than two
+// mechanism papers nothing is trimmed, so a thin draw
+// stays honest instead of empty. A coating or antifog
+// product question returns the shelf untouched.
+export function orderShelfForMirrorFog(shelf, gatedPool, query) {
+  const list = Array.isArray(shelf) ? shelf.slice() : [];
+  if (list.length === 0) return list;
+  if (isMirrorFogProductQuery(query)) return list;
+  const score = (p) => mirrorFogMechanismFacets(p) - (mirrorFogOffClass(p) ? 10 : 0);
+  const isMech = (p) => !mirrorFogOffClass(p) && mirrorFogMechanismFacets(p) >= 2;
+  if (Array.isArray(gatedPool)) {
+    const inShelf = new Set(list);
+    const extras = gatedPool.filter((p) => p && !inShelf.has(p) && isMech(p));
+    extras.sort((a, b) => score(b) - score(a));
+    for (const extra of extras) {
+      let idx = -1;
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (mirrorFogOffClass(list[i])) { idx = i; break; }
+      }
+      if (idx < 0) break;
+      list.splice(idx, 1);
+      list.push(extra);
+    }
+  }
+  const decorated = list.map((p, i) => ({ p, i, s: score(p) }));
+  decorated.sort((a, b) => (b.s - a.s) || (a.i - b.i));
+  const ordered = decorated.map((x) => x.p);
+  if (ordered.filter(isMech).length >= 2) {
+    return ordered.filter((p) => !mirrorFogOffClass(p));
+  }
+  return ordered;
 }
 
 export function isMechanismShapeQuery(query) {
@@ -14484,6 +14675,30 @@ export function topicOverlapFilter(rawQuery, papers, dynLookup) {
           p._filteredReason = "Paper engages condensation with no surface, fogging, mirror, glass, or droplet engagement . a different condensation literature";
           return false;
         }
+        // Next4 Lane A, mirror mechanism standard: the
+        // surface word alone admits every literature that
+        // shares the fog word. Live on 9eddb93 q03 cited
+        // nickel alloy hot fogging, insect fogging, and
+        // road fog detection, and q04 cited semantic
+        // recognition through fogged mirrors. On a plain
+        // why question a survivor must also engage the
+        // condensation mechanism itself, condensation,
+        // droplets, dew point, water vapor, or humidity.
+        // The collision literatures name none of them. A
+        // coating or antifog product question is exempt
+        // and keeps its literature. This narrows, never
+        // weakens, and every other question is untouched.
+        const offClass = isMirrorFogProductQuery(rawQuery)
+          ? null : mirrorFogOffClass(p);
+        if (offClass && offClass !== "coating") {
+          p._filteredReason = "Paper is " + offClass + " fog literature, not condensation on a household surface . a different fog literature";
+          return false;
+        }
+        if (!isMirrorFogProductQuery(rawQuery)
+            && !/\b(condens\w*|droplets?|dew point|water vapou?r|humid\w*)\b/.test(hay)) {
+          p._filteredReason = "Paper shares the fog word with no condensation, droplet, dew point, vapor, or humidity engagement . a different fog literature";
+          return false;
+        }
       }
       const hits = groupTouches(p, resolvedGroups);
       const conceptHits = filterConcepts.length > 0 ? centralConceptHits(p, filterConcepts).total : 0;
@@ -15329,7 +15544,7 @@ const DEEP_FACT_CHECK_SYSTEM_PROMPT =
   '4. Assign a status: "supported" (the source quote directly backs the claim), "thin" (the source is related/adjacent ' +
   "but doesn't directly state this specific claim . a reasonable inference, not a stated finding), or " +
   '"unsupported" (the source doesn\'t contain anything resembling this claim).\n' +
-  "5. Write a DEEP, multi-sentence (3-4 full sentences minimum) methodological justification: WHY that status . " +
+  "5. Write a short methodological justification, two sentences at most: WHY that status . " +
   "what exactly the quote does or doesn't establish, what specific gap exists between the claim's wording and the " +
   "source's actual finding if it's thin, or precisely what would need to be true in the source for this to count " +
   "as supported if it's unsupported. A one-line restatement of the status word is not acceptable . write like a " +
@@ -15383,20 +15598,30 @@ const DEEP_FACT_CHECK_SYSTEM_PROMPT =
  * checker never saw. */
 export const FACT_CHECK_SHOWN_SOURCES = 20;
 
-function buildFactCheckSourceBlock(papers) {
-  // WAVE THIRTEEN (2026-10-14, brief item 4): fuller source text
-  // for the sources the check actually judges. Every abstract
-  // used to be sliced at 600 characters, which can cut the very
-  // sentence that states what a literature denying claim denies
-  // (an explanation often sits mid abstract, after the setup).
-  // The papers handed to the checker are the cited evidence
-  // set; its first eight entries are the sources an answer's
-  // claims rest on in practice, and they now carry up to 1000
-  // characters, with 600 beyond them to bound the prompt. The
-  // cost is prompt tokens on a call that already exists — no
-  // new spend — and if the larger prompt ever pushes a tier
-  // into its timeout, the wave thirteen trace names that
-  // outcome instead of hiding it.
+export function buildFactCheckSourceBlock(papers, citedIndices) {
+  // Cited sources only (2026-12-22, next4 lane D): the block
+  // used to carry up to 20 papers at 1000 or 600 abstract
+  // characters, about 15,000 characters of prompt, while the
+  // inventory claims cite a handful of them and a verdict
+  // bound to any other paper is discarded as unattributed by
+  // construction. The uncited majority only slowed every
+  // tier toward its cap (the one tiers failed specimen timed
+  // out on both model tiers). Cited papers keep their
+  // original numbers so source_index still matches the
+  // answer markers, and each carries the fuller 1000
+  // character slice. No citation information keeps the
+  // historic block.
+  const cited = Array.isArray(citedIndices)
+    ? [...new Set(citedIndices.filter((n) => Number.isInteger(n) && n >= 1 && n <= papers.length))]
+    : [];
+  if (cited.length > 0) {
+    return cited
+      .map((n) => {
+        const p = papers[n - 1];
+        return `[${n}] ${p.title || "Untitled"}\nAbstract: ${(p.abstract || "(no abstract available)").slice(0, 1000)}`;
+      })
+      .join("\n\n");
+  }
   return papers
     .slice(0, FACT_CHECK_SHOWN_SOURCES)
     .map((p, i) => `[${i + 1}] ${p.title || "Untitled"}\nAbstract: ${(p.abstract || "(no abstract available)").slice(0, i < 8 ? 1000 : 600)}`)
@@ -15551,7 +15776,12 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
   // function returns null: the honest result is did not run,
   // never a self check.
   const synthesisModel = (opts && (opts.synthesisModel || opts.winnerModel)) || null;
-  const inventory = (opts && Array.isArray(opts.inventory) && opts.inventory.length > 0)
+  // An inventory handed in by the handler is authoritative
+  // even when empty (2026-12-22, next4 lane D): rebuilding
+  // here resurrected an uncited central claim as a one entry
+  // inventory and fired tiers at a claim no verdict could
+  // ever count for.
+  const inventory = (opts && Array.isArray(opts.inventory))
     ? opts.inventory
     : buildClaimCheckInventory(answer);
   const finishClaims = (claims, tier, model) => {
@@ -15592,7 +15822,17 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
     note(tier, "no-time", "the fact check stage deadline passed before this tier could fire");
     return true;
   };
-  const sourceBlock = buildFactCheckSourceBlock(papers);
+  if (!inventory.some((e) => e && Array.isArray(e.citations) && e.citations.length > 0)) {
+    // Nothing cited to verdict (2026-12-22, next4 lane D): a
+    // verdict on an uncited sentence is unattributed by
+    // construction, so firing tiers here only burns ledger
+    // units and stage time. Name it and let the caller fall
+    // back to the terms check.
+    note("stage", "nothing-to-verify", "the answer carries no cited claim the check can verdict");
+    return null;
+  }
+  const citedIndices = inventory.flatMap((e) => Array.isArray(e.citations) ? e.citations : []);
+  const sourceBlock = buildFactCheckSourceBlock(papers, citedIndices);
   // The fixed inventory rides in the prompt (2026-10-23, L5-5):
   // claims past the answer slice below are still available for
   // verdicts because the inventory lists every one of them.
@@ -15648,7 +15888,7 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
         const rg = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: "Bearer " + geminiKey },
-          body: JSON.stringify({ model: GEMINI_CHECK_MODEL, temperature: 0, max_tokens: 1900, messages }),
+          body: JSON.stringify({ model: GEMINI_CHECK_MODEL, temperature: 0, max_tokens: 1400, messages }),
           signal: cg.signal,
         });
         if (rg.ok) {
@@ -15717,7 +15957,7 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
         const rg2 = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: "Bearer " + gemini2Key },
-          body: JSON.stringify({ model: GEMINI_CHECK_MODEL, temperature: 0, max_tokens: 1900, messages }),
+          body: JSON.stringify({ model: GEMINI_CHECK_MODEL, temperature: 0, max_tokens: 1400, messages }),
           signal: cg2.signal,
         });
         if (rg2.ok) {
@@ -15764,7 +16004,7 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
       // call; the first version of the ledger left this one free.
       if (ledger) ledger.spendBinding("factcheck", 1);
       const out = await Promise.race([
-        env.AI.run(WORKERS_CHECK_MODEL, { messages, max_tokens: 1900 }),
+        env.AI.run(WORKERS_CHECK_MODEL, { messages, max_tokens: 1400 }),
         new Promise((_, reject) => setTimeout(() => reject(new Error("timed out")), tierCapMs(3500, 3))),
       ]);
       const claims = parseDeepFactCheckJSON((out && out.response) || "");
@@ -15822,7 +16062,7 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
       const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + openRouterKey(env), "HTTP-Referer": "https://askcerebrum.org", "X-Title": "Cerebrum" },
-        body: JSON.stringify({ model: OR_VALIDATE, temperature: 0, max_tokens: 1900, messages }),
+        body: JSON.stringify({ model: OR_VALIDATE, temperature: 0, max_tokens: 1400, messages }),
         signal: c.signal,
       });
       // No early clearTimeout: the abort stays armed through r.json(), so a
@@ -15890,7 +16130,7 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
       const r3 = await fetch("https://openrouter.ai/api/v1/chat/completions", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + openRouterKey(env), "HTTP-Referer": "https://askcerebrum.org", "X-Title": "Cerebrum" },
-        body: JSON.stringify({ model: OR_VALIDATE_FALLBACK, temperature: 0, max_tokens: 1900, messages }),
+        body: JSON.stringify({ model: OR_VALIDATE_FALLBACK, temperature: 0, max_tokens: 1400, messages }),
         signal: c3.signal,
       });
       if (r3.ok) {
@@ -33451,6 +33691,9 @@ async function gatherPapersBody(rawQuery, opts) {
           // The lane core is the field names instead.
           lanePush("condensation");
           lanePush("fogging");
+          // Next4 Lane A: lane vocabulary below is droplets
+          // and glass, asking the mechanism literature.
+          // Mirror and glass asked the recognition shelf.
         } else if (methodShape && methodLaneUsesExpandedCore(topThree)) {
           for (const t of methodLaneCoreTerms(rawQuery, dynLookup)) lanePush(t);
         } else {
@@ -33482,7 +33725,7 @@ async function gatherPapersBody(rawQuery, opts) {
               : moonShape
                 ? ["horizon", "perceived size"]
                 : mirrorShape
-                  ? ["mirror", "glass"]
+                  ? ["droplets", "glass"]
                 : exposureShape
                   ? (restrictionExposurePhrases(rawQuery, dynLookup) || [])
                   : ["assay", "determination", "measurement", "method"];
@@ -37395,6 +37638,7 @@ async function runSearchPipeline(pctx) {
     }
 
     const settings = body.settings || {};
+    settings.factCheck = factCheckEnabledForSettings(settings);
     const answerLength = settings.answerLength || "medium";
     // Commit 83 . the instrument's operations. See MODE_STRUCTURES.
     // Anything unrecognized falls back to the default synthesis, so an old
@@ -39654,6 +39898,17 @@ async function runSearchPipeline(pctx) {
       evidencePapers = [];
     } else if (isNameSearch || isFollowupMode) {
       evidencePapers = papers.slice(0, maxEvidence);
+      // Next4 Lane A: the follow up slice was raw paper
+      // order with no gate, so the q04 towel follow up
+      // cited laparoscopic wiping, semantic recognition,
+      // and an antifog coating ahead of every mechanism
+      // paper on its shelf. On the mirror shape the slice
+      // ranks mechanism papers first and pulls them in
+      // from the shelf pool. Ordering only: follow up
+      // gate exemption is unchanged for every other shape.
+      if (isFollowupMode && isMirrorFogShapeQuery(searchQuery)) {
+        evidencePapers = orderShelfForMirrorFog(evidencePapers, papers, searchQuery);
+      }
     } else if (citablePapers.length > 0) {
       // CITATION SELECTION (2026-10-14, fourth panel): the slice
       // is taken from the citable pool ordered by concept group
@@ -39672,6 +39927,14 @@ async function runSearchPipeline(pctx) {
       }
       if (healthShape) {
         evidencePapers = orderShelfForHealth(evidencePapers, citedPool);
+      }
+      // Next4 Lane A: plain mirror fog questions rank the
+      // condensation mechanism ahead of coating, lens,
+      // recognition, metallurgy, insect, and road papers,
+      // so the extractive fallback and the synthesis both
+      // read mechanism papers first.
+      if (isMirrorFogShapeQuery(query)) {
+        evidencePapers = orderShelfForMirrorFog(evidencePapers, citedPool, query);
       }
     } else {
       evidencePapers = [];
@@ -42859,7 +43122,7 @@ async function runSearchPipeline(pctx) {
           ...(rescueCall ? [{ label: "groq:openai/gpt-oss-20b", bucket: "compat:groq", fetchCost: 1, wave: 5, fire: () => rescueCall("openai/gpt-oss-20b", rescueMsgs, maxTokens, rescueLegTimeoutMs, rescueAbort.signal) }] : []),
           ...(token ? [{ label: OR_FREE_MODELS[3], bucket: "openrouter", fetchCost: 1, wave: 5, fire: () => callOR(OR_FREE_MODELS[3], rescueMsgs, maxTokens, rescueLegTimeoutMs, rescueAbort.signal) }] : []),
         ];
-        const rescuePlan = planWaveLegs(rescueDescriptors, ledger.remaining());
+        const rescuePlan = planWaveLegs(rescueDescriptors, factCheckRescueAllowance(ledger.remaining(), !!settings.factCheck));
         for (const d of rescuePlan.skipped) {
           aiAttempts.push({ wave: 5, model: d.label, ok: false, ms: 0, budgetSkipped: true, plannedSkip: true, error: SUBREQUEST_EXHAUSTED_REASON });
         }
@@ -42998,7 +43261,7 @@ async function runSearchPipeline(pctx) {
         // retry could never fire at all (latent since the block was
         // written; the wave six capped failure fixtures are the
         // first to drive this path end to end).
-        const delayedWavePlan = planWaveLegs(delayedDescriptors, ledger.remaining());
+        const delayedWavePlan = planWaveLegs(delayedDescriptors, factCheckRescueAllowance(ledger.remaining(), !!settings.factCheck));
         for (const d of delayedWavePlan.skipped) {
           aiAttempts.push({ wave: 6, model: d.label, ok: false, ms: 0, budgetSkipped: true, plannedSkip: true, error: SUBREQUEST_EXHAUSTED_REASON });
         }
@@ -43060,7 +43323,7 @@ async function runSearchPipeline(pctx) {
           wave: 7,
           fire: () => callForLegLabel(label, compactMessages || messages, maxTokens, FINAL_SWEEP_RETRY_MS),
         }));
-        const sweepWavePlan = planWaveLegs(sweepDescriptors, ledger.remaining());
+        const sweepWavePlan = planWaveLegs(sweepDescriptors, factCheckRescueAllowance(ledger.remaining(), !!settings.factCheck));
         for (const d of sweepWavePlan.skipped) {
           aiAttempts.push({ wave: 7, model: d.label, ok: false, ms: 0, budgetSkipped: true, plannedSkip: true, error: SUBREQUEST_EXHAUSTED_REASON });
         }
@@ -44107,12 +44370,17 @@ async function runSearchPipeline(pctx) {
     // gate's own conditions, in the gate's own order.
     const factCheckTrace = [];
     let factCheckSkipCause = null;
+    // Stage window (2026-12-22, next4 lane D): computed once
+    // here and read by every gate below, so the skip cause,
+    // the budget gate, and the deadline handed to the tiers
+    // are one arithmetic. See factCheckStageWindow.
+    const factWindow = factCheckStageWindow(Date.now(), requestDeadline);
     if (!settings.factCheck) {
       factCheckSkipCause = "fact check off for this request";
-      factCheckTrace.push({ tier: "stage", outcome: "off", detail: "the request carried no factCheck setting (or set it false); the stage never attempted" });
-    } else if (useEvidence && evidencePapers.length > 0 && aiOK && !(msLeft() > FACT_CHECK_RESERVE_MS)) {
+      factCheckTrace.push({ tier: "stage", outcome: "off", detail: "the request set factCheck false; the stage never attempted" });
+    } else if (useEvidence && evidencePapers.length > 0 && aiOK && !factWindow.admit) {
       factCheckSkipCause = "fact check skipped: under the fact check stage budget left in the request";
-      factCheckTrace.push({ tier: "stage", outcome: "no-time", detail: "the stage needs more than its stage budget (FACT_CHECK_RESERVE_MS) of request budget and less remained" });
+      factCheckTrace.push({ tier: "stage", outcome: "no-time", detail: "less than the minimum fact check window remained before the stage ceiling" });
     }
     // WAVE SIXTEEN (2026-10-14, eighth panel, item 2): the
     // degrade the serve rules share. When a claim the pipeline
@@ -44254,11 +44522,11 @@ async function runSearchPipeline(pctx) {
     // below has already run for this answer, so the light tier
     // block after it does not run the same check twice.
     let factCheckTermsTried = false;
-    if (settings.factCheck && useEvidence && evidencePapers.length > 0 && aiOK && msLeft() > FACT_CHECK_RESERVE_MS && ledger.remaining() <= 0) {
+    if (settings.factCheck && useEvidence && evidencePapers.length > 0 && aiOK && factWindow.admit && ledger.remaining() <= 0) {
       factCheckBudgetSkipped = true;
       factCheckTrace.push({ tier: "stage", outcome: "budget", detail: "the subrequest ledger was spent before the stage could fire" });
     }
-    if (settings.factCheck && useEvidence && evidencePapers.length > 0 && aiOK && msLeft() > FACT_CHECK_RESERVE_MS && !factCheckBudgetSkipped) {
+    if (settings.factCheck && useEvidence && evidencePapers.length > 0 && aiOK && factWindow.admit && !factCheckBudgetSkipped) {
       factCheckAttempted = true;
       ledger.setStage("fact-check");
       // v34: the deep, claim-by-claim pass is tried first . see deepFactCheck()
@@ -44275,7 +44543,7 @@ async function runSearchPipeline(pctx) {
       // is handed over too, so the check can exclude that model
       // and its family from its tiers in code.
       const claimInventory = buildClaimCheckInventory(answer);
-      const deepClaims = await deepFactCheck(answer, evidencePapers, env, ledger, factCheckTrace, Date.now() + FACT_CHECK_RESERVE_MS, {
+      const deepClaims = await deepFactCheck(answer, evidencePapers, env, ledger, factCheckTrace, factWindow.deadlineMs, {
         inventory: claimInventory,
         synthesisModel: synthWinner ? String(synthWinner.model) : null,
       }).catch(() => null);

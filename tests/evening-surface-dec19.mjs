@@ -233,9 +233,9 @@ const sliceBetween = (src, startText, endText) => {
 }
 
 /* M5 surface half. One plain scope line under the purpose. */
-pin("M5 scope line names simple equations in one variable with an example (static)",
-  surface.includes("simple equations in one variable") &&
-  surface.includes("2x + 3 = 11"));
+pin("M5 scope named in cannot check reasons, steps lead the surface (static, next4 lane C)",
+  surface.includes("Type your steps, one per line.") &&
+  !surface.includes("It reads simple equations in one variable"));
 
 /* M8 surface half. A failed save says so on the surface. */
 {

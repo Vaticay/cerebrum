@@ -107,7 +107,7 @@ await test("lane boolean and founding form carry the field names", () => {
   // Next3 Lane A superseded the dew point strings after the
   // live draw shelved meteorology classics. Surface words now.
   assert.equal(S.mirrorFogLaneBoolean(),
-    "condensation AND (fogging OR antifogging OR mirror OR glazing)");
+    "condensation AND (fogging OR mirror OR glazing OR droplet OR droplets)");
   assert.equal(S.foundationalFormQuery(SEARCH_FORM, null),
     "fogging condensation");
 });

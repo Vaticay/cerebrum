@@ -109,11 +109,16 @@ ok("the fact check honesty contract is untouched", () => {
   // A skipped check must still read as a skipped check: the
   // admission gate, the no-time trace, and the reserve sized
   // deadline handed to deepFactCheck all stay as they were.
-  assert.ok(src.includes("msLeft() > FACT_CHECK_RESERVE_MS && !factCheckBudgetSkipped"),
+  // PIN UPDATED (2026-12-22, next4 lane D): admission reads
+  // the stage window, because rescue winners land past the
+  // request deadline and the old msLeft gate skipped every
+  // one of them as no time. The honesty contract is the
+  // named skip, not the old arithmetic.
+  assert.ok(src.includes("factWindow.admit && !factCheckBudgetSkipped"),
     "the fact check admission gate changed");
-  assert.ok(src.includes("the stage needs more than its stage budget (FACT_CHECK_RESERVE_MS) of request budget and less remained"),
+  assert.ok(src.includes("less than the minimum fact check window remained before the stage ceiling"),
     "the no-time trace wording changed");
-  assert.ok(src.includes("deepFactCheck(answer, evidencePapers, env, ledger, factCheckTrace, Date.now() + FACT_CHECK_RESERVE_MS, {"),
+  assert.ok(src.includes("deepFactCheck(answer, evidencePapers, env, ledger, factCheckTrace, factWindow.deadlineMs, {"),
     "the fact check deadline changed");
 });
 

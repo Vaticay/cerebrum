@@ -134,8 +134,8 @@ await test("the lane gate carries the shape and its legs carry the boolean", () 
 });
 
 await test("the cache chain carries the v56 entry with its dated reason", () => {
-  assert.ok(src.includes("const CACHE_SCHEMA_VERSION = \"v57\";"),
-    "CACHE_SCHEMA_VERSION was not bumped to v57");
+  assert.ok(src.includes("const CACHE_SCHEMA_VERSION = \"v58\";"),
+    "CACHE_SCHEMA_VERSION was not bumped to v58");
   assert.ok(/\/\/ v56 \(2026-10-29, sleep diagnosis lane\)/.test(src),
     "the v56 chain entry is missing its dated reason");
   assert.ok(/\/\/ v55 \(2026-10-23, logic audit repair wave 3, stage 2\)/.test(src),

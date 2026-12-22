@@ -186,7 +186,12 @@ ok("the citation repair carries the bounded close and the fact check gate is unt
     "the citation repair race does not receive the bounded close");
   assert.ok(src.includes("if (closeMs < MIN_RETRY_CLOSE_MS) return null;"),
     "the repair has no stand down for a close with no real chance");
-  assert.ok(src.includes("msLeft() > FACT_CHECK_RESERVE_MS && !factCheckBudgetSkipped"),
+  // PIN UPDATED (2026-12-22, next4 lane D): admission reads
+  // the stage window, because rescue winners land past the
+  // request deadline and the old msLeft gate skipped every
+  // one of them as no time. The honesty contract is the
+  // named skip, not the old arithmetic.
+  assert.ok(src.includes("factWindow.admit && !factCheckBudgetSkipped"),
     "the fact check admission gate changed");
   // PIN UPDATED (2026-11-06, 100 percent answer success lane):
   // the probe 17 flat 9,000 gate is superseded by the derived

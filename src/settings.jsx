@@ -3472,9 +3472,15 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
                 this title is removed (audit wave step 7, 2026-11-01),
                 with the same reasoning as the WorkspacePage header:
                 one Nova, not one per surface. */}
+            {/* Phone shell bar already says Settings (next4
+                lane C). The display title repeats it and pushes
+                search and the tabs down, so it stands on
+                desktop only, where no shell bar names the page. */}
+            {!isMobile && (
             <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
               <div style={{ ...TYPE.heading, fontSize: FONT_SIZES.display, color: P.ink, fontFamily: "var(--cb-serif)" }}>Settings</div>
             </div>
+            )}
 
             {/* Commit 67 — search. See SETTINGS_INDEX. */}
             <div style={{ position: "relative", flex: isMobile ? "1 1 100%" : "0 1 320px", minWidth: 200 }}>
@@ -3581,7 +3587,7 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
           {tab === "account" && (<>
             {!user ? (
               <>
-              <Section title="Account" footer="An account syncs your library across devices. Guest mode keeps working forever if you'd rather not.">
+              <Section footer="An account syncs your library across devices. Guest mode keeps working forever if you'd rather not.">
                 <Row label="You're browsing as a guest" desc="Nothing here leaves this browser." control={
                   <button onClick={() => onOpenAuth("login")} style={{ minHeight: 48, padding: "8px 16px", fontSize: FONT_SIZES.label, fontWeight: 500, background: accent, color: at, border: "none", borderRadius: RADIUS.md, cursor: "pointer" }}>Sign in</button>
                 } last />
@@ -3589,7 +3595,7 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
               <ProAccountSection P={P} accent={accent} at={at} user={user} proStatus={proStatus} onOpenPro={onOpenPro} Section={Section} Row={Row} />
               </>
             ) : (<>
-              <Section title="Account">
+              <Section>
                 <Row label={user.email} desc="Signed in" last />
               </Section>
               <PasskeyPanel P={P} accent={accent} at={at} Section={Section} Row={Row} sfx={sfx} onRegisterPasskey={onRegisterPasskey} />

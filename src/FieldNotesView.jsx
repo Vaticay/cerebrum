@@ -587,7 +587,11 @@ export default function FieldNotesView({ P, accent, at, onNavigate, initialEntry
           ? "Written " + entries[entries.length - 1].dateLabel + " to " + entries[0].dateLabel + ". Notebook observations, not answers. No papers under them."
           : "Nova writes up each sitting as a dated note. These are her notebook observations, not answers. No papers sit under them. Open one and she will examine it with you."}</p>
         <div style={{ display: "grid", gap: 12 }}>
-          {entries.map((entry, i) => {
+          {/* The featured note above is this entry already
+              (next4 lane C). The list holds the rest, so the
+              same date, title, and first sentence never stand
+              twice on one screen. */}
+          {entries.filter((entry) => !onBench || entry.id !== onBench.id).map((entry, i) => {
             const rec = sessions[entry.id] || null;
             const recLabel = sessionDateLabel(rec);
             const examined = entryExamined(entry.id, readIds, sessions);
@@ -595,7 +599,7 @@ export default function FieldNotesView({ P, accent, at, onNavigate, initialEntry
               <button key={entry.id} onClick={() => openEntry(entry.id)} style={{
                 textAlign: "left",
                 ...REGISTER_EDGE, borderRadius: 16, border: "1px solid #2e2820", padding: "16px 18px", cursor: "pointer", color: REGISTER_INK.ink, fontFamily: "var(--cb-font)",
-                background: i === 0 && !facts.notesStale ? "#1e1a14" : "#171410",
+                background: entryIsToday(entry) && !facts.notesStale ? "#1e1a14" : "#171410",
               }}>
                 <span style={{ fontSize: 14, color: REGISTER_GOLD }}>{i === 0 && entryIsToday(entry) ? "Today · " : ""}{entry.dateLabel} · {entry.threadTitle}</span>
                 <span style={{ display: "block", ...serif, fontSize: 21, fontWeight: 500, marginTop: 5 }}>{entry.title}</span>
