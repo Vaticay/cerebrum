@@ -4873,6 +4873,45 @@ const CONCEPT_GROUPS = [
    "phytoremediation", "clean indoor air",
    "make the air cleaner", "biofilter", "biofilters",
    "indoor air pollution", "air cleaning"],
+  // 2026-12-22 (night Lane D, standard batch): five plain
+  // mechanism questions in one batch never engaged the
+  // mechanism, because the asker's phrase had no bridge to
+  // the field's words and the model expansion only
+  // paraphrased the surface. Bread in the fridge cited stale
+  // bread recycling, a side stitch cited a surgical stitch,
+  // an orange sunset cited circadian retinal circuits, metal
+  // feeling colder cited eating customs, and cut grass smell
+  // cited front yard essays. Each group below follows the
+  // moon ordering: the asker's phrase first, the field names
+  // directly behind it inside every cap, then the other
+  // phrasings people use. Bare collision words stay out:
+  // stale, stitch, orange, cold, and grass each name other
+  // literatures on their own, so only the phrase forms key
+  // these groups. Stale bread is not a member either: the
+  // recycling papers carry that exact phrase in their
+  // titles, and it let them engage the mechanism concept
+  // they never study. The going stale phrasings carry the
+  // sense without it.
+  ["bread go stale", "starch retrogradation", "crumb firming",
+   "bread goes stale", "bread get stale", "bread gets stale",
+   "bread staling", "amylopectin recrystallization"],
+  ["stitch in my side",
+   "exercise related transient abdominal pain",
+   "abdominal pain during exercise", "side stitch",
+   "stitch in your side", "stitch in the side",
+   "stitch in his side", "stitch in her side"],
+  ["sky look orange", "rayleigh scattering",
+   "atmospheric scattering", "sky looks orange",
+   "sky turn orange", "sky turns orange", "sky is orange",
+   "orange at sunset", "sunset colors", "blue sky"],
+  ["feel colder than", "thermal conductivity",
+   "thermal effusivity", "feels colder than",
+   "metal feel colder", "metal feels colder",
+   "cold to the touch", "heat conduction"],
+  ["grass is cut", "green leaf volatiles", "leaf volatiles",
+   "freshly cut grass", "cut grass smell",
+   "smell of cut grass", "grass after mowing",
+   "mown grass"],
   // 2026-11-02 (Wave 1A, fever cluster D2): the fever and
   // sickness bridges. The shipped fever specimen ("Why do we
   // get a fever when we are sick?") resolved NO group for
@@ -6233,6 +6272,28 @@ export function retrievalPairingSeatForTerms(terms, dynLookup) {
 // (see the pairing table above). On FEV2 the plain string
 // gains "fever" beside the wave 4 alternates; every other
 // rung's form is untouched.
+/* Degree variants are never bridge terms (2026-12-22, night
+ * moon diagnosis). A group member carrying a degree word,
+ * look bigger beside seem huge, is the asker's variant in
+ * other words, not the field's name, and the plain engines
+ * rank the degree word literally: probed in the exact
+ * engine forms, look bigger moon illusion huge returns no
+ * illusion paper in Crossref top ten and zero PubMed ids,
+ * while moon illusion apparent size returns illusion papers
+ * with abstracts and 13 PubMed ids. The bridge pickers
+ * below skip degree members, and the focused string never
+ * trails a bare degree term either, so the field names
+ * behind the head phrase are what reach the engines. */
+const BRIDGE_DEGREE_WORDS = new Set([
+  "bigger", "larger", "smaller", "greater", "higher", "lower",
+  "stronger", "weaker", "faster", "slower", "easier", "harder",
+  "better", "worse", "huge", "enormous",
+]);
+function bridgeMemberIsDegreeVariant(member) {
+  return String(member || "").toLowerCase().split(/[^a-z0-9]+/)
+    .some((w) => BRIDGE_DEGREE_WORDS.has(w));
+}
+
 /* Phrase concept bridge terms (2026-12-22, afternoon
  * retrieval gaps, Lane B). A question can spell its central
  * concept as a phrase, look bigger, clean the air, while the
@@ -6270,6 +6331,7 @@ export function phraseConceptBridgeTerms(query, dynLookup, existing = []) {
       if (taken >= 2 || out.length >= 4) break;
       const member = String(raw || "").toLowerCase().trim();
       if (!member || member === term) continue;
+      if (bridgeMemberIsDegreeVariant(member)) continue;
       const words = member.split(/[^a-z0-9]+/).filter(Boolean);
       if (words.some((w) => termWords.has(w))) continue;
       if (words.every((w) => existingWords.has(w))) continue;
@@ -6312,6 +6374,7 @@ export function focusedPhraseBridgeQuery(query, dynLookup) {
       if (taken >= 2 || bridge.length >= 4) break;
       const member = String(raw || "").toLowerCase().trim();
       if (!member || member === term) continue;
+      if (bridgeMemberIsDegreeVariant(member)) continue;
       const words = member.split(/[^a-z0-9]+/).filter(Boolean);
       if (words.some((w) => termWords.has(w))) continue;
       if (bridge.includes(member)) continue;
@@ -6327,6 +6390,13 @@ export function focusedPhraseBridgeQuery(query, dynLookup) {
     const term = String((c && c.term) || "").toLowerCase();
     if (!term || term.includes(" ") || carried.has(term)) continue;
     if (isGateFunctionWord(term)) continue;
+    // Night moon diagnosis: a bare degree term trailing the
+    // field names re poisons the string the bridge just
+    // cleaned. PubMed ANDs it into zero ids and Crossref
+    // ranks huge datasets and huge oceans over the illusion
+    // papers. The phrase concept already carries the degree
+    // in the gate; retrieval does not need it again.
+    if (BRIDGE_DEGREE_WORDS.has(term)) continue;
     // Late Lane B, stomach motility: eat and eaten state the
     // fasting condition in the words the motility papers do
     // not use. Carrying them in the focused string asks the
@@ -10685,6 +10755,49 @@ export function isStomachSoundMechanismQuery(query) {
     || new RegExp("\\b" + sound + "\\b[^?]*\\b" + body + "\\b").test(lc);
 }
 
+// Moon illusion shape (2026-12-22, night moon diagnosis):
+// a question naming the moon beside a member of the moon
+// illusion phrase group asks why the moon's apparent size
+// changes, and the literature that answers it files itself
+// under the field name the asker never uses. Three waves
+// of plain string fixes still left the seem huge phrasing
+// at cited 0 on a 6 of 14 draw, because every general round
+// ranks degree words and model alternates over the illusion
+// papers. This shape opens the foundational lane the way
+// the stomach sound shape does, with the quoted field name
+// as its boolean, so one leg reaches the illusion
+// literature even when the general rounds drown. The shape
+// is tight: the moon word plus a group phrase, and a
+// camera, telescope, or photo frame stays optics, not
+// perception, and does not fire. A supermoon question
+// spells no group phrase and does not fire either.
+export function isMoonIllusionShapeQuery(query) {
+  const lc = String(query || "").toLowerCase().replace(/\s+/g, " ").trim();
+  if (!lc || !/\bmoon\b/.test(lc)) return false;
+  if (/\b(camera|telescope|binoculars?|lens|photos?|photographs?|pictures?)\b/.test(lc)) return false;
+  const group = CONCEPT_LOOKUP.get("look bigger");
+  if (!group) return false;
+  const padded = " " + lc.replace(/[^a-z0-9]+/g, " ") + " ";
+  for (const member of group) {
+    const phrase = String(member || "").toLowerCase().trim();
+    if (phrase.includes(" ") && padded.includes(" " + phrase + " ")) return true;
+  }
+  return false;
+}
+
+// The lane boolean for the moon shape: the quoted field
+// name is the point. Probed live 2026-12-22, Europe PMC in
+// citation order on the quoted phrase returns The Moon
+// Illusion II and Explaining the moon illusion with
+// abstracts at the top, while the unquoted plain string in
+// citation order returns highly cited papers that merely
+// mention the words anywhere. PubMed reads the same
+// boolean in its own relevance order, the exposure shape
+// composition, and OpenAlex keeps the plain lane string.
+export function moonIllusionLaneBoolean() {
+  return '"moon illusion" AND ("apparent size" OR horizon OR "perceived size")';
+}
+
 export function isMechanismShapeQuery(query) {
   const lc = String(query || "").toLowerCase().replace(/\s+/g, " ").trim();
   if (!lc) return false;
@@ -10921,6 +11034,13 @@ export function foundationalFormQuery(rawQuery, dynLookup) {
     // print is the migrating motor complex, so that is the
     // founding form on this shape.
     if (isStomachSoundMechanismQuery(rawQuery)) return "migrating motor complex";
+    // Night moon diagnosis: the asker's subject words name
+    // the degree, not the phenomenon, and the unquoted field
+    // name in citation order returns papers that merely
+    // mention the words. The founding form is the quoted
+    // field name, the form Europe PMC ranks the illusion
+    // papers themselves under.
+    if (isMoonIllusionShapeQuery(rawQuery)) return '"moon illusion"';
     const concepts = questionCentralConcepts(rawQuery, dynLookup);
     if (!Array.isArray(concepts) || concepts.length === 0) return null;
     const subject = concepts.find((c) => c && c.subject && c.term)
@@ -32532,9 +32652,15 @@ async function gatherPapersBody(rawQuery, opts) {
   // group as a boolean, carried by the two boolean engines.
   const exposureShape = isRestrictionExposureShape(rawQuery, dynLookup);
   const exposureBoolean = exposureShape ? restrictionExposureBoolean(rawQuery, dynLookup) : null;
+  // Moon illusion shape (2026-12-22, night moon diagnosis):
+  // the apparent size question gets the lane too, with the
+  // quoted field name as its boolean on the two engines
+  // that parse one, the exposure composition. See
+  // isMoonIllusionShapeQuery for the record behind it.
+  const moonShape = isMoonIllusionShapeQuery(rawQuery);
 
   const runFoundationalLane = async () => {
-    if (mechanismShape || methodShape || healthShape || comparisonShape || exposureShape) {
+    if (mechanismShape || methodShape || healthShape || comparisonShape || exposureShape || moonShape) {
       const laneCoreTerms = [];
       const laneSeen = new Set();
       const lanePush = (term) => {
@@ -32571,6 +32697,13 @@ async function gatherPapersBody(rawQuery, opts) {
         if (isStomachSoundMechanismQuery(rawQuery)) {
           lanePush("borborygmus");
           lanePush("migrating motor complex");
+        } else if (moonShape) {
+          // Night moon diagnosis: the ranked fill on this
+          // shape is moon, huge, and seem, the degree words
+          // every general round already drowned on. The lane
+          // core is the field names instead.
+          lanePush("moon illusion");
+          lanePush("apparent size");
         } else if (methodShape && methodLaneUsesExpandedCore(topThree)) {
           for (const t of methodLaneCoreTerms(rawQuery, dynLookup)) lanePush(t);
         } else {
@@ -32599,9 +32732,11 @@ async function gatherPapersBody(rawQuery, opts) {
             ? ["systematic review", "meta-analysis", "cohort"]
             : comparisonShape
               ? ["ratio"]
-              : exposureShape
-                ? (restrictionExposurePhrases(rawQuery, dynLookup) || [])
-                : ["assay", "determination", "measurement", "method"];
+              : moonShape
+                ? ["horizon", "perceived size"]
+                : exposureShape
+                  ? (restrictionExposurePhrases(rawQuery, dynLookup) || [])
+                  : ["assay", "determination", "measurement", "method"];
       const laneQuery = [...laneCoreTerms, ...laneVocabulary].join(" ").trim();
       if (laneQuery) {
         const totalBeforeLane = results.reduce(
@@ -32656,9 +32791,14 @@ async function gatherPapersBody(rawQuery, opts) {
           // phrases) in citation order, like every other shape.
           // The composition stays inside the lane's priced three
           // to five calls.
-          const laneCalls = exposureShape && exposureBoolean ? [
-            europePMC(exposureBoolean, 12, ledger, { sort: "CITED desc" }),
-            pubmed(exposureBoolean, 12, ncbiKey, ledger, { structuredQuery: exposureBoolean }),
+          // Night moon diagnosis: the moon shape rides the
+          // same boolean composition, its boolean carrying
+          // the quoted field name. One boolean variable for
+          // both shapes so the legs can never drift apart.
+          const laneBoolean = exposureShape && exposureBoolean ? exposureBoolean : moonShape ? moonIllusionLaneBoolean() : null;
+          const laneCalls = laneBoolean ? [
+            europePMC(laneBoolean, 12, ledger, { sort: "CITED desc" }),
+            pubmed(laneBoolean, 12, ncbiKey, ledger, { structuredQuery: laneBoolean }),
             openAlex(laneQuery, 12, openAlexKey, ledger, { sort: "cited_by_count:desc" }),
           ] : [
             europePMC(laneQuery, 12, ledger, { sort: "CITED desc" }),
@@ -32669,7 +32809,7 @@ async function gatherPapersBody(rawQuery, opts) {
           // (2026-11-02, search fix wave, Lane D) so the recording
           // below can never drift from the composition: the
           // optional legs append in the same order the calls do.
-          const laneNames = exposureShape && exposureBoolean
+          const laneNames = laneBoolean
             ? ["europePMC", "pubmed", "openAlex"]
             : ["europePMC", "openAlex", "semanticScholar"];
           if (methodShape) {
@@ -32726,7 +32866,7 @@ async function gatherPapersBody(rawQuery, opts) {
           diag.foundationalLane = {
             query: laneQuery,
             foundingQuery: foundingForm || null,
-            shape: methodShape ? "method" : mechanismShape ? "mechanism" : healthShape ? "health" : comparisonShape ? "comparison" : exposureShape ? "exposure" : "method",
+            shape: methodShape ? "method" : mechanismShape ? "mechanism" : healthShape ? "health" : comparisonShape ? "comparison" : exposureShape ? "exposure" : moonShape ? "moon-illusion" : "method",
             count: laneResults.reduce(
               (n, r) => n + (r.status === "fulfilled" ? (r.value || []).length : 0), 0),
           };
@@ -32879,12 +33019,17 @@ async function gatherPapersBody(rawQuery, opts) {
   // The foundational lane below holds its own claim on the
   // one yield for the shapes it serves (mechanism, method,
   // famous health, paired omics comparison, restriction
-  // exposure), arming it even on a full shelf; on those
-  // shapes the concept round must not take the yield first.
-  // None of the recorded waste oil draws is a lane shape.
+  // exposure, moon illusion), arming it even on a full
+  // shelf; on those shapes the concept round must not take
+  // the yield first. None of the recorded waste oil draws
+  // is a lane shape. On the night moon draw the concept
+  // round's model alternate queries spent the budget on
+  // luna and satellite collisions and every later net
+  // trimmed, which is exactly the spend this hold prevents.
   const laneShapeAhead = isMechanismShapeQuery(rawQuery) || detectMeasurementIntent(rawQuery)
     || isFamousHealthShapeQuery(rawQuery) || !!pairedOmicsComparison(rawQuery)
-    || isRestrictionExposureShape(rawQuery, dynLookup);
+    || isRestrictionExposureShape(rawQuery, dynLookup)
+    || isMoonIllusionShapeQuery(rawQuery);
   const yieldConcept = beginCascadeYield(totalAfterRaw, SUBREQUEST_RUNG_COST, onTopicAfterRawFullStandard === 0 && !laneShapeAhead);
   if (onTopicAfterRaw < RETRIEVAL_CITABLE_FLOOR && _budgetLeft() && (yieldConcept || roomOrTrim("concept-expanded-fallback", SUBREQUEST_RUNG_COST))) {
     if (yieldConcept) diag.cascadeYield = "concept-expanded-fallback";

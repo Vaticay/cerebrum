@@ -39,7 +39,7 @@ import { useIsMobile } from "./appUtils.js";
 import { REGISTER_GROUND, REGISTER_EDGE, REGISTER_LINE, REGISTER_INK, REGISTER_GOLD } from "./registerTokens.js";
 import { NovaLive, emitNovaActivity, loadNovaQuirks, saveNovaQuirks, recordNovaVisit, recordNovaLearningDay } from "./LearnView.jsx";
 import { FIELD_NOTE_THREADS, fieldNoteEntries, entryIsToday, notebookForFleet, threadProgress, entryExamined, mergeStringStore, applyEntryReview } from "./fieldNotes.js";
-import { benchFacts, benchOpeningLines, mergeSessionRecord, sessionDateLabel, BENCH_TAGLINE, BENCH_LAST_VISIT_KEY, BENCH_SESSIONS_KEY } from "./bench.js";
+import { benchFacts, benchOpeningLines, mergeSessionRecord, sessionDateLabel, BENCH_TAGLINE, BENCH_ARCHIVE_AFTER_DAYS, BENCH_LAST_VISIT_KEY, BENCH_SESSIONS_KEY } from "./bench.js";
 import { loadDeriveStore, saveDeriveStore, dueBrokenSteps } from "./derive/deriveStore.js";
 import { benchRecheck } from "./derive/recheck.mjs";
 import { useOnlineStatus } from "./useOnlineStatus.js";
@@ -419,7 +419,7 @@ export default function FieldNotesView({ P, accent, at, onNavigate, initialEntry
         <p style={{ fontSize: 16, color: REGISTER_INK.ink72, margin: "0 0 18px" }}>
           {isReview
             ? (recLabel ? "We examined this together on " + recLabel + ". She kept it warm. Try the question before you open the note again." : "This one came back around on her ladder. Try the question before you open the note again.")
-            : "Her bench note, dated " + entry.dateLabel + ". She wrote it as she read, and she will walk it with you."}
+            : "Her bench note, dated " + entry.dateLabel + ". A notebook observation, not an answer, and no papers sit under it. She will walk it with you."}
         </p>
         {isReview ? spokenQuestion(entry, true) : (
           <>
@@ -437,6 +437,10 @@ export default function FieldNotesView({ P, accent, at, onNavigate, initialEntry
 
   const completedThreads = FIELD_NOTE_THREADS.filter((t) => threadProgress(t, readIds, sessions).complete);
   const onBench = facts.onBench || todayEntry;
+  /* A note past the archive line is presented as archive, never
+     as the current sitting. A due review is the exception: that
+     sitting is happening now, however old the note under it. */
+  const onBenchStale = facts.onBenchWhy !== "review" && (facts.onBenchAgeDays ?? 0) > BENCH_ARCHIVE_AFTER_DAYS;
   return (
     <div style={shell}>
       <div style={col}>
@@ -474,12 +478,15 @@ export default function FieldNotesView({ P, accent, at, onNavigate, initialEntry
 
       {onBench && (
         <div style={{ marginTop: 34, borderTop: "1px solid " + REGISTER_LINE, paddingTop: 24 }}>
-          <p style={eyebrow}>ON THE BENCH</p>
+          <p style={eyebrow}>{onBenchStale ? "FROM THE ARCHIVE" : "ON THE BENCH"}</p>
           <div style={{ display: "flex", gap: 22, flexWrap: "wrap", alignItems: "flex-start" }}>
             <div style={{ flex: "1 1 340px", minWidth: 0 }}>
               <p style={{ fontSize: 14, color: REGISTER_GOLD, margin: "0 0 6px" }}>{onBench.dateLabel} · {onBench.threadTitle}</p>
               <h2 style={{ ...serif, fontSize: 26, fontWeight: 500, lineHeight: 1.25, margin: "0 0 10px" }}>{onBench.title}</h2>
               <p style={{ ...serif, fontSize: 16, lineHeight: 1.6, color: REGISTER_INK.ink72, margin: 0 }}>{onBench.body.split(". ")[0]}.</p>
+              {onBenchStale && (
+                <p style={{ fontSize: 14, lineHeight: 1.55, color: REGISTER_INK.ink72, margin: "10px 0 0" }}>No new bench note since {onBench.dateLabel}. Her notebook observations, not answers. No papers sit under them.</p>
+              )}
             </div>
             <div style={{ display: "grid", gap: 10 }}>
               <button onClick={() => (facts.onBenchWhy === "review" ? openReview(onBench.id) : openEntry(onBench.id))} style={goldBtn}>Examine it together</button>
@@ -579,7 +586,9 @@ export default function FieldNotesView({ P, accent, at, onNavigate, initialEntry
 
       <div style={{ marginTop: 38 }}>
         <p style={eyebrow}>BENCH NOTES</p>
-        <p style={{ ...serif, fontSize: 16, lineHeight: 1.6, color: REGISTER_INK.ink72, margin: "0 0 14px" }}>Nova writes up each sitting as a dated note. Open one and she will examine it with you.</p>
+        <p style={{ ...serif, fontSize: 16, lineHeight: 1.6, color: REGISTER_INK.ink72, margin: "0 0 14px" }}>{facts.notesStale
+          ? "Written " + entries[entries.length - 1].dateLabel + " to " + entries[0].dateLabel + ". No new note since. These are her notebook observations, not answers. No papers sit under them, so examine them the way she would. With suspicion."
+          : "Nova writes up each sitting as a dated note. These are her notebook observations, not answers. No papers sit under them. Open one and she will examine it with you."}</p>
         <div style={{ display: "grid", gap: 12 }}>
           {entries.map((entry, i) => {
             const rec = sessions[entry.id] || null;
@@ -589,7 +598,7 @@ export default function FieldNotesView({ P, accent, at, onNavigate, initialEntry
               <button key={entry.id} onClick={() => openEntry(entry.id)} style={{
                 textAlign: "left",
                 ...REGISTER_EDGE, borderRadius: 16, border: "1px solid #2e2820", padding: "16px 18px", cursor: "pointer", color: REGISTER_INK.ink, fontFamily: "var(--cb-font)",
-                background: i === 0 ? "#1e1a14" : "#171410",
+                background: i === 0 && !facts.notesStale ? "#1e1a14" : "#171410",
               }}>
                 <span style={{ fontSize: 14, color: REGISTER_GOLD }}>{i === 0 && entryIsToday(entry) ? "Today · " : ""}{entry.dateLabel} · {entry.threadTitle}</span>
                 <span style={{ display: "block", ...serif, fontSize: 21, fontWeight: 500, marginTop: 5 }}>{entry.title}</span>

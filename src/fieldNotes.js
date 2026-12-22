@@ -291,6 +291,20 @@ export function entryIsToday(entry, d = new Date()) {
   return entry.date === key;
 }
 
+/* Whole calendar days between an entry date and today, never
+   negative, null when the date cannot be read. Calendar parts on
+   both sides, so a timezone cannot shave or add a day. The bench
+   uses it to say how old a note really is instead of presenting
+   the newest one as current however long ago it was written. */
+export function entryAgeDays(entry, nowMs = Date.now()) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((entry && entry.date) || "");
+  const now = new Date(nowMs);
+  if (!m || Number.isNaN(now.getTime())) return null;
+  const entryDay = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.max(0, Math.round((today - entryDay) / 86400000));
+}
+
 export function wordCount(text) {
   return String(text || "").trim().split(/\s+/).filter(Boolean).length;
 }

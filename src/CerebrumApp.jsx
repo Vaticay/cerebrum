@@ -5964,6 +5964,11 @@ function stanceCountsFor(t) {
 function keyFiguresLine(t) {
   const sc = stanceCountsFor(t);
   if (!sc.total) return "";
+  /* No measured stance at all reads as the cited count alone.
+     Printing every paper as no clear signal wore a verdict the
+     check never made, beside a fold saying the check did not
+     run (cold demo night Dec 22, lane C). */
+  if (sc.support + sc.qualify + sc.contest === 0) return `${sc.total} cited paper${sc.total === 1 ? "" : "s"}`;
   const parts = [`${sc.total} paper${sc.total === 1 ? "" : "s"}`];
   if (sc.support > 0) parts.push(`${sc.support} support${sc.support === 1 ? "s" : ""} the direction`);
   if (sc.qualify > 0) parts.push(`${sc.qualify} qualif${sc.qualify === 1 ? "ies" : "y"} it`);
@@ -6060,10 +6065,19 @@ function KeyFigures({ t, P }) {
   const furtherTotal = total - citedTotal;
   const clay = stanceInk(P, STANCE_TOKENS.contest);
   const parts = [];
+  /* Same rule as the share line above: with no measured stance
+     the head prints the cited count and no verdict words. The
+     unclear bucket alone is the absence of a check, not a
+     finding about the papers. */
+  const noMeasuredStance = sc.support + sc.qualify + sc.contest === 0;
   if (sc.support > 0) parts.push(<span key="sup">{sc.support} support{sc.support === 1 ? "s" : ""} the direction</span>);
   if (sc.qualify > 0) parts.push(<span key="qual">{sc.qualify} qualif{sc.qualify === 1 ? "ies" : "y"} it</span>);
   if (sc.contest > 0) parts.push(<span key="con"><span style={{ color: clay, fontWeight: 500 }}>{sc.contest}</span> contest{sc.contest === 1 ? "s" : ""} it</span>);
-  if (sc.unclear > 0) parts.push(<span key="unc">{sc.unclear} no clear signal</span>);
+  if (sc.unclear > 0 && !noMeasuredStance) parts.push(<span key="unc">{sc.unclear} no clear signal</span>);
+  /* The byline above already prints the cited count, so with no
+     measured stance and nothing further to add this line would
+     only repeat it. The single source warning still stands. */
+  if (noMeasuredStance && furtherTotal === 0 && !singleSourceLine) return null;
   return (
     <div style={{ maxWidth: "none", margin: "0 0 16px", padding: 0 }}>
       <div style={{ fontSize: 13, color: P.ink2, fontVariantNumeric: "tabular-nums", lineHeight: 1.55 }}>
@@ -12200,7 +12214,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
               </AnswerStateCard>
               {answerText.trim() ? (
                 <div style={{ marginTop: 16 }}>
-                  {renderAnswer(tierText || shown, t.sources, P, accent, hoverCite, setHoverCite, activeCite, setActiveCite, claimSink, () => setEvidenceOpen(true), evidenceMap, extractQueryTerms(t.q || ""))}
+                  {renderAnswer(tierText || shown, t.sources, P, accent, hoverCite, setHoverCite, activeCite, setActiveCite, claimSink, () => setEvidenceOpen(true), evidenceMap, null)}
                 </div>
               ) : null}
             </>
@@ -12216,7 +12230,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
                 body="The written answer could not be built on that run. What follows: the papers the search found, with their summaries, in citation order."
                 P={P} accent={accent} />
               <div style={{ marginTop: 16 }}>
-                {renderAnswer(stripFallbackChrome(tierText || shown), t.sources, P, accent, hoverCite, setHoverCite, activeCite, setActiveCite, claimSink, () => setEvidenceOpen(true), evidenceMap, extractQueryTerms(t.q || ""))}
+                {renderAnswer(stripFallbackChrome(tierText || shown), t.sources, P, accent, hoverCite, setHoverCite, activeCite, setActiveCite, claimSink, () => setEvidenceOpen(true), evidenceMap, null)}
               </div>
             </>
           ) : t.synthesisMode === "extractive" ? (
@@ -12231,7 +12245,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
                 </div>
               ) : (
                 <div style={{ marginTop: 16 }}>
-                  {renderAnswer(tierText || shown, t.sources, P, accent, hoverCite, setHoverCite, activeCite, setActiveCite, claimSink, () => setEvidenceOpen(true), evidenceMap, extractQueryTerms(t.q || ""))}
+                  {renderAnswer(tierText || shown, t.sources, P, accent, hoverCite, setHoverCite, activeCite, setActiveCite, claimSink, () => setEvidenceOpen(true), evidenceMap, null)}
                 </div>
               )}
             </>
@@ -12244,7 +12258,7 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
             </div>
           ) : (
             <div role="tabpanel" className="cb-ar-panel" id={viewTabUid + "-panel"} aria-labelledby={viewTabUid + "-tab-prose"}>
-              {renderAnswer(tierText || shown, t.sources, P, accent, hoverCite, setHoverCite, activeCite, setActiveCite, claimSink, () => setEvidenceOpen(true), evidenceMap, extractQueryTerms(t.q || ""))}
+              {renderAnswer(tierText || shown, t.sources, P, accent, hoverCite, setHoverCite, activeCite, setActiveCite, claimSink, () => setEvidenceOpen(true), evidenceMap, null)}
             </div>
           )}
         </div>
@@ -22054,9 +22068,14 @@ function makeStyles(P, accent, at, isMobile = false, density = "comfortable") {
        brand Mark sits on the same 24px column as the nav icons below it
        (12px rail padding plus 12px row padding). The two pixel offset
        was small and visible on every screen. */
-    sidebarBrand: { display: "flex", alignItems: "center", gap: 10, padding: "24px 24px 24px", cursor: "pointer", flexShrink: 0 },
-    sidebarNav: { flex: 1, overflowY: "auto", padding: "6px 12px", display: "flex", flexDirection: "column", gap: 2 },
-    sidebarSectionLabel: { fontSize: FONT_SIZES.caption, fontWeight: 500, letterSpacing: TRACKING.tight, color: LIT_INK.ink55, fontFamily: "var(--cb-font)", padding: "16px 12px 6px" },
+    /* Night lane B, Dec 22: the phone drawer tightens brand,
+       section labels, and footer so the whole menu, Yours and
+       Settings included, fits an 844 tall phone. At desktop
+       padding the nav scroll fold hid Inbox and Settings and
+       the menu read as if Sign in followed Nova directly. */
+    sidebarBrand: { display: "flex", alignItems: "center", gap: 10, padding: isMobile ? "10px 24px 4px" : "24px 24px 24px", cursor: "pointer", flexShrink: 0 },
+    sidebarNav: { flex: 1, overflowY: "auto", padding: isMobile ? "2px 12px 6px" : "6px 12px", display: "flex", flexDirection: "column", gap: 2 },
+    sidebarSectionLabel: { fontSize: FONT_SIZES.caption, fontWeight: 500, letterSpacing: TRACKING.tight, color: LIT_INK.ink55, fontFamily: "var(--cb-font)", padding: isMobile ? "6px 12px 0" : "16px 12px 6px" },
     sidebarItem: {
       display: "flex", alignItems: "center", gap: 12, width: "100%", textAlign: "left",
       /* 44px min-height for touch targets (was 38px, which defeated the
@@ -22091,7 +22110,7 @@ function makeStyles(P, accent, at, isMobile = false, density = "comfortable") {
     /* Shell polish, 2026-10-28: on phones the rail is a full height
        drawer, so its footer clears the home indicator inset; desktop
        keeps the plain 16px foot. */
-    sidebarFooter: { flexShrink: 0, padding: isMobile ? "12px 12px calc(16px + env(safe-area-inset-bottom, 0px))" : "12px 12px 16px", borderTop: `1px solid ${LIT_LINE}`, display: "flex", flexDirection: "column", gap: 2 },
+    sidebarFooter: { flexShrink: 0, padding: isMobile ? "2px 12px calc(10px + env(safe-area-inset-bottom, 0px))" : "12px 12px 16px", borderTop: `1px solid ${LIT_LINE}`, display: "flex", flexDirection: "column", gap: 2 },
     // `position: relative` + `zIndex: 1` are load-bearing, not decoration:
     // without them this is a plain static box, which CSS paints in the
     // in-flow layer — strictly below ANY positioned element in the same
@@ -22505,7 +22524,20 @@ function makeStyles(P, accent, at, isMobile = false, density = "comfortable") {
        "none" it carried was honored by no browser). The Ask key
        inside keeps its filled pill form, the owner's correct fix of
        2026-11-02, pinned in the register gate. */
-    followShell: { display: "flex", alignItems: "center", gap: 8, background: P.surface, border: `1px solid ${P.line}`, borderRadius: 0, padding: isMobile ? "10px 12px" : "12px 12px 12px 22px", boxShadow: "none", transition: "border-color 280ms ease", marginTop: 24 },
+    /* Night lane B, Dec 22: on a phone the follow up composer
+       docks above the tab bar for the whole thread. It used to
+       sit about four screens down the answer, so the obvious
+       next move meant scrolling past everything to find it. The
+       same field, the same thread context, sticky in flow at
+       its natural place at the end, so the last lines and the
+       new search row still scroll clear above it and nothing is
+       duplicated. Opaque ground, named sticky layer under the
+       tab bar, measured 45px tall at 390 in a local render
+       plus the safe area inset, so the dock offset is 45px
+       plus the inset, flush on the tab bar, and no text
+       peeks through a gap under the composer. Desktop keeps the in flow shell, where the rail
+       already offers the follow up at the answer head. */
+    followShell: { display: "flex", alignItems: "center", gap: 8, background: P.surface, border: `1px solid ${P.line}`, borderRadius: 0, padding: isMobile ? "10px 12px" : "12px 12px 12px 22px", boxShadow: "none", transition: "border-color 280ms ease", marginTop: 24, position: isMobile ? "sticky" : undefined, bottom: isMobile ? "calc(45px + env(safe-area-inset-bottom, 0px))" : undefined, zIndex: isMobile ? Z.sticky : undefined },
     relatedWrap: { marginTop: 32, paddingTop: 28, borderTop: `1px solid ${P.line}` },
     relatedLabel: { fontSize: FONT_SIZES.caption, fontWeight: 500, letterSpacing: TRACKING.tight, color: P.ink2, marginBottom: 16, fontFamily: "var(--cb-font)", display: "flex", alignItems: "center", gap: 8 },
     relatedList: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 10 },
@@ -22932,7 +22964,7 @@ function ShellLegalRow({ P }) {
   return (
     <div className="cb-shell-legal" style={{
       display: "flex", flexWrap: "wrap", alignItems: "center", gap: "2px 12px",
-      padding: "10px 12px 2px", fontSize: FONT_SIZES.caption, color: REGISTER_INK.ink72,
+      padding: "2px 12px 0", fontSize: FONT_SIZES.caption, color: REGISTER_INK.ink72,
       fontFamily: "var(--cb-font)", lineHeight: 1.6,
     }}>
       {SHELL_LEGAL_LINKS.map(([href, label]) => (
@@ -23203,7 +23235,7 @@ const Sidebar = React.memo(function Sidebar({ P, accent, at, S, view, onNavigate
             bottom of the scrolling area: it is the one row that is not a
             place you work, and it was previously sandwiched between Find
             People and the mute toggle as though it were peer to both. */}
-        <div style={{ marginTop: "auto", paddingTop: 10 }}>
+        <div style={{ marginTop: "auto", paddingTop: isMobile ? 2 : 10 }}>
           <button onClick={() => onNavigate("settings")} title={expanded ? undefined : "Settings"} aria-label="Settings" className="cb-shell-navitem"
             aria-current={view === "settings" ? "page" : undefined}
             style={{ ...itemStyle("settings"), width: "100%", ...(expanded ? {} : { padding: "11px 0", justifyContent: "center" }) }}
@@ -23236,7 +23268,7 @@ const Sidebar = React.memo(function Sidebar({ P, accent, at, S, view, onNavigate
             background, no radius; the 44px hit area stays, the glyph
             sits at 18px in faint and goes to ink on hover, and hover
             moves the glyph's colour only, never a wash behind it. */}
-        <div style={{ display: "flex", justifyContent: expanded ? "flex-end" : "center", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", justifyContent: expanded ? "flex-end" : "center", alignItems: "center", gap: 8, marginBottom: isMobile ? 0 : 8, flexWrap: "wrap" }}>
           {!isMobile && (
             <UIButton P={P} variant="ghost" onClick={onToggleRail} title={railCollapsed ? "Expand navigation" : "Collapse to icons"} aria-pressed={!!railCollapsed} aria-label={railCollapsed ? "Expand navigation" : "Collapse navigation to icons"}
               style={{
@@ -26267,6 +26299,13 @@ function App({ profileHandle = null, initialView = null } = {}) {
     const a2 = readLegalAccepted();
     return !!(a2 && a2.version === LEGAL_VERSION);
   });
+  /* Whether this browser had accepted any earlier version, read
+     once at boot before the gate writes the new cookie. It tells
+     a returning reader from a brand new stranger, which the
+     agreement mount below uses so the Beta 2 changelog wall,
+     written for people who saw Beta 1, never lands on someone in
+     their first ten minutes (cold demo night Dec 22, lane C). */
+  const [legalHadPrior] = useState(() => !!((readLegalAccepted() || {}).version));
   // The ?q= deep link effect lives here, below this declaration,
   // because its dependency array reads legalOk during render.
   // `?q=` deep-link search. index.html's SearchAction structured data
@@ -28638,7 +28677,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
           edge of a card is its quiet side. Opaque, shadowed, and on the
           right on mobile — desktop keeps the left, where nothing collides
           and the right is the sources panel's territory. */}
-      {showScrollTop && <UIButton P={P} variant="ghost" onClick={() => window.scrollTo({ top: 0, behavior: scrollBehavior() })} aria-label="Back to top" title="Back to top" style={{ position: "fixed", bottom: isMobile ? "calc(88px + env(safe-area-inset-bottom, 0px))" /* 2026-10-16 layout fix (finding 2): 88px plus inset in every state. The unstarted 24px state sat inside the bottom nav band with only a 4px sliver showing. 2026-10-23 (shell landing closeout): the mobile value was the string none, which is not a valid offset, so mobile dropped both offsets and the button lost its placement entirely; it now carries the calc the 2026-10-16 comment always described. */ : 24, [isMobile ? "right" : "left"]: 24, width: 44, height: 44, borderRadius: "50%", background: P.dark ? "#101317" : "#ffffff", border: `1px solid ${P.line}`, color: P.ink2, cursor: "pointer", zIndex: Z.fab, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: P.dark ? "none" : "none", fontSize: FONT_SIZES.subhead }}>↑</UIButton>}
+      {showScrollTop && <UIButton P={P} variant="ghost" onClick={() => window.scrollTo({ top: 0, behavior: scrollBehavior() })} aria-label="Back to top" title="Back to top" style={{ position: "fixed", bottom: isMobile ? (view === "search" && turns.length > 0 && !busy ? "calc(125px + env(safe-area-inset-bottom, 0px))" : "calc(88px + env(safe-area-inset-bottom, 0px))") /* 2026-10-16 layout fix (finding 2): 88px plus inset in every state. Night lane B Dec 22: 125px while the follow up composer is docked above the tab bar, so this button clears its top instead of sitting on it. The unstarted 24px state sat inside the bottom nav band with only a 4px sliver showing. 2026-10-23 (shell landing closeout): the mobile value was the string none, which is not a valid offset, so mobile dropped both offsets and the button lost its placement entirely; it now carries the calc the 2026-10-16 comment always described. */ : 24, [isMobile ? "right" : "left"]: 24, width: 44, height: 44, borderRadius: "50%", background: P.dark ? "#101317" : "#ffffff", border: `1px solid ${P.line}`, color: P.ink2, cursor: "pointer", zIndex: Z.fab, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: P.dark ? "none" : "none", fontSize: FONT_SIZES.subhead }}>↑</UIButton>}
       <Sidebar
         P={P} accent={accent} at={at} S={S}
         view={view} onNavigate={stableSidebarNavigate}
@@ -29092,7 +29131,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
                   return (
                     <div key={t.id ?? ti} className={diveAscend ? "cb-turn-ascend" : undefined}
                       onAnimationEnd={diveAscend ? (e) => { if (e.target === e.currentTarget) setDiveAscendId(null); } : undefined}>
-                      <TurnRow t={t} askRef={askRef} P={P} accent={accent} at={at} S={S} typewriter={typewriter} busyNow={busy} last={ti === turns.length - 1} user={user} autoRead={autoplay && askedThisSession} onWatchChanged={stableOnWatchChanged} hoverCite={hoverCite} setHoverCite={setHoverCite} onRelated={stableOnRelated} citationStyle={citationStyle} setCitationStyle={setCitationStyle} onShowAutopsy={setAutopsyTurn} onShowFlowchart={stableOnShowFlowchart} onRequireAuth={stableOnRequireAuth} onSharePaper={handleSharePaper} onOpenPaper={handleOpenPaper} saveState={saveState} retrySave={retrySave} onSaveInvestigation={pinInvestigationForTurn} onOpenDocumentMode={() => setView("document")} onShowLearn={(entryId) => { setPendingLearnEntryId(entryId || null); setView("learn"); }} onFollowUp={() => { const el = document.querySelector('input[data-cb-followup="true"]'); if (el) { el.scrollIntoView({ behavior: scrollBehavior(), block: "center" }); setTimeout(() => { try { el.focus({ preventScroll: true }); } catch { el.focus(); } }, 350); } }} evidenceFilter={evidenceFilter} onClearFilterAndRetry={(q) => { setEvidenceFilter("all"); askRef.current?.(q, { evidenceFilter: "all" }); }} />
+                      <TurnRow t={t} askRef={askRef} P={P} accent={accent} at={at} S={S} typewriter={typewriter} busyNow={busy} last={ti === turns.length - 1} user={user} autoRead={autoplay && askedThisSession} onWatchChanged={stableOnWatchChanged} hoverCite={hoverCite} setHoverCite={setHoverCite} onRelated={stableOnRelated} citationStyle={citationStyle} setCitationStyle={setCitationStyle} onShowAutopsy={setAutopsyTurn} onShowFlowchart={stableOnShowFlowchart} onRequireAuth={stableOnRequireAuth} onSharePaper={handleSharePaper} onOpenPaper={handleOpenPaper} saveState={saveState} retrySave={retrySave} onSaveInvestigation={pinInvestigationForTurn} onOpenDocumentMode={() => setView("document")} onShowLearn={(entryId) => { setPendingLearnEntryId(entryId || null); setView("learn"); }} onFollowUp={() => { const el = document.querySelector('input[data-cb-followup="true"]'); if (!el) return; if (isMobile) { try { el.focus({ preventScroll: true }); } catch { el.focus(); } return; } el.scrollIntoView({ behavior: scrollBehavior(), block: "center" }); setTimeout(() => { try { el.focus({ preventScroll: true }); } catch { el.focus(); } }, 350); }} evidenceFilter={evidenceFilter} onClearFilterAndRetry={(q) => { setEvidenceFilter("all"); askRef.current?.(q, { evidenceFilter: "all" }); }} />
                     </div>
                   );
                 })}
@@ -30320,6 +30359,12 @@ function App({ profileHandle = null, initialView = null } = {}) {
         <button
           style={{
             ...S.mobSrcBtn,
+            /* Lifted clear of the docked follow up composer,
+               whose top sits 111px plus the safe area inset
+               above the bottom edge on a phone. While a search
+               runs there is no composer, so the button keeps
+               its ordinary 88px seat. */
+            bottom: turns.length > 0 && !busy ? "calc(125px + env(safe-area-inset-bottom, 0px))" : "calc(88px + env(safe-area-inset-bottom, 0px))",
             opacity: fabVisible ? 1 : 0,
             transform: fabVisible ? "translateY(0)" : "translateY(72px)",
             pointerEvents: fabVisible ? "auto" : "none",
@@ -30561,8 +30606,11 @@ function App({ profileHandle = null, initialView = null } = {}) {
       {!legalOk && (
         <ConsentGate
           P={P} accent={accent} at={at} user={user}
-          hasAcceptedBefore={!!(readLegalAccepted() || {}).version}
-          onAccepted={() => setLegalOk(true)}
+          hasAcceptedBefore={legalHadPrior}
+          onAccepted={() => {
+            if (!legalHadPrior) { try { localStorage.setItem("cb_seen_beta2_v2", "1"); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx onAccepted beta seen:", cbErr); } }
+            setLegalOk(true);
+          }}
         />
       )}
     </div>

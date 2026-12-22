@@ -123,11 +123,11 @@ await test("other shapes' questions stay out of the shape", () => {
 });
 
 await test("the lane gate carries the shape and its legs carry the boolean", () => {
-  assert.ok(/if \(mechanismShape \|\| methodShape \|\| healthShape \|\| comparisonShape \|\| exposureShape\)/.test(src),
+  assert.ok(/if \(mechanismShape \|\| methodShape \|\| healthShape \|\| comparisonShape \|\| exposureShape \|\| moonShape\)/.test(src),
     "the foundational lane gate does not include the exposure shape");
-  assert.ok(/europePMC\(exposureBoolean, 12, ledger, \{ sort: "CITED desc" \}\)/.test(src),
+  assert.ok(/europePMC\(laneBoolean, 12, ledger, \{ sort: "CITED desc" \}\)/.test(src) && src.includes("exposureShape && exposureBoolean ? exposureBoolean"),
     "the Europe PMC exposure leg lost its citation order or its boolean");
-  assert.ok(/pubmed\(exposureBoolean, 12, ncbiKey, ledger, \{ structuredQuery: exposureBoolean \}\)/.test(src),
+  assert.ok(/pubmed\(laneBoolean, 12, ncbiKey, ledger, \{ structuredQuery: laneBoolean \}\)/.test(src),
     "the PubMed exposure leg is missing");
   assert.ok(/exposureShape \? "exposure"/.test(src),
     "the lane's recorded shape does not name the exposure shape");

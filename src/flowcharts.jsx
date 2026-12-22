@@ -916,8 +916,14 @@ export function DiagramStudio({ P, accent, at, isMobile, dialog = false, initial
   /* On a phone the step editor sits above the canvas, so selecting a
      node brings its own row into view instead of changing a panel far
      below the picture (mobile Bug 2). */
+  const selectionSeenRef = useRef(false);
   useEffect(() => {
     if (!isMobile || !selectedId) return;
+    /* The first step arrives selected. Scrolling on mount opened
+       the studio mid page, past its title and the picture, on the
+       step editor (cold demo night Dec 22, lane C). Only a
+       selection the reader makes after opening scrolls. */
+    if (!selectionSeenRef.current) { selectionSeenRef.current = true; return; }
     const el = document.getElementById("ds-step-" + selectedId);
     if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest" });
   }, [selectedId, isMobile]);

@@ -16,9 +16,13 @@
  * never calls the fleet: everything below runs on cached data.
  */
 
-import { textMatchesEntry, examinedEntryIds, sameCalendarDay } from "./fieldNotes.js";
+import { textMatchesEntry, examinedEntryIds, sameCalendarDay, entryAgeDays } from "./fieldNotes.js";
 
 export const BENCH_TAGLINE = "Science, one spark at a time.";
+/* A note older than this is archive, and the bench says so. Two
+   weeks is past any honest reading of current for a notebook
+   that was written in sittings days apart. */
+export const BENCH_ARCHIVE_AFTER_DAYS = 14;
 export const BENCH_LAST_VISIT_KEY = "cerebrum-bench-lastvisit";
 export const BENCH_SESSIONS_KEY = "cerebrum-bench-sessions";
 
@@ -167,6 +171,9 @@ export function benchFacts({ saved = [], history = [], readIds = [], reviewState
     if (onBench) onBenchWhy = "unread";
   }
   if (!onBench && entryRows.length) { onBench = entryRows[0]; onBenchWhy = "latest"; }
+  const newestNote = entryRows.length
+    ? [...entryRows].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))[0]
+    : null;
 
   return {
     firstVisit: !lastVisitMs,
@@ -182,6 +189,9 @@ export function benchFacts({ saved = [], history = [], readIds = [], reviewState
     entryCount: entryRows.length,
     onBench,
     onBenchWhy,
+    onBenchAgeDays: onBench ? entryAgeDays(onBench, nowMs) : null,
+    newestNoteAgeDays: newestNote ? entryAgeDays(newestNote, nowMs) : null,
+    notesStale: newestNote ? (entryAgeDays(newestNote, nowMs) ?? 0) > BENCH_ARCHIVE_AFTER_DAYS : false,
   };
 }
 
@@ -219,6 +229,14 @@ export function benchOpeningLines(facts) {
     const benchDate = facts.onBench.dateLabel || "";
     const benchWhen = benchDate ? " (" + benchDate + ")" : "";
     if (facts.onBenchWhy === "review") lines.push("On the bench again: " + facts.onBench.title + benchWhen + ".");
+    else if ((facts.onBenchAgeDays ?? 0) > BENCH_ARCHIVE_AFTER_DAYS) {
+      /* An old note is archive and she says so plainly, in her
+         own dry register. Presenting a note from weeks ago as
+         the current sitting was the stale bench a stranger met
+         first. A due review above stays present tense, because
+         that sitting really is happening now. */
+      lines.push("From my notebook archive: " + facts.onBench.title + benchWhen + ". I have not written a new bench note since. We work with what is on the shelf.");
+    }
     else lines.push("On the bench: " + facts.onBench.title + benchWhen + ".");
   }
   return lines;
