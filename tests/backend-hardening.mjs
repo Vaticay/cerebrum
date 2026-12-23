@@ -550,7 +550,10 @@ await test("search: token spend + usage recorded once after the waves", async ()
   // yield, eating the last subrequest the citation retry needs.
   // Accounting yields to correctness; the contract here (only on
   // authorized wins, once, after the waves) is unchanged.
-  assert.match(src, /if \(aiOK && llmBudget && llmBudget\.ok && ledger\.remaining\(\) > 5\)/, "accounting only on authorized wins");
+  // 2026-12-22 (next9 lane C): the remaining check moved into
+  // postWinnerAccountingAffordable so the checker reserve
+  // survives the charge. Contract unchanged.
+  assert.match(src, /if \(aiOK && llmBudget && llmBudget\.ok\s*\n?\s*&& postWinnerAccountingAffordable\(ledger\.remaining\(\), !!settings\.factCheck\)\)/, "accounting only on authorized wins");
 });
 
 await test("document: exhausted budget degrades to honest extractive, never a 500", async () => {

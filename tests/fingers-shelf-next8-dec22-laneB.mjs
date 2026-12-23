@@ -173,8 +173,8 @@ await test("control: mirror and cheese shapes hold, no fingers leak", () => {
 });
 
 await test("cache schema bumped so the warm pattern answer stops serving", () => {
-  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v62";'),
-    "cache schema is not v62");
+  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v63";'),
+    "cache schema is not v63");
 });
 
 /* Handler drill in the live shape: the repeatability and

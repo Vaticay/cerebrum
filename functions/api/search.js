@@ -607,6 +607,49 @@ export function factCheckRescueAllowance(remaining, factCheckOn) {
   return Math.max(left - FACT_CHECK_SUBREQUEST_RESERVE, Math.min(1, left));
 }
 
+/* WAVE ALLOWANCE KEEPS THE CHECKER RESERVE (2026-12-22, next9
+ * lane C, claim check rate). The three unit reserve above bound
+ * only the rescue waves. The main waves and the post winner
+ * retries planned through fireWaveLegs, whose allowance was
+ * max(remaining minus tail reserve, min(waveCost, remaining)).
+ * That selection is min(waveCost, remaining) on every draw, so
+ * the tail reserve never bound a single leg. Measured shape on
+ * the next8 batch: remaining 12 at wave 1, wave 1 spends 7,
+ * wave 2 spends the last 5, and the checker gate reads a spent
+ * ledger. Budget spent on 3 of 8 written answers, and the two
+ * terms fallback answers spent exactly one checker unit in 52
+ * and 80 ms, groq 429 then mistral budget. Every synthesis
+ * wave now plans against the same reserve the rescue waves
+ * already kept. With no draft yet the answer keeps priority
+ * and one leg still fires on a starved arrival, the rescue
+ * shape. With a draft in hand the reserve is hard: a retry
+ * that would spend the checker units stands down and the
+ * draft ships checked. Fact check off keeps the old selection
+ * exactly, the whole wave fires while budget remains. */
+export function waveLegAllowance(remaining, waveCost, opts = {}) {
+  const left = Math.max(0, Math.floor(Number(remaining) || 0));
+  const cost = Math.max(0, Math.floor(Number(waveCost) || 0));
+  if (!opts.keepTailReserve || !opts.factCheckOn) return Math.min(cost, left);
+  if (opts.draftInHand) {
+    return Math.min(cost, Math.max(0, left - FACT_CHECK_SUBREQUEST_RESERVE));
+  }
+  return Math.min(cost, factCheckRescueAllowance(left, true));
+}
+
+/* POST WINNER ACCOUNTING YIELDS TO THE CHECK (same lane). The
+ * accounting block after a winner charges up to 4 units and
+ * fired while more than 5 remained, so at remaining 6 it left
+ * 2, one short of the checker reserve, before the quality and
+ * citation retries and the check itself. Accounting is
+ * operator bookkeeping and already yields to correctness in
+ * its own comment. With the check on it now fires only when
+ * the checker reserve survives its charge. */
+export function postWinnerAccountingAffordable(remaining, factCheckOn) {
+  const left = Math.max(0, Math.floor(Number(remaining) || 0));
+  if (!factCheckOn) return left > 5;
+  return left - 4 >= FACT_CHECK_SUBREQUEST_RESERVE;
+}
+
 /* PER TIER SLICE INSIDE THE STAGE BUDGET (2026-10-21, answer
  * integrity lane, audit M1): inside deepFactCheck the tiers
  * fire in sequence, and each tier's own cap used to be sized
@@ -637,6 +680,40 @@ export function factCheckRescueAllowance(remaining, factCheckOn) {
  * every tier; the cap is the stage minus assembly room. */
 export const FACT_CHECK_TIER_CAP_MS = 5500;
 export const FACT_CHECK_HEDGE_MS = 500;
+
+/* RACE SEATS AND THE REST WINDOW (2026-12-22, next9 lane C).
+ * Live traces across the next8 batch and this lane probes:
+ * groq and openrouter answer 429 in every trace, mistral
+ * lands, answers 429, times out at the cap, or returns
+ * unparseable, and gemini lands whenever winner exclusion
+ * lets it check. A three seat race on a three unit ledger
+ * spends the last unit on the openrouter seat and leaves the
+ * rest tiers budget, named in trace after trace. The race now
+ * keeps one unit for a rest tier when the ledger is tight and
+ * races three seats only when that unit survives the race.
+ * A race tier also leaves a rest window inside the stage: the
+ * foot probe mistral tier timed out at 5500 ms and the rest
+ * tiers met a spent stage, while every landed verdict in the
+ * traces arrived inside 4500 ms. */
+export const FACT_CHECK_REST_WINDOW_MS = 1500;
+export function factCheckRaceSeats(ledgerRemaining, eligibleCount) {
+  const eligible = Math.max(0, Math.floor(Number(eligibleCount) || 0));
+  if (eligible === 0) return 0;
+  if (ledgerRemaining == null || !Number.isFinite(Number(ledgerRemaining))) {
+    return Math.min(3, eligible);
+  }
+  const left = Math.max(0, Math.floor(Number(ledgerRemaining) || 0));
+  return Math.min(left > FACT_CHECK_SUBREQUEST_RESERVE ? 3 : 2, eligible);
+}
+export function factCheckRaceTierCapMs(stageLeftMs, hasRestTier) {
+  if (!hasRestTier || !Number.isFinite(Number(stageLeftMs))) {
+    return FACT_CHECK_TIER_CAP_MS;
+  }
+  return Math.max(2500, Math.min(
+    FACT_CHECK_TIER_CAP_MS,
+    Math.floor(Number(stageLeftMs)) - FACT_CHECK_REST_WINDOW_MS
+  ));
+}
 
 /* ONE DEADLINE, PER TIER FRACTIONS (2026-10-23, logic audit
  * L5-9): the reserve above is the stage's one budget and its
@@ -3748,7 +3825,17 @@ export function isNonLiterature(p) {
 // to the synthesis deadline so wave 1 opens, fingers
 // pattern papers leave the shelf, and nine fresh batch
 // topics gain bridges, so warm rows stop serving.
-const CACHE_SCHEMA_VERSION = "v62";
+// v63 (2026-12-22, next9): bridge phrase
+// component words match through the phrase group in
+// the scorer, so mechanism papers written in field
+// words seat instead of dying at the quality floor,
+// and cited sets change for bridge questions. Warm
+// rows from before this wave stop serving. Old rows
+// orphaned, never deleted, answer key only. Coordinator
+// note: one bump covers the wave if another lane bumps.
+// Claim check reserve also binds synthesis waves and
+// retries, so checked answers change for cached questions.
+const CACHE_SCHEMA_VERSION = "v63";
 
 // The canonical scholarly source list's display names, comma
 // joined, derived from functions/lib/product.js (2026-10-14,
@@ -5431,7 +5518,14 @@ const CONCEPT_GROUPS = [
    "muscles shake after exercise",
    "leg tremor after exercise",
    "enhanced physiological tremor",
-   "neuromuscular fatigue tremor"],
+   "neuromuscular fatigue tremor",
+   // Gate tail in the forms papers print standing alone,
+   // the soda and eyes shape: a fatigue abstract writing
+   // muscle fatigue and motor unit discharge and tremor
+   // as separate words never spells the phrases above
+   // and failed the single concept abstract test live.
+   "muscle fatigue", "motor unit discharge",
+   "neuromuscular fatigue", "physiological tremor"],
   ["eyes water when wind", "reflex tearing",
    "corneal trigeminal", "eyes water in the wind",
    "wind make my eyes", "wind makes my eyes water",
@@ -16694,6 +16788,7 @@ const DEEP_FACT_CHECK_SYSTEM_PROMPT =
   "itself (what the answer says it could or could not find among the retrieved papers, or " +
   "a caveat that a retrieval result is not proof of absence): those are process " +
   "statements, not claims a source can verify.\n\n" +
+  "Return at most six entries in total, compound clauses included, so the reply fits its token budget whole. " +
   "Output ONLY this JSON shape . no markdown fences, no commentary before or after:\n" +
   '{"claims": [{"sentence_index": 1, "source_index": 1, "quote": "...", "status": "supported", "justification": "..."}]}';
 
@@ -16735,6 +16830,40 @@ export function buildFactCheckSourceBlock(papers, citedIndices) {
     .join("\n\n");
 }
 
+/* Reply shape for the trace (2026-12-22, next9 lane C): an
+ * unparseable tier used to name nothing about its reply, so
+ * the mistral unparseable specimen on the next8 batch could
+ * not be diagnosed from the record. The shape is keys and
+ * counts only, never reply content. */
+export function factCheckReplyShape(raw) {
+  let rawText = "";
+  if (typeof raw === "string") rawText = raw;
+  else if (Array.isArray(raw)) {
+    rawText = raw.map((part) => {
+      if (typeof part === "string") return part;
+      if (part && typeof part.text === "string") return part.text;
+      if (part && typeof part.content === "string") return part.content;
+      return "";
+    }).join("");
+  } else if (raw && typeof raw.text === "string") rawText = raw.text;
+  const txt = rawText.replace(/```json|```/g, "").trim();
+  if (!txt) return "reply empty";
+  try {
+    const start = Math.min(
+      ...[txt.indexOf("{"), txt.indexOf("[")].filter((i) => i >= 0)
+    );
+    const parsed = JSON.parse(txt.slice(start));
+    if (Array.isArray(parsed)) return "reply " + txt.length + " chars, top level array of " + parsed.length;
+    if (parsed && typeof parsed === "object") {
+      const keys = Object.keys(parsed).slice(0, 6).join(" ");
+      const list = [parsed.claims, parsed.verdicts, parsed.results].find((v) => Array.isArray(v));
+      return "reply " + txt.length + " chars, keys " + keys
+        + (list ? ", entries " + list.length : ", no entries list");
+    }
+  } catch { /* a torn reply still has a length worth naming */ }
+  return "reply " + txt.length + " chars, not whole JSON";
+}
+
 export function parseDeepFactCheckJSON(raw) {
   // Content parts (2026-12-22, next6 lane B): some compat
   // endpoints return message content as an array of text parts,
@@ -16752,8 +16881,15 @@ export function parseDeepFactCheckJSON(raw) {
     }).join("");
   } else if (raw && typeof raw.text === "string") rawText = raw.text;
   const txt = rawText.replace(/```json|```/g, "").trim();
-  const start = txt.indexOf("{");
-  const end = txt.lastIndexOf("}");
+  // Alias shapes (2026-12-22, next9 lane C): a tier that
+  // returns a top level array of verdicts, or keys the list
+  // verdicts or results, wrote a real check the old object
+  // only read dropped whole. Start at whichever bracket opens
+  // first and close on its match.
+  const objStart = txt.indexOf("{");
+  const arrStart = txt.indexOf("[");
+  const start = arrStart >= 0 && (objStart === -1 || arrStart < objStart) ? arrStart : objStart;
+  const end = start === arrStart && arrStart >= 0 ? txt.lastIndexOf("]") : txt.lastIndexOf("}");
   if (start === -1 || end === -1 || end <= start) return null;
   let parsed = null;
   try {
@@ -16763,7 +16899,9 @@ export function parseDeepFactCheckJSON(raw) {
     // token cap mid array used to lose every verdict it had
     // already written. Complete claim objects ahead of the cut
     // are real verdicts; read those and drop the torn tail.
-    const claimsAt = txt.indexOf("[", txt.indexOf('"claims"'));
+    const listKeyAt = ['"claims"', '"verdicts"', '"results"']
+      .map((k) => txt.indexOf(k)).filter((i) => i >= 0);
+    const claimsAt = txt.indexOf("[", listKeyAt.length ? Math.min(...listKeyAt) : 0);
     if (claimsAt === -1) return null;
     const salvaged = [];
     let i = claimsAt + 1;
@@ -16788,8 +16926,17 @@ export function parseDeepFactCheckJSON(raw) {
     if (salvaged.length === 0) return null;
     parsed = { claims: salvaged };
   }
-  if (!parsed || !Array.isArray(parsed.claims)) return null;
-  const VALID_STATUS = new Set(["supported", "thin", "unsupported"]);
+  const entries = Array.isArray(parsed) ? parsed
+    : parsed && [parsed.claims, parsed.verdicts, parsed.results].find((v) => Array.isArray(v));
+  if (!entries) return null;
+  // Status aliases (same lane): partly and partial are the
+  // thin verdict in the words a tier reaches for, contradicted
+  // is an unsupported verdict whose justification carries the
+  // sharper meaning. Anything outside the map still drops.
+  const STATUS_ALIASES = {
+    supported: "supported", thin: "thin", partly: "thin", partial: "thin",
+    unsupported: "unsupported", contradicted: "unsupported",
+  };
   // Index coercion (same lane): models return indices as
   // strings and bracketed strings as often as numbers, and the
   // old finite number test silently unbound those verdicts.
@@ -16801,20 +16948,23 @@ export function parseDeepFactCheckJSON(raw) {
     }
     return null;
   };
-  const claims = parsed.claims
+  const claims = entries
     .map((c) => {
-      const claim = String((c && c.claim) || "").trim().slice(0, 400);
-      const status = VALID_STATUS.has(String((c && c.status) || "").trim().toLowerCase())
-        ? String(c.status).trim().toLowerCase() : null;
-      const justification = String((c && c.justification) || "").trim().slice(0, 900);
-      const quote = String((c && c.quote) || "").trim().slice(0, 400);
-      const sourceIndex = readIndex(c && c.source_index);
-      const answerSentenceIndex = readIndex(c && c.sentence_index);
+      const claim = String((c && (c.claim || c.text)) || "").trim().slice(0, 400);
+      const status = STATUS_ALIASES[String((c && (c.status || c.verdict)) || "").trim().toLowerCase()] || null;
+      const justification = String((c && (c.justification || c.reason || c.note || c.explanation)) || "").trim().slice(0, 900);
+      const quote = String((c && (c.quote || c.evidence)) || "").trim().slice(0, 400);
+      const sourceIndex = readIndex(c && (c.source_index ?? c.sourceIndex ?? c.source));
+      const answerSentenceIndex = readIndex(c && (c.sentence_index ?? c.sentenceIndex));
       // The prompt no longer asks the model to repeat the claim
       // back (same lane); code fills it from the inventory by
       // sentence_index. A verdict with neither claim text nor a
-      // sentence to fill it from is still unusable.
-      if ((!claim && answerSentenceIndex == null) || !status || !justification) return null;
+      // sentence to fill it from is still unusable. A missing
+      // justification alone no longer drops a verdict that
+      // carries status, indices, and a quote (next9 lane C);
+      // a verdict with neither quote nor justification says
+      // nothing a reader can act on and still drops.
+      if ((!claim && answerSentenceIndex == null) || !status || (!justification && !quote)) return null;
       const universal = claim ? isUniversalClaimText(claim) : false;
       return { claim, status, justification, quote, sourceIndex, ...(answerSentenceIndex != null ? { answerSentenceIndex } : {}), ...(universal ? { kind: "universal" } : {}) };
     })
@@ -17099,7 +17249,8 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
     });
     return filled.length > 0 ? filled : null;
   };
-  const runTier = async (def, control) => {
+  let raceRestCount = 0;
+  const runTier = async (def, control, opts = {}) => {
     const t0 = Date.now();
     const done = (outcome, detail, claims) => ({ def, outcome, detail, claims: claims || null, ms: Date.now() - t0 });
     if (ledger && ledger.remaining() <= 0) {
@@ -17108,7 +17259,13 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
     if (stageLeftMs() <= 0) {
       return done("no-time", "the fact check stage deadline passed before this tier could fire");
     }
-    const capMs = tierCapMs(FACT_CHECK_TIER_CAP_MS, 1);
+    // Race tiers leave the rest window standing (next9 lane
+    // C, factCheckRaceTierCapMs); rest tiers keep the whole
+    // remaining stage.
+    const capMs = Math.min(
+      tierCapMs(FACT_CHECK_TIER_CAP_MS, 1),
+      opts.race ? factCheckRaceTierCapMs(stageLeftMs(), raceRestCount > 0) : FACT_CHECK_TIER_CAP_MS
+    );
     try {
       if (def.workers) {
         if (ledger) ledger.spendBinding("factcheck", 1);
@@ -17122,7 +17279,7 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
         ]).finally(() => { if (timer) clearTimeout(timer); });
         const claims = fillClaimText(parseDeepFactCheckJSON((out && out.response) || ""));
         if (claims) return done("ok", null, claims);
-        return done("unparseable", "the response did not yield a usable claim");
+        return done("unparseable", "the response did not yield a usable claim, " + factCheckReplyShape((out && out.response) || ""));
       }
       if (ledger) ledger.spend();
       const timer = setTimeout(() => control.controller.abort(), capMs);
@@ -17144,7 +17301,7 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
         const j = await r.json();
         const claims = fillClaimText(parseDeepFactCheckJSON(j?.choices?.[0]?.message?.content || ""));
         if (claims) return done("ok", null, claims);
-        return done("unparseable", "the response did not yield a usable claim");
+        return done("unparseable", "the response did not yield a usable claim, " + factCheckReplyShape(j?.choices?.[0]?.message?.content || ""));
       } finally {
         clearTimeout(timer);
       }
@@ -17168,11 +17325,17 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
     flushTrace();
     return finishClaims(result.claims, result.def.tier, result.def.model);
   };
-  // The race: first three eligible tiers, hedged starts, first
+  // The race: first eligible tiers, hedged starts, first
   // parseable verdict wins. Losers still in flight are aborted
-  // and traced as superseded, never as failures.
-  const raceDefs = eligible.filter((d) => !d.gated).slice(0, 3);
+  // and traced as superseded, never as failures. Seats read
+  // the ledger (next9 lane C, factCheckRaceSeats): a tight
+  // ledger races two seats and keeps one unit for a rest tier
+  // instead of spending it on the third seat.
+  const racePool = eligible.filter((d) => !d.gated);
+  const raceDefs = racePool.slice(0,
+    factCheckRaceSeats(ledger ? ledger.remaining() : null, racePool.length));
   const restDefs = eligible.filter((d) => !raceDefs.includes(d));
+  raceRestCount = restDefs.length;
   const raceWinner = await new Promise((resolve) => {
     if (raceDefs.length === 0) { resolve(null); return; }
     let nextIdx = 0;
@@ -17204,7 +17367,7 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
       if (nextIdx < raceDefs.length) {
         hedgeTimer = setTimeout(startNext, FACT_CHECK_HEDGE_MS);
       }
-      runTier(def, control).then((result) => {
+      runTier(def, control, { race: true }).then((result) => {
         control.finished = true;
         inFlight--;
         if (settled) return;
@@ -35854,6 +36017,37 @@ async function gatherPapersBody(rawQuery, opts) {
   // matches any member of the term's concept group . so a query for "plastic"
   // is satisfied by a paper that only ever writes "polyethylene".
   const matcherCache = new Map();
+  // Bridge phrase components (2026-12-22, next9 Lane B):
+  // live on 77b5e35 the five off shapes from the next8
+  // batch retested hiccups cited off papers and soda,
+  // ears, legs, and eyes none, gathered 36 to 93 with
+  // finalList 0. The bridges reached retrieval and the
+  // mechanism papers gathered, then died here: the
+  // scorer splits the phrase concept into asker words
+  // and each word looked up alone resolves no group, so
+  // a paper writing eustachian tube and middle ear
+  // pressure matched none of ears pop plane and the
+  // quality floor classed it weak. On a bridge mechanism
+  // topic, a component word of the phrase concept
+  // matches through that concept group, the mirror fog
+  // shape below generalised to the bridge topics. A
+  // word with its own group keeps it, and a question
+  // with no bridge topic is untouched. Scorer only: the
+  // citation gate still judges the phrase concept
+  // itself, and no floor moves.
+  const bridgePhraseGroups = [];
+  try {
+    if (bridgeMechanismTopic(rawQuery)) {
+      for (const c of questionCentralConcepts(rawQuery, dynLookup)) {
+        const term = String((c && c.term) || "").toLowerCase();
+        if (!term.includes(" ") || !c.group || c.group.size === 0) continue;
+        bridgePhraseGroups.push({
+          words: new Set(term.split(/[^a-z0-9]+/).filter(Boolean)),
+          group: c.group,
+        });
+      }
+    }
+  } catch { /* the scorer stands as built */ }
   const matcherFor = (term) => {
     if (matcherCache.has(term)) return matcherCache.get(term);
     const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -35872,6 +36066,11 @@ async function gatherPapersBody(rawQuery, opts) {
         && isMirrorFogShapeQuery(rawQuery)) {
       const hand = CONCEPT_LOOKUP.get("fog bathroom mirror");
       if (hand) group = hand;
+    }
+    if (!group && bridgePhraseGroups.length > 0) {
+      const hit = bridgePhraseGroups.find(
+        (b) => b.words.has(String(term).toLowerCase()));
+      if (hit) group = hit.group;
     }
     // WAVE EIGHT (2026-10-14, seventh panel, Job 1): when no
     // concept group resolves, the SYNONYMS set is the term's
@@ -43575,16 +43774,19 @@ async function runSearchPipeline(pctx) {
     // left. A leg skipped after the floor is genuine scarcity,
     // and is stamped with the exhausted reason like the rescue
     // planners stamp theirs, never the reserve reason.
-    const fireWaveLegs = (descriptors, { keepTailReserve = true, raceState = null } = {}) => {
+    const fireWaveLegs = (descriptors, { keepTailReserve = true, raceState = null, draftInHand = false } = {}) => {
       const remaining = ledger.remaining();
       const legCost = (d) => Math.max(0, Math.floor(Number(d && d.fetchCost) || 0));
       const waveCost = descriptors.reduce((n, d) => n + legCost(d), 0);
-      const allowance = remaining > 0
-        ? Math.max(
-            remaining - (keepTailReserve ? SUBREQUEST_TAIL_RESERVE : 0),
-            Math.min(waveCost, remaining)
-          )
-        : 0;
+      // One allowance arithmetic (2026-12-22, next9 lane C,
+      // waveLegAllowance): the old floor selected
+      // min(waveCost, remaining) on every draw and the checker
+      // reserve never bound a leg outside the rescue waves.
+      const allowance = waveLegAllowance(remaining, waveCost, {
+        keepTailReserve,
+        factCheckOn: !!settings.factCheck,
+        draftInHand,
+      });
       const { selected, skipped } = planWaveLegs(interleaveByBucket(descriptors), allowance);
       for (const d of skipped) {
         // plannedSkip marks the stamp as a PLANNER record (the
@@ -43676,7 +43878,7 @@ async function runSearchPipeline(pctx) {
           wave,
           fire: () => callForLegLabel(label, msgs, maxTok, timeoutMs, retryAbort.signal),
         }));
-      const legs = fireWaveLegs(descriptors, { keepTailReserve: true, raceState: retryRaceState });
+      const legs = fireWaveLegs(descriptors, { keepTailReserve: true, raceState: retryRaceState, draftInHand: true });
       if (legs.length === 0) return null;
       // Wave sixteen (item 5): the race closes after a short
       // window (see raceWithCloseWindow). A retry exists to
@@ -44692,7 +44894,8 @@ async function runSearchPipeline(pctx) {
     // restoring the uncited winner the retry exists to fix (the
     // answer package suite caught it). Accounting yields to
     // correctness: fire only when at least 2 survive the block.
-    if (aiOK && llmBudget && llmBudget.ok && ledger.remaining() > 5) {
+    if (aiOK && llmBudget && llmBudget.ok
+        && postWinnerAccountingAffordable(ledger.remaining(), !!settings.factCheck)) {
       try {
         const winLeg = aiAttempts.find((a) => a && typeof a.wave === "number" && a.ok === true && typeof a.model === "string");
         const completionChars = typeof answer === "string" ? answer.length : 0;
@@ -45974,7 +46177,7 @@ async function runSearchPipeline(pctx) {
           // changes. The quote-plus-reasoning combination is what makes each
           // line a real methodological account instead of a canned phrase.
           note: c.quote
-            ? `"${c.quote}"${c.sourceIndex ? ` [${c.sourceIndex}]` : ""} . ${c.justification}`
+            ? `"${c.quote}"${c.sourceIndex ? ` [${c.sourceIndex}]` : ""}` + (c.justification ? ` . ${c.justification}` : "")
             : c.justification,
         }));
         let summary = `Checked ${checkedClaims.length} claim${checkedClaims.length === 1 ? "" : "s"} against the abstracts of the cited sources: ` +

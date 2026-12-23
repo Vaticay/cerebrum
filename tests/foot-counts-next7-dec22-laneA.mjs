@@ -109,7 +109,7 @@ await test("follow up single source reads the cited set the caller passes", () =
 });
 
 await test("cache schema moved so pre fix count text stops serving", () => {
-  assert.ok(/const CACHE_SCHEMA_VERSION = "v62";/.test(searchSrc),
+  assert.ok(/const CACHE_SCHEMA_VERSION = "v63";/.test(searchSrc),
     "cache schema still on the pre fix version");
 });
 

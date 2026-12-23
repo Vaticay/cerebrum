@@ -966,7 +966,14 @@ async function runCappedRecordScenario() {
     const request = new Request("https://askcerebrum.org/api/search", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query: "Do the germs in a baby belly change how well the baby grows" }),
+      // PIN UPDATED (2026-12-22, next9 lane C): with the check
+      // on, synthesis waves now keep the checker reserve and
+      // this draw ships written under the cap, retiring the
+      // premise by fixing the wall it measured. The cap draw
+      // is calibrated with the check off, where wave selection
+      // is unchanged, so the Job 1 guard keeps its handler
+      // level shape.
+      body: JSON.stringify({ query: "Do the germs in a baby belly change how well the baby grows", settings: { factCheck: false } }),
     });
     const res = await onRequest({ request, env, waitUntil: () => {}, data: { ledger } });
     assert.equal(res.status, 200);
