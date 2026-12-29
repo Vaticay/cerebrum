@@ -678,7 +678,7 @@ await test("the cache schema carries the wave two bump", () => {
   // PIN UPDATED (2026-10-22, logic audit repair wave 1): v53,
   // the gate one standard wave.
   // PIN UPDATED (2026-12-29, answers always): v64, see chain above constant.
-  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v64"'), "CACHE_SCHEMA_VERSION must be v64");
+  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v65"'), "CACHE_SCHEMA_VERSION must be v65");
 });
 
 group("citation collapse — the verdict and the topic filter count concepts, not literal words");
@@ -903,8 +903,10 @@ await test("the handler runs the programmatic passes on the shelf before the gat
   // emptied the shelf on every follow up. Fresh searches still
   // judge against the user's own words (query), exactly as this
   // pin originally required; the call shapes below carry the
-  // follow up exception explicitly.
-  const applyIdx = src.indexOf("papers = programmaticValidationPasses(isFollowupMode ? searchQuery : query, papers, _dynForValidation);");
+  // exception through one judging query rule, widened Dec 29
+  // to every thread dependent turn after a dosage fragment
+  // emptied its shelf in the fresh branch.
+  const applyIdx = src.indexOf("papers = programmaticValidationPasses(judgingQuery, papers, _dynForValidation);");
   assert.ok(applyIdx > 0, "the pre cut application is missing from the handler");
   // Wave seven: the selection gate is the per paper binding —
   // citablePapers computed through paperIsCitable over the post
@@ -917,7 +919,7 @@ await test("the handler runs the programmatic passes on the shelf before the gat
     "llmValidatePapers must compose the same helper, not a second implementation"
   );
   assert.ok(
-    src.includes("llmValidatePapers(isFollowupMode ? searchQuery : query, evidencePapers,"),
+    src.includes("llmValidatePapers(judgingQuery, evidencePapers,"),
     "the LLM validation stage must still judge the selected evidence set"
   );
 });

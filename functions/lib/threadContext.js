@@ -64,6 +64,7 @@ const ANGLE = new Set([
   "woman", "men", "man", "pregnant", "pregnancy", "elderly", "older",
   "younger", "age", "ages", "best", "better", "worse", "worst", "worth",
   "effective", "effectiveness", "start", "starts", "stop", "stops",
+  "normal", "typical", "usual", "recommended", "enough",
   "lasting", "last", "lasts", "tolerance", "mechanism", "compared",
   "versus", "alternative", "alternatives", "interaction", "interactions",
   "combined", "alone", "together", "food", "empty", "stomach",

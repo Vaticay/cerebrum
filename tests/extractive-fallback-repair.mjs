@@ -143,7 +143,11 @@ await test("the citation retry is gated on the request budget, and fires after t
   // derived citationRetryGateOpen (actual bounded close plus
   // the assembly reserve); it is still a request budget gate,
   // still with no synthesis window condition.
-  assert.ok(searchSrc.includes("if (!hasCitations && citationRetryGateOpen(msLeft(), !!(settings && settings.factCheck)))"),
+  // PIN UPDATED (2026-12-29, Lane C, legs specimen): the
+  // pinned prompt races first on an uncited draft, so the
+  // citation retry condition also reads pinnedFirstRecovered.
+  // The request budget gate itself is unchanged.
+  assert.ok(searchSrc.includes("if (!pinnedFirstRecovered && !hasCitations && citationRetryGateOpen(msLeft(), !!(settings && settings.factCheck)))"),
     "the pre strip citation retry still carries the synthesis window condition that stood probe 17 down");
   assert.ok(searchSrc.includes("POST STRIP CITATION REPAIR"),
     "no post strip citation repair exists for a draft whose markers all failed to bind");

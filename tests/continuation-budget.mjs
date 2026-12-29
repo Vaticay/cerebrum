@@ -199,7 +199,11 @@ ok("the citation repair carries the bounded close and the fact check gate is unt
   // bounded close plus the same assembly reserve; the request
   // budget alone reasoning of probe 17 is unchanged. The two
   // assertions below pin the new fire sites.
-  assert.ok(src.includes("if (!hasCitations && citationRetryGateOpen(msLeft(), !!(settings && settings.factCheck)))"),
+  // PIN UPDATED (2026-12-29, Lane C, legs specimen): the
+  // pinned prompt races first on an uncited draft, so the
+  // citation retry condition also reads pinnedFirstRecovered.
+  // The request budget gate itself is unchanged.
+  assert.ok(src.includes("if (!pinnedFirstRecovered && !hasCitations && citationRetryGateOpen(msLeft(), !!(settings && settings.factCheck)))"),
     "the probe 17 request budget gate on the pre strip repair changed");
   // PIN UPDATED (2026-11-16, citationless trace lane): the post
   // strip fire condition was restructured into named site2Wanted

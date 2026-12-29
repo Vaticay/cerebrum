@@ -70,7 +70,10 @@ await test("pinned plan fires on good shelf papers and stands down honestly with
   assert.equal(fire.fire, true, "good shelf with time left does not fire: " + JSON.stringify(fire));
   assert.ok(fire.closeMs >= 1500, "close window is not a real chance");
   const thin = S.planPinnedSynthesisRetry({ evidenceCount: 1, msLeftMs: 12000, factCheckOn: true });
-  assert.equal(thin.fire, false, "one paper shelf fires a multiple source retry");
+  // Lane C, eyes specimen: a one paper shelf pins that paper
+  // and ships scoped to it. The multiple source rule still
+  // binds whenever the shelf holds a second paper.
+  assert.equal(thin.fire, true, "one paper shelf cannot pin its only paper");
   const late = S.planPinnedSynthesisRetry({ evidenceCount: 8, msLeftMs: 2000, factCheckOn: true });
   assert.equal(late.fire, false, "no time left still fires and eats the assembly reserve");
 });
