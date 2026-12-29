@@ -678,7 +678,7 @@ await test("the cache schema carries the wave two bump", () => {
   // PIN UPDATED (2026-10-22, logic audit repair wave 1): v53,
   // the gate one standard wave.
   // PIN UPDATED (2026-12-29, answers always): v64, see chain above constant.
-  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v65"'), "CACHE_SCHEMA_VERSION must be v65");
+  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v66"'), "CACHE_SCHEMA_VERSION must be v66");
 });
 
 group("citation collapse — the verdict and the topic filter count concepts, not literal words");
@@ -1279,7 +1279,7 @@ group("extractive evidence standard — the shipped list in extractive mode");
 // is the full cut).
 
 await test("the handler prunes the extractive evidence and holds its tail to the standard", () => {
-  assert.ok(src.includes("pruneExtractiveEvidence(evidencePapers, query, extGateDyn)"),
+  assert.ok(src.includes("pruneExtractiveEvidence(evidencePapers, judgingQuery, extGateDyn)"),
     "the extractive branch must prune the evidence set before the builder runs");
   assert.ok(src.includes("PASS FAILED PAPERS LEAVE THE SHIPPED LIST"),
     "the pass failed drop must guard the shipped evidence list in both modes");

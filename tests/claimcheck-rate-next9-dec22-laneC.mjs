@@ -182,7 +182,7 @@ await test("the checker prompt bounds its own output", () => {
 await test("honest did not run stays and the cache schema moved", () => {
   assert.ok(src.includes("The claim check did not run"),
     "the did not run statement left the panel copy");
-  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v65"'),
+  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v66"'),
     "cache schema did not move, warm unchecked panels keep serving");
 });
 

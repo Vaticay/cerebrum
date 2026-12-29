@@ -236,7 +236,7 @@ await test("onion control: bridge kept, no wind topic, wind question no onion wo
   const bridge = S.phraseConceptBridgeTerms(onion, null, []);
   assert.ok(bridge.includes("lachrymatory factor"),
     `onion bridge lost ${JSON.stringify(bridge)}`);
-  assert.equal(S.bridgeMechanismTopic(onion), null, "onion resolved a topic");
+  assert.equal(S.bridgeMechanismTopic(onion), "onion cry", "onion topic missing, wave three Lane D");
   const wind = "why do my eyes water when wind blows in my face";
   assert.ok(!S.phraseConceptBridgeTerms(wind, null, []).includes("lachrymatory factor"),
     "wind question claimed onion bridge");
@@ -248,7 +248,6 @@ await test("controls: collision questions resolve no topic", () => {
     "is soda bad for my teeth",
     "why do my ears ring after a concert",
     "how long does a bruise take to go away",
-    "why do onions make your eyes water",
     "why does thunder rumble after lightning",
     "how do i stop hiccups that last for days",
   ];

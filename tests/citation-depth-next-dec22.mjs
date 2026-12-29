@@ -81,14 +81,25 @@ await test("cited 2 of 2 meets its pool floor, no retry", () => {
   assert.equal(p.target, 2);
 });
 
-await test("budget at the tail reserve blocks the retry and says so", () => {
-  const p = plan({ ledgerRemaining: S.SUBREQUEST_TAIL_RESERVE });
+await test("budget at the checker reserve blocks the retry and says so", () => {
+  // Wave three Lane C: the tail reserve no longer blocks, the
+  // race is capped at the legs above the checker seats. Only
+  // a ledger with no leg above those seats stands down.
+  const atTail = plan({ ledgerRemaining: S.SUBREQUEST_TAIL_RESERVE });
+  assert.equal(atTail.fire, true, JSON.stringify(atTail));
+  assert.equal(atTail.legCap, 2);
+  const p = plan({ ledgerRemaining: S.FACT_CHECK_SUBREQUEST_RESERVE + 1 });
   assert.equal(p.fire, false);
   assert.equal(p.reason, "budget");
 });
 
 await test("no time in the close window blocks the retry and says so", () => {
-  const p = plan({ msLeft: S.RETRY_RACE_CLOSE_MS });
+  // Wave three Lane C: msLeft prices the request clock, so a
+  // close that leaves the checker window standing fires, and
+  // only a request too spent for that close stands down.
+  const roomy = plan({ msLeft: 11000 });
+  assert.equal(roomy.fire, true, JSON.stringify(roomy));
+  const p = plan({ msLeft: 7000 });
   assert.equal(p.fire, false);
   assert.equal(p.reason, "no-time");
 });

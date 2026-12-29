@@ -44,13 +44,36 @@ function memRecord(cache, hit) {
 }
 
 async function d1Record(db, cache, hit, ledger = null) {
-  await ensureTable(db, ledger);
-  if (ledger) ledger.spendBinding("cache", 1);
   const col = hit ? "hits" : "misses";
-  await db.prepare(
+  const upsert = () => db.prepare(
     `INSERT INTO ai_cache_stats (cache, hits, misses, updated_at) VALUES (?, 0, 0, ?) ` +
       `ON CONFLICT(cache) DO UPDATE SET ${col} = ai_cache_stats.${col} + 1, updated_at = excluded.updated_at`
-  ).bind(cache, Date.now()).run();
+  ).bind(cache, Date.now());
+  /* Cold ensure folded into the record batch (2026-12-29,
+   * overhead choke): ensure plus upsert was 2 subrequests for
+   * telemetry. One db.batch carries the CREATE and the upsert as
+   * a single platform call. Warm isolates keep the single
+   * upsert. A batch failure falls back to ensure then upsert. */
+  if (!tableReady && typeof db.batch === "function") {
+    try {
+      if (ledger) ledger.spendBinding("cache", 1);
+      await db.batch([
+        db.prepare(
+          "CREATE TABLE IF NOT EXISTS ai_cache_stats (" +
+            "cache TEXT NOT NULL PRIMARY KEY, " +
+            "hits INTEGER NOT NULL DEFAULT 0, " +
+            "misses INTEGER NOT NULL DEFAULT 0, " +
+            "updated_at INTEGER NOT NULL)"
+        ),
+        upsert(),
+      ]);
+      tableReady = Promise.resolve(true);
+      return;
+    } catch { /* fall through to the ensure then upsert path */ }
+  }
+  await ensureTable(db, ledger);
+  if (ledger) ledger.spendBinding("cache", 1);
+  await upsert().run();
 }
 
 /** Record a cache lookup outcome. Never throws. */

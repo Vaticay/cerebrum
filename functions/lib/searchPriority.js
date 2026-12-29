@@ -51,8 +51,50 @@ export async function acquireSearchSlot(env, isPro, ledger = null) {
   const fallback = { allowed: true, priority: isPro ? "pro" : "standard", active: 0 };
   try {
     if (!env || !env.DB) return fallback;
-    await ensureSlotTable(env, ledger);
     const now = Date.now();
+    /* Cold ensure folded into the acquire batch (2026-12-29,
+     * overhead choke): ensure exec plus acquire was 2 of the 13
+     * subrequests spent before retrieval on every cold isolate.
+     * One db.batch carries the CREATE and the folded upsert as a
+     * single platform call, statements in order. Warm isolates
+     * keep the single prepared upsert below. Any batch failure
+     * falls through to the ensure plus folded path, so behavior
+     * never depends on the batch shape being available. */
+    if (!tableReady && typeof env.DB.batch === "function") {
+      try {
+        if (ledger) ledger.spendBinding("queue", 1);
+        const results = await env.DB.batch([
+          env.DB.prepare(
+            "CREATE TABLE IF NOT EXISTS search_slots (" +
+              "k TEXT PRIMARY KEY, " +
+              "n INTEGER NOT NULL DEFAULT 0, " +
+              "expires_at INTEGER NOT NULL DEFAULT 0)"
+          ),
+          env.DB.prepare(
+            "INSERT INTO search_slots (k, n, expires_at) VALUES ('active', 1, ?) " +
+            "ON CONFLICT(k) DO UPDATE SET " +
+            "n = (CASE WHEN search_slots.expires_at < ? THEN 0 ELSE search_slots.n END) + 1, " +
+            "expires_at = excluded.expires_at " +
+            "RETURNING n"
+          ).bind(now, now - STALE_SLOT_MS),
+        ]);
+        const rows = results && results[1] && results[1].results;
+        const activeCold = rows && rows[0] && typeof rows[0].n === "number" ? rows[0].n : null;
+        if (activeCold !== null) {
+          tableReady = Promise.resolve(true);
+          const capCold = isPro ? MAX_CONCURRENT_SEARCHES : MAX_CONCURRENT_SEARCHES - PRO_RESERVED_SLOTS;
+          if (activeCold > capCold) {
+            try {
+              if (ledger) ledger.spendBinding("queue", 1);
+              await env.DB.prepare("UPDATE search_slots SET n = MAX(n - 1, 0) WHERE k = 'active'").run();
+            } catch (cbErr) { console.error("[Cerebrum] searchPriority.js acquireSearchSlot: release on deny:", cbErr); }
+            return { allowed: false, priority: isPro ? "pro" : "standard", active: activeCold };
+          }
+          return { allowed: true, priority: isPro ? "pro" : "standard", active: activeCold };
+        }
+      } catch (cbErr) { console.error("[Cerebrum] searchPriority.js acquireSearchSlot: cold batch acquire:", cbErr); }
+    }
+    await ensureSlotTable(env, ledger);
     // One statement instead of three (2026-10-14, overhead audit:
     // the acquire was a stale reset UPDATE, an increment upsert,
     // and a count SELECT — three of the probe's four "queue"
@@ -200,6 +242,7 @@ export async function recordSlotDenial(env, ledger = null) {
     ).bind(day).run();
     if (ledger) ledger.spendBinding("queue", 1);
     const row = await env.DB.prepare("SELECT denials FROM search_denials WHERE day = ?").bind(day).first();
+    denialStatsCache = null;
     return (row && row.denials) || 1;
   } catch (cbErr) {
     console.error("[Cerebrum] searchPriority.js recordSlotDenial:", cbErr);
@@ -207,11 +250,24 @@ export async function recordSlotDenial(env, ledger = null) {
   }
 }
 
+/* Diag only stats, cached per isolate for five minutes
+ * (2026-12-29, overhead choke): every search paid a telemetry
+ * subrequest after retrieval to stamp queue denials into _diag,
+ * spending against synthesis and the tail for a number that moves
+ * at most when a denial is recorded. A denial recorded on this
+ * isolate clears the cache below, so the next read is fresh where
+ * it changed. */
+let denialStatsCache = null;
+const DENIAL_STATS_CACHE_MS = 5 * 60 * 1000;
+
 /** Today's + last-7-days denial counts. Never throws. */
 export async function getDenialStats(env, ledger = null) {
   const fallback = { today: 0, last7d: 0 };
   try {
     if (!env || !env.DB) return fallback;
+    if (denialStatsCache && Date.now() - denialStatsCache.at < DENIAL_STATS_CACHE_MS) {
+      return { ...denialStatsCache.stats };
+    }
     await ensureDenialTable(env, ledger);
     const weekAgo = utcDay(Date.now() - 6 * 86400000);
     if (ledger) ledger.spendBinding("telemetry", 1);
@@ -220,10 +276,12 @@ export async function getDenialStats(env, ledger = null) {
     ).bind(weekAgo).all();
     const rows = (r && r.results) || [];
     const today = utcDay(Date.now());
-    return {
+    const stats = {
       today: (rows.find((x) => x.day === today) || { denials: 0 }).denials || 0,
       last7d: rows.reduce((s, x) => s + (x.denials || 0), 0),
     };
+    denialStatsCache = { at: Date.now(), stats };
+    return { ...stats };
   } catch (cbErr) {
     console.error("[Cerebrum] searchPriority.js getDenialStats:", cbErr);
     return fallback;

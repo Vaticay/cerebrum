@@ -221,10 +221,30 @@ export async function checkRateLimitBatch(env, checks, ledger = null) {
     };
   });
   try {
-    await ensureTable(db, ledger);
+    /* Cold ensure folded into the read batch (2026-12-29, overhead
+     * choke): the ensure exec plus read batch plus write batch was
+     * 3 of the 13 subrequests spent before retrieval on every cold
+     * isolate. A db.batch runs its statements in order as one
+     * platform call, so the CREATE rides first in the read batch
+     * and the SELECTs see the table it made. Warm isolates skip
+     * the CREATE exactly as the ensure flag already let them. A
+     * batch failure still falls back to the sequential checks,
+     * whose ensure runs for itself. */
+    const cold = !tableReady;
     if (ledger) ledger.spendBinding("ratelimit", 1);
-    const readResults = await db.batch(items.map((it) =>
-      db.prepare("SELECT count FROM rate_limits WHERE k = ?").bind(it.dbKey)));
+    const readStmts = items.map((it) =>
+      db.prepare("SELECT count FROM rate_limits WHERE k = ?").bind(it.dbKey));
+    if (cold) {
+      readStmts.unshift(db.prepare(
+        "CREATE TABLE IF NOT EXISTS rate_limits (" +
+          "k TEXT PRIMARY KEY, " +
+          "count INTEGER NOT NULL, " +
+          "expires_at INTEGER NOT NULL)"
+      ));
+    }
+    const batchResults = await db.batch(readStmts);
+    if (cold) tableReady = Promise.resolve(true);
+    const readResults = cold ? batchResults.slice(1) : batchResults;
     let firstFailure = -1;
     const writes = [];
     for (let i = 0; i < items.length; i++) {

@@ -200,9 +200,13 @@ await test("rescue diagnostics stay counts and verdicts, never error text", () =
   });
   const text = JSON.stringify(out);
   assert.ok(!text.includes("secret body"), "provider error text rode into diagnostics");
-  assert.equal(out.bridgeTopic, null, "onion gained a bridge topic it does not have");
-  assert.equal(out.plainWhy, false, "onion read as a plain why question");
-  assert.ok(out.constraints.length >= 1, "onion literal constraints vanished from the record");
+  // Wave three Lane D: onion gained the bridge topic it
+  // was missing, plainWhy reads true, and the glued
+  // literal constraints drop with the drop on record.
+  assert.equal(out.bridgeTopic, "onion cry", "onion bridge topic missing from diagnostics");
+  assert.equal(out.plainWhy, true, "onion no longer reads as a plain why question");
+  assert.equal(out.constraints.length, 0, "onion glued constraints still stand");
+  assert.ok(out.plainWhyDroppedConstraints.length >= 1, "onion constraint drop vanished from the record");
   assert.equal(out.clientRetry, "accept-written");
   for (const trim of out.budgetTrims) assert.ok(trim.length <= 80, "unbounded trim string shipped");
 });

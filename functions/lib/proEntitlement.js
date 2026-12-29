@@ -242,6 +242,48 @@ export async function consumeStudentVerificationForUser(env, userId) {
 // ── Schema ────────────────────────────────────────────────────────────────
 
 let _proTablesEnsured = false;
+
+const PRO_SCHEMA_PROBE_SQL =
+  "SELECT name, sql FROM sqlite_master WHERE type = 'table' " +
+  "AND name IN ('pro_usage', 'stripe_events', 'student_verifications')";
+
+function proSchemaComplete(rows) {
+  const byName = new Map((rows || []).map((r) => [r && r.name, String((r && r.sql) || "")]));
+  const proSql = byName.get("pro_usage") || "";
+  return byName.has("pro_usage") && byName.has("stripe_events") &&
+    byName.has("student_verifications") &&
+    proSql.includes("doc_reads") && proSql.includes("flowcharts");
+}
+
+/* Schema probe and the caller's read in one batch (2026-12-29,
+ * overhead choke): probe plus usage read was 2 of the 13
+ * subrequests spent before retrieval on every cold isolate. One
+ * db.batch carries both as a single platform call. Returns the
+ * read rows, or null when the batch shape is unavailable or
+ * failed, so the caller runs the exact ensure then read sequence
+ * it ran before. An incomplete schema still runs the legacy
+ * ensure before returning, so no caller loses the tables the
+ * ensure promised; that cost lands only on a legacy schema. */
+async function probeAndRead(env, ledger, readStmt) {
+  if (_proTablesEnsured || !env || !env.DB || typeof env.DB.batch !== "function") return null;
+  try {
+    if (ledger) ledger.spendBinding("entitlement", 1);
+    const results = await env.DB.batch([
+      env.DB.prepare(PRO_SCHEMA_PROBE_SQL),
+      readStmt,
+    ]);
+    if (!Array.isArray(results) || results.length < 2 || !results[0] || !results[1]) return null;
+    if (proSchemaComplete(results[0].results)) {
+      _proTablesEnsured = true;
+    } else {
+      await ensureProTables(env, ledger);
+    }
+    return results[1].results || [];
+  } catch {
+    return null;
+  }
+}
+
 export async function ensureProTables(env, ledger = null) {
   if (_proTablesEnsured || !env || !env.DB) return;
   // Schema probe first (2026-10-14, overhead audit): the legacy
@@ -369,11 +411,17 @@ export async function getPeriodUsage(env, userId, ledger = null) {
   const zero = { ai_answers: 0, doc_reads: 0, flowcharts: 0 };
   if (!env || !env.DB || !userId) return zero;
   try {
-    await ensureProTables(env, ledger);
-    if (ledger) ledger.spendBinding("entitlement", 1);
-    const u = await env.DB.prepare(
+    const batched = await probeAndRead(env, ledger, env.DB.prepare(
       "SELECT ai_answers, doc_reads, flowcharts FROM pro_usage WHERE user_id = ? AND month = ?"
-    ).bind(userId, periodKey()).first();
+    ).bind(userId, periodKey()));
+    let u = batched ? (batched[0] || null) : null;
+    if (!batched) {
+      await ensureProTables(env, ledger);
+      if (ledger) ledger.spendBinding("entitlement", 1);
+      u = await env.DB.prepare(
+        "SELECT ai_answers, doc_reads, flowcharts FROM pro_usage WHERE user_id = ? AND month = ?"
+      ).bind(userId, periodKey()).first();
+    }
     return {
       ai_answers: (u && typeof u.ai_answers === "number") ? u.ai_answers : 0,
       doc_reads: (u && typeof u.doc_reads === "number") ? u.doc_reads : 0,
@@ -390,6 +438,10 @@ export function isProRow(row) {
 
 export async function getUserProRow(env, userId, ledger = null) {
   if (!env || !env.DB || !userId) return null;
+  const batched = await probeAndRead(env, ledger, env.DB.prepare(
+    "SELECT plan, pro_source, pro_interval, stripe_customer_id FROM users WHERE id = ?"
+  ).bind(userId));
+  if (batched) return batched[0] || null;
   await ensureProTables(env, ledger);
   try {
     if (ledger) ledger.spendBinding("entitlement", 1);
@@ -446,11 +498,17 @@ export async function resolveAiGate(env, sessionUser, anonId, ledger = null) {
     if (!anonId) return base;
     let anonUsed = 0;
     try {
-      await ensureProTables(env, ledger);
-      if (ledger) ledger.spendBinding("entitlement", 1);
-      const u = await env.DB.prepare(
+      const batched = await probeAndRead(env, ledger, env.DB.prepare(
         "SELECT ai_answers FROM pro_usage WHERE user_id = ? AND month = ?"
-      ).bind(anonId, periodKey()).first();
+      ).bind(anonId, periodKey()));
+      let u = batched ? (batched[0] || null) : null;
+      if (!batched) {
+        await ensureProTables(env, ledger);
+        if (ledger) ledger.spendBinding("entitlement", 1);
+        u = await env.DB.prepare(
+          "SELECT ai_answers FROM pro_usage WHERE user_id = ? AND month = ?"
+        ).bind(anonId, periodKey()).first();
+      }
       anonUsed = u && typeof u.ai_answers === "number" ? u.ai_answers : 0;
     } catch {
       anonUsed = 0;
@@ -475,11 +533,17 @@ export async function resolveAiGate(env, sessionUser, anonId, ledger = null) {
   const lite = isLiteRow(row);
   let used = 0;
   try {
-    await ensureProTables(env, ledger);
-    if (ledger) ledger.spendBinding("entitlement", 1);
-    const u = await env.DB.prepare(
+    const batched = await probeAndRead(env, ledger, env.DB.prepare(
       "SELECT ai_answers FROM pro_usage WHERE user_id = ? AND month = ?"
-    ).bind(sessionUser.id, periodKey()).first();
+    ).bind(sessionUser.id, periodKey()));
+    let u = batched ? (batched[0] || null) : null;
+    if (!batched) {
+      await ensureProTables(env, ledger);
+      if (ledger) ledger.spendBinding("entitlement", 1);
+      u = await env.DB.prepare(
+        "SELECT ai_answers FROM pro_usage WHERE user_id = ? AND month = ?"
+      ).bind(sessionUser.id, periodKey()).first();
+    }
     used = u && typeof u.ai_answers === "number" ? u.ai_answers : 0;
   } catch {
     used = 0;

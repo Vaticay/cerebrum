@@ -631,7 +631,16 @@ export function waveLegAllowance(remaining, waveCost, opts = {}) {
   const cost = Math.max(0, Math.floor(Number(waveCost) || 0));
   if (!opts.keepTailReserve || !opts.factCheckOn) return Math.min(cost, left);
   if (opts.draftInHand) {
-    return Math.min(cost, Math.max(0, left - FACT_CHECK_SUBREQUEST_RESERVE));
+    // Depth seat (2026-12-29, wave three Lane C): a post winner
+    // polish retry may not spend the last leg above the checker
+    // reserve. That leg belongs to the citation depth retry,
+    // which is how a one source draft reaches two sources
+    // before the check. Live eyes popcorn spicy all stood the
+    // depth retry down on budget after earlier retries spent
+    // the ledger to the tail reserve.
+    const reserve = FACT_CHECK_SUBREQUEST_RESERVE
+      + (opts.reserveDepthSeat ? 1 : 0);
+    return Math.min(cost, Math.max(0, left - reserve));
   }
   return Math.min(cost, factCheckRescueAllowance(left, true));
 }
@@ -679,7 +688,16 @@ export function postWinnerAccountingAffordable(remaining, factCheckOn) {
  * that could have landed. The stage deadline still bounds
  * every tier; the cap is the stage minus assembly room. */
 export const FACT_CHECK_TIER_CAP_MS = 5500;
-export const FACT_CHECK_HEDGE_MS = 500;
+/* Seats start together (2026-12-29, wave three Lane C, eyes
+ * and toast specimens): the 500 ms hedge never saved a seat,
+ * because no landed verdict in the live traces arrived inside
+ * it, and it stole cap from every later seat. Mistral capped
+ * at 4001 and openrouter at 3501 against gemini at 4500, and
+ * all three timed out or returned unparseable. The seats are
+ * already reserved in the ledger before the race, so starting
+ * them together spends nothing extra and each seat keeps the
+ * full race cap. */
+export const FACT_CHECK_HEDGE_MS = 0;
 
 /* RACE SEATS AND THE REST WINDOW (2026-12-22, next9 lane C).
  * Live traces across the next8 batch and this lane probes:
@@ -1925,6 +1943,12 @@ export function createSubrequestLedger(limit = SUBREQUEST_LIMIT) {
    * reading retrievalSpent against the ceiling as if the
    * difference were room remaining. Null until the phase opens. */
   let usedBeforeRetrieval = null;
+  /* The stage breakdown of that overhead, captured at the same
+   * moment (2026-12-29, overhead choke). Final byStage mixes
+   * before and after spends under one label, queue release and
+   * late cache writes beside the overhead units, so the choke
+   * could not be read off the shipped ledger alone. */
+  let overheadByStage = null;
   const inRetrievalPhase = () => phaseDepth > 0;
   /* Validation phase state (see SUBREQUEST_VALIDATION_ALLOWANCE):
    * validationDepth > 0 while the handler's validation block
@@ -2063,7 +2087,10 @@ export function createSubrequestLedger(limit = SUBREQUEST_LIMIT) {
      * gather could never close an outer gather's phase early);
      * the phase total is cumulative and never resets mid request. */
     beginRetrievalPhase() {
-      if (usedBeforeRetrieval === null) usedBeforeRetrieval = usedCount;
+      if (usedBeforeRetrieval === null) {
+        usedBeforeRetrieval = usedCount;
+        overheadByStage = { ...byStage };
+      }
       phaseDepth++;
     },
     endRetrievalPhase() { if (phaseDepth > 0) phaseDepth--; },
@@ -2160,6 +2187,7 @@ export function createSubrequestLedger(limit = SUBREQUEST_LIMIT) {
         snap.retrievalAllowance = retrievalCeiling;
         snap.retrievalCeiling = retrievalCeiling;
         snap.usedBeforeRetrieval = usedBeforeRetrieval === null ? 0 : usedBeforeRetrieval;
+        snap.overheadByStage = overheadByStage ? { ...overheadByStage } : {};
         snap.retrievalHeadroom = Math.max(0, retrievalCeiling - usedCount);
         snap.retrievalRefused = retrievalRefused;
       }
@@ -2325,6 +2353,9 @@ export function publicLedgerSnapshot(ledger) {
     view.retrievalAllowance = snap.retrievalAllowance;
     if (typeof snap.retrievalCeiling === "number") view.retrievalCeiling = snap.retrievalCeiling;
     if (typeof snap.usedBeforeRetrieval === "number") view.usedBeforeRetrieval = snap.usedBeforeRetrieval;
+    if (snap.overheadByStage && typeof snap.overheadByStage === "object") {
+      view.overheadByStage = { ...snap.overheadByStage };
+    }
     if (typeof snap.retrievalHeadroom === "number") view.retrievalHeadroom = snap.retrievalHeadroom;
     view.retrievalRefused = snap.retrievalRefused;
   }
@@ -2409,6 +2440,34 @@ export const FANOUT_PRIORITY_NAMES = ["pubmed", "europePMC", "openAlex", "openAl
  * draw the bridge query never reached a funded carrier while
  * the tail and the sweep spent the allowance around it. */
 export const BRIDGE_FANOUT_PRIORITY_NAMES = ["pubmed", "crossref", "europePMC", "openAlex", "openAlexCommon"];
+/* Plain mechanism scheduling order (2026-12-29, answers
+ * wave three, Lane B). A rung carrying a focused bridge
+ * query used to fund the five bridge carriers first and
+ * then the roster in list order, so at the live headroom
+ * of 9 the funded tail was arxiv, semanticScholar, doaj
+ * and biorxiv while plos, CORE, BASE, pmcFullText,
+ * openAire and preprints were not searched on every plain
+ * mechanism probe. On those ten probes arxiv, doaj and
+ * biorxiv answered zero every time they fired. The whole
+ * roster now schedules by expected yield for a plain
+ * mechanism topic: the biomedical indexes and the broad
+ * scholarly indexes that carry the bridge string first,
+ * then the open access and full text sources that hold
+ * physiology and food science papers, then the general
+ * aggregators, and the preprint and physics indexes last,
+ * where an everyday mechanism paper rarely lives. The
+ * order only decides who funds inside the headroom that
+ * exists. Sources past the headroom record not searched
+ * with the reason below, and every extra grant of
+ * headroom, from overhead cuts or a warm isolate,
+ * searches one more source in this order. */
+export const PLAIN_MECHANISM_FANOUT_ORDER = [
+  "pubmed", "crossref", "europePMC", "openAlex", "semanticScholar",
+  "plos", "pmcFullText", "CORE", "openAire", "doaj", "BASE",
+  "biorxiv", "preprints", "arxiv",
+];
+export const FANOUT_NOT_FUNDED_REASON =
+  "retrieval headroom spent on higher yield sources first";
 /* planFanoutFunding(names, available, opts): price the whole
  * fanout before any fetcher fires, then fund first calls in
  * priority order until the available budget is spent. Priority
@@ -2431,7 +2490,7 @@ export function planFanoutFunding(names, available, opts = {}) {
   const totalCost = list.reduce((n, name) => n + fanoutPairCost(name), 0);
   const budget = available === null || available === undefined ? NaN : Number(available);
   if (!Number.isFinite(budget)) {
-    return { funded: list.slice(), notFunded: [], fundedCost: list.length, totalCost, priorityOrder: list.slice() };
+    return { funded: list.slice(), notFunded: [], fundedCost: list.length, totalCost, priorityOrder: list.slice(), notFundedReason: null };
   }
   const cap = Math.max(0, Math.floor(budget));
   const wantPriority = !!(opts && (opts.prioritizeTrio || opts.clinical));
@@ -2463,7 +2522,10 @@ export function planFanoutFunding(names, available, opts = {}) {
       notFunded.push(name);
     }
   }
-  return { funded, notFunded, fundedCost, totalCost, priorityOrder };
+  return {
+    funded, notFunded, fundedCost, totalCost, priorityOrder,
+    notFundedReason: notFunded.length ? FANOUT_NOT_FUNDED_REASON : null,
+  };
 }
 /* The retrieval headroom a rung may price against, read off a
  * ledger of either the current shape (retrievalHeadroom) or an
@@ -3964,7 +4026,23 @@ export function isNonLiterature(p) {
 // why questions, follow up resolver and queue, client
 // retries assembled payloads instead of landing them.
 // Warm rows stop serving. Old rows orphaned, never deleted.
-const CACHE_SCHEMA_VERSION = "v65";
+// v65 (2026-12-29, answers next): paraphrase bridge matching,
+// judging query follows the thread, zero citable rescue yield,
+// one paper pinned rescue, claim check span buckets.
+// v66 (2026-12-29, overhead choke): cold ensures fold into the
+// batches after them, cache telemetry defers to the finally,
+// the resolver leg skips fresh plain questions, so retrieval
+// headroom grows and cited sets change. Warm rows stop
+// serving. Old rows orphaned, never deleted.
+// v66 (2026-12-29, answers wave three, Lane B): bridge
+// carriers fund inside rung one, Europe PMC carries the
+// bridge string there, the raw question rescues bridges
+// the surface form loses, and plain mechanism topics
+// schedule the roster by expected yield, so gathered
+// pools and cited sets change. Warm rows stop serving.
+// Coordinator note: one bump covers the wave if another
+// lane bumps.
+const CACHE_SCHEMA_VERSION = "v66";
 
 // The canonical scholarly source list's display names, comma
 // joined, derived from functions/lib/product.js (2026-10-14,
@@ -7617,7 +7695,25 @@ export function focusedPhraseBridgeQuery(query, dynLookup) {
 export function focusedBridgeForFanout(opts) {
   const o = opts || {};
   if (!o.useBoolean || o.orgQuoted || o.constraintSlots) return null;
-  return focusedPhraseBridgeQuery(o.surfaceQuery, o.dynLookup);
+  const surfaceBridge = focusedPhraseBridgeQuery(o.surfaceQuery, o.dynLookup);
+  if (surfaceBridge) return surfaceBridge;
+  /* Raw question rescue (2026-12-29, answers wave three,
+   * Lane B). The surface form drops the why shape and the
+   * scene words the paraphrase matcher reads, so onion
+   * cry cut them and sky blue during day resolved no
+   * bridge in rung one while the raw questions resolve
+   * lachrymatory factor and Rayleigh scattering. The
+   * bridge then lived only in a fallback round that
+   * trims at headroom zero, or nowhere. The raw question
+   * is read second, only when the surface form found
+   * nothing, so every bridge that already fired keeps
+   * its exact string. The guards above stand unchanged:
+   * an organism anchor, a stated slot, or a loosening
+   * rung still stands the string down. */
+  if (o.rawQuery && o.rawQuery !== o.surfaceQuery) {
+    return focusedPhraseBridgeQuery(o.rawQuery, o.dynLookup);
+  }
+  return null;
 }
 
 /* Minimum results guarantee candidates (2026-12-22, late moon
@@ -12599,7 +12695,9 @@ const BRIDGE_MECHANISM_TOPICS = [
   {
     name: "hiccups eating",
     phrases: ["hiccups after eating", "hiccups when i eat",
-      "hiccups when eating", "get hiccups after"],
+      "hiccups when eating", "get hiccups after",
+      "hiccuping after", "hiccuping when", "get the hiccups",
+      "start hiccuping"],
     facets: [
       /\b(gastric distension|stomach (stretches|stretching|distension)|swallowed air)\b/,
       /\b(vagus|phrenic)\b/,
@@ -12667,7 +12765,9 @@ const BRIDGE_MECHANISM_TOPICS = [
     name: "legs shake workout",
     phrases: ["legs shake after", "legs shaking after workout",
       "muscles shake when i exercise",
-      "muscles shake after exercise"],
+      "muscles shake after exercise", "legs wobble after",
+      "legs tremble after", "muscles tremble after",
+      "muscles shake after"],
     facets: [
       /\b(muscle fatigue|fatigued muscle|neuromuscular fatigue)\b/,
       /\b(motor units?|motor unit discharge)\b/,
@@ -12719,6 +12819,45 @@ const BRIDGE_MECHANISM_TOPICS = [
       /\b(slow wave|sleep onset|lightens.*sleep)\b/,
     ],
     off: /\b(energy drink consumption|medical students|prevalence, attitudes|sundown syndrome|bruxism|long distance drivers|examination)\b/,
+  },
+  // Answers wave three Lane D: onion and sky had curated
+  // concept groups but no bridge topic, so no shelf order,
+  // no dodge verdict, and plainWhy read false on both live
+  // shapes. Onion gathered one paper and emptied. Sky cited
+  // twilight and blue sky policy papers beside one Rayleigh
+  // paper. Same structure as every topic above.
+  {
+    name: "onion cry",
+    phrases: ["onions make you cry", "onion make my eyes",
+      "onions make my eyes", "onions makes my eyes",
+      "eyes watering after cutting", "cutting up an onion",
+      "eyes water when cutting onions",
+      "cry when you cut onions", "eyes sting when cutting onions",
+      "chopping onions makes", "slicing onions makes"],
+    steps: "For this question the mechanism chain to teach first, in order and only where the papers carry each step, is cutting rupturing onion cells, enzymes meeting sulfur precursors they were kept apart from, syn propanethial s oxide forming and escaping as a volatile lachrymatory factor, the gas reaching corneal trigeminal endings, and reflex tearing flushing the irritant away. A step no paper carries is named as missing after the steps the papers do carry, never invented and never led with.",
+    facets: [
+      /\b(lachrymatory factor|lachrymator|syn propanethial|propanethial s oxide)\b/,
+      /\b(alliinase|cell rupture|cells rupture|ruptured cells|enzymes? meet|sulfur precursors?)\b/,
+      /\b(corneal trigeminal|corneal sensory|trigeminal endings|ocular surface)\b/,
+      /\b(reflex tearing|lacrimation|tear production|tearing flush)\b/,
+      /\b(lacrimal gland|flush\w* the irritant|volatile irritant)\b/,
+    ],
+    off: /\b(price volatility|household demand|urban markets|retail margins|fungicide|cultivar|storage losses|quercetin supplement)\b/,
+  },
+  {
+    name: "sky blue",
+    phrases: ["sky is blue", "sky looks blue", "sky appear blue",
+      "sky appears blue", "daytime sky blue", "sky blue during",
+      "sky blue when", "sky look blue"],
+    steps: "For this question the mechanism chain to teach first, in order and only where the papers carry each step, is sunlight entering air, air molecules scattering short blue wavelengths far more strongly than red, scattered blue light reaching the eye from every direction, and ozone absorption trimming part of the spectrum. A step no paper carries is named as missing after the steps the papers do carry, never invented and never led with.",
+    facets: [
+      /\b(rayleigh scattering|rayleigh theory)\b/,
+      /\b(molecular scattering|scatter\w* (short |blue )?wavelengths|short blue wavelengths)\b/,
+      /\b(inverse fourth|fourth power of wavelength)\b/,
+      /\b(ozone absorption|chappuis band)\b/,
+      /\b(scattered blue light|sky appear\w* blue|daytime sky)\b/,
+    ],
+    off: /\b(blue sky defense|blue sky action|policy driven|particulate|cardiovascular health|outdoor activity|beijing|galax\w*|exoplanet)\b/,
   },
 ];
 
@@ -12833,6 +12972,73 @@ export function orderShelfForBridgeMechanism(shelf, gatedPool, query) {
     return ordered.filter((p) => !bridgeMechanismOffClass(p, query));
   }
   return ordered;
+}
+
+/* Mechanism shelf rescue (answers wave three Lane D,
+ * hiccups and legs specimens): the mechanism papers
+ * gathered, then the quality floor classed them weak
+ * because they write in field words, and the shelf kept
+ * case reports and collisions. Shelf ordering downstream
+ * can only rank papers that reached the shelf. A stranded
+ * gathered paper carrying at least three bridge facets
+ * and no off class title, or at least two field name hits
+ * on a curated phrase question, enters the shelf here:
+ * it displaces the lowest scoring off class shelf paper,
+ * else grows the shelf inside its limit, else displaces
+ * the lowest scoring shelf paper under two facets. Up to
+ * three rescues. Downstream gates judge rescued papers
+ * exactly like any shelf member. No bridge topic and no
+ * curated phrase group returns the shelf untouched. */
+export function rescueMechanismShelfPapers(shelf, pool, query, limit = 25) {
+  const list = Array.isArray(shelf) ? shelf.slice() : [];
+  const gathered = Array.isArray(pool) ? pool : [];
+  if (gathered.length === 0) return list;
+  const topic = bridgeMechanismTopic(query);
+  let phraseEntries = [];
+  if (!topic) {
+    try { phraseEntries = curatedPhraseGroupsInQuestion(query); } catch { phraseEntries = []; }
+    if (phraseEntries.length === 0) return list;
+  }
+  const keyOf = (paper) => {
+    try {
+      const keys = paperDedupeKeys(paper);
+      if (keys && keys.length) return keys[0];
+    } catch { /* title key below */ }
+    return String((paper && paper.title) || "").toLowerCase().trim();
+  };
+  const strength = (paper) => topic
+    ? bridgeMechanismFacets(paper, query)
+    : phraseFieldNameHits(paper, query);
+  const threshold = topic ? 3 : 2;
+  const inShelf = new Set(list.map(keyOf));
+  const stranded = gathered
+    .filter((paper) => paper && paper.title && !inShelf.has(keyOf(paper)))
+    .filter((paper) => String(usableAbstract(paper) || paper.abstract || "").trim().length > 0)
+    .filter((paper) => !(topic && bridgeMechanismOffClass(paper, query)))
+    .filter((paper) => strength(paper) >= threshold)
+    .sort((a, b) => (strength(b) - strength(a))
+      || ((b.score || 0) - (a.score || 0)))
+    .slice(0, 3);
+  for (const paper of stranded) {
+    let worstIdx = -1;
+    let worstScore = Infinity;
+    list.forEach((entry, i) => {
+      const off = topic && bridgeMechanismOffClass(entry, query);
+      if (off && (entry.score || 0) < worstScore) {
+        worstScore = entry.score || 0; worstIdx = i;
+      }
+    });
+    if (worstIdx >= 0) { list[worstIdx] = { ...paper, mechanismRescued: true }; continue; }
+    if (list.length < limit) { list.push({ ...paper, mechanismRescued: true }); continue; }
+    worstIdx = -1; worstScore = Infinity;
+    list.forEach((entry, i) => {
+      if (strength(entry) < 2 && (entry.score || 0) < worstScore) {
+        worstScore = entry.score || 0; worstIdx = i;
+      }
+    });
+    if (worstIdx >= 0) list[worstIdx] = { ...paper, mechanismRescued: true };
+  }
+  return list;
 }
 
 /* Phrase mechanism shelf order (2026-12-29, Lane B).
@@ -12969,7 +13175,7 @@ export function isMechanismTeachQuery(query) {
 // sentence shape, the retrieved papers focus instead on,
 // is the same dodge in its other wording.
 const MECHANISM_ADMISSION_OPEN_RE =
-  /\b(?:retrieved (?:papers|sources|source materials?|studies)|source materials?|papers (?:retrieved|here|below)|studies (?:retrieved|here))\b[^.]{0,160}\b(?:do(?:es)? not|did not|not directly|discuss\w*|address\w*|cover\w*|study|studies|measure\w*|examine\w*|detail\w*|describe\w*|explain\w*)\b|\bdo(?:es)? not (?:directly )?(?:explain|measure|address|answer|examine|study|cover|detail|describe)\b|\bnot directly (?:explain\w*|measur\w*|address\w*|answer\w*|examin\w*|studi\w*|detail\w*|describ\w*)\b|\b(?:retrieved )?(?:papers|sources|studies) focus instead\b|\bi could not find\b[^.]{0,80}\b(?:explanation|mechanism|answer)\b/i;
+  /\b(?:evidence|papers|studies|research) points? to (?:no|yes)\b[^.]{0,100}\b(?:does not|do not|not settle|unsettled|inconclusive)\b|\bdoes not settle (?:the|this) question\b|\b(?:retrieved (?:papers|sources|source materials?|studies)|source materials?|papers (?:retrieved|here|below)|studies (?:retrieved|here))\b[^.]{0,160}\b(?:do(?:es)? not|did not|not directly|discuss\w*|address\w*|cover\w*|study|studies|measure\w*|examine\w*|detail\w*|describe\w*|explain\w*)\b|\bdo(?:es)? not (?:directly )?(?:explain|measure|address|answer|examine|study|cover|detail|describe)\b|\bnot directly (?:explain\w*|measur\w*|address\w*|answer\w*|examin\w*|studi\w*|detail\w*|describ\w*)\b|\b(?:retrieved )?(?:papers|sources|studies) focus instead\b|\bi could not find\b[^.]{0,80}\b(?:explanation|mechanism|answer)\b/i;
 
 export function mechanismTeachVerdict(answer, query, papers) {
   const entry = bridgeMechanismEntry(query);
@@ -17897,9 +18103,9 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
       const control = { controller: new AbortController(), superseded: false, finished: false, startedAt: Date.now(), abortWorkers: null };
       controls.set(def, control);
       inFlight++;
-      if (nextIdx < raceDefs.length) {
-        hedgeTimer = setTimeout(startNext, FACT_CHECK_HEDGE_MS);
-      }
+      // Seats start together (wave three Lane C): the next seat
+      // starts now, not after a hedge that only cut its cap.
+      if (nextIdx < raceDefs.length) startNext();
       runTier(def, control, { race: true }).then((result) => {
         control.finished = true;
         inFlight--;
@@ -20816,20 +21022,48 @@ export function stageHealthDegraded(stageHealth) {
  * pool never fires: no retry can cite a second source the
  * shelf does not hold. Pure, so the eligibility is pinned
  * apart from the race it gates. */
-export function citationDepthRetryPlan({ citedBefore, evidenceCount, stageHealth, ledgerRemaining, msLeft } = {}) {
+export function citationDepthRetryPlan({ citedBefore, evidenceCount, stageHealth, ledgerRemaining, msLeft, factCheckOn } = {}) {
   const cited = Number.isFinite(citedBefore) ? Math.max(0, Math.floor(citedBefore)) : 0;
   const pool = Number.isFinite(evidenceCount) ? Math.max(0, Math.floor(evidenceCount)) : 0;
   const target = Math.min(3, pool);
-  const base = { fire: false, target, acceptMin: cited + 1, reason: null };
+  const checkOn = factCheckOn !== false;
+  // Budget and time price the seats that must survive this
+  // retry, not the whole tail (2026-12-29, wave three Lane C,
+  // eyes popcorn spicy dosage specimens). The old budget gate
+  // stood down at the six unit tail reserve, so a depth retry
+  // with two legs standing above the three checker seats never
+  // fired, and all three shipped one cited source. The race is
+  // now capped at the legs above the checker reserve, at most
+  // three, so the checker seats and metering stand and only tail
+  // bookkeeping yields. The old time gate priced the synthesis
+  // deadline, which already holds the checker window back, so
+  // dosage stood down on no time with a real close standing.
+  // The close now prices the request clock through
+  // retryCloseWindowMs, the citation repair arithmetic: the
+  // checker window and the assembly reserve survive the race.
+  // One tail unit stays for quota metering after the check:
+  // spending it made the metering grant refuse and the record
+  // ledger disagree with the response ledger on the rich
+  // scenario in the subrequest budget suite.
+  const reserve = checkOn ? FACT_CHECK_SUBREQUEST_RESERVE + 1 : 0;
+  const legCap = Number.isFinite(ledgerRemaining)
+    ? Math.max(0, Math.min(3, Math.floor(ledgerRemaining) - reserve))
+    : 2;
+  const closeMs = Number.isFinite(msLeft)
+    ? retryCloseWindowMs(msLeft, checkOn)
+    : RETRY_RACE_CLOSE_MS;
+  const base = { fire: false, target, acceptMin: cited + 1, reason: null, legCap, closeMs };
   if (pool < 2 || cited < 1) return { ...base, reason: "pool-thin" };
   if (cited >= target) return { ...base, reason: "already-depth" };
   const retrievalFailed = Array.isArray(stageHealth)
     && stageHealth.some((s) => s && s.name === "retrieval" && s.ok === false);
   if (retrievalFailed) return { ...base, reason: "degraded" };
-  if (Number.isFinite(ledgerRemaining) && ledgerRemaining <= SUBREQUEST_TAIL_RESERVE) {
+  if (Number.isFinite(ledgerRemaining) && legCap < 1) {
     return { ...base, reason: "budget" };
   }
-  if (Number.isFinite(msLeft) && msLeft <= RETRY_RACE_CLOSE_MS) {
+  if (Number.isFinite(msLeft)
+      && (closeMs < MIN_RETRY_CLOSE_MS
+        || msLeft - closeMs < CITATION_RETRY_ASSEMBLY_RESERVE_MS)) {
     return { ...base, reason: "no-time" };
   }
   return { ...base, fire: true };
@@ -21733,8 +21967,23 @@ export function bindClaimToPaper(claim, paper) {
     return { status: "unjudgeable", reasons: ["the claim is too short to judge"], facets: {} };
   }
   const srcWords = new Set(claimContentWords(srcText));
+  // Inflection is not a different claim (2026-12-29, wave
+  // three Lane C, popcorn shape): gelatinizing against
+  // gelatinisation, ruptures against rupture, hulls against
+  // hull read as one shared word and the marker died on
+  // grammar alone, leaving the mechanism sentence uncited.
+  // Shared counting reads a light stem on both sides, with
+  // the derivational endings the field words carry folded to
+  // their root. The grounding bar itself is unchanged, and a
+  // claim about another subject still shares nothing.
+  const bindStem = (w) => paraphraseStem(String(w || "")
+    .replace(/(isation|ization|ising|izing|ised|ized|ises|izes|ise|ize)$/, "")
+    .replace(/(ation|ition)$/, ""));
+  const srcStems = new Set([...srcWords].map(bindStem));
   let shared = 0;
-  for (const w of contentSet) if (srcWords.has(w)) shared++;
+  for (const w of contentSet) {
+    if (srcWords.has(w) || srcStems.has(bindStem(w))) shared++;
+  }
   const ratio = contentSet.size ? shared / contentSet.size : 0;
   const reasons = [];
   let contradicted = false;
@@ -26907,7 +27156,28 @@ export function quoteIsVerbatimInAbstract(quote, paper) {
   if (!q) return false;
   const abstract = normalizeQuoteText(paper && paper.abstract);
   if (!abstract) return false;
-  return abstract.includes(q);
+  if (abstract.includes(q)) return true;
+  // Ellipsis joined fragments (2026-12-29, wave three Lane C,
+  // soda specimen): the checker quoted two verbatim spans of
+  // the abstract joined by an ellipsis, the joined string is
+  // no substring of anything, and the landed verdict left
+  // every count as unattributed, so the panel read checked 0.
+  // Each fragment must still stand verbatim in the abstract,
+  // in order, and carry real words. A fabricated fragment or
+  // a reordered pair still fails. Nothing is paraphrased into
+  // evidence here.
+  const fragments = q.split(/\.\.\.|…/)
+    .map((f) => f.trim().replace(/^[\"“”']+|[\"“”']+$/g, "").trim())
+    .filter(Boolean);
+  if (fragments.length < 2) return false;
+  let at = 0;
+  for (const fragment of fragments) {
+    if (fragment.split(/\s+/).filter(Boolean).length < 2) return false;
+    const found = abstract.indexOf(fragment, at);
+    if (found === -1) return false;
+    at = found + fragment.length;
+  }
+  return true;
 }
 
 /* The citation markers on the claim's own sentence in the
@@ -28470,6 +28740,9 @@ function recordDatabasesOf(raw) {
     // byte identical.
     const notSearched = Number(o.notSearched);
     if (Number.isFinite(notSearched) && notSearched > 0) entry.notSearched = Math.floor(notSearched);
+    if (entry.notSearched && typeof o.notSearchedReason === "string" && o.notSearchedReason) {
+      entry.notSearchedReason = o.notSearchedReason.slice(0, 120);
+    }
     const attempts = Number(o.attempts);
     if (Number.isFinite(attempts) && attempts > 0) entry.attempts = Math.floor(attempts);
     if (o.budgetStopped === true) entry.budgetStopped = true;
@@ -29253,6 +29526,12 @@ export function buildSearchRecord(input) {
                 .map(([k, v]) => [String(k).slice(0, 60), v]))
             : {},
           refused: Number.isFinite(ledgerRaw.refused) ? ledgerRaw.refused : 0,
+          // The total refusal count rides too (2026-12-29, wave
+          // three Lane C): the whitelist dropped it, so a run
+          // whose ledger refused a grant shipped a response
+          // ledger and a record ledger that disagreed.
+          ...(Number.isFinite(ledgerRaw.totalRefused)
+            ? { totalRefused: ledgerRaw.totalRefused } : {}),
           ...(Number.isFinite(ledgerRaw.retrievalSpent)
             ? {
                 retrievalSpent: ledgerRaw.retrievalSpent,
@@ -29261,6 +29540,11 @@ export function buildSearchRecord(input) {
                   ? { retrievalCeiling: ledgerRaw.retrievalCeiling } : {}),
                 ...(Number.isFinite(ledgerRaw.usedBeforeRetrieval)
                   ? { usedBeforeRetrieval: ledgerRaw.usedBeforeRetrieval } : {}),
+                ...(ledgerRaw.overheadByStage && typeof ledgerRaw.overheadByStage === "object"
+                  ? { overheadByStage: Object.fromEntries(Object.entries(ledgerRaw.overheadByStage)
+                      .filter(([, v]) => Number.isFinite(v))
+                      .map(([k, v]) => [String(k).slice(0, 60), v])) }
+                  : {}),
                 ...(Number.isFinite(ledgerRaw.retrievalHeadroom)
                   ? { retrievalHeadroom: ledgerRaw.retrievalHeadroom } : {}),
                 retrievalRefused: Number.isFinite(ledgerRaw.retrievalRefused) ? ledgerRaw.retrievalRefused : null,
@@ -29531,6 +29815,8 @@ export function buildSearchRecord(input) {
             status: String((s && s.status) || "").slice(0, 20),
             count: Number.isFinite(s && s.count) ? Math.max(0, Math.floor(s.count)) : 0,
             ...(s && s.notSearched ? { notSearched: true } : {}),
+            ...(s && s.notSearched && typeof s.notSearchedReason === "string" && s.notSearchedReason
+              ? { notSearchedReason: s.notSearchedReason.slice(0, 120) } : {}),
             ...(s && typeof s.error === "string" && s.error ? { error: s.error.slice(0, 120) } : {}),
           })).filter((s) => s.source),
         })).filter((r) => r.perSource.length > 0);
@@ -32547,7 +32833,7 @@ export function planPinnedSynthesisRetry({ evidenceCount = 0, msLeftMs = 0, fact
   return { fire: true, closeMs, reason: "good shelf papers pinned on a small prompt" };
 }
 
-export function buildPinnedSynthesisRetryMessages({ query = "", papers = [] } = {}) {
+export function buildPinnedSynthesisRetryMessages({ query = "", searchQuery = "", papers = [] } = {}) {
   const list = Array.isArray(papers) ? papers : [];
   const pinned = pinnedShelfIndices(list, query);
   const blocks = pinned.map((idx) => {
@@ -32557,7 +32843,7 @@ export function buildPinnedSynthesisRetryMessages({ query = "", papers = [] } = 
       + " (" + (paper.journal || "journal not named") + ", " + (paper.year || "year not named") + ")\n"
       + "Abstract: " + abstract;
   });
-  const steps = bridgeMechanismSteps(query);
+  const steps = bridgeMechanismSteps(searchQuery || query);
   const citeRule = pinned.length >= 2
     ? "Cite at least two different papers inline as [n] after the claims they support. "
     : "Cite the pinned paper inline as [n] after every claim it supports, and keep every claim inside what that one paper shows. ";
@@ -32573,9 +32859,12 @@ export function buildPinnedSynthesisRetryMessages({ query = "", papers = [] } = 
       + "Never claim the research as your own. Expand an abbreviation the first time you use it." },
     { role: "user", content:
       "Pinned papers:\n\n" + blocks.join("\n\n")
-      + "\n\nQuestion: " + String(query || "")
+      + "\n\nQuestion: " + String(searchQuery || query || "")
+      + (searchQuery && query && searchQuery !== query
+        ? "\nAsked as: " + String(query) : "")
       + (steps ? "\n\n" + steps : "")
-      + (doseSafetyLineFor(query) ? "\n\n" + doseSafetyLineFor(query) : "")
+      + (doseSafetyLineFor(query, searchQuery)
+        ? "\n\n" + doseSafetyLineFor(query, searchQuery) : "")
       + "\n\nWrite exactly two sections. First ## The short answer with the mechanism in plain words and citations. "
       + "Then ## What the papers show with the supporting detail, cited the same way. "
       + citeClose },
@@ -32714,6 +33003,25 @@ export function doseSafetyLineFor(query, searchQuery = "") {
     + "much to take, and do not turn a studied dose into a personal directive.";
 }
 
+/* DOSE DEPTH RESCUE PLAN (answers wave three Lane D,
+ * dosage specimen): the draft cited two, the depth retry
+ * stood down on time, the claim check removed one cited
+ * claim, and the answer shipped cited one over twelve
+ * evidence papers. The final cited floor only rescued
+ * zero. On a dose shape, one cited source over a shelf
+ * holding a second paper gets the pinned rewrite after
+ * the checker, accepted only at two cited sources. A
+ * failed rescue keeps the honest single source answer. */
+export function doseDepthRescuePlan({ query = "", searchQuery = "",
+  citedCount = 0, evidenceCount = 0, pinnedAttempted = false } = {}) {
+  const base = { fire: false, acceptMin: 2, reason: null };
+  if (!doseSafetyLineFor(query, searchQuery)) return { ...base, reason: "not a dose shape" };
+  if (Math.floor(Number(citedCount) || 0) !== 1) return { ...base, reason: "cited count is not one" };
+  if (Math.floor(Number(evidenceCount) || 0) < 2) return { ...base, reason: "no second paper on the shelf" };
+  if (pinnedAttempted) return { ...base, reason: "pinned rung already fired" };
+  return { fire: true, acceptMin: 2, reason: "dose answer cited one over a deeper shelf" };
+}
+
 /* ZERO CITABLE RESCUE QUERY (2026-12-29, Lane D, soda
  * specimen): the plain rescue rung repeated the asker
  * words the first rung had already searched, fizz soda
@@ -32781,10 +33089,24 @@ export function zeroCitableRescueQuery(query, dynLookup) {
  * exactly as before. */
 export function isPlainWhyQuestion(query) {
   const q = String(query || "").trim();
-  if (!/^(why|how come)\b/i.test(q)) return false;
+  if (!/^(why|how come|what makes)\b/i.test(q)) return false;
   if (/["\u201c\u201d]/.test(q)) return false;
   if (/\d/.test(q)) return false;
   if (bridgeMechanismTopic(q)) return true;
+  /* Curated mechanism group (answers wave three Lane D):
+   * onion and sky carried hand groups and still read
+   * false here, because neither names a bridge topic in
+   * the old list nor a first person scene, so glued
+   * constraint phrases stood and retrieval searched
+   * them. A why question resolving a curated phrase
+   * group, exact or paraphrase, is the same everyday
+   * mechanism shape. Quoted spans and stated quantities
+   * already stood down above, and a research why with
+   * no hand group keeps every constraint. */
+  try {
+    if (curatedPhraseGroupsInQuestion(q).length > 0) return true;
+    if (curatedParaphraseGroupInQuestion(q)) return true;
+  } catch { /* first person test below stands */ }
   return /\b(i|me|my|we|our)\b/i.test(q);
 }
 
@@ -33529,6 +33851,29 @@ export function followupSearchForm(query, prevQ) {
   return own;
 }
 
+/* Fresh plain questions skip the resolver model leg
+ * (2026-12-29, overhead choke). The resolver exists to read a
+ * message against its thread: follow up, correction, meta,
+ * source request, conversational. With no history there is no
+ * thread to read, and the deterministic gates already ran:
+ * conversational patterns and context actions return before
+ * this point, and classifyIntent returns new with no history.
+ * What the leg still bought on a fresh question was a possible
+ * resolved query rewrite and a conversational catch past the
+ * patterns, paid with 1 of the 13 subrequests spent before
+ * retrieval, on the free fleet bucket synthesis also draws.
+ * Short messages keep the leg, since small talk and source
+ * asks are short, and any message carrying meta or source
+ * wording keeps it at any length. Follow ups never skip. */
+export function resolverSkipsFreshQuery(query, history) {
+  if (Array.isArray(history) && history.length > 0) return false;
+  const q = String(query || "").trim();
+  if (!q) return false;
+  if (q.split(/\s+/).length < 5) return false;
+  if (/\b(papers?|sources?|studies|citations?|references?|thanks|thank you|that helps|more about|tell me more)\b/i.test(q)) return false;
+  return true;
+}
+
 async function llmResolveQuery(query, history, prevSources, token, ledger = null, groqToken = "", diag = null) {
   const recentHistory = (history || []).slice(-8);
   // Follow up path instrumentation (2026-11-29, fragment follow up
@@ -33548,6 +33893,11 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
     diag.openrouterTokenPresent = !!token;
     diag.groqTokenPresent = !!groqToken;
     diag.historyTurns = recentHistory.length;
+  }
+  if (resolverSkipsFreshQuery(query, history)) {
+    legOutcomes.openrouter = "skipped-fresh";
+    legOutcomes.groq = "skipped-fresh";
+    return null;
   }
   const historyText = recentHistory
     .map((t) => {
@@ -35227,7 +35577,7 @@ async function gatherPapersBody(rawQuery, opts) {
     // focused string off every engine on the moon shapes.
     // Stated constraint slots still stand it down.
     const focusedBridge = focusedBridgeForFanout({
-      surfaceQuery, dynLookup, useBoolean, orgQuoted,
+      surfaceQuery, rawQuery, dynLookup, useBoolean, orgQuoted,
       topicOverride, constraintSlots,
     });
 
@@ -35407,7 +35757,19 @@ async function gatherPapersBody(rawQuery, opts) {
       ? (focusedBridge || crossrefConceptQuery(booleanQuery))
       : null;
     const pairs = [
-      { name: "europePMC", fetch: () => europePMC(boolQ, 12, ledger, { structuredQuery: booleanQuery, deadlineMs: epmcAsk.deadlineMs }), epmcAsk },
+      /* Bridge carrier inside rung one (2026-12-29, answers
+       * wave three, Lane B): Europe PMC was the one head
+       * carrier that never received the focused bridge
+       * string in rung one. It received the structured
+       * boolean, whose ANDed groups zero or deadline cut
+       * on plain mechanism topics, and the bridge string
+       * reached it only in the concept fallback, the round
+       * that trims at headroom zero. The bridge string is
+       * its first form now, exactly as PubMed, Crossref
+       * and the plain engines already receive it, and the
+       * structured boolean stays as the fetcher fallback
+       * form when the bridge rows come back thin. */
+      { name: "europePMC", fetch: () => europePMC(focusedBridge || boolQ, 12, ledger, { structuredQuery: booleanQuery, deadlineMs: epmcAsk.deadlineMs }), epmcAsk },
       { name: "pubmed", fetch: () => pubmed(pubmedQ, 12, ncbiKey, ledger, { structuredQuery: booleanQuery }) },
       { name: "openAlex", fetch: () => openAlex(bare, 12, openAlexKey, ledger) },
       ...(bareCommon ? [{ name: "openAlexCommon", fetch: () => openAlex(bareCommon, 12, openAlexKey, ledger) }] : []),
@@ -35495,19 +35857,50 @@ async function gatherPapersBody(rawQuery, opts) {
     /* Bridge carriers first (2026-12-29, Lane A): a rung
      * carrying a focused bridge query sequences and funds
      * PubMed and Crossref, the strings the field words ride,
-     * ahead of the tail inside the same headroom. */
+     * ahead of the tail inside the same headroom. Answers
+     * wave three, Lane B: the whole roster schedules by
+     * expected yield for the plain mechanism topic, see
+     * PLAIN_MECHANISM_FANOUT_ORDER, so the grants past the
+     * carriers buy plos, pmcFullText and CORE before the
+     * low yield tail spends. */
     const bridgeFirst = !!(fanoutResult && fanoutResult.focusedBridge);
     const sequenceFirst = !!(fanoutResult && fanoutResult.clinical) || headroomShort || bridgeFirst;
     const available = retrievalHeadroomOf(ledger);
     const plan = planFanoutFunding(pairs.map((p) => p.name), available, {
       clinical: !!(fanoutResult && fanoutResult.clinical),
       prioritizeTrio: sequenceFirst,
-      ...(bridgeFirst ? { priorityNames: BRIDGE_FANOUT_PRIORITY_NAMES } : {}),
+      ...(bridgeFirst ? { priorityNames: PLAIN_MECHANISM_FANOUT_ORDER } : {}),
     });
     const fundedNames = new Set(plan.funded);
     const fundedPairs = pairs.filter((p) => fundedNames.has(p.name));
     let fundedResults;
-    if (!sequenceFirst) {
+    if (bridgeFirst) {
+      /* Funded first calls fire before any multiplier
+       * (2026-12-29, answers wave three, Lane B). The
+       * sequenced shape settled the head group before
+       * firing the tail, so Europe PMC forms, PubMed
+       * fallback forms and retries spent the grants the
+       * plan had promised funded tail first calls, and
+       * doaj and biorxiv recorded a budget error on a
+       * search they were funded to run. Every fetcher
+       * spends its first grant synchronously on
+       * invocation, so firing the funded pairs in plan
+       * priority order lands every funded first call,
+       * bridge carriers first, before any follow on call
+       * can spend. The one grant the plan holds back is
+       * PubMed efetch. Multipliers and retries then draw
+       * on whatever the first calls leave, and a refusal
+       * there costs a follow on form, never a source.
+       * Results reassemble in pair order below, exactly
+       * as the sequenced shape reassembles them. */
+      const rank = new Map(plan.priorityOrder.map((name, i) => [name, i]));
+      const orderedFunded = fundedPairs.slice().sort(
+        (a, b) => (rank.get(a.name) ?? 99) - (rank.get(b.name) ?? 99));
+      const orderedResults = await _settle(orderedFunded.map(fire));
+      const byPair = new Map();
+      orderedFunded.forEach((p, i) => byPair.set(p, orderedResults[i]));
+      fundedResults = fundedPairs.map((p) => byPair.get(p));
+    } else if (!sequenceFirst) {
       fundedResults = await _settle(fundedPairs.map(fire));
     } else {
       const headNames = bridgeFirst ? BRIDGE_FANOUT_PRIORITY_NAMES : FANOUT_PRIORITY_NAMES;
@@ -35649,10 +36042,16 @@ async function gatherPapersBody(rawQuery, opts) {
     }
     return pairs.map((p) => {
       if (fundedByName.has(p.name)) return fundedByName.get(p.name);
+      /* Honest not searched (2026-12-29, answers wave
+       * three, Lane B): the reason names the scheduling
+       * decision, headroom spent on higher yield sources
+       * first, and rides the per source record below
+       * instead of dying on this settled shape. */
       return {
         status: "not_searched",
         value: [],
-        reason: new Error("retrieval budget: rung funding did not reach this source"),
+        reason: new Error(plan.notFundedReason || FANOUT_NOT_FUNDED_REASON),
+        notSearchedReason: plan.notFundedReason || FANOUT_NOT_FUNDED_REASON,
       };
     });
   };
@@ -35867,6 +36266,14 @@ async function gatherPapersBody(rawQuery, opts) {
       source: names[idx] || sourceNames[idx],
       status: fetchError ? "error" : r.status,
       notSearched: r.status === "not_searched",
+      /* The scheduling reason rides the outcome (answers
+       * wave three, Lane B), so a tail source the
+       * headroom never reached says why in the record,
+       * not only that it was skipped. */
+      ...(r.status === "not_searched"
+        ? { notSearchedReason: String(r.notSearchedReason
+            || (r.reason && r.reason.message) || FANOUT_NOT_FUNDED_REASON).slice(0, 120) }
+        : {}),
       count: r.status === "fulfilled" && !fetchError ? (r.value || []).length : 0,
       error: r.status === "rejected"
         ? String(r.reason && r.reason.message || r.reason).slice(0, 120)
@@ -35925,6 +36332,11 @@ async function gatherPapersBody(rawQuery, opts) {
       // map names its own fields and never carries this one.
       if (o.error) prev.error = o.error;
       else if (o.status === "fulfilled") prev.error = null;
+      if (o.notSearched && o.notSearchedReason) {
+        prev.notSearchedReason = o.notSearchedReason;
+      } else if (o.status === "fulfilled") {
+        prev.notSearchedReason = null;
+      }
       prev.count += o.count;
       if (o.notSearched) prev.notSearched += 1;
       else prev.attempts += 1;
@@ -36596,11 +37008,22 @@ async function gatherPapersBody(rawQuery, opts) {
      * the one query that must run is the bridge in the field
      * words, funded before every alternate, and the alternates
      * that do not fit do not fire instead of trimming the
-     * whole round. */
-    const bridgeQuery = focusedPhraseBridgeQuery(surfaceQuery, dynLookup);
-    const orderedExpanded = (bridgeQuery
+     * whole round. Answers wave three, Lane B: rung one now
+     * carries the bridge string on every bridge carrier,
+     * Europe PMC included, so this round does not rebuy a
+     * bridge query rung one already carried. The grants it
+     * would have spent go to the alternates instead. A
+     * bridge rung one stood down, an organism anchor or a
+     * stated slot, still leads this round exactly as
+     * before, read off the raw question when the surface
+     * form loses it. */
+    const bridgeQuery = diag.bridgeQuery
+      || focusedPhraseBridgeQuery(rawQuery, dynLookup)
+      || focusedPhraseBridgeQuery(surfaceQuery, dynLookup);
+    const bridgeAlreadyCarried = !!(bridgeQuery && diag.bridgeQuery === bridgeQuery);
+    const orderedExpanded = (bridgeQuery && !bridgeAlreadyCarried
       ? [bridgeQuery, ...[...expandedQueries].filter((q) => q !== bridgeQuery)]
-      : [...expandedQueries]).slice(0, 6);
+      : [...expandedQueries].filter((q) => q !== bridgeQuery)).slice(0, 6);
     /* Breadth across queries before depth across engines
      * (2026-12-29, Lane A): the Europe PMC leg of every
      * affordable query fires first, bridge query at the head,
@@ -38398,6 +38821,17 @@ async function gatherPapersBody(rawQuery, opts) {
       if (rescuedPrimaries > 0) diag.foundationalRescued = { admitted: rescuedPrimaries };
     }
   } catch { /* the rescue must never break retrieval */ }
+  // Mechanism shelf rescue (answers wave three Lane D):
+  // stranded facet papers enter here, after every other
+  // shelf rescue, under the same limit and downstream
+  // gates. See rescueMechanismShelfPapers.
+  try {
+    const beforeKeys = new Set(finalScored.map((entry) => String(entry && entry.title || "")));
+    finalScored = rescueMechanismShelfPapers(finalScored, scoredAllCapture, rawQuery, limit);
+    const rescuedCount = finalScored.filter(
+      (entry) => entry && entry.mechanismRescued && !beforeKeys.has(String(entry.title || ""))).length;
+    if (rescuedCount > 0) diag.mechanismShelfRescue = { admitted: rescuedCount };
+  } catch { /* the rescue must never break retrieval */ }
   const scoredFinal = finalScored;
   funnel.ranked = scoredFinal.length;
   // AUDITABILITY (2026-10-14, sixth panel, wave seven, Job 3):
@@ -39902,6 +40336,15 @@ async function runSearchPipeline(pctx) {
   // Priority queue slot, held for the whole pipeline run and released in
   // the finally below. Declared outside the try so the finally can see it.
   let searchSlot = null;
+  /* Cache hit rate telemetry, deferred to the finally
+   * (2026-12-29, overhead choke). The stats write on the early
+   * cache read spent its ensure plus upsert before retrieval,
+   * 2 of the 13 overhead units on a cold isolate, for a counter
+   * nothing in the answer reads. Both cache reads queue their
+   * record here; the finally flushes through waitUntil only
+   * while budget remains, so a capped run drops telemetry
+   * instead of a source or a synthesis leg. */
+  const deferredCacheTelemetry = [];
   // API-key identity + outcome, for the per-key usage dashboard. Declared
   // outside the try so the finally can record the call even on early
   // returns and top-level-catch exits. apiKeyRequestErrored marks
@@ -40527,9 +40970,11 @@ async function runSearchPipeline(pctx) {
         // Nuance #29: hit-rate telemetry for the D1 answer cache . a lookup
         // hit is "a row with an answer existed", regardless of whether the
         // entitlement gate below serves it. The stats write is telemetry
-        // and yields when the answer reserve is no longer intact.
-        if (ledger.retrievalRoom(0)) {
-          await recordCacheLookup(env, "answer", !!(earlyHit && earlyHit.answer), ledger);
+        // and defers to the finally (see deferredCacheTelemetry).
+        {
+          const earlyCacheHit = !!(earlyHit && earlyHit.answer);
+          deferredCacheTelemetry.push(
+            () => recordCacheLookup(env, "answer", earlyCacheHit, ledger));
         }
         // PRO TIER . the shared cache is an optimization, not an entitlement
         // bypass: a gated caller (anonymous, or a free account past its
@@ -42450,7 +42895,7 @@ async function runSearchPipeline(pctx) {
             const rel = paperRelevance(p);
             const gateRel = paperGateScore(p);
             const std = paperClearsCitationGate(p, stdNow);
-            const legacy = paperClearsLegacyStandard(p, query, _dynForValidation);
+            const legacy = paperClearsLegacyStandard(p, judgingQuery, _dynForValidation);
             const reasons = [];
             // Both floor readings, each against its own floor
             // (2026-11-02, Wave 1A, waste oil W3): the audit used
@@ -42592,7 +43037,7 @@ async function runSearchPipeline(pctx) {
       // cited slice ahead of partial coverage papers. The
       // measurement ordering then runs over the coverage
       // ordered pool, unchanged.
-      const citedPool = orderCitedSliceByCoverage(citablePapers, query, _dynForValidation);
+      const citedPool = orderCitedSliceByCoverage(citablePapers, judgingQuery, _dynForValidation);
       evidencePapers = citedPool.slice(0, maxEvidence);
       if (measurementIntent) {
         evidencePapers = orderShelfForMeasurement(evidencePapers, citedPool);
@@ -43013,7 +43458,7 @@ async function runSearchPipeline(pctx) {
     // useEvidence check below takes the no evidence path.
     if (useEvidence && !isNameSearch && !isFollowupMode && evidencePapers.length > 0) {
       try {
-        const chokeCtx = conceptGateContext(evidencePapers, query, _dynForValidation);
+        const chokeCtx = conceptGateContext(evidencePapers, judgingQuery, _dynForValidation);
         const beforeChoke = evidencePapers.length;
         // One standard at the choke point (2026-10-22, logic
         // audit L3-2): every paper in the evidence set is re
@@ -43931,11 +44376,12 @@ async function runSearchPipeline(pctx) {
           "SELECT answer, sources, score, created_at FROM answer_cache WHERE query_key = ? AND score >= 0 AND created_at > ? ORDER BY score DESC, created_at DESC LIMIT 1"
         ).bind(cacheKey, Date.now() - CACHE_TTL_MS).first();
         // Nuance #29: same hit-rate telemetry on the second cache read.
-        // The stats write is telemetry: it yields when the answer
-        // reserve is no longer intact (the read above is functional
-        // and always happens).
-        if (ledger.retrievalRoom(0)) {
-          await recordCacheLookup(env, "answer", !!(cached && cached.answer), ledger);
+        // The stats write defers to the finally like the early
+        // read (the read above is functional and always happens).
+        {
+          const lateCacheHit = !!(cached && cached.answer);
+          deferredCacheTelemetry.push(
+            () => recordCacheLookup(env, "answer", lateCacheHit, ledger));
         }
         if (cached && cached.answer) {
           cachedAnswer = cached;
@@ -45020,7 +45466,7 @@ async function runSearchPipeline(pctx) {
     // left. A leg skipped after the floor is genuine scarcity,
     // and is stamped with the exhausted reason like the rescue
     // planners stamp theirs, never the reserve reason.
-    const fireWaveLegs = (descriptors, { keepTailReserve = true, raceState = null, draftInHand = false, allowanceCap = null } = {}) => {
+    const fireWaveLegs = (descriptors, { keepTailReserve = true, raceState = null, draftInHand = false, allowanceCap = null, reserveDepthSeat = false } = {}) => {
       const remaining = ledger.remaining();
       const legCost = (d) => Math.max(0, Math.floor(Number(d && d.fetchCost) || 0));
       const waveCost = descriptors.reduce((n, d) => n + legCost(d), 0);
@@ -45033,6 +45479,7 @@ async function runSearchPipeline(pctx) {
           keepTailReserve,
           factCheckOn: !!settings.factCheck,
           draftInHand,
+          reserveDepthSeat,
         }),
         allowanceCap == null ? Infinity : Math.max(0, Math.floor(Number(allowanceCap) || 0))
       );
@@ -45135,7 +45582,11 @@ async function runSearchPipeline(pctx) {
           wave,
           fire: () => callForLegLabel(label, msgs, maxTok, timeoutMs, retryAbort.signal),
         }));
-      const legs = fireWaveLegs(descriptors, { keepTailReserve: true, raceState: retryRaceState, draftInHand: true, allowanceCap: opts && opts.legCap != null ? opts.legCap : null });
+      const legs = fireWaveLegs(descriptors, {
+        keepTailReserve: !(opts && opts.spendTailReserve),
+        raceState: retryRaceState, draftInHand: true,
+        reserveDepthSeat: !!(opts && opts.reserveDepthSeat),
+        allowanceCap: opts && opts.legCap != null ? opts.legCap : null });
       if (legs.length === 0) return null;
       // Wave sixteen (item 5): the race closes after a short
       // window (see raceWithCloseWindow). A retry exists to
@@ -45177,14 +45628,25 @@ async function runSearchPipeline(pctx) {
         factCheckOn: !!(settings && settings.factCheck),
       });
       if (!plan.fire) return { text: null, attempted: false, reason: plan.reason };
-      const pinned = pinnedShelfIndices(evidencePapers, query);
+      const pinned = pinnedShelfIndices(evidencePapers, judgingQuery);
       if (pinned.length < 1) {
         return { text: null, attempted: false, reason: "no pinned paper with an abstract" };
       }
-      const msgs = buildPinnedSynthesisRetryMessages({ query, papers: evidencePapers });
+      const msgs = buildPinnedSynthesisRetryMessages({
+        query, searchQuery: judgingQuery, papers: evidencePapers });
       try {
+        /* Pinned reserve spend (answers wave three Lane D,
+         * melatonin specimen): the draft in hand was uncited
+         * or thin, the fact check reserve held back the last
+         * units, and the pinned race found no leg it could
+         * fire with over nine seconds left. A checker with
+         * no cited draft to check protects nothing. The
+         * pinned race may spend that reserve, capped at
+         * four legs, and a recovered candidate ships under
+         * the unchecked cap the final floor already uses. */
         const r = await plannedRetryRace(msgs, Math.min(maxTokens, 900), 12000, "pinned", [],
-          plan.closeMs, { requireCitations: true, freshLegs: true, pinnedShelf: true, legCap });
+          plan.closeMs, { requireCitations: true, freshLegs: true, pinnedShelf: true,
+            legCap: legCap == null ? 4 : legCap, spendTailReserve: true });
         if (!r || typeof r.answer !== "string") {
           return { text: null, attempted: true, reason: r === "closed" ? "race closed" : "no leg could fire" };
         }
@@ -45196,7 +45658,7 @@ async function runSearchPipeline(pctx) {
           const gateDyn = (gResult && gResult._diag && Array.isArray(gResult._diag.llmExpanded) && gResult._diag.llmExpanded.length > 0)
             ? buildDynLookup(gResult._diag.llmExpanded)
             : null;
-          const candGated = applyConceptCoverageGate(candidate, evidencePapers, query, gateDyn);
+          const candGated = applyConceptCoverageGate(candidate, evidencePapers, judgingQuery, gateDyn);
           candidate = candGated.text;
           candDemoted = candGated.demoted;
         }
@@ -46286,7 +46748,7 @@ async function runSearchPipeline(pctx) {
       // score. The old gate retried only under 35 with
       // binding failed, and a safe admission led summary
       // cleared both, so the dodge shipped unretried.
-      const mechanismVerdict = mechanismTeachVerdict(answer, query, evidencePapers);
+      const mechanismVerdict = mechanismTeachVerdict(answer, judgingQuery, evidencePapers);
       const mechanismDodge = mechanismVerdict.dodges;
       // The citation binding check (2026-10-14, wave eight
       // round three, Job 5): the panel measured a wave winner
@@ -46362,7 +46824,7 @@ async function runSearchPipeline(pctx) {
           ? (compactMessages || messages).map((m, i, arr) => i === arr.length - 1
             ? { ...m, content: String((m && m.content) || "") +
               "\n\nA previous draft of this answer dodged the mechanism: it opened with what the papers do not cover instead of teaching the steps the papers above carry. Write the answer again. Open the short answer with those mechanism steps in plain words, cite the mechanism papers for the steps they teach, and put any admission after the mechanism, only for a part the papers truly miss. " +
-              (bridgeMechanismSteps(query) || "") }
+              (bridgeMechanismSteps(judgingQuery) || "") }
             : { ...m })
           : [
             { role: "system", content: buildQualityRetrySystemPrompt({ structure: ACTIVE_STRUCTURE }) },
@@ -46380,7 +46842,8 @@ async function runSearchPipeline(pctx) {
           const r = dodgeRetryFires
             ? await plannedRetryRace(retryMsgs, maxTokens, 12000, "quality", [],
               dodgePlan.closeMs, { requireCitations: true, freshLegs: true })
-            : await plannedRetryRace(retryMsgs, maxTokens, 12000, "quality");
+            : await plannedRetryRace(retryMsgs, maxTokens, 12000, "quality", [],
+              RETRY_RACE_CLOSE_MS, { reserveDepthSeat: true });
           if (r && typeof r.answer === "string") {
             const retryProcessed = postProcessAnswer(r.answer);
             const retryScore = scoreAnswerQuality(retryProcessed, query, { papers: evidencePapers });
@@ -46392,7 +46855,7 @@ async function runSearchPipeline(pctx) {
             // whatever it scores (next7 Lane 3): swapping
             // one admission opening for another is not a
             // repair.
-            const retryDodges = mechanismTeachVerdict(retryProcessed, query, evidencePapers).dodges;
+            const retryDodges = mechanismTeachVerdict(retryProcessed, judgingQuery, evidencePapers).dodges;
             if (mechanismDodge
               ? (!retryDodges && retryScore >= qualityScore - 10)
               : retryScore > qualityScore) {
@@ -46662,7 +47125,7 @@ async function runSearchPipeline(pctx) {
           const gateDyn = (gResult && gResult._diag && Array.isArray(gResult._diag.llmExpanded) && gResult._diag.llmExpanded.length > 0)
             ? buildDynLookup(gResult._diag.llmExpanded)
             : null;
-          const gated = applyConceptCoverageGate(answer, evidencePapers, query, gateDyn);
+          const gated = applyConceptCoverageGate(answer, evidencePapers, judgingQuery, gateDyn);
           if (gated.demoted.length > 0) {
             answer = gated.text;
             conceptDemoted = gated.demoted;
@@ -46813,7 +47276,8 @@ async function runSearchPipeline(pctx) {
         evidenceCount: evidencePapers.length,
         stageHealth,
         ledgerRemaining: ledger.remaining(),
-        msLeft: synthesisDeadline - Date.now(),
+        msLeft: msLeft(),
+        factCheckOn: !!(settings && settings.factCheck),
       });
       if (citedBefore >= 1 && citedBefore < depthPlan.target) {
         minSupportOutcome = { citedBefore, retried: false, retryModel: null, citedAfter: citedBefore, singleSource: citedBefore === 1, target: depthPlan.target, reason: null };
@@ -46827,7 +47291,7 @@ async function runSearchPipeline(pctx) {
               ? { ...m, content: m.content + "\n\nCite at least " + depthPlan.target + " different sources inline for the answer's key claims, using the numbered sources above. Cite each source only for a claim that source itself supports." }
               : m);
             minSupportOutcome.retried = true;
-            const r = await plannedRetryRace(retryMsgs, maxTokens, 12000, "depth", winnerLabel ? [winnerLabel] : [], undefined, { requireCitations: true, freshLegs: true });
+            const r = await plannedRetryRace(retryMsgs, maxTokens, 12000, "depth", winnerLabel ? [winnerLabel] : [], depthPlan.closeMs, { requireCitations: true, freshLegs: true, legCap: depthPlan.legCap });
             if (r && typeof r.answer === "string") {
               minSupportOutcome.retryModel = r.model || null;
               let candidate = postProcessAnswer(r.answer);
@@ -46835,7 +47299,7 @@ async function runSearchPipeline(pctx) {
               const gateDyn2 = (gResult && gResult._diag && Array.isArray(gResult._diag.llmExpanded) && gResult._diag.llmExpanded.length > 0)
                 ? buildDynLookup(gResult._diag.llmExpanded)
                 : null;
-              candidate = applyConceptCoverageGate(candidate, evidencePapers, query, gateDyn2).text;
+              candidate = applyConceptCoverageGate(candidate, evidencePapers, judgingQuery, gateDyn2).text;
               const citedAfter = distinctCitedCount(candidate, evidencePapers.length);
               minSupportOutcome.citedAfter = citedAfter;
               if (citedAfter >= depthPlan.acceptMin) {
@@ -46873,9 +47337,10 @@ async function runSearchPipeline(pctx) {
     // its chance after the checker has spent its reserve.
     if (aiOK && useEvidence && evidencePapers.length >= 1 && !isFollowupMode
         && !pinnedRescueAttempted
-        && ledger.remaining() > SUBREQUEST_TAIL_RESERVE
+        && ledger.remaining() > FACT_CHECK_SUBREQUEST_RESERVE + 1
         && distinctCitedCount(answer, evidencePapers.length) === 1) {
-      const thinCitedPinnedRescue = await runPinnedSynthesisRetry(msLeft());
+      const thinCitedPinnedRescue = await runPinnedSynthesisRetry(msLeft(),
+        Math.max(1, Math.min(2, ledger.remaining() - FACT_CHECK_SUBREQUEST_RESERVE - 1)));
       if (thinCitedPinnedRescue.attempted) pinnedRescueAttempted = true;
       if (thinCitedPinnedRescue.text) {
         const citedAfter = distinctCitedCount(thinCitedPinnedRescue.text, evidencePapers.length);
@@ -46905,14 +47370,30 @@ async function runSearchPipeline(pctx) {
     // nothing uncited or unbound ships either way.
     if (aiOK && useEvidence && !isFollowupMode) {
       try {
-        const admission = admissionAnswerVerdict(answer, query);
-        if (admission.admits) {
+        const admission = admissionAnswerVerdict(answer, judgingQuery);
+        /* Partial admission flip (answers wave three Lane
+         * D, ears specimen): the dodge retry fired, the
+         * shipped draft still opened with a partial
+         * admission and taught under two facets in the
+         * short answer, and it counted written. A partial
+         * admission leading a mechanism answer is the
+         * same retrieval miss in softer words. It flips
+         * to assembled, which lets the client retry,
+         * exactly like the strong admission below. */
+        let partialAdmission = null;
+        try {
+          const verdict = mechanismTeachVerdict(answer, judgingQuery, evidencePapers);
+          if (verdict.applies && verdict.admissionFirst && verdict.taughtFacets < 2) {
+            partialAdmission = "partial admission led, mechanism not taught in the short answer";
+          }
+        } catch { /* the partial read must never break the answer */ }
+        if (admission.admits || partialAdmission) {
           admissionAnswerFallback = true;
           uncitedAnswerFallback = true;
           aiOK = false;
           unsupportedStripped = [];
           conceptDemoted = [];
-          if (citationDiag) citationDiag.admissionAnswer = admission.reason;
+          if (citationDiag) citationDiag.admissionAnswer = admission.admits ? admission.reason : partialAdmission;
         }
       } catch { /* the admission read must never break the answer */ }
     }
@@ -47121,7 +47602,7 @@ async function runSearchPipeline(pctx) {
             // own sentence level screening still applies.
             const pruned = (gateAudit && gateAudit.shippedLimited)
               ? { changed: false, papers: evidencePapers, idxMap: new Map() }
-              : pruneExtractiveEvidence(evidencePapers, query, extGateDyn);
+              : pruneExtractiveEvidence(evidencePapers, judgingQuery, extGateDyn);
             if (pruned.changed) {
               extBriefClaims = (briefClaims || [])
                 .map((bc) => (bc && pruned.idxMap.has(bc.idx)) ? { ...bc, idx: pruned.idxMap.get(bc.idx) } : null)
@@ -47133,7 +47614,7 @@ async function runSearchPipeline(pctx) {
           } catch (pruneErr) { console.error("[Cerebrum] extractive evidence prune:", pruneErr); }
           try {
             if (furtherReadingTailPapers.length > 0) {
-              const tailCtx = conceptGateContext(furtherReadingTailPapers, query, extGateDyn);
+              const tailCtx = conceptGateContext(furtherReadingTailPapers, judgingQuery, extGateDyn);
               if (tailCtx.groups.length >= 2) {
                 const keptTail = furtherReadingTailPapers.filter((p) => conceptGateKeeps(p, 0, tailCtx));
                 if (keptTail.length < furtherReadingTailPapers.length) {
@@ -47217,7 +47698,7 @@ async function runSearchPipeline(pctx) {
           const gateDyn = (gResult && gResult._diag && Array.isArray(gResult._diag.llmExpanded) && gResult._diag.llmExpanded.length > 0)
             ? buildDynLookup(gResult._diag.llmExpanded)
             : null;
-          const gated = applyConceptCoverageGate(answer, evidencePapers, query, gateDyn);
+          const gated = applyConceptCoverageGate(answer, evidencePapers, judgingQuery, gateDyn);
           if (gated.demoted.length > 0) answer = gated.text;
           // WAVE EIGHT (2026-10-14, Job 2): with the floor gone, a
           // gate resolution drift can strip an extractive answer
@@ -47433,7 +47914,7 @@ async function runSearchPipeline(pctx) {
       const gateDynZ = (gResult && gResult._diag && Array.isArray(gResult._diag.llmExpanded) && gResult._diag.llmExpanded.length > 0)
         ? buildDynLookup(gResult._diag.llmExpanded)
         : null;
-      const prunedZ = pruneExtractiveEvidence(evidencePapers, query, gateDynZ);
+      const prunedZ = pruneExtractiveEvidence(evidencePapers, judgingQuery, gateDynZ);
       let fellToExtractive = false;
       if (prunedZ.papers.length > 0) {
         // Brief claims remapped to the pruned pool (2026-10-23,
@@ -48301,7 +48782,7 @@ async function runSearchPipeline(pctx) {
       }
       if (finalFloorPinnedRescue && finalFloorPinnedRescue.text
           && distinctCitedCount(finalFloorPinnedRescue.text, evidencePapers.length) >= 1
-          && !admissionAnswerVerdict(finalFloorPinnedRescue.text, query).admits) {
+          && !admissionAnswerVerdict(finalFloorPinnedRescue.text, judgingQuery).admits) {
         answer = finalFloorPinnedRescue.text;
         unsupportedStripped = finalFloorPinnedRescue.removed || [];
         conceptDemoted = finalFloorPinnedRescue.demoted || [];
@@ -48326,6 +48807,51 @@ async function runSearchPipeline(pctx) {
             "the claim check removed the answer's only cited claim");
         } catch { /* the degrade must never break the serve */ }
       }
+    }
+
+    // DOSE DEPTH RESCUE (answers wave three Lane D, dosage
+    // specimen): see doseDepthRescuePlan. Runs after the
+    // claim check removals, the last point where a dose
+    // answer can drop to one cited source over a deeper
+    // shelf. Accepted only at two cited sources and no
+    // admission. A failed rescue keeps the single source
+    // answer and its scope line exactly as shipped before.
+    if (aiOK && useEvidence && !isFollowupMode) {
+      try {
+        const dosePlan = doseDepthRescuePlan({
+          query, searchQuery: judgingQuery,
+          citedCount: distinctCitedCount(answer, evidencePapers.length),
+          evidenceCount: evidencePapers.length,
+          pinnedAttempted: pinnedRescueAttempted,
+        });
+        if (dosePlan.fire) {
+          const doseRescue = await runPinnedSynthesisRetry(msLeft());
+          if (doseRescue.attempted) pinnedRescueAttempted = true;
+          if (doseRescue.text
+              && distinctCitedCount(doseRescue.text, evidencePapers.length) >= dosePlan.acceptMin
+              && !admissionAnswerVerdict(doseRescue.text, judgingQuery).admits) {
+            answer = doseRescue.text;
+            unsupportedStripped = doseRescue.removed || [];
+            conceptDemoted = doseRescue.demoted || [];
+            factCheckResult = null;
+            if (minSupportOutcome) {
+              minSupportOutcome.citedAfter = distinctCitedCount(answer, evidencePapers.length);
+              minSupportOutcome.singleSource = false;
+              minSupportOutcome.reason = "dose-depth-recovered";
+            } else {
+              minSupportOutcome = { citedBefore: 1, retried: true,
+                citedAfter: distinctCitedCount(answer, evidencePapers.length),
+                singleSource: false, target: 2, reason: "dose-depth-recovered" };
+            }
+            try {
+              const synthEntry = stageHealth.find((entry) => entry && entry.name === "synthesis");
+              if (synthEntry && synthEntry.citationDiag) {
+                synthEntry.citationDiag.pinnedRetry = "dose-depth-recovered";
+              }
+            } catch { /* the record amendment is best effort */ }
+          }
+        }
+      } catch { /* the dose depth rescue must never break the serve */ }
     }
 
     // ── WAVE SIXTEEN (2026-10-14, eighth panel, item 1): THE
@@ -48387,7 +48913,7 @@ async function runSearchPipeline(pctx) {
                   const baseGroupsServe = (gResult && gResult._diag && Array.isArray(gResult._diag.llmExpanded)) ? gResult._diag.llmExpanded : [];
                   gateDynServe = buildDynLookup([...baseGroupsServe, ...buildDeterministicFallbackGroups(query, centralContentTerms(query))]);
                 } catch { gateDynServe = null; }
-                const prunedServe = pruneExtractiveEvidence(pool.papers, query, gateDynServe);
+                const prunedServe = pruneExtractiveEvidence(pool.papers, judgingQuery, gateDynServe);
                 const rebuildPool = pool.papers.filter((p) => p && (p._gateAuditAdmitted || prunedServe.papers.includes(p)));
                 if (rebuildPool.length > 0) {
                   // Brief claims remapped to the rebuild pool
@@ -48497,7 +49023,7 @@ async function runSearchPipeline(pctx) {
                     const baseGroupsThin = (gResult && gResult._diag && Array.isArray(gResult._diag.llmExpanded)) ? gResult._diag.llmExpanded : [];
                     gateDynThin = buildDynLookup([...baseGroupsThin, ...buildDeterministicFallbackGroups(query, centralContentTerms(query))]);
                   } catch { gateDynThin = null; }
-                  const prunedThin = pruneExtractiveEvidence(citedPapersThin, query, gateDynThin);
+                  const prunedThin = pruneExtractiveEvidence(citedPapersThin, judgingQuery, gateDynThin);
                   const thinPool = citedPapersThin.filter((p) => p && (p._gateAuditAdmitted || prunedThin.papers.includes(p)));
                   if (thinPool.length > 0) {
                     const extThinClaims = remapBriefClaimsToPool(briefClaims, evidencePapers, thinPool);
@@ -48829,7 +49355,7 @@ async function runSearchPipeline(pctx) {
       try {
         const dyn = (gResult && gResult._diag && Array.isArray(gResult._diag.llmExpanded) && gResult._diag.llmExpanded.length > 0)
           ? buildDynLookup(gResult._diag.llmExpanded) : null;
-        const ctx = conceptGateContext(citedEvidencePapers, query, dyn);
+        const ctx = conceptGateContext(citedEvidencePapers, judgingQuery, dyn);
         return (ctx.groups || []).length > 0 || (ctx.centralTerms || []).length > 0 ||
           (Array.isArray(ctx.centralConcepts) && ctx.centralConcepts.length > 0) || !!ctx.subjectGroup;
       } catch { return false; }
@@ -48840,7 +49366,7 @@ async function runSearchPipeline(pctx) {
         const verdictGateDyn = (gResult && gResult._diag && Array.isArray(gResult._diag.llmExpanded) && gResult._diag.llmExpanded.length > 0)
           ? buildDynLookup(gResult._diag.llmExpanded)
           : null;
-        const verdictGateCtx = conceptGateContext(citedEvidencePapers, query, verdictGateDyn);
+        const verdictGateCtx = conceptGateContext(citedEvidencePapers, judgingQuery, verdictGateDyn);
         const guarded = guardSettledVerdict(disagreementVerdict, citedEvidencePapers, verdictGateCtx);
         if (guarded.guarded) {
           disagreementVerdict = guarded.verdict;
@@ -50057,6 +50583,22 @@ async function runSearchPipeline(pctx) {
         await releaseSearchSlot(env, ledger);
       } catch (cbErr) { console.error("[Cerebrum] search.js finally: releaseSearchSlot:", cbErr); }
       searchSlot = null;
+    }
+    // Deferred cache telemetry (2026-12-29, overhead choke):
+    // flush only while the invocation still holds budget, one
+    // unit per record, through waitUntil so the response never
+    // waits on a counter. A run that closed at the cap drops
+    // the record; the hit rate loses that lookup, the answer
+    // keeps every unit it spent.
+    if (deferredCacheTelemetry.length) {
+      const flush = (async () => {
+        for (const record of deferredCacheTelemetry) {
+          if (ledger.remaining() <= 0) break;
+          try { await record(); } catch { /* telemetry only */ }
+        }
+      })();
+      if (typeof waitUntil === "function") waitUntil(flush.catch(() => {}));
+      else await flush;
     }
     // Per-key usage dashboard: record this API-key-authenticated request
     // in the background . accounting must never delay the response.
