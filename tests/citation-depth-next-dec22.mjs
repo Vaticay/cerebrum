@@ -148,13 +148,14 @@ await test("claim check degrade closing names the check, not providers", () => {
   assert.match(md, /claim check/);
 });
 
-await test("provider failure closing still says providers when that is the reason", () => {
+await test("provider failure closing labels the assembled copy, no outage excuse", () => {
   const md = S.buildExtractiveSynthesis([tangential], [], {
     query: "does sleep deprivation impair memory",
     aiGateReason: null,
   });
   assert.ok(md, "expected an answer");
-  assert.match(md, /providers were temporarily unavailable/);
+  assert.match(md, /assembled directly from the papers/);
+  assert.doesNotMatch(md, /temporarily unavailable/);
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

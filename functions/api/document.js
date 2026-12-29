@@ -218,14 +218,14 @@ export function classifyDocumentError(e) {
     return {
       status: 500,
       code: "provider_unavailable",
-      message: "The analysis service isn't configured right now. Please try again later.",
+      message: "The analysis service is not configured on this deployment, so this document could not be analyzed here.",
     };
   }
   if (/timed out|timeout|aborted|AbortError/i.test(msg)) {
     return {
       status: 503,
       code: "upstream_timeout",
-      message: "The analysis timed out before it finished. Please try again in a moment.",
+      message: "The analysis timed out before it finished, so no summary stands for this document.",
     };
   }
   if (/429|rate.?limit|quota|too many requests|All providers failed/i.test(msg)) {

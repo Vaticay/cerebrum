@@ -244,7 +244,8 @@ await test("source: key threaded from env through gatherPapers to every S2 call"
   // sites, each verified to thread the key like every other:
   // the L2-7 review leg, the L1-14/L2-9 rescue loop, and the
   // L1-18 sense branch queries. Fifteen call sites.
-  assert.equal(callLines.length, 15, `expected 15 call sites, found ${callLines.length}`);
+  // Updated 2026-12-29 (answers always): plain language second rung is the sixteenth call site, keyed identically.
+  assert.equal(callLines.length, 16, `expected 16 call sites, found ${callLines.length}`);
   for (const l of callLines) {
     assert.ok(
       l.includes("s2Key") || l.includes("SEMANTIC_SCHOLAR_KEY"),

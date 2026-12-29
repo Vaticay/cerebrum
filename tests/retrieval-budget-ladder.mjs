@@ -99,11 +99,14 @@ await test("no ledger pricing the rung funds every pair, as before", () => {
 });
 
 await test("funding walks priority order and funds first calls until the headroom runs out", () => {
-  // Headroom 5 funds the first five first calls in pairs list
-  // order; the rest of the roster is not fired and is named in
-  // notFunded, which the rung runner records as not searched.
+  // Headroom 5 funds four first calls in pairs list order plus
+  // PubMed's essential efetch reserve (2026-12-29, Lane A: the
+  // reserve rides inside the headroom, so crossref is the first
+  // casualty here instead of PubMed's records call); the rest
+  // of the roster is not fired and is named in notFunded, which
+  // the rung runner records as not searched.
   const plan = planFanoutFunding(ROSTER, 5);
-  assert.deepEqual(plan.funded, ["europePMC", "pubmed", "openAlex", "openAlexCommon", "crossref"]);
+  assert.deepEqual(plan.funded, ["europePMC", "pubmed", "openAlex", "openAlexCommon"]);
   assert.equal(plan.fundedCost, 5);
   assert.equal(plan.totalCost, 20, "the plan still prices the whole fanout, internal calls included");
   assert.ok(plan.notFunded.includes("preprints"));
@@ -118,7 +121,9 @@ await test("a clinical or headroom short rung funds the priority trio first", ()
   // sees a grant, so the sequential PubMed fetcher and the two
   // OpenAlex queries are never the plan's casualties.
   assert.deepEqual(plan.funded.slice(0, 4), ["pubmed", "europePMC", "openAlex", "openAlexCommon"]);
-  assert.equal(plan.funded.length, 8);
+  // Seven first calls plus the efetch reserve fill headroom 8.
+  assert.equal(plan.funded.length, 7);
+  assert.equal(plan.fundedCost, 8);
 });
 
 await test("zero headroom funds nothing, so every source is recorded not searched", () => {
@@ -139,7 +144,8 @@ await test("the ledger headroom a rung prices against is the tighter ceiling dis
     for (let i = 0; i < 18; i++) ledger.spend();
     assert.equal(retrievalHeadroomOf(ledger), 6);
     const plan = planFanoutFunding(ROSTER, retrievalHeadroomOf(ledger));
-    assert.deepEqual(plan.funded, ["europePMC", "pubmed", "openAlex", "openAlexCommon", "crossref", "arxiv"]);
+    // Five first calls plus the efetch reserve fill headroom 6.
+    assert.deepEqual(plan.funded, ["europePMC", "pubmed", "openAlex", "openAlexCommon", "crossref"]);
   } finally {
     ledger.endRetrievalPhase();
   }

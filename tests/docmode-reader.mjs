@@ -520,8 +520,9 @@ await test("document.js honors OPENROUTER_KEY and OPENROUTER_API_KEY", async () 
 await test("CerebrumApp wires the reader helpers into Document Mode", async () => {
   const src = await readFile(join(root, "src/CerebrumApp.jsx"), "utf8");
   assert.match(src, /from "\.\/docReader\.js"/, "docReader.js not imported");
-  assert.match(src, /streamDocumentApi\(/, "streamer not used in the reader");
-  assert.match(src, /incomplete_stream/, "incomplete-stream failure path not handled");
+  assert.match(src, /runDocumentWithRetry\(/, "document retry wrapper not used in the reader");
+  const retrySrc = await readFile(join(root, "src/answerRetry.js"), "utf8");
+  assert.match(retrySrc, /incomplete_stream/, "incomplete-stream failure path not handled");
 });
 
 await test("frontend sends the backend's field names (no phantom mode field)", async () => {

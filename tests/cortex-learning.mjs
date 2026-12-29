@@ -2813,8 +2813,10 @@ await test("build error strings speak plain product language, with no paper mach
   }
   assert.ok(learnSrc.includes('setBuildError("Not enough solid material on this topic yet to build a course. Try a broader topic.")'),
     "the short build error is not the plain product sentence");
-  assert.ok(learnSrc.includes('setBuildError("The service is busy right now. Wait a minute and try again.")'),
-    "the busy service error is not the plain product sentence");
+  assert.ok(learnSrc.includes('setBuildError(status === 429'),
+    "the rate limit build path does not carry stage wording");
+  assert.ok(!learnSrc.includes("The service is busy right now."),
+    "the busy dead end survived");
   assert.ok(!learnSrc.includes("did not return enough cited findings"), "the old cited findings error survived");
   assert.ok(!learnSrc.includes("literature databases are rate limiting"), "the old literature databases error survived");
 });
@@ -6613,9 +6615,10 @@ await test("the course builder refuses excerpt tier answers in plain words", () 
   for (const tier of ["limited", "weak", "background", "definition"]) {
     assert.ok(learnSrc.includes(`"${tier}"`), `the excerpt tier ${tier} is not refused by the builder`);
   }
-  const sentence = "The search could only pull source excerpts together for this topic right now and a course built from excerpts would teach nothing, so try again in a little while.";
-  assert.ok(learnSrc.includes(sentence), "the excerpt refusal sentence is not what the builder shows");
-  assert.ok(!sentence.includes("-"), "the excerpt refusal sentence carries a dash");
+  const sentence = "Still working on this course. The material came back and the written lessons are still being built, so this is running once more on its own.";
+  assert.ok(learnSrc.includes(sentence), "the excerpt retry sentence is not what the builder shows");
+  assert.ok(!learnSrc.includes("so try again in a little while"), "the excerpt dead end survived");
+  assert.ok(!sentence.includes("-"), "the excerpt retry sentence carries a dash");
 });
 
 /* ── Nova content rethink (2026-10-28): the audit's verbatim

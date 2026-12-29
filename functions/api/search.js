@@ -1683,6 +1683,47 @@ export const SUBREQUEST_RELAXED_NET_COST = 7;
 // founding form legs when a form resolves) — inside the priced
 // maximum, so the price does not change.
 export const SUBREQUEST_FOUNDATIONAL_LANE_COST = 6;
+/* Fallback round prices at their real first unit cost
+ * (2026-12-29, Lane A). These rounds used to gate on
+ * SUBREQUEST_RUNG_COST (25) while retrievalRoom prices the
+ * margin against the absolute retrieval ceiling (24), so the
+ * gate could never pass inside the allowance: used plus 25
+ * crosses 24 on every draw, even a fresh one. The concept
+ * expanded fallback, topic memory recall, question
+ * decomposition, review leg, and shifted requery therefore
+ * only ever ran under the cascade yield, and the spicy draw's
+ * trim list named them all while retrieval had spent 3 of 24.
+ * Each round now prices one unit at its true composition and
+ * caps its unit count to the headroom that remains, so a tight
+ * draw runs the first unit, which for the concept round is the
+ * focused bridge query, instead of trimming the round whole.
+ * The answer reserve, validation share, synthesis share, and
+ * tail share stay exactly where the ceiling derivation put
+ * them: these prices only decide how retrieval spends inside
+ * its own ceiling, never past it.
+ *   concept query      europePMC up to 3 forms + semantic
+ *                      scholar 1 + openAlex 1 = 5, the raw
+ *                      net's composition per query
+ *   topic recall       the memory read 1, then per recalled
+ *                      query europePMC plus semantic scholar
+ *                      priced inside the cap below; the gate
+ *                      price covers the read and one query
+ *   decomposition      one aspect query, the concept
+ *                      composition of 5
+ *   review leg         openAlex, europePMC, semantic scholar,
+ *                      crossref, plus europePMC form slack = 6
+ *   shifted form       one form, the concept composition of 5
+ *   clause minimum     a clause fanout funds partially by
+ *                      plan, so its gate is the four carrier
+ *                      first calls worth firing at all
+ *   secondary minimum  the same four carriers, in leg order */
+export const SUBREQUEST_CONCEPT_QUERY_COST = 5;
+export const SUBREQUEST_TOPIC_RECALL_COST = 6;
+export const SUBREQUEST_DECOMPOSITION_QUERY_COST = 5;
+export const SUBREQUEST_REVIEW_LEG_COST = 6;
+export const SUBREQUEST_SHIFTED_FORM_COST = 5;
+export const SUBREQUEST_CLAUSE_MIN_COST = 4;
+export const SUBREQUEST_SECONDARY_ORGANISM_MIN_COST = 4;
 export const SUBREQUEST_RESERVE_REASON = "subrequest budget reserved for synthesis";
 export const SUBREQUEST_EXHAUSTED_REASON = "subrequest budget exhausted";
 // The retrieval phase's HARD allowance (2026-10-14). The reserve
@@ -1845,6 +1886,13 @@ export function createSubrequestLedger(limit = SUBREQUEST_LIMIT) {
   let retrievalUsed = 0;
   let retrievalRefused = 0;
   let yieldOn = false;
+  /* The invocation total at the moment the retrieval phase first
+   * opened (2026-12-29, Lane A): the overhead the ceiling had
+   * already absorbed before retrieval spent anything. The
+   * snapshot carries it so the record reconciles instead of
+   * reading retrievalSpent against the ceiling as if the
+   * difference were room remaining. Null until the phase opens. */
+  let usedBeforeRetrieval = null;
   const inRetrievalPhase = () => phaseDepth > 0;
   /* Validation phase state (see SUBREQUEST_VALIDATION_ALLOWANCE):
    * validationDepth > 0 while the handler's validation block
@@ -1982,7 +2030,10 @@ export function createSubrequestLedger(limit = SUBREQUEST_LIMIT) {
      * entry and closes it on return (a depth counter, so a nested
      * gather could never close an outer gather's phase early);
      * the phase total is cumulative and never resets mid request. */
-    beginRetrievalPhase() { phaseDepth++; },
+    beginRetrievalPhase() {
+      if (usedBeforeRetrieval === null) usedBeforeRetrieval = usedCount;
+      phaseDepth++;
+    },
     endRetrievalPhase() { if (phaseDepth > 0) phaseDepth--; },
     inRetrievalPhase,
     /* The phase's hard allowance for this ledger's limit — the
@@ -2065,7 +2116,19 @@ export function createSubrequestLedger(limit = SUBREQUEST_LIMIT) {
       if (totalRefused > 0) snap.totalRefused = totalRefused;
       if (retrievalUsed > 0 || retrievalRefused > 0) {
         snap.retrievalSpent = retrievalUsed;
+        /* The ceiling is absolute, not a phase allowance
+         * (2026-12-29, Lane A). retrievalAllowance keeps its
+         * shipped name for readers that already parse it; the
+         * reconciling fields beside it name what it is and
+         * where the difference went, so the ledger can never
+         * contradict the coverage note again: overhead before
+         * the phase, plus phase spend, plus headroom, equals
+         * the ceiling whenever no yield or bookkeeping spend
+         * has crossed it. */
         snap.retrievalAllowance = retrievalCeiling;
+        snap.retrievalCeiling = retrievalCeiling;
+        snap.usedBeforeRetrieval = usedBeforeRetrieval === null ? 0 : usedBeforeRetrieval;
+        snap.retrievalHeadroom = Math.max(0, retrievalCeiling - usedCount);
         snap.retrievalRefused = retrievalRefused;
       }
       if (validationUsed > 0 || validationRefused > 0) {
@@ -2228,6 +2291,9 @@ export function publicLedgerSnapshot(ledger) {
   if (typeof snap.retrievalSpent === "number") {
     view.retrievalSpent = snap.retrievalSpent;
     view.retrievalAllowance = snap.retrievalAllowance;
+    if (typeof snap.retrievalCeiling === "number") view.retrievalCeiling = snap.retrievalCeiling;
+    if (typeof snap.usedBeforeRetrieval === "number") view.usedBeforeRetrieval = snap.usedBeforeRetrieval;
+    if (typeof snap.retrievalHeadroom === "number") view.retrievalHeadroom = snap.retrievalHeadroom;
     view.retrievalRefused = snap.retrievalRefused;
   }
   if (typeof snap.validationSpent === "number") {
@@ -2304,6 +2370,13 @@ export function fanoutPairCost(name) {
  * ons. Funded and settled with the head group, its first call
  * lands before the multipliers' second and third calls. */
 export const FANOUT_PRIORITY_NAMES = ["pubmed", "europePMC", "openAlex", "openAlexCommon", "crossref"];
+/* Bridge carrier priority (2026-12-29, Lane A): when the rung
+ * carries a focused bridge query, the field words ride the
+ * PubMed and Crossref strings, so those two fund first, ahead
+ * of Europe PMC and OpenAlex and the whole tail. On the spicy
+ * draw the bridge query never reached a funded carrier while
+ * the tail and the sweep spent the allowance around it. */
+export const BRIDGE_FANOUT_PRIORITY_NAMES = ["pubmed", "crossref", "europePMC", "openAlex", "openAlexCommon"];
 /* planFanoutFunding(names, available, opts): price the whole
  * fanout before any fetcher fires, then fund first calls in
  * priority order until the available budget is spent. Priority
@@ -2337,11 +2410,28 @@ export function planFanoutFunding(names, available, opts = {}) {
   for (const n of list) if (!priorityOrder.includes(n)) priorityOrder.push(n);
   const funded = [];
   const notFunded = [];
+  /* PubMed's efetch reserve (2026-12-29, Lane A). Funding first
+   * calls by count promised the tail grants that PubMed's
+   * essential second call then needed: esearch returns ids
+   * only, so a funded PubMed whose efetch grant was refused
+   * contributed zero papers and recorded as a source that
+   * answered. The plan now holds one grant back for efetch
+   * whenever PubMed funds, inside the same headroom, so the
+   * last tail source is recorded not searched honestly instead
+   * of stealing the records call. Europe PMC's follow on forms
+   * stay unreserved: they fire only when its first form came
+   * back off topic, and the papers in hand stand without them. */
+  let fundedCost = 0;
   for (const name of priorityOrder) {
-    if (funded.length < cap) funded.push(name);
-    else notFunded.push(name);
+    const cost = 1 + (name === "pubmed" ? 1 : 0);
+    if (fundedCost + cost <= cap) {
+      funded.push(name);
+      fundedCost += cost;
+    } else {
+      notFunded.push(name);
+    }
   }
-  return { funded, notFunded, fundedCost: funded.length, totalCost, priorityOrder };
+  return { funded, notFunded, fundedCost, totalCost, priorityOrder };
 }
 /* The retrieval headroom a rung may price against, read off a
  * ledger of either the current shape (retrievalHeadroom) or an
@@ -3835,7 +3925,14 @@ export function isNonLiterature(p) {
 // note: one bump covers the wave if another lane bumps.
 // Claim check reserve also binds synthesis waves and
 // retries, so checked answers change for cached questions.
-const CACHE_SCHEMA_VERSION = "v63";
+// v64 (2026-12-29, answers always): budget accounting
+// reconciles, fallback rounds price at real units, bridge
+// carriers fund first, pinned shelf synthesis retry, plain
+// language second rung, literal constraints drop on plain
+// why questions, follow up resolver and queue, client
+// retries assembled payloads instead of landing them.
+// Warm rows stop serving. Old rows orphaned, never deleted.
+const CACHE_SCHEMA_VERSION = "v64";
 
 // The canonical scholarly source list's display names, comma
 // joined, derived from functions/lib/product.js (2026-10-14,
@@ -12273,6 +12370,7 @@ const BRIDGE_MECHANISM_TOPICS = [
   {
     name: "eyes water wind",
     phrases: ["eyes water when wind", "eyes water in the wind",
+      "eyes water when the wind", "eyes watering in the wind",
       "wind make my eyes", "wind makes my eyes water",
       "eyes tear up in wind"],
     facets: [
@@ -13885,7 +13983,7 @@ export function analyzeQuery(rawQuery) {
   for (const rule of LEARNED_CONSTRAINT_RULES) {
     if (rule && rule.constraint) learnedPhrases.add(rule.constraint);
   }
-  const constraints = keyPhrases.map((phrase) => {
+  let constraints = keyPhrases.map((phrase) => {
     const level = learnedPhrases.has(phrase) || isQuantityPhraseKey(phrase)
       ? "required"
       : phrase.includes(" ")
@@ -13897,6 +13995,20 @@ export function analyzeQuery(rawQuery) {
       level,
     };
   });
+  // Plain why drop (2026-12-29, Lane B, hiccups specimen):
+  // glued everyday phrases stop binding as literal constraints
+  // on a plain why question. Required constraints, the learned
+  // spans and stated quantities, stand. The dropped phrases
+  // ride the analysis so the record names what was let go.
+  const plainWhyDroppedConstraints = [];
+  if (!isNameSearch && !organism && isPlainWhyQuestion(query)) {
+    for (const c of constraints) {
+      if (c.level !== "required") plainWhyDroppedConstraints.push(c.phrase);
+    }
+    if (plainWhyDroppedConstraints.length > 0) {
+      constraints = constraints.filter((c) => c.level === "required");
+    }
+  }
 
   // Plain-English intent statement. This is what the system believes the
   // user is asking for; it goes into _diag so the frontend can show it
@@ -13938,6 +14050,7 @@ export function analyzeQuery(rawQuery) {
     organismPhrases,
     keyPhrases,
     constraints,
+    plainWhyDroppedConstraints,
     plainEnglish,
     // True only when a required constraint exists (2026-10-23,
     // L1-6): the AND semantics bind the required spans, not
@@ -18630,7 +18743,7 @@ function buildWeakEvidenceAnswer(items, pool, ctx, quality) {
             ? "*The first answer cited papers that did not engage the question's subject, so it was set aside and this list was rebuilt over the closest papers that do. Read them directly rather than relying on stitched together sentences.*"
             : gateReason === "claim-check-degrade"
               ? "*The claim check could not support the first answer, so it was set aside and this list was built directly from the papers. Read them directly rather than relying on stitched together sentences.*"
-              : "*Cerebrum's AI providers were temporarily unavailable, so no summary was assembled. The sources above are the closest matches. Read them directly rather than relying on stitched together sentences.*";
+              : "*No written summary stands over these sources, so this list was assembled directly from the papers above, without AI synthesis. Read them directly rather than relying on stitched together sentences.*";
   md += "\n" + closing;
   return md;
 }
@@ -20029,8 +20142,7 @@ export function buildExtractiveSynthesis(papers, briefClaims, ctx = {}) {
               ? "*This summary was assembled from the sources below. The first answer cited papers that did not engage the question's subject, so it was replaced with one built directly from the papers that do. Verify each claim against its cited source.*"
               : gateReason === "claim-check-degrade"
                 ? "*This summary was assembled from the sources below. The claim check could not support the first answer, so it was replaced with one built directly from the papers. Verify each claim against its cited source.*"
-                : "*Drafted directly from the sources below. Cerebrum's AI providers were " +
-              "temporarily unavailable, so this summary was assembled from the papers without AI synthesis. " +
+                : "*This summary was assembled directly from the papers below, without AI synthesis. " +
               "Verify each claim against its cited source.*";
     md += "\n" + closingLine;
     return md;
@@ -28622,6 +28734,12 @@ export function buildSearchRecord(input) {
             ? {
                 retrievalSpent: ledgerRaw.retrievalSpent,
                 retrievalAllowance: Number.isFinite(ledgerRaw.retrievalAllowance) ? ledgerRaw.retrievalAllowance : null,
+                ...(Number.isFinite(ledgerRaw.retrievalCeiling)
+                  ? { retrievalCeiling: ledgerRaw.retrievalCeiling } : {}),
+                ...(Number.isFinite(ledgerRaw.usedBeforeRetrieval)
+                  ? { usedBeforeRetrieval: ledgerRaw.usedBeforeRetrieval } : {}),
+                ...(Number.isFinite(ledgerRaw.retrievalHeadroom)
+                  ? { retrievalHeadroom: ledgerRaw.retrievalHeadroom } : {}),
                 retrievalRefused: Number.isFinite(ledgerRaw.retrievalRefused) ? ledgerRaw.retrievalRefused : null,
               }
             : {}),
@@ -28850,6 +28968,18 @@ export function buildSearchRecord(input) {
             ? rb.notSearchedSources.map((s) => String(s == null ? "" : s)).filter(Boolean).slice(0, 20)
             : [],
         };
+        /* Reconciling fields (2026-12-29, Lane A), additive:
+         * present only when the gather stamped them, so a
+         * record built from an older diag keeps its shape. */
+        if (Number.isFinite(rb.retrievalCeiling)) {
+          recordRetrievalBudget.retrievalCeiling = Math.max(0, Math.floor(rb.retrievalCeiling));
+        }
+        if (Number.isFinite(rb.usedBeforeRetrieval)) {
+          recordRetrievalBudget.usedBeforeRetrieval = Math.max(0, Math.floor(rb.usedBeforeRetrieval));
+        }
+        if (Number.isFinite(rb.retrievalHeadroom)) {
+          recordRetrievalBudget.retrievalHeadroom = Math.max(0, Math.floor(rb.retrievalHeadroom));
+        }
       }
     } catch { recordRetrievalBudget = null; }
 
@@ -31842,6 +31972,139 @@ export function buildCitationRetryMessages(messages) {
     : { ...m });
 }
 
+
+/* PINNED SHELF SYNTHESIS RETRY (2026-12-29, Lane B, ears pop
+ * specimen): good papers sat on the shelf at relevance up to
+ * 97 and synthesis still failed with no citations, so the
+ * assembled tier led with a case report. The citation retry
+ * reraces the same compact prompt that just failed. This rung
+ * changes the payload instead: the best shelf papers only,
+ * named by their shelf numbers so every downstream strip and
+ * bibliography index still lines up, on a prompt small enough
+ * for the legs that refused the compact one for size. It runs
+ * after the citation retry and after the final sweep, inside
+ * the request, before any assembled answer can ship. The
+ * candidate ships only when at least two distinct pinned
+ * papers are cited and those citations bind. */
+export function pinnedShelfIndices(papers, query) {
+  const list = Array.isArray(papers) ? papers : [];
+  const out = [];
+  for (let i = 0; i < list.length && out.length < 4; i++) {
+    const paper = list[i];
+    if (!paper || !String(paper.title || "").trim()) continue;
+    if (!String(usableAbstract(paper) || paper.abstract || "").trim()) continue;
+    if (query && bridgeMechanismOffClass(paper, query)) continue;
+    out.push(i + 1);
+  }
+  return out;
+}
+
+export function planPinnedSynthesisRetry({ evidenceCount = 0, msLeftMs = 0, factCheckOn = false } = {}) {
+  if (Math.floor(Number(evidenceCount) || 0) < 2) {
+    return { fire: false, closeMs: 0, reason: "fewer than two shelf papers to pin" };
+  }
+  const left = Math.max(0, Math.floor(Number(msLeftMs) || 0));
+  const closeMs = retryCloseWindowMs(left, !!factCheckOn);
+  if (closeMs < MIN_RETRY_CLOSE_MS) {
+    return { fire: false, closeMs, reason: "no real close window left" };
+  }
+  if (left - closeMs < CITATION_RETRY_ASSEMBLY_RESERVE_MS) {
+    return { fire: false, closeMs, reason: "assembly reserve would be spent" };
+  }
+  return { fire: true, closeMs, reason: "good shelf papers pinned on a small prompt" };
+}
+
+export function buildPinnedSynthesisRetryMessages({ query = "", papers = [] } = {}) {
+  const list = Array.isArray(papers) ? papers : [];
+  const pinned = pinnedShelfIndices(list, query);
+  const blocks = pinned.map((idx) => {
+    const paper = list[idx - 1] || {};
+    const abstract = String(usableAbstract(paper) || paper.abstract || "").slice(0, 850);
+    return "[" + idx + "] " + String(paper.title || "Untitled")
+      + " (" + (paper.journal || "journal not named") + ", " + (paper.year || "year not named") + ")\n"
+      + "Abstract: " + abstract;
+  });
+  const steps = bridgeMechanismSteps(query);
+  return [
+    { role: "system", content:
+      "You write a short science answer from the numbered papers in front of you and nothing else. "
+      + "Open with the mechanism first, in plain words: what changes first, what that change does next, and why the result the person asked about follows. "
+      + "Cite at least two different papers inline as [n] after the claims they support. "
+      + "Drop any claim no numbered paper supports instead of writing it uncited. "
+      + "Never claim the research as your own. Expand an abbreviation the first time you use it." },
+    { role: "user", content:
+      "Pinned papers:\n\n" + blocks.join("\n\n")
+      + "\n\nQuestion: " + String(query || "")
+      + (steps ? "\n\n" + steps : "")
+      + "\n\nWrite exactly two sections. First ## The short answer with the mechanism in plain words and citations. "
+      + "Then ## What the papers show with the supporting detail, cited the same way. "
+      + "Cite only the pinned paper numbers above, and cite at least two of them." },
+  ];
+}
+
+export function pinnedRetryAcceptable(answer, papers, pinnedIndices) {
+  const pinned = new Set((Array.isArray(pinnedIndices) ? pinnedIndices : [])
+    .map((n) => Math.floor(Number(n) || 0)).filter((n) => n >= 1));
+  if (pinned.size < 2) return false;
+  let text = String(answer || "");
+  if (!text.trim()) return false;
+  try { text = stripUnsupportedCitations(text, papers).text; } catch { /* judged on markers below */ }
+  const cited = new Set();
+  const re = /\[(\d+)\]/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const n = parseInt(m[1], 10);
+    if (!pinned.has(n)) return false;
+    cited.add(n);
+  }
+  return cited.size >= 2;
+}
+
+/* PLAIN LANGUAGE RESCUE QUERY (2026-12-29, Lane B, legs and
+ * eyes specimens): both gathered 28 and 29 papers and the gate
+ * left zero citable, and no second rung ran in the words the
+ * person actually used. The rescue query is those everyday
+ * content words alone, unquoted, with the asking frame removed,
+ * so the engines rank by the words themselves instead of a
+ * literal phrase no paper prints. */
+const PLAIN_RESCUE_FRAME_WORDS = new Set([
+  "why", "how", "what", "when", "where", "who", "do", "does", "did",
+  "is", "are", "was", "were", "can", "could", "i", "me", "my", "we",
+  "our", "you", "your", "the", "a", "an", "after", "before", "when",
+  "get", "gets", "got", "make", "makes", "made", "too", "so", "very",
+  "really", "just", "if", "in", "on", "of", "to", "and", "or",
+]);
+export function plainLanguageRescueQuery(query) {
+  const words = String(query || "").toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
+  const kept = [];
+  for (const w of words) {
+    if (PLAIN_RESCUE_FRAME_WORDS.has(w)) continue;
+    if (!kept.includes(w)) kept.push(w);
+    if (kept.length >= 6) break;
+  }
+  return kept.join(" ");
+}
+
+/* PLAIN WHY CONSTRAINT DROP (2026-12-29, Lane B, hiccups
+ * specimen): a plain why question in everyday words minted the
+ * literal constraints hiccups eating and fast, the topic
+ * override then searched that glued phrase, and the shelf came
+ * back bulimia and gastric papers. The glued phrase is how the
+ * person asked, not a span a paper must print. On a plain why
+ * question, a bridge topic or a first person everyday scene
+ * with no quoted span and no stated quantity, only a required
+ * constraint stands. Research questions keep every constraint
+ * exactly as before. */
+export function isPlainWhyQuestion(query) {
+  const q = String(query || "").trim();
+  if (!/^(why|how come)\b/i.test(q)) return false;
+  if (/["\u201c\u201d]/.test(q)) return false;
+  if (/\d/.test(q)) return false;
+  if (bridgeMechanismTopic(q)) return true;
+  return /\b(i|me|my|we|our)\b/i.test(q);
+}
+
 /* plannedRetryLabels (2026-12-22, second next wave Lane 3, q07
  * stitch): the planned retry roster, built in one place. The
  * old inline roster omitted the nvidia bucket entirely, so a
@@ -34367,7 +34630,7 @@ async function gatherPapersBody(rawQuery, opts) {
       // that the OpenAlex-mediated `biorxiv()` above was silently missing.
       { name: "preprints", fetch: () => preprintSearch(bare, 8, ledger) },
     ];
-    return { pairs, clinical: isClinicalShapeQuery(surfaceQuery), crossrefAsk };
+    return { pairs, clinical: isClinicalShapeQuery(surfaceQuery), crossrefAsk, focusedBridge, };
   };
 
   // The fanout's firing order (2026-10-14, wave eight round
@@ -34433,11 +34696,17 @@ async function gatherPapersBody(rawQuery, opts) {
         headroomShort = ledger.retrievalCapHit(pricedTotal);
       } catch { headroomShort = false; }
     }
-    const sequenceFirst = !!(fanoutResult && fanoutResult.clinical) || headroomShort;
+    /* Bridge carriers first (2026-12-29, Lane A): a rung
+     * carrying a focused bridge query sequences and funds
+     * PubMed and Crossref, the strings the field words ride,
+     * ahead of the tail inside the same headroom. */
+    const bridgeFirst = !!(fanoutResult && fanoutResult.focusedBridge);
+    const sequenceFirst = !!(fanoutResult && fanoutResult.clinical) || headroomShort || bridgeFirst;
     const available = retrievalHeadroomOf(ledger);
     const plan = planFanoutFunding(pairs.map((p) => p.name), available, {
       clinical: !!(fanoutResult && fanoutResult.clinical),
       prioritizeTrio: sequenceFirst,
+      ...(bridgeFirst ? { priorityNames: BRIDGE_FANOUT_PRIORITY_NAMES } : {}),
     });
     const fundedNames = new Set(plan.funded);
     const fundedPairs = pairs.filter((p) => fundedNames.has(p.name));
@@ -34445,8 +34714,9 @@ async function gatherPapersBody(rawQuery, opts) {
     if (!sequenceFirst) {
       fundedResults = await _settle(fundedPairs.map(fire));
     } else {
-      const head = fundedPairs.filter((p) => FANOUT_PRIORITY_NAMES.includes(p.name));
-      const tail = fundedPairs.filter((p) => !FANOUT_PRIORITY_NAMES.includes(p.name));
+      const headNames = bridgeFirst ? BRIDGE_FANOUT_PRIORITY_NAMES : FANOUT_PRIORITY_NAMES;
+      const head = fundedPairs.filter((p) => headNames.includes(p.name));
+      const tail = fundedPairs.filter((p) => !headNames.includes(p.name));
       // Tail window (2026-11-07, retrieval breadth fix): the
       // head settles against a sub deadline that protects the
       // tail's window at the end of the slice, so one hung head
@@ -34644,6 +34914,18 @@ async function gatherPapersBody(rawQuery, opts) {
     if (!ledger || ledger.retrievalRoom(margin)) return true;
     budgetTrims.push(name);
     return false;
+  };
+  /* How many priced units of a fallback round the remaining
+   * headroom funds (2026-12-29, Lane A). Rounds used to price
+   * whole at a rung cost the ceiling could never clear, so a
+   * tight draw trimmed them entire. A round now runs the units
+   * that fit, first unit first, and the units it cannot fund
+   * simply do not fire. No ledger, no cap, as before. */
+  const affordableUnits = (unitCost, max) => {
+    if (!ledger) return max;
+    const headroom = retrievalHeadroomOf(ledger);
+    if (headroom === null || !Number.isFinite(headroom)) return max;
+    return Math.max(0, Math.min(max, Math.floor(headroom / Math.max(1, unitCost))));
   };
   // Zero sources cascade yield (2026-10-14): the fallback rounds
   // below ARE the cascade, and an empty shelf is the one outcome
@@ -35299,6 +35581,11 @@ async function gatherPapersBody(rawQuery, opts) {
       break;
     }
     const fanoutResult = fanout(rungs[i], i === 0);
+    // The bridge query this rung actually carries, recorded so
+    // the executed set can name it (2026-12-29, Lane A). On the
+    // spicy draw the structured query held the bridge words and
+    // no executed query in the record did.
+    if (fanoutResult.focusedBridge) diag.bridgeQuery = fanoutResult.focusedBridge;
     // fanout returns paired { name, fetch } slots (2026-10-14,
     // wave eight round three): the labels are read off the pairs
     // themselves and the runner fires them, so a label can never
@@ -35420,8 +35707,8 @@ async function gatherPapersBody(rawQuery, opts) {
     || isRestrictionExposureShape(rawQuery, dynLookup)
     || isMoonIllusionShapeQuery(rawQuery)
     || isMirrorFogShapeQuery(rawQuery);
-  const yieldConcept = beginCascadeYield(totalAfterRaw, SUBREQUEST_RUNG_COST, onTopicAfterRawFullStandard === 0 && !laneShapeAhead);
-  if (onTopicAfterRaw < RETRIEVAL_CITABLE_FLOOR && _budgetLeft() && (yieldConcept || roomOrTrim("concept-expanded-fallback", SUBREQUEST_RUNG_COST))) {
+  const yieldConcept = beginCascadeYield(totalAfterRaw, SUBREQUEST_CONCEPT_QUERY_COST, onTopicAfterRawFullStandard === 0 && !laneShapeAhead);
+  if (onTopicAfterRaw < RETRIEVAL_CITABLE_FLOOR && _budgetLeft() && (yieldConcept || roomOrTrim("concept-expanded-fallback", SUBREQUEST_CONCEPT_QUERY_COST))) {
     if (yieldConcept) diag.cascadeYield = "concept-expanded-fallback";
     // Build synonym-expanded queries from concept groups
     const topicTermsForExpansion = ranked.slice(0, 3);
@@ -35508,22 +35795,58 @@ async function gatherPapersBody(rawQuery, opts) {
       if (typed.length > 0) diag.meshExpanded = typed;
     } catch { /* labeling is diagnostic, never a requirement */ }
 
-    // Fire expanded queries in parallel across the most reliable engines
-    const expandedArr = [...expandedQueries].slice(0, 6);
-    if (expandedArr.length) {
-      const expandedResults = await _settle(
-        expandedArr.flatMap((eq) => [
-          europePMC(eq, 8, ledger, { structuredQuery: booleanQuery }),
-          semanticScholar(eq, 6, s2Key, ledger),
-          openAlex(eq, 6, openAlexKey, ledger),
-        ])
+    /* The focused bridge query leads the round and the round
+     * caps to headroom (2026-12-29, Lane A): on a tight draw
+     * the one query that must run is the bridge in the field
+     * words, funded before every alternate, and the alternates
+     * that do not fit do not fire instead of trimming the
+     * whole round. */
+    const bridgeQuery = focusedPhraseBridgeQuery(surfaceQuery, dynLookup);
+    const orderedExpanded = (bridgeQuery
+      ? [bridgeQuery, ...[...expandedQueries].filter((q) => q !== bridgeQuery)]
+      : [...expandedQueries]).slice(0, 6);
+    /* Breadth across queries before depth across engines
+     * (2026-12-29, Lane A): the Europe PMC leg of every
+     * affordable query fires first, bridge query at the head,
+     * then the Semantic Scholar and OpenAlex legs run while
+     * headroom remains and the shelf is still starved. The old
+     * shape fired all six queries across all three engines at
+     * once and let the ceiling refuse the tail mid round, so
+     * which queries ran was grant order luck. A priced cap of
+     * one whole query was the opposite failure: the alternate
+     * carrying the on topic papers sat second or third in line
+     * and never fired. */
+    const affordableConceptQueries = Math.max(1, affordableUnits(1, 6));
+    const firedExpanded = orderedExpanded.slice(0, affordableConceptQueries);
+    let expandedCount = 0;
+    if (firedExpanded.length && _budgetLeft()) {
+      if (bridgeQuery && firedExpanded[0] === bridgeQuery) diag.bridgeQuery = bridgeQuery;
+      const epmcResults = await _settle(
+        firedExpanded.map((eq) => europePMC(eq, 8, ledger, { structuredQuery: booleanQuery }))
       );
-      results = results.concat(expandedResults);
-      recordRoundResults(expandedResults, expandedArr.flatMap(() => ["europePMC", "semanticScholar", "openAlex"]));
-      diag.conceptExpanded = expandedArr;
-      diag.conceptExpandedCount = expandedResults.reduce(
+      results = results.concat(epmcResults);
+      recordRoundResults(epmcResults, firedExpanded.map(() => "europePMC"));
+      expandedCount += epmcResults.reduce(
         (n, r) => n + (r.status === "fulfilled" ? (r.value || []).length : 0), 0
       );
+      for (const eq of firedExpanded) {
+        if (!_budgetLeft()) break;
+        if (onTopicOf(results) >= RETRIEVAL_CITABLE_FLOOR) break;
+        if (ledger && retrievalHeadroomOf(ledger) < 2) break;
+        const pairResults = await _settle([
+          semanticScholar(eq, 6, s2Key, ledger),
+          openAlex(eq, 6, openAlexKey, ledger),
+        ]);
+        results = results.concat(pairResults);
+        recordRoundResults(pairResults, ["semanticScholar", "openAlex"]);
+        expandedCount += pairResults.reduce(
+          (n, r) => n + (r.status === "fulfilled" ? (r.value || []).length : 0), 0
+        );
+      }
+    }
+    if (firedExpanded.length) {
+      diag.conceptExpanded = firedExpanded;
+      diag.conceptExpandedCount = expandedCount;
     }
   }
   endCascadeYield(yieldConcept);
@@ -35576,15 +35899,15 @@ async function gatherPapersBody(rawQuery, opts) {
     (n, r) => n + (r.status === "fulfilled" ? (r.value || []).length : 0), 0
   );
   const onTopicAfterConcept = onTopicOf(results);
-  const yieldTopic = opts.db ? beginCascadeYield(totalAfterConcept, SUBREQUEST_RUNG_COST) : false;
-  if (onTopicAfterConcept < RETRIEVAL_CITABLE_FLOOR && opts.db && _budgetLeft() && (yieldTopic || roomOrTrim("topic-memory-recall", SUBREQUEST_RUNG_COST))) {
+  const yieldTopic = opts.db ? beginCascadeYield(totalAfterConcept, SUBREQUEST_TOPIC_RECALL_COST) : false;
+  if (onTopicAfterConcept < RETRIEVAL_CITABLE_FLOOR && opts.db && _budgetLeft() && (yieldTopic || roomOrTrim("topic-memory-recall", SUBREQUEST_TOPIC_RECALL_COST))) {
     if (yieldTopic) diag.cascadeYield = "topic-memory-recall";
     const topicForRecall = orgInfo.hasOrganism
       ? orgInfo.orgPhrases[0] + " " + ranked.slice(0, 3).join(" ")
       : ranked.slice(0, 4).join(" ");
     const recalled = await recallTopicMemory(topicForRecall, opts.db, ledger).catch(() => null);
     if (recalled && recalled.bestTerms && recalled.bestTerms.length > 0) {
-      const recalledQueries = recalled.bestTerms.slice(0, 4);
+      const recalledQueries = recalled.bestTerms.slice(0, affordableUnits(2, 4));
       const memResults = await _settle(
         recalledQueries.flatMap((eq) => [
           europePMC(eq, 8, ledger),
@@ -35727,7 +36050,7 @@ async function gatherPapersBody(rawQuery, opts) {
       // rounds . but a clause that cannot start inside the reserve
       // rule is cut and recorded rather than fired to starve the
       // answer stages.
-      if (ledger && !ledger.retrievalRoom(SUBREQUEST_RUNG_COST)) {
+      if (ledger && !ledger.retrievalRoom(SUBREQUEST_CLAUSE_MIN_COST)) {
         budgetTrims.push("clause-fanout");
         break;
       }
@@ -35763,8 +36086,8 @@ async function gatherPapersBody(rawQuery, opts) {
   const totalBeforeDecomp = results.reduce(
     (n, r) => n + (r.status === "fulfilled" ? (r.value || []).length : 0), 0
   );
-  const yieldDecomp = beginCascadeYield(totalBeforeDecomp, SUBREQUEST_RUNG_COST);
-  if (_budgetLeft() && (yieldDecomp || roomOrTrim("question-decomposition", SUBREQUEST_RUNG_COST))) {
+  const yieldDecomp = beginCascadeYield(totalBeforeDecomp, SUBREQUEST_DECOMPOSITION_QUERY_COST);
+  if (_budgetLeft() && (yieldDecomp || roomOrTrim("question-decomposition", SUBREQUEST_DECOMPOSITION_QUERY_COST))) {
     if (yieldDecomp) diag.cascadeYield = "question-decomposition";
     try {
       const decomp = decomposeQuestion(rawQuery, ranked);
@@ -35774,7 +36097,7 @@ async function gatherPapersBody(rawQuery, opts) {
         // the search record's executed set must not list a query
         // that never ran. aspects[i].query is subQueries[i] by
         // construction (decomposeQuestion pushes them in lockstep).
-        const subs = decomp.subQueries.slice(0, 2);
+        const subs = decomp.subQueries.slice(0, affordableUnits(3, 2));
         for (let qi = 0; qi < subs.length; qi++) {
           if (!_budgetLeft()) break;
           const sq = subs[qi];
@@ -35816,7 +36139,7 @@ async function gatherPapersBody(rawQuery, opts) {
       // Subrequest ledger: seven fetchers per organism. Same class
       // as the other speculative rounds . cut and recorded when the
       // reserve would be breached.
-      if (ledger && !ledger.retrievalRoom(SUBREQUEST_RUNG_COST)) {
+      if (ledger && !ledger.retrievalRoom(SUBREQUEST_SECONDARY_ORGANISM_MIN_COST)) {
         budgetTrims.push("secondary-organism");
         break;
       }
@@ -37768,7 +38091,7 @@ async function gatherPapersBody(rawQuery, opts) {
     // records it returned, the class that used to vanish
     // silently before ranking.
     if (citableCount < SHELF_FLOOR_MINIMUM && isEffectivenessQuestion(rawQuery) && _budgetLeft()
-      && roomOrTrim("review-leg", SUBREQUEST_RUNG_COST)) {
+      && roomOrTrim("review-leg", SUBREQUEST_REVIEW_LEG_COST)) {
       try {
         const reviewTopic = (organismTerm ? organismTerm.replace(/"/g, "") + " " : "") + ranked.slice(0, 4).join(" ");
         const reviewQ = (reviewTopic + " systematic review meta-analysis").trim();
@@ -37830,21 +38153,56 @@ async function gatherPapersBody(rawQuery, opts) {
     // a named canonical paper must be inside the gathered pool
     // the shifted forms produce.
     if (citableCount < SHELF_FLOOR_MINIMUM && _budgetLeft()
-      && roomOrTrim("shifted-requery", SUBREQUEST_RUNG_COST)) {
+      && roomOrTrim("shifted-requery", SUBREQUEST_SHIFTED_FORM_COST)) {
       try {
         const forms = shiftedQueryForms(rawQuery, ranked);
-        if (forms.length > 0) {
-          const shiftedResults = await _settle(forms.slice(0, 2).flatMap((form) => [
+        const affordableForms = forms.slice(0, affordableUnits(3, 2));
+        if (affordableForms.length > 0) {
+          const shiftedResults = await _settle(affordableForms.flatMap((form) => [
             europePMC(form, 12, ledger),
             openAlex(form, 12, openAlexKey, ledger, { page: 2 }),
             semanticScholar(form, 10, s2Key, ledger),
           ]));
-          stampLegPapers(shiftedResults, forms.slice(0, 2).flatMap(() => ["europePMC", "openAlex", "semanticScholar"]));
+          stampLegPapers(shiftedResults, affordableForms.flatMap(() => ["europePMC", "openAlex", "semanticScholar"]));
           results = results.concat(shiftedResults);
-          diag.shiftedRequery = { forms, count: legCount(shiftedResults) };
+          diag.shiftedRequery = { forms: affordableForms, count: legCount(shiftedResults) };
           await rebuildShelfAfterLeg();
         }
       } catch (cbErr) { console.error("[Cerebrum] search.js shifted requery:", cbErr); }
+    }
+    // PLAIN LANGUAGE SECOND RUNG (2026-12-29, Lane B, legs
+    // and eyes specimens): the gate left zero citable papers
+    // out of 28 and 29 gathered, and every leg above had
+    // already run in field words, boolean forms, or shifted
+    // forms. One more rung runs in the person's own everyday
+    // words, unquoted, across three relevance ranked sources,
+    // and the shelf rebuilds over what it brings. It fires
+    // only on the zero citable shape, never as general
+    // loosening, and it reads the same budget gates as the
+    // legs above it. When the budget cannot fund it, the diag
+    // says so instead of letting the empty gate look final.
+    if (citableCount === 0) {
+      const plainQ = plainLanguageRescueQuery(rawQuery);
+      if (!plainQ) {
+        diag.plainLanguageRescue = { skipped: "no plain words to search" };
+      } else if (!_budgetLeft()) {
+        diag.plainLanguageRescue = { query: plainQ, skipped: "retrieval budget spent" };
+      } else if (!roomOrTrim("plain-language-rescue", SUBREQUEST_CONCEPT_QUERY_COST)) {
+        diag.plainLanguageRescue = { query: plainQ, skipped: "no subrequest room" };
+      } else {
+        try {
+          const plainResults = await _settle([
+            europePMC(plainQ, 12, ledger),
+            openAlex(plainQ, 12, openAlexKey, ledger),
+            semanticScholar(plainQ, 10, s2Key, ledger),
+          ]);
+          stampLegPapers(plainResults, ["europePMC", "openAlex", "semanticScholar"]);
+          results = results.concat(plainResults);
+          diag.plainLanguageRescue = { query: plainQ, count: legCount(plainResults) };
+          await rebuildShelfAfterLeg();
+          diag.plainLanguageRescue.citableAfter = citableCount;
+        } catch (cbErr) { console.error("[Cerebrum] search.js plain language rescue:", cbErr); }
+      }
     }
   }
   // The retrieval budget record (2026-10-22, L2-2): the real
@@ -37861,10 +38219,14 @@ async function gatherPapersBody(rawQuery, opts) {
           if (v && v.notSearched > 0) notSearchedSources.push(v.source);
         }
       }
+      const snap = ledger.snapshot();
       diag.retrievalBudget = {
         retrievalRefused: ledger.retrievalRefusals(),
         retrievalSpent: ledger.retrievalSpent(),
         retrievalAllowance: ledger.retrievalAllowance(),
+        retrievalCeiling: ledger.retrievalAllowance(),
+        usedBeforeRetrieval: typeof snap.usedBeforeRetrieval === "number" ? snap.usedBeforeRetrieval : null,
+        retrievalHeadroom: typeof snap.retrievalHeadroom === "number" ? snap.retrievalHeadroom : null,
         notSearchedSources,
       };
     } catch { /* the record stamp is best effort; retrieval stands */ }
@@ -38839,8 +39201,8 @@ async function runSearchPipeline(pctx) {
     // Denials are counted (search_denials, daily) so the queue's real
     // bite is observable . exposed in the 429 body and search _diag.
     {
-      const { acquireSearchSlot, recordSlotDenial } = await import("../lib/searchPriority.js");
-      searchSlot = await acquireSearchSlot(env, isProSearch, ledger);
+      const { acquireSearchSlotWithWait, recordSlotDenial } = await import("../lib/searchPriority.js");
+      searchSlot = await acquireSearchSlotWithWait(env, isProSearch, ledger);
       if (!searchSlot.allowed) {
         if (apiKeyIdentity) apiKeyRequestErrored = true;
         let denialsToday = 0;
@@ -40482,10 +40844,17 @@ async function runSearchPipeline(pctx) {
       const mechPaperCount = (gResult.papers || []).length;
       if (mechPaperCount < 5) {
         const llmQueries = await llmQueriesPromise;
-        // Subrequest ledger: up to 18 rescue fetches. It is a
-        // speculative round . the primary retrieval already ran . so
-        // it needs a full rung of headroom above the reserve.
-        if (llmQueries.length > 0 && ledger.retrievalRoom(SUBREQUEST_RUNG_COST)) {
+        // Subrequest ledger: each rescue query prices at the
+        // concept query composition, and the round may spend
+        // at most the advisory validation share past the
+        // retrieval ceiling, the yield allowance, so post
+        // retrieval, authorization, synthesis, the claim check
+        // tail, and the writes stay funded (2026-12-29, Lane
+        // A). The old gate demanded a full rung of headroom
+        // above the reserve, a price the post gather ledger
+        // almost never holds, so the rescue trimmed whole on
+        // exactly the thin draws it exists for.
+        if (llmQueries.length > 0 && ledger.used() + SUBREQUEST_CONCEPT_QUERY_COST <= SUBREQUEST_YIELD_ALLOWANCE) {
           // Per query accounting (2026-10-23, L1-14) composed with
           // the admission unit (2026-10-23, L2-9, completing the
           // Wave 1 L3-5 provenance repair) at the Wave 3 landing:
@@ -40507,6 +40876,7 @@ async function runSearchPipeline(pctx) {
           const rescueFailures = [];
           let rescueAddedTotal = 0;
           for (const q of llmQueries) {
+            if (ledger.used() + SUBREQUEST_CONCEPT_QUERY_COST > SUBREQUEST_YIELD_ALLOWANCE) break;
             const perQuery = await Promise.allSettled([
               europePMC(q, 8, ledger).catch(() => []),
               semanticScholar(q, 6, env.SEMANTIC_SCHOLAR_KEY || "", ledger).catch(() => []),
@@ -43850,7 +44220,15 @@ async function runSearchPipeline(pctx) {
         cfModel: CF_WAVE1[0],
         freshLegs: !!(opts && opts.freshLegs),
       });
-      const labels = excludeDeadRetryLabels(roster, aiAttempts);
+      // Pinned shelf prompt (2026-12-29, Lane B): the payload
+      // shrank, so a leg that refused the compact prompt for
+      // size can fit this one and stays seated. A rate limited
+      // leg is still dead seconds later and still leaves.
+      const labels = (opts && opts.pinnedShelf)
+        ? roster.filter((label) => !aiAttempts.some((a) => a && a.ok !== true
+            && a.parked !== true && a.model === label
+            && /\bHTTP 429\b/.test(String(a.error || ""))))
+        : excludeDeadRetryLabels(roster, aiAttempts);
       // Per retry abort + closed flag (2026-10-16, finding 12):
       // the legs below race with 12,000 ms timeouts against a
       // 5,000 ms close window, so a closed race's legs used to
@@ -43903,6 +44281,63 @@ async function runSearchPipeline(pctx) {
         retryAbort.abort();
       }
       return retryResult;
+    };
+
+    /* PINNED SHELF RETRY, handler side (2026-12-29, Lane B,
+     * ears specimen): one race on the small pinned prompt,
+     * fresh legs, citations required. The candidate comes back
+     * only after the same strip and coverage passes every
+     * other draft runs, and only when at least two pinned
+     * papers are cited and bind. A null text with attempted
+     * false means the plan stood down and the caller records
+     * why. Nothing here ships assembled text. */
+    const runPinnedSynthesisRetry = async (windowMs) => {
+      const plan = planPinnedSynthesisRetry({
+        evidenceCount: useEvidence ? evidencePapers.length : 0,
+        msLeftMs: windowMs,
+        factCheckOn: !!(settings && settings.factCheck),
+      });
+      if (!plan.fire) return { text: null, attempted: false, reason: plan.reason };
+      const pinned = pinnedShelfIndices(evidencePapers, query);
+      if (pinned.length < 2) {
+        return { text: null, attempted: false, reason: "fewer than two pinned papers with abstracts" };
+      }
+      const msgs = buildPinnedSynthesisRetryMessages({ query, papers: evidencePapers });
+      try {
+        const r = await plannedRetryRace(msgs, Math.min(maxTokens, 900), 12000, "pinned", [],
+          plan.closeMs, { requireCitations: true, freshLegs: true, pinnedShelf: true });
+        if (!r || typeof r.answer !== "string") {
+          return { text: null, attempted: true, reason: r === "closed" ? "race closed" : "no leg could fire" };
+        }
+        let candidate = postProcessAnswer(r.answer);
+        const candStripped = stripUnsupportedCitations(candidate, evidencePapers);
+        candidate = candStripped.text;
+        let candDemoted = [];
+        if (!isFollowupMode && !(gateAudit && gateAudit.shippedLimited)) {
+          const gateDyn = (gResult && gResult._diag && Array.isArray(gResult._diag.llmExpanded) && gResult._diag.llmExpanded.length > 0)
+            ? buildDynLookup(gResult._diag.llmExpanded)
+            : null;
+          const candGated = applyConceptCoverageGate(candidate, evidencePapers, query, gateDyn);
+          candidate = candGated.text;
+          candDemoted = candGated.demoted;
+        }
+        candidate = tidyCitationArtifacts(candidate);
+        if (!pinnedRetryAcceptable(candidate, evidencePapers, pinned)) {
+          return { text: null, attempted: true, reason: "candidate did not cite two pinned papers that bind" };
+        }
+        return {
+          text: candidate,
+          attempted: true,
+          reason: "recovered",
+          model: r.model || null,
+          pinned,
+          removed: candStripped.removed,
+          demoted: candDemoted,
+        };
+      } catch (cbErr) {
+        console.error("[Cerebrum] search.js pinned synthesis retry:", cbErr);
+        return { text: null, attempted: true, reason: "retry error" };
+      }
     };
 
     // fastpathCalls moved INTO the wave-1 block (2026-09-14): it must be
@@ -44864,6 +45299,32 @@ async function runSearchPipeline(pctx) {
       }
     }
 
+    // PINNED SHELF RETRY (2026-12-29, Lane B, ears specimen):
+    // every wave, the rescue, the delayed rescue, and the
+    // final sweep raced the compact prompt and none produced
+    // a cited draft, while good citable papers sat on the
+    // shelf. Before the assembled tier can ship, one race runs
+    // on the small pinned prompt inside the same overrun
+    // window the final sweep used. A win here is a written
+    // answer and still runs every quality and citation pass
+    // below. A loss leaves the assembled tier as the last
+    // honest resort, labeled as assembled.
+    if (!aiOK && wavesAllowed && !budgetDenied && !skipWavesForDefinition
+        && useEvidence && evidencePapers.length >= 2) {
+      const pinnedWindowMs = requestDeadline + DELAYED_RESCUE_OVERRUN_MS - Date.now();
+      const pinnedResult = await runPinnedSynthesisRetry(pinnedWindowMs);
+      if (pinnedResult.text) {
+        answer = pinnedResult.text;
+        aiOK = true;
+        recordWin(pinnedResult.model);
+        aiAttempts.push({ wave: "pinned", ok: true, model: pinnedResult.model,
+          summary: "pinned shelf retry recovered a written answer from papers " + pinnedResult.pinned.join(", ") });
+      } else {
+        aiAttempts.push({ wave: "pinned", ok: false,
+          summary: "pinned shelf retry " + (pinnedResult.attempted ? "fired and did not recover" : "stood down") + ": " + pinnedResult.reason });
+      }
+    }
+
     // PRO TIER metering used to happen HERE, at the wave win
     // (2026-10-16, finding 6): the caller was charged the moment
     // aiOK first turned true, but the ship gates below can still
@@ -45345,6 +45806,24 @@ async function runSearchPipeline(pctx) {
         citationDiag.retrySite2 = !site2Wanted
           ? (/\[\d+\]/.test(answer) ? "not-needed" : "already-attempted")
           : "gate-closed";
+      }
+      // PINNED SHELF RETRY, uncited draft shape (2026-12-29,
+      // Lane B): the draft reached the flip with zero markers
+      // after the citation retry fired and failed, or its gate
+      // closed. The shelf still holds the good papers, so the
+      // small pinned prompt gets its race before the assembled
+      // tier takes the answer. Acceptance is the same two
+      // pinned citations that bind, judged in the runner.
+      if (!/\[\d+\]/.test(answer)) {
+        const pinnedResult = await runPinnedSynthesisRetry(msLeft());
+        if (pinnedResult.text) {
+          answer = pinnedResult.text;
+          unsupportedStripped = pinnedResult.removed || [];
+          conceptDemoted = pinnedResult.demoted || [];
+          citationDiag.pinnedRetry = "fired-recovered";
+        } else {
+          citationDiag.pinnedRetry = pinnedResult.attempted ? "fired-failed" : "stood-down";
+        }
       }
       citationDiag.msLeftAtFlip = msLeft();
       // The flip (defect 2): whatever reaches this point with zero

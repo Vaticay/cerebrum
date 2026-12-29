@@ -150,9 +150,9 @@ test("M7 docLengthGate logic", () => {
 
 // M8 app half: empty answer becomes an error entry.
 test("M8 empty answer becomes an error entry, never Working forever", () => {
-  has(nb, "The answer came back empty", "empty answer has no error words");
+  has(nb, "That answer did not finish", "empty answer retries then plain final words");
   has(nb, "h.streaming ?", "render does not check streaming before Working");
-  has(nb, "No answer was saved for this question", "legacy empty entry still reads as working");
+  has(nb, "No answer was saved for this question", "legacy empty entry plain record");
 });
 
 // M10: compact shelf row and close while open, past eight reachable.

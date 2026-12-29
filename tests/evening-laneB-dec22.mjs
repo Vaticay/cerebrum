@@ -20,21 +20,22 @@ async function test(name, fn) {
 /* Item 3, High. A related chip, suggestion, SelectionAsk, or
    Trending ask tapped while a search runs used to hit the busy
    guard in ask and vanish in silence. The guard itself must
-   queue one question and name it, and refuse a second plainly,
+   queue questions in order and name them (Lane C, Dec 29: a
+   second rapid follow up queues behind the first),
    so every caller inherits the honest path. */
 await test("ask queues while busy instead of dropping the tap", () => {
   assert.ok(!app.includes("    if (busy) return;\n    /* A question handed in whole"),
     "bare busy return still drops the question");
-  assert.ok(app.includes("pendingDeskAskRef.current = { q: question, opts }"),
+  assert.ok(app.includes("pendingDeskAskRef.current.push({ q: question, opts })"),
     "busy ask does not queue the question with its options");
-  assert.ok(app.includes("One question is already waiting for this search to finish."),
-    "second tap while one waits gets no plain refusal");
+  assert.ok(app.includes("pendingDeskAskRef.current.shift()"),
+    "queued questions do not run oldest first");
   assert.ok(app.includes("Your next question is waiting."),
     "queued note does not name the waiting question in plain words");
 });
 
 await test("leaving the thread clears the queued question", () => {
-  const clear = "pendingDeskAskRef.current = null; setQueuedDeskQuestion(\"\");";
+  const clear = "pendingDeskAskRef.current = []; setQueuedDeskQuestion(\"\");";
   assert.ok(app.split(clear).length >= 3,
     "newSession and openHistoryItem must both clear the queue");
 });

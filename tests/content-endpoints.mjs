@@ -191,11 +191,12 @@ await test("missing provider config maps to a safe 500", () => {
   assert.ok(!c.message.includes("OPENROUTER_KEY"), "env var name leaked into user message");
 });
 
-await test("timeouts map to a 503 with retry-appropriate advice", () => {
+await test("timeouts map to a 503 with honest copy and no try again", () => {
   const c = document.classifyDocumentError(new Error("qwen/qwen-2.5: timed out"));
   assert.equal(c.status, 503);
   assert.equal(c.code, "upstream_timeout");
-  assert.ok(/try again/i.test(c.message), "message gives no actionable advice");
+  assert.ok(!/try again/i.test(c.message), "message tells the reader to try again");
+  assert.match(c.message, /timed out/i);
 });
 
 await test("rate limits map to 503, not a blame-the-document 500", () => {

@@ -228,8 +228,8 @@ const sliceBetween = (src, startText, endText) => {
     surface.includes("setClaimRetry") && surface.includes("setChainRetry"));
   pin("M4 check again stands beside collecting as well as failed (static)",
     surface.includes("claimCollecting") && surface.includes("chainCollecting"));
-  pin("M4 rate limit and offline stop the automatic poll (static)",
-    surface.includes("failureKind") && /failureKind !== "rate limit"/.test(surface));
+  pin("M4 offline stops the automatic poll, rate limit polls again on its own (static, answers always Dec 29)",
+    surface.includes("failureKind") && surface.includes('failureKind !== "offline"') && surface.includes('failureKind === "rate limit" ? 60000'));
 }
 
 /* M5 surface half. One plain scope line under the purpose. */

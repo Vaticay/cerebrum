@@ -45,7 +45,7 @@ const STOP = new Set([
   "help", "helps", "helped", "keep", "keeps", "take", "takes", "took",
   "become", "come", "comes", "if", "then", "than", "too", "so", "but",
   "not", "no", "yes", "one", "ones", "same", "more", "less", "long",
-  "understand", "know", "think", "say", "said", "thing", "things", "way",
+  "understand", "know", "think", "say", "said", "thing", "things", "way", "your",
   "ways", "time", "times", "day", "days", "single", "first", "second",
 ]);
 
@@ -73,6 +73,10 @@ const ANGLE = new Set([
   "benefit", "benefits", "outcome", "outcomes", "evidence", "trial",
   "trials", "human", "humans", "animal", "animals", "mouse", "mice",
   "rat", "rats", "patients", "patient", "healthy", "sick", "diabetics",
+  "term", "long", "downside", "downsides", "twice", "once", "bed",
+  "daughter", "son", "toddler", "baby", "infant", "boy", "girl",
+  "mother", "father", "mom", "dad", "husband", "wife", "rebound",
+  "withdrawal", "dependence", "grogginess", "groggy",
 ]);
 
 const GENERIC = new Set([
@@ -177,7 +181,8 @@ const DUMMY_WEATHER = /\bit\s+(rains?|snows?|hails?|thunders?)\b/i;
  * they would only compete for anchor slots. */
 const FRAMING_NEW = new Set([
   "only", "few", "straight", "right", "back", "again", "much",
-  "more", "less", "very", "just", "really", "actually",
+  "more", "less", "very", "just", "really", "actually", "usually",
+  "grown", "whole", "good",
 ]);
 /* Change predicates a subject pronoun can carry back to the
  * thread: the thing fogs, returns, wears off, clears. A plain
@@ -320,8 +325,21 @@ export function resolveThreadContext(query, history) {
    * named, or a change verb of its own (it fogs back up, it
    * wears off), does the same. Dummy it shapes are out: it
    * rains is weather, not a back reference. */
-  const objectAnaphora =
-    /\b(?!does\b|did\b|is\b|was\b|has\b|have\b|can\b|could\b|would\b|should\b|will\b|what\b|why\b|how\b|when\b|where\b|if\b|than\b|with\b|for\b|about\b|into\b|on\b|in\b|at\b|to\b|from\b|by\b|and\b|but\b|so\b|then\b|that\b|this\b)[a-z]+\s+(it|them)\b/i.test(q);
+  /* A pronoun late in a question that names its own subject
+   * points inside that sentence, not back at the thread: why do
+   * onions make your eyes water when you chop them. Strong
+   * anaphora needs a continuation opener, a pronoun arriving
+   * before the question names two new things of its own, or a
+   * content word the thread already used. */
+  const continuationOpener = /^(and|but|so|also)\b/i.test(q);
+  const historyOverlap = content.some((w) => historyVocab.has(w) && !ANGLE.has(w));
+  const objectMatch = q.match(/\b(?!does\b|did\b|is\b|was\b|has\b|have\b|can\b|could\b|would\b|should\b|will\b|what\b|why\b|how\b|when\b|where\b|if\b|than\b|with\b|for\b|about\b|into\b|on\b|in\b|at\b|to\b|from\b|by\b|and\b|but\b|so\b|then\b|that\b|this\b)[a-z]+\s+(it|them)\b/i);
+  const newBeforePronoun = objectMatch
+    ? contentWords(q.slice(0, objectMatch.index + objectMatch[0].length))
+        .filter((w) => !historyVocab.has(w) && !ANGLE.has(w) && !GENERIC.has(w)).length
+    : 99;
+  const objectAnaphora = !!objectMatch &&
+    (continuationOpener || historyOverlap || newBeforePronoun <= 1);
   const subjectMatch = q.match(/\b(?:does|did|is|was|has|have|can|could|would|will)\s+(it|that|they)\s+([a-z]+)/i);
   const subjectAnaphora = !!subjectMatch && !DUMMY_WEATHER.test(q) &&
     (historyVocab.has(subjectMatch[2].toLowerCase()) ||
@@ -348,7 +366,18 @@ export function resolveThreadContext(query, history) {
      * angle on the thread subject. */
     const soleNewSubject =
       content.length === 1 && newWords.length === 1 && angleTerms.length === 0;
-    if (!soleNewSubject) {
+    /* What about magnesium glycinate for sleep names a new
+     * substance and changes topic. It stays new unless the turn
+     * itself ties back with strong anaphora or switch and
+     * compare wording, which asks about the thread subject and
+     * the new one together. Angle words alone, kids, timing,
+     * long term use, bring no new substance and stay dependent. */
+    const metaNewSubstance =
+      newNonAngle.length >= 1 && !objectAnaphora && !subjectAnaphora &&
+      !/\b(instead|versus|compared|compare|switch|switching|better|worse|same)\b/i.test(q);
+    if (metaNewSubstance) {
+      reason = "meta opener naming a new subject";
+    } else if (!soleNewSubject) {
       dependent = true;
       kind = "followup";
       reason = "meta opener on the thread";
@@ -387,6 +416,38 @@ export function resolveThreadContext(query, history) {
     dependent = true;
     kind = "followup";
     reason = "elliptical fragment";
+  } else if (
+    /* Dosage and pure framing follow ups (2026-12-29, Lane C):
+     * how much should i take carries no content word at all, and
+     * how many milligrams is too many for a grown adult carries
+     * only angle and framing words. Both name no subject, so
+     * their subject is the thread subject. A dose question that
+     * names a new substance, how much magnesium should i take,
+     * keeps that substance and stays new. */
+    words.length <= 14 && capitalizedNew.length === 0 &&
+    newNonAngle.filter((w) => !FRAMING_NEW.has(w)).length === 0 &&
+    (content.length === 0 ||
+      /\b(how much|how many|what dose|what amount|dosage|milligrams?|mg|mcg)\b/i.test(q))
+  ) {
+    dependent = true;
+    kind = "followup";
+    reason = "dosage or framing fragment on the thread";
+  } else if (
+    /* No pronoun angle fragments: every night for months, still
+     * good, safe long term, while pregnant, twice a night ok.
+     * The turn opens on an angle or a linker, most of its
+     * content is angle, generic, framing, or thread vocabulary,
+     * and it names at most two new things, so it asks an angle
+     * on the thread subject instead of naming a subject. */
+    words.length <= 12 && capitalizedNew.length === 0 &&
+    angleTerms.length >= 1 &&
+    newNonAngle.filter((w) => !FRAMING_NEW.has(w)).length <= 2 &&
+    /^(and|but|so|also|any|while|every|nightly|daily|safe|long|twice|once|for|with|without|in|during|after|before|at|on)\b/i.test(q) &&
+    content.filter((w) => ANGLE.has(w) || GENERIC.has(w) || FRAMING_NEW.has(w) || historyVocab.has(w)).length * 2 >= content.length
+  ) {
+    dependent = true;
+    kind = "followup";
+    reason = "angle fragment on the thread";
   } else if (
     words.length <= 14 && content.length > 0 && capitalizedNew.length === 0 &&
     content.every((w) => ANGLE.has(w) || GENERIC.has(w) || historyVocab.has(w))
@@ -458,6 +519,14 @@ export function threadPromptBlock(thread, query) {
       `New substance in this follow up: ${thread.newTerms.join(" ")}. ` +
       "Answer that new substance first, in the thread context above. " +
       "Do not answer the previous question again instead of it."
+    );
+  }
+  if (/\b(how much|how many|what dose|what amount|dosage|milligrams?|mg|mcg)\b/i.test(String(query || ""))) {
+    lines.push(
+      "Dose safety: report only the doses the papers in front of you studied, " +
+      "each with its citation, and say plainly where the papers do not cover " +
+      "this person or this age. Do not tell this person, or their child, how " +
+      "much to take, and do not turn a studied dose into a personal directive."
     );
   }
   lines.push(`Standalone form of the follow up: ${thread.standaloneQuestion}`);

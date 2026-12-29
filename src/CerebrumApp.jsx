@@ -170,6 +170,7 @@ import { mergeLibraryLists, isSyncConflictError } from "./librarySync.js";
 import { useKeyboardInset } from "./keyboardInset.js";
 import { historyNav } from "./historyNav.js";
 import { latestLibraryAnswer, latestSessionAnswer } from "./latestAnswer.js";
+import { classifyAnswerPayload, documentFailure, answerRetryDelayMs } from "./answerRetry.js";
 
 /* Pro-only investigation templates. */
 import { INVESTIGATION_TEMPLATES, templateQuestions } from "./investigationTemplates.js";
@@ -3115,9 +3116,70 @@ function parseRetryAfterMs(value, now = Date.now()) {
 /* The retry clock: quick backoff first, and never inside a
    Retry After window the server named. */
 function searchRetryDelayMs(count, retryAfterMs = 0) {
-  const delays = [5000, 15000, 30000, 60000];
-  const base = delays[Math.min(Math.max(count, 1), delays.length) - 1];
-  return Math.max(base, Number(retryAfterMs) || 0);
+  return answerRetryDelayMs(count, retryAfterMs);
+}
+
+/* Simplify rides the same rule as the answer path. A transient
+   failure or an empty rewrite runs again inside the same tap,
+   three attempts in all, before any wording reaches the reader.
+   A permanent refusal stops at once. */
+async function simplifyWithRetry(text, level) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await fetch("/api/simplify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, level }),
+      });
+      if (!res.ok) {
+        const e = new Error("simplify failed"); e.status = res.status; throw e;
+      }
+      const data = await res.json();
+      if (data && data.text) return data.text;
+      throw new Error("empty simplification");
+    } catch (e) {
+      lastError = e;
+      const status = Number(e && e.status) || 0;
+      if (status >= 400 && status < 500 && status !== 408 && status !== 425 && status !== 429) break;
+      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, attempt === 1 ? 2000 : 5000));
+    }
+  }
+  throw lastError || new Error("simplify failed");
+}
+
+/* Document runs retry inside the same request experience. The
+   caller names the attempt budget, because an analysis run spends
+   a document read on the server while a question about a document
+   does not. onRetry resets partial text and carries the honest
+   stage wording. A cancel, true auth, true quota, and a document
+   that is too long stop at once through documentFailure. */
+async function runDocumentWithRetry(body, opts, { maxAttempts = 3, onRetry = null, validate = null } = {}) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const result = await streamDocumentApi(body, opts);
+      if (validate) validate(result);
+      return result;
+    } catch (e) {
+      lastError = e;
+      const failure = documentFailure(e && e.code);
+      const cancelled = !!(opts && opts.signal && opts.signal.aborted);
+      if (cancelled || !failure.retry || attempt >= maxAttempts) throw e;
+      if (onRetry) onRetry(failure.message, attempt);
+      const waitMs = attempt === 1 ? 5000 : 15000;
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, waitMs);
+        if (opts && opts.signal) {
+          opts.signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+        }
+      });
+      if (opts && opts.signal && opts.signal.aborted) {
+        const aborted = new Error("Stopped."); aborted.code = "aborted"; throw aborted;
+      }
+    }
+  }
+  throw lastError || new Error("document run failed");
 }
 
 /* The search endpoint caps the whole JSON body at 4 MiB. An
@@ -3408,6 +3470,7 @@ const SEARCH_ERROR_RECOVERY = {
   http5xx: ["retry", "document"],
   http: ["retry", "simplify"],
   badbody: ["retry"],
+  writing: ["retry"],
   /* A permanent fault gets no Run it again button. Sending the
      same thing again would get the same answer. The question is
      back in the box and the visitor changes it there. */
@@ -3418,7 +3481,11 @@ function searchErrorInfo(kind, { status = 0, message = "", requestId = "", elaps
   const req = requestId ? " · req " + String(requestId).slice(0, 8) : "";
   const detail = [status ? "HTTP " + status : null, elapsed ? elapsed + "s" : null, when || null]
     .filter(Boolean).join(" · ") + req;
-  const clean = String(message || "").trim();
+  /* Server message text never reaches the panel. A transient
+     fault gets client owned stage wording, so a provider string
+     can never become the answer the reader is left with. The
+     message argument stays for callers that pass it. */
+  void message;
   switch (kind) {
     case "offline":
       /* Copy is shared with the shell offline notice so the banner
@@ -3435,16 +3502,21 @@ function searchErrorInfo(kind, { status = 0, message = "", requestId = "", elaps
       return { headline: "Still working on your question.", body: "A lot of searches are landing at once, so this one is waiting its turn in line." + wait + " You do not need to do anything.", detail };
     }
     case "permanent":
+      if (status === 401 || status === 403) {
+        return { headline: "Sign in to run this search.", body: "Your session could not be read for this search. Your question is back in the box. Sign in, then ask again.", detail };
+      }
       if (status === 413) {
         return { headline: "That photo was too large to send.", body: "The search did not run, and it will not keep retrying the same photo. Your question and photo are back in the box. Remove the photo or pick a smaller one, then ask again.", detail };
       }
       return { headline: "That question could not be sent as it stands.", body: "The search did not run, and sending the same thing again would get the same answer. Your question is back in the box. Change it, then ask again.", detail };
+    case "writing":
+      return { headline: "Still working on your question.", body: "The written answer is still being built, so this run is going once more on its own. You do not need to do anything.", detail };
     case "http5xx":
-      return { headline: "Still working on your question.", body: clean || "Something on our end stumbled. Nothing about your question caused it. The search keeps working it.", detail };
+      return { headline: "Still working on your question.", body: "Something on our end stumbled. Nothing about your question caused it. The search keeps working it.", detail };
     case "badbody":
       return { headline: "Still working on your question.", body: "The service answered, but the answer could not be read. The search is running once more on its own.", detail: ("unreadable response · " + detail).replace(/^unreadable response · $/, "unreadable response") };
     default:
-      return { headline: "Still working on your question.", body: clean || "The search hit a snag. It keeps working your question.", detail };
+      return { headline: "Still working on your question.", body: "The search hit a snag. It keeps working your question.", detail };
   }
 }
 
@@ -4726,7 +4798,7 @@ function StressTest({ turn, P, accent, at, onStress, busy, isMobile }) {
     shifted: { t: "The conclusion moved.", d: "Some claims did not survive the reduced evidence." },
     collapsed: { t: "The conclusion did not survive.", d: "None of the original claims remain supported." },
     "no-baseline": { t: "Rerun complete.", d: "There were no extracted claims from the original answer to compare against." },
-    inconclusive: { t: "Inconclusive: the rerun itself failed.", d: "No papers survived retrieval, or no model answered on that run. This says nothing about the original conclusion." },
+    inconclusive: { t: "Cannot check from that rerun.", d: "No papers survived retrieval on that run, so the conclusion could not be checked. This says nothing about the original conclusion." },
   }[res.verdict]);
 
   return (
@@ -11738,22 +11810,12 @@ function TurnInner({ t, P, accent, at, S, typewriter, last = false, autoRead = f
     if (simplifying || !t.answer) return;
     setSimplifying(true);
     try {
-      const res = await fetch("/api/simplify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: t.answer, level: next }),
-      });
-      if (!res.ok) throw new Error("simplify failed");
-      const data = await res.json();
-      if (data.text) {
-        setSimplifiedByTier((prev) => ({ ...prev, [next]: data.text }));
-        setReadingLevel(next);
-      } else {
-        throw new Error("empty simplification");
-      }
+      const text = await simplifyWithRetry(t.answer, next);
+      setSimplifiedByTier((prev) => ({ ...prev, [next]: text }));
+      setReadingLevel(next);
     } catch (cbErr) {
       console.error("[Cerebrum] simplify failed:", cbErr);
-      toast("Couldn't simplify this answer right now.", { tone: "error" });
+      toast("The simpler wording did not come back. The original answer is still here.", { tone: "error" });
     } finally {
       setSimplifying(false);
     }
@@ -20289,7 +20351,7 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
       // The backend's contract: documentText carries the text, the absence
       // of `query` selects analysis mode, and stream:true selects the SSE
       // transport the helper parses. A `mode` field would be ignored.
-      const result = await streamDocumentApi(
+      const result = await runDocumentWithRetry(
         {
           documentText: text, stream: true,
           // Resume: a partial analysis of this same document hands its
@@ -20305,8 +20367,18 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
           timeoutMs: 120000,
           onProgress: (done, total, phase) => setAnalyzeProgress({ done, total, phase }),
           onQuota: onUsageChanged ? () => onUsageChanged() : undefined,
-        }
+        },
+        /* Two attempts in all. Each analysis run spends a document
+           read on the server, so this budget stays small until a
+           failed read is refunded server side. */
+        { maxAttempts: 2, onRetry: (message) => { setError(message); setAnalyzeProgress(null); },
+          validate: (r) => {
+            if (r && r.model === "extractive" && !r.budgetExhausted) {
+              const e = new Error("extractive analysis"); e.code = "provider_unavailable"; throw e;
+            }
+          } }
       );
+      setError("");
       if (gen !== docGen.current || !mountedRef.current) {
         parkDocResult(srcText, { summary: result, rightTab: "summary" });
         return;
@@ -20322,20 +20394,11 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
       if (gen !== docGen.current || !mountedRef.current) return;
       emitNovaActivity("search", "failed");
       const code = e && e.code;
-      if (code === "auth_required") { openDocAuth(); }
-      else if (code === "doc_quota_exhausted") { if (onOpenPro) onOpenPro(undefined, docQuotaReason(true)); }
+      if (code === "auth_required") { setError(""); openDocAuth(); }
+      else if (code === "doc_quota_exhausted") { setError(""); if (onOpenPro) onOpenPro(undefined, docQuotaReason(true)); }
       else if (code === "aborted") setError("Analysis canceled.");
-      else if (code === "timeout") setError("The analysis took too long. Try again in a moment.");
-      // Backend error codes (functions/api/document.js): provider_unavailable,
-      // upstream_timeout, upstream_rate_limited, analysis_failed,
-      // token_budget_exhausted. There are no http_413/http_503 codes.
-      else if (code === "provider_unavailable") setError("The analysis service is briefly unavailable. Try again in a moment.");
-      else if (code === "upstream_timeout") setError("The analysis took too long. Try again in a moment.");
-      else if (code === "upstream_rate_limited") setError("The analysis service did not answer on that run. Nothing was changed.");
-      else if (code === "analysis_failed") setError("The analysis didn't complete. Try again in a moment.");
-      else if (code === "token_budget_exhausted") setError("That document is too long to analyze. Try a shorter excerpt.");
-      else if (code === "incomplete_stream") setError("The analysis was interrupted before it finished. Nothing was saved. Try again.");
-      else setError(e.message || "Something went wrong. Try again in a moment.");
+      else if (!documentFailure(code).retry) setError(documentFailure(code).message);
+      else setError("That analysis did not finish. Your document is still here and nothing was changed.");
     } finally {
       activeRunsRef.current = Math.max(0, activeRunsRef.current - 1);
       if (analyzeAbort.current === ctrl) {
@@ -20386,7 +20449,7 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
     qaAbort.current = ctrl;
     const qaGen = docGen.current;
     try {
-      const result = await streamDocumentApi(
+      const result = await runDocumentWithRetry(
         { documentText, query: q, history: historyForRequest, stream: true },
         {
           signal: ctrl.signal,
@@ -20399,12 +20462,22 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
             setQaHistory((h) => h.map((x) => (x.streaming ? { ...x, answer: x.answer + t } : x)));
           },
           onQuota: onUsageChanged ? () => onUsageChanged() : undefined,
-        }
+        },
+        { maxAttempts: 4, onRetry: () => {
+          /* Partial text from the cut run never stands. The entry
+             goes back to its working state for the next run. */
+          if (qaGen === docGen.current) setQaHistory((h) => h.map((x) => (x.streaming ? { ...x, answer: "" } : x)));
+        },
+          validate: (r) => {
+            if (r && r.model === "extractive" && !r.budgetExhausted) {
+              const e = new Error("extractive answer"); e.code = "provider_unavailable"; throw e;
+            }
+          } }
       );
       const finalText = result && result.answer ? result.answer : "";
       const entry = finalText.trim()
         ? { query: q, answer: finalText, model: (result && result.model) || null, promptTruncation: (result && result.promptTruncation) || null, budgetExhausted: !!(result && result.budgetExhausted), answerTruncated: !!(result && result.answerTruncated), evidence: (result && Array.isArray(result.evidence)) ? result.evidence : [], stageHealth: (result && Array.isArray(result.stageHealth)) ? result.stageHealth : [] }
-        : { query: q, answer: "", streaming: false, errorMsg: "The answer came back empty. Try asking again." };
+        : { query: q, answer: "", streaming: false, errorMsg: "That answer did not finish. Your question and document are still here." };
       if (qaGen !== docGen.current || !mountedRef.current) {
         parkDocResult(srcText, { qaAppend: entry, rightTab: "qa" });
         return;
@@ -20420,7 +20493,7 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
         const code0 = e && e.code;
         if (code0 !== "auth_required" && code0 !== "doc_quota_exhausted" && code0 !== "aborted") {
           parkDocResult(srcText, {
-            qaAppend: { query: q, answer: "", streaming: false, errorMsg: "The answer did not finish. Try asking again." },
+            qaAppend: { query: q, answer: "", streaming: false, errorMsg: "That answer did not finish. Your question and document are still here." },
             rightTab: "qa",
           });
         }
@@ -20435,9 +20508,8 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
         if (onOpenPro) onOpenPro(undefined, docQuotaReason(true));
       } else {
         const msg = code === "aborted" ? "Stopped."
-          : code === "timeout" ? "The answer took too long. Try asking again."
-          : code === "incomplete_stream" ? "The answer was interrupted before it finished. Nothing was saved."
-          : e.message || "Something went wrong. Try asking again.";
+          : !documentFailure(code).retry ? documentFailure(code).message
+          : "That answer did not finish. Your question and document are still here.";
         // Clear the streaming flag on failure: the persistence filter drops
         // streaming entries, so a failed question must not keep the flag or
         // it vanishes on reload — untraceable and unrecoverable.
@@ -20481,7 +20553,7 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
     // The backend caps the combined payload, not each document: two
     // individually legal documents could silently lose the second
     // one's tail server side. Refuse up front instead.
-    if (documentText.length + docB.length > 240000) { setCompareError("Together these documents are too long to compare in one pass (about 240,000 characters combined). Trim one of them and try again."); return; }
+    if (documentText.length + docB.length > 240000) { setCompareError("Together these documents are too long to compare in one pass, about 240,000 characters combined. A shorter excerpt from one of them will fit."); return; }
     setCompareBusy(true);
     setCompareError("");
     setCompareResult({ streaming: true, text: "" });
@@ -20496,7 +20568,7 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
       "DOCUMENT A:\n" + documentText +
       "\n\n========================================\nDOCUMENT B:\n" + docB;
     try {
-      const result = await streamDocumentApi(
+      const result = await runDocumentWithRetry(
         {
           documentText: combined,
           stream: true,
@@ -20511,16 +20583,20 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
             setCompareResult((r) => (r ? { ...r, text: r.text + t } : r));
           },
           onQuota: onUsageChanged ? () => onUsageChanged() : undefined,
-        }
+        },
+        { maxAttempts: 4,
+          onRetry: (message) => { setCompareResult({ streaming: true, text: "" }); setCompareError(message); },
+          validate: (r) => {
+            if (!(r && typeof r.answer === "string" && r.answer.trim())) {
+              const empty = new Error("empty comparison"); empty.code = "empty_answer"; throw empty;
+            }
+            if (r.model === "extractive" && !r.budgetExhausted) {
+              const e = new Error("extractive comparison"); e.code = "provider_unavailable"; throw e;
+            }
+          } }
       );
+      setCompareError("");
       const cmpText = result && result.answer ? result.answer : "";
-      if (!cmpText.trim()) {
-        if (cmpGen === docGen.current && mountedRef.current) {
-          setCompareResult(null);
-          setCompareError("The comparison came back empty. Try again.");
-        }
-        return;
-      }
       const finishedCompare = { streaming: false, text: cmpText, model: result?.model || null, budgetExhausted: !!result?.budgetExhausted, promptTruncation: result?.promptTruncation || null, answerTruncated: !!result?.answerTruncated, stageHealth: Array.isArray(result?.stageHealth) ? result.stageHealth : [] };
       if (cmpGen !== docGen.current || !mountedRef.current) {
         parkDocResult(srcA, {
@@ -20555,9 +20631,8 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
       if (code === "auth_required") { openDocAuth(); }
       else if (code === "doc_quota_exhausted") { if (onOpenPro) onOpenPro(undefined, docQuotaReason(true)); }
       else if (code === "aborted") setCompareError("Comparison canceled.");
-      else if (code === "timeout") setCompareError("The comparison took too long. Try again in a moment.");
-      else if (code === "incomplete_stream") setCompareError("The comparison was interrupted before it finished. Nothing was saved.");
-      else setCompareError(e.message || "Something went wrong. Try again in a moment.");
+      else if (!documentFailure(code).retry) setCompareError(documentFailure(code).message);
+      else setCompareError("That comparison did not finish. Both documents are still here and nothing was changed.");
     } finally {
       activeRunsRef.current = Math.max(0, activeRunsRef.current - 1);
       if (compareAbort.current === ctrl) {
@@ -21396,7 +21471,7 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
                           : "Basic extract · the AI service was unreachable, so this answer is passages from the document."}
                       </div>
                     )}
-                    {h.answer ? renderAnswer(h.answer, [], P, accent, hoverCite, setHoverCite) : h.errorMsg ? <div style={{ fontSize: FONT_SIZES.caption, color: statusBad(P) }}>{h.errorMsg}</div> : h.streaming ? <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>Working on the answer…</div> : <div style={{ fontSize: FONT_SIZES.caption, color: statusBad(P) }}>No answer was saved for this question. Ask it again.</div>}
+                    {h.answer ? renderAnswer(h.answer, [], P, accent, hoverCite, setHoverCite) : h.errorMsg ? <div style={{ fontSize: FONT_SIZES.caption, color: statusBad(P) }}>{h.errorMsg}</div> : h.streaming ? <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>Working on the answer…</div> : <div style={{ fontSize: FONT_SIZES.caption, color: statusBad(P) }}>No answer was saved for this question.</div>}
                     {h.answer && h.promptTruncation && h.promptTruncation.documentShortened ? (
                       <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)", marginTop: 8 }}>{promptTruncationNote(h.promptTruncation, "answer")}</div>
                     ) : null}
@@ -21581,10 +21656,10 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
                   {compareError && (
                     <>
                       <div style={{ fontSize: FONT_SIZES.label, color: statusBad(P), lineHeight: 1.6, marginBottom: 10 }}>{compareError}</div>
-                      <button onClick={runCompare}
+                      {!compareBusy && <button onClick={runCompare}
                         style={{ minHeight: 44, padding: "12px 22px", borderRadius: RADIUS.viewport, background: accent, color: at, fontWeight: 500, fontSize: FONT_SIZES.label, fontFamily: "var(--cb-font)", border: "none", cursor: "pointer" }}>
-                        Try again
-                      </button>
+                        Run the comparison
+                      </button>}
                     </>
                   )}
                   {compareResult && (
@@ -21694,7 +21769,7 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
                             : "Basic extract · the AI service was unreachable, so this answer is passages from the document."}
                         </div>
                       )}
-                      {h.answer ? renderAnswer(h.answer, [], P, accent, hoverCite, setHoverCite) : h.errorMsg ? <div style={{ fontSize: FONT_SIZES.caption, color: statusBad(P) }}>{h.errorMsg}</div> : h.streaming ? <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>Working on the answer…</div> : <div style={{ fontSize: FONT_SIZES.caption, color: statusBad(P) }}>No answer was saved for this question. Ask it again.</div>}
+                      {h.answer ? renderAnswer(h.answer, [], P, accent, hoverCite, setHoverCite) : h.errorMsg ? <div style={{ fontSize: FONT_SIZES.caption, color: statusBad(P) }}>{h.errorMsg}</div> : h.streaming ? <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)" }}>Working on the answer…</div> : <div style={{ fontSize: FONT_SIZES.caption, color: statusBad(P) }}>No answer was saved for this question.</div>}
                       {h.answer && h.promptTruncation && h.promptTruncation.documentShortened ? (
                         <div style={{ fontSize: FONT_SIZES.caption, color: P.faint, fontFamily: "var(--cb-font)", marginTop: 8 }}>{promptTruncationNote(h.promptTruncation, "answer")}</div>
                       ) : null}
@@ -26620,9 +26695,11 @@ function App({ profileHandle = null, initialView = null } = {}) {
      next ask, named on screen, instead of being silently lost
      at the busy guard. Every caller shares this one queue: the
      Desk, related and suggestion chips, SelectionAsk, Trending,
-     the follow up box. One waiting question at a time, with the
-     options it was asked with. */
-  const pendingDeskAskRef = useRef(null);
+     the follow up box. Rapid follow ups wait in the order they
+     were asked, each with the options it was asked with, so a
+     second question typed while the first still waits is never
+     refused and lost (2026-12-29, Lane C). */
+  const pendingDeskAskRef = useRef([]);
   const [queuedDeskQuestion, setQueuedDeskQuestion] = useState("");
   const ask = useCallback(async (q, opts = {}) => {
     /* Screen and server agree on long questions (Dec 15 2026).
@@ -26654,8 +26731,8 @@ function App({ profileHandle = null, initialView = null } = {}) {
       /* A tap must never vanish in silence (evening Dec 22, lane
          B, hunter item 3). The running search keeps its thread,
          this question waits as the next ask and is named on the
-         search view, and a second tap while one already waits
-         is refused in plain words. An automatic retry is not a
+         search view, and further taps wait behind it in order.
+         An automatic retry is not a
          tap: a newer search superseded it, so it stands down.
          A picture with no words cannot queue, because the words
          are what the waiting note names, so it says so plainly
@@ -26665,12 +26742,12 @@ function App({ profileHandle = null, initialView = null } = {}) {
         toast("Wait for this search to finish, then send the picture again. It is still attached.");
         return;
       }
-      if (pendingDeskAskRef.current) {
-        toast("One question is already waiting for this search to finish. Yours was not sent, so tap it again after the waiting one runs.", { tone: "error" });
+      if (pendingDeskAskRef.current.length >= 5) {
+        toast("Five questions are already waiting for this search to finish. Yours was not sent, so tap it again after they run.", { tone: "error" });
         return;
       }
-      pendingDeskAskRef.current = { q: question, opts };
-      setQueuedDeskQuestion(question);
+      pendingDeskAskRef.current.push({ q: question, opts });
+      setQueuedDeskQuestion(pendingDeskAskRef.current.map((w) => w.q).join(" Then: "));
       if (q == null || q === input) setInput("");
       setView("search");
       return;
@@ -26898,6 +26975,20 @@ function App({ profileHandle = null, initialView = null } = {}) {
       }
       if (requestVersion !== investigationRequest.current) return;
       setStreamActive(false); setStreamStage(null);
+      /* A success status can still carry a failed writing stage:
+         assembled passages, no synthesis, or no text at all, with
+         no true quota gate behind it. That payload never lands as
+         a turn and never clears the retry clock. It goes back
+         through the named failure funnel, which keeps the working
+         panel standing and runs the question again on its own.
+         Follow ups ride this same funnel, so a follow up failure
+         gets the same treatment with its thread intact. */
+      const verdict = classifyAnswerPayload(data);
+      if (verdict.action === "retry") {
+        setErrorDetail(`writing · ${elapsedS()}s · ${stamp()}${searchRequestIdRef.current ? " · req " + String(searchRequestIdRef.current).slice(0, 8) : ""}`);
+        failSearch("writing", { requestId: searchRequestIdRef.current, keepDetail: true });
+        return;
+      }
       /* Zero-result queries are logged for triage (#15/#17): which
          questions find nothing, and whether a filter was active. */
       if (data && data.responseKind === "no-results") {
@@ -27792,7 +27883,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
        version already moved, so the aborted ask lands nowhere and
        cannot hand its question back into the fresh composer. */
     clearAutoRetry();
-    pendingDeskAskRef.current = null; setQueuedDeskQuestion("");
+    pendingDeskAskRef.current = []; setQueuedDeskQuestion("");
     try { askAbortRef.current?.abort("cancelled"); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx newSession abort:", cbErr); }
     /* 2026-10-19 (audit H20): abandoning the session abandons a pending
        template plan with it, so the plan can never land on a later,
@@ -27837,7 +27928,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
        or in flight ask append its question to this thread, with
        this thread history as its context. */
     clearAutoRetry();
-    pendingDeskAskRef.current = null; setQueuedDeskQuestion("");
+    pendingDeskAskRef.current = []; setQueuedDeskQuestion("");
     try { askAbortRef.current?.abort("cancelled"); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx openHistoryItem abort:", cbErr); }
     setBusy(false); setAskedThisSession(false); setInput(""); setAttachedImage(null);
     setView("search");
@@ -27921,14 +28012,16 @@ function App({ profileHandle = null, initialView = null } = {}) {
      row asks its question cold. The intake routes the same way:
      a typed question goes to search, Open the library goes to the
      Library, and Paste worked steps starts a blank derivation. */
-  /* The queued question runs as soon as the running search
-     finishes, however it finishes. The note clears with it, and
-     the reader lands on the search view where it runs. */
+  /* Queued questions run in the order they were asked, each as
+     soon as the search before it finishes, however it finishes.
+     The note names the ones still waiting, and the reader lands
+     on the search view where they run. Each dispatched ask reads
+     the turns as they stand after the previous answer landed, so
+     a rapid follow up carries the thread it was typed against. */
   useEffect(() => {
-    if (busy || !pendingDeskAskRef.current) return;
-    const queued = pendingDeskAskRef.current;
-    pendingDeskAskRef.current = null;
-    setQueuedDeskQuestion("");
+    if (busy || pendingDeskAskRef.current.length === 0) return;
+    const queued = pendingDeskAskRef.current.shift();
+    setQueuedDeskQuestion(pendingDeskAskRef.current.map((w) => w.q).join(" Then: "));
     setView("search");
     askRef.current?.(queued.q ?? queued, queued.opts || {});
   }, [busy, queuedDeskQuestion]);
@@ -27936,17 +28029,17 @@ function App({ profileHandle = null, initialView = null } = {}) {
      false means refused, and the Desk keeps the typed text and
      shows no received note. Any other return means accepted,
      and only then may the Desk clear the box. While a search
-     runs, one question queues as the next ask, returns an
-     accepted object naming the queue, and the reader sees it
-     named on the search view until it runs. A second question
-     while one already waits is refused with exactly false, a
-     toast naming why, and no view switch. */
+     runs, questions queue in order as the next asks, return an
+     accepted object naming the queue, and the reader sees them
+     named on the search view until they run. Only a full queue
+     is refused with exactly false, a toast naming why, and no
+     view switch. */
   const handleDeskAsk = (q) => {
     const question = String(q || "").trim();
     if (!question) return false;
     if (busy) {
-      if (pendingDeskAskRef.current) {
-        toast("One question is already waiting for this search to finish. Yours is still in the box, so you can send it after that one runs.", { tone: "error" });
+      if (pendingDeskAskRef.current.length >= 5) {
+        toast("Five questions are already waiting for this search to finish. Yours is still in the box, so you can send it after they run.", { tone: "error" });
         return false;
       }
       ask(question);
@@ -28921,7 +29014,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
         <div style={view === "search" ? { ...S.container, maxWidth: 1760 } : S.container}>
           {queuedDeskQuestion && (
             <div role="status" style={{ width: "100%", minWidth: 0, maxWidth: LAYOUT.answer, margin: "18px auto 0", padding: isMobile ? "0 18px" : "0 24px", boxSizing: "border-box", fontSize: FONT_SIZES.caption, color: P.ink2, lineHeight: 1.55, fontFamily: "var(--cb-font)" }}>
-              Your next question is waiting. It runs as soon as this search finishes. <span style={{ color: P.ink }}>{queuedDeskQuestion}</span>
+              Your next question is waiting. It runs as soon as this search finishes, and any behind it run in order. <span style={{ color: P.ink }}>{queuedDeskQuestion}</span>
             </div>
           )}
           {!started ? (

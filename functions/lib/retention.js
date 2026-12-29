@@ -115,6 +115,37 @@ export async function sweepExpiredData(env, ledger = null) {
 
   let swept = 0;
   const failed = [];
+  /* One batch, one subrequest (2026-12-29, Lane A). The sweep
+   * fires inside an ordinary search invocation and draws on the
+   * same 50 subrequest allowance as retrieval and synthesis.
+   * Twelve separate D1 executions spent 12 of that allowance on
+   * the spicy draw, retrieval spent 3, and 11 sources were never
+   * searched while total remaining read 14 of 50. A db.batch is
+   * a single round trip to the D1 service, so the whole sweep
+   * now costs the search that triggered it exactly 1. A batch
+   * failure falls through to the per statement path below, so a
+   * missing table still cannot stop the other statements. */
+  if (typeof env.DB.batch === "function") {
+    try {
+      if (ledger) ledger.spendBinding("sweep", 1);
+      const prepared = statements.map(([, sql, bound]) => {
+        const stmt = env.DB.prepare(sql);
+        return bound === null ? stmt : stmt.bind(bound);
+      });
+      const results = await env.DB.batch(prepared);
+      if (!Array.isArray(results) || results.length !== statements.length) {
+        throw new Error("retention sweep batch returned no per statement results");
+      }
+      for (const res of results) swept += (res && res.meta && res.meta.changes) || 0;
+      return { swept, failed };
+    } catch (e) {
+      /* The batch charge stands: the platform attempt happened.
+       * The statements run singly below and charge for themselves,
+       * which is the honest count for that rarer path. */
+      console.error("retention sweep batch failed, falling back:", e && e.message);
+      swept = 0;
+    }
+  }
   for (const [label, sql, bound] of statements) {
     try {
       // One D1 execution per statement. The sweep runs inside this

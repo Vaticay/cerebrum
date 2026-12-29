@@ -430,7 +430,8 @@ test("weak extraction is honest about the gate reason", () => {
     query: "does sleep deprivation impair memory",
     aiGateReason: null,
   });
-  assert.match(failed, /providers were temporarily unavailable/, "wrong closing line for provider failure");
+  assert.match(failed, /assembled directly from the papers/, "wrong closing line for provider failure");
+  assert.doesNotMatch(failed, /temporarily unavailable/, "outage excuse survived Dec 29 Lane B");
 });
 
 test("strong on-topic papers still get the five-section synthesis", () => {
@@ -993,7 +994,7 @@ test("extractive synthesis emits the shared five-section structure", () => {
   for (const h of ["## Summary", "## What the research shows", "## Where researchers disagree", "## How solid is this?", "## What would change this"]) {
     assert.ok(md.includes(h), "missing section: " + h);
   }
-  assert.match(md, /Drafted directly from the sources/);
+  assert.match(md, /assembled directly from the papers/);
 });
 
 test("ambiguous questions get an honest note in the extractive answer", () => {
@@ -1419,7 +1420,7 @@ test("falsification section has no generic filler; honest when empty", () => {
   const md = buildExtractiveSynthesis(incidentPapers(), [], { query: INCIDENT_QUERY });
   assert.ok(md, "expected a synthesis");
   assert.doesNotMatch(md, /well-powered replication/, "generic falsification filler survived");
-  const falsSection = md.split("## What would change this")[1].split("*Drafted directly")[0];
+  const falsSection = md.split("## What would change this")[1].split("*This summary was assembled")[0];
   assert.ok(/No specific falsification test is derivable/.test(falsSection), "honest empty-falsification line missing");
 });
 

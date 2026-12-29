@@ -677,7 +677,8 @@ await test("the cache schema carries the wave two bump", () => {
   // citation depth wave.
   // PIN UPDATED (2026-10-22, logic audit repair wave 1): v53,
   // the gate one standard wave.
-  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v63"'), "CACHE_SCHEMA_VERSION must be v63");
+  // PIN UPDATED (2026-12-29, answers always): v64, see chain above constant.
+  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v64"'), "CACHE_SCHEMA_VERSION must be v64");
 });
 
 group("citation collapse — the verdict and the topic filter count concepts, not literal words");

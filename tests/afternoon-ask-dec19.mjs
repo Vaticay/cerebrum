@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const app = readFileSync(join(root, "src/CerebrumApp.jsx"), "utf8");
+import { answerRetryDelayMs } from "../src/answerRetry.js";
 
 let passed = 0;
 const failures = [];
@@ -118,7 +119,7 @@ test("M2 parseRetryAfterMs reads seconds and HTTP dates", () => {
   assert.equal(fn("Sat, 19 Dec 2026 12:00:45 GMT", now), 45000);
 });
 test("M2 retry delay never fires inside the Retry After window", () => {
-  const fn = extractFn("searchRetryDelayMs");
+  const fn = answerRetryDelayMs;
   assert.equal(fn(1, 0), 5000);
   assert.equal(fn(1, 30000), 30000);
   assert.equal(fn(2, 30000), 30000);
@@ -133,7 +134,7 @@ test("M2 stream 429 throws a named fault instead of the silent fallback", () => 
   has(stream, 'throw new StreamFallback("bad-response")', "genuine stream failures lost their fallback");
 });
 test("M2 ask funnel surfaces the stream fault without a second POST", () => {
-  const ask = sliceFrom("const streamed = await runStreamedSearch", "if (requestVersion !== investigationRequest.current) return;\n      setStreamActive(false); setStreamStage(null);\n      /* Zero-result");
+  const ask = sliceFrom("const streamed = await runStreamedSearch", "/* Zero-result");
   const faultAt = ask.indexOf("StreamRequestFault");
   const fallbackAt = ask.indexOf("Silent fallback");
   assert.ok(faultAt >= 0 && fallbackAt > faultAt, "stream fault is not handled before the silent fallback");
@@ -167,7 +168,7 @@ test("M3 handleDeskAsk checks busy before switching views and queues", () => {
 test("M3 queued Desk question runs when the search finishes and says so on screen", () => {
   has(app, "queuedDeskQuestion", "no visible queued question state");
   has(app, "Your next question is waiting", "queued note copy missing");
-  const effect = sliceFrom("pendingDeskAskRef.current = null", "const handleDeskOpenItem");
+  const effect = sliceFrom("pendingDeskAskRef.current.shift()", "const handleDeskOpenItem");
   has(effect, "askRef.current", "queued question never runs");
 });
 

@@ -110,6 +110,32 @@ export async function acquireSearchSlot(env, isPro, ledger = null) {
   }
 }
 
+/**
+ * Acquire with a bounded in request wait (2026-12-29, Lane B).
+ * A saturated queue used to answer busy at once and leave the
+ * retry to the client. Slots free as searches finish, so the
+ * request itself waits and reacquires twice before any busy
+ * answer can ship. The wait is bounded and the denial after it
+ * is the same honest 429 as before, never a silent pass.
+ * acquire and sleep are injectable for tests.
+ */
+export async function acquireSearchSlotWithWait(env, isPro, ledger = null, opts = {}) {
+  const acquire = typeof opts.acquire === "function"
+    ? opts.acquire
+    : () => acquireSearchSlot(env, isPro, ledger);
+  const sleep = typeof opts.sleep === "function"
+    ? opts.sleep
+    : (ms) => new Promise((res) => setTimeout(res, ms));
+  const waits = Array.isArray(opts.waitsMs) ? opts.waitsMs : [1500, 3000];
+  let slot = await acquire();
+  for (const waitMs of waits) {
+    if (slot && slot.allowed) return slot;
+    await sleep(waitMs);
+    slot = await acquire();
+  }
+  return slot;
+}
+
 /** Release a held slot. Never throws. The release is post
  * assembly bookkeeping, so its charge rides the ledger's
  * bookkeeping lane when one is provided (2026-10-14, fifth panel,

@@ -134,20 +134,20 @@ await test("rung 1 Crossref receives the concept query, later rungs keep the bar
 // ── 2. Firing order: the trio sequences first when the ───
 // headroom cannot fund the whole rung (target 3) ─────────
 
-await test("funding still prices first calls by count, as the suites pin", () => {
-  // The funding plan is untouched by this lane. An earlier
-  // cut priced the funding itself; it broke five suites and
-  // was reverted, because the tail never fired on a capped
-  // rung and the capped paper counts fell. Count funding
-  // stands: headroom 5 funds the first five first calls in
-  // pairs list order, and the priced total is still 20.
+await test("funding prices first calls plus the PubMed efetch reserve", () => {
+  // Corrected contract (2026-12-29, Lane A): count funding
+  // promised the tail a grant PubMed's essential efetch then
+  // needed, so a funded PubMed could contribute zero papers.
+  // Headroom 5 funds four first calls in pairs list order plus
+  // the efetch reserve, and the priced total is still 20.
   const plan = planFanoutFunding(ROSTER, 5);
-  assert.deepEqual(plan.funded, ["europePMC", "pubmed", "openAlex", "openAlexCommon", "crossref"]);
+  assert.deepEqual(plan.funded, ["europePMC", "pubmed", "openAlex", "openAlexCommon"]);
   assert.equal(plan.fundedCost, 5);
   assert.equal(plan.totalCost, 20);
   const trio = planFanoutFunding(ROSTER, 8, { prioritizeTrio: true });
   assert.deepEqual(trio.funded.slice(0, 4), ["pubmed", "europePMC", "openAlex", "openAlexCommon"]);
-  assert.equal(trio.funded.length, 8);
+  assert.equal(trio.funded.length, 7);
+  assert.equal(trio.fundedCost, 8);
 });
 
 await test("the headroom test prices the margin by the whole rung, not the pair count", () => {

@@ -34,6 +34,7 @@ import { accentInk, useWindowWidth } from "./appUtils.js";
 import { NovaRive, appStateForActivity, quizStateForSheet, quizPointerFor, quizCategoryForState, searchCategoryForState } from "./NovaRive.jsx";
 import { useNovaSpeech, NovaBubble } from "./NovaSpeech.jsx";
 import { NovaTour } from "./NovaTour.jsx";
+import { classifyAnswerPayload, answerRetryDelayMs } from "./answerRetry.js";
 
 /* ── storage ─────────────────────────────────────────────────────── */
 const COURSES_KEY = "cerebrum-learn2-courses";
@@ -15694,7 +15695,42 @@ export default function LearnView({ P, accent, at, onNavigate }) {
        shares, so she thinks while it runs and hears the outcome. */
     emitNovaActivity("search", "start");
     try {
-      const data = await searchForCourse(q);
+      /* A transient search failure, an assembled payload, and a
+         rate limit all run again inside this same build. The
+         stage wording says work is still happening. Only a true
+         quota gate, honest thin material, and a permanent fault
+         stop the build in plain words. */
+      let data = null;
+      for (let attempt = 1; attempt <= 4; attempt++) {
+        try {
+          data = await searchForCourse(q);
+        } catch (e) {
+          const status = Number(e && e.status) || 0;
+          const permanent = status >= 400 && status < 500 && status !== 408 && status !== 425 && status !== 429;
+          if (permanent) throw e;
+          if (attempt >= 4) throw e;
+          setBuildError(status === 429
+            ? "Still working on this course. This build is waiting its turn and starts on its own."
+            : "Still working on this course. That search stumbled, so it is running once more on its own.");
+          await new Promise((resolve) => setTimeout(resolve, answerRetryDelayMs(attempt)));
+          continue;
+        }
+        const verdict = classifyAnswerPayload(data);
+        const excerpts = courseBuildRefusal(data) === "excerpts";
+        if (verdict.action === "retry" || (excerpts && verdict.reason !== "quota" && verdict.reason !== "no-evidence")) {
+          if (attempt >= 4) { data = null; break; }
+          setBuildError("Still working on this course. The material came back and the written lessons are still being built, so this is running once more on its own.");
+          await new Promise((resolve) => setTimeout(resolve, answerRetryDelayMs(attempt)));
+          continue;
+        }
+        break;
+      }
+      if (!data) {
+        emitNovaActivity("search", "failed");
+        setBuildError("That course did not finish building. Your topic is still here.");
+        return;
+      }
+      setBuildError("");
       /* No course from excerpts (2026-10-23, Nova quality wave):
          the search names the tier that produced its answer, and
          only the research tier is a real written answer. The
@@ -15708,7 +15744,9 @@ export default function LearnView({ P, accent, at, onNavigate }) {
          same material under a better label. */
       if (courseBuildRefusal(data) === "excerpts") {
         emitNovaActivity("search", "degraded");
-        setBuildError("The search could only pull source excerpts together for this topic right now and a course built from excerpts would teach nothing, so try again in a little while.");
+        setBuildError(classifyAnswerPayload(data).reason === "quota"
+          ? "AI answers are used up for this period, and a course needs a written answer to teach from. Searching and reading papers keep working."
+          : "Not enough solid material on this topic yet to build a course. A broader topic may have more to teach from.");
         return;
       }
       const course = createCourseFromResults(q, data.sources || [], data.answer || "", data.literature_conflicts || []);
@@ -15726,10 +15764,11 @@ export default function LearnView({ P, accent, at, onNavigate }) {
       setTopic("");
       setScreen({ name: "path", courseId: course.id });
     } catch (e) {
-      emitNovaActivity("search", e && e.status === 429 ? "degraded" : "failed");
-      if (e && e.status === 429) setBuildError("The service is busy right now. Wait a minute and try again.");
-      else if (e && e.status) setBuildError("The search hit a server error (status " + e.status + "). Try again in a moment.");
-      else setBuildError("The search did not come back. Check your connection and try again.");
+      emitNovaActivity("search", "failed");
+      const status = Number(e && e.status) || 0;
+      if (status === 401 || status === 403) setBuildError("Sign in to build this course. Your topic is still here.");
+      else if (status >= 400 && status < 500) setBuildError("That topic could not be sent as it stands. Change it, then build again.");
+      else setBuildError("That course did not finish building. Your topic is still here.");
     } finally {
       setBuilding(false);
       setBuildingLabel("");

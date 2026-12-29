@@ -133,14 +133,18 @@ await test("free-cap fallback names the cap, not an outage", () => {
   assert.doesNotMatch(md, /temporarily unavailable/i);
 });
 
-await test("true provider failure keeps the outage copy", () => {
+await test("true provider failure labels the assembled copy, no outage excuse", () => {
   const md = buildExtractiveSynthesis(
     [PAPER("Gene drive mosquitoes", GENUS_ABSTRACT)],
     null,
     { query: "gene drive" }
   );
   assert.ok(md, "expected markdown output");
-  assert.match(md, /temporarily unavailable/i);
+  // Dec 29 Lane B: the assembled tier is the last honest
+  // resort after the rescue rungs. It labels itself assembled
+  // and never tells the reader the providers were unavailable.
+  assert.match(md, /assembled directly from the papers/i);
+  assert.doesNotMatch(md, /temporarily unavailable/i);
 });
 
 // Dusty's 2026-10-08 photo: "THE SHORT ANSWER" opened with

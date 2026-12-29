@@ -617,7 +617,7 @@ function claimFailureKind(status, data, online) {
 }
 function claimFailureText(kind) {
   if (kind === "rate limit") {
-    return "Too many checks were asked for just now, so nothing was decided about this claim. Wait a bit, then check again.";
+    return "Too many checks were asked for just now, so nothing was decided about this claim. This check runs again on its own.";
   }
   if (kind === "offline") {
     return "You are offline, so nothing was decided about this claim. When you are back online, check again.";
@@ -805,13 +805,12 @@ function ChainWorking({ problem, theme = "light", onWork = null, saveFailed = fa
         setClaimData({ key, result: null, evidence: null, failed: true, failureKind });
       }
       const collecting = Boolean(evidence && evidence.status === "collecting");
-      /* A rate limit or an offline browser will not mend inside
-       * the poll window. The reader gets a Check again button
-       * instead of two burned retries. */
-      const mayPoll = failureKind !== "rate limit" && failureKind !== "offline";
+      /* A rate limit waits longer and still runs again on its
+       * own. An offline browser cannot, so it stays plain. */
+      const mayPoll = failureKind !== "offline";
       if (!cancelled && mayPoll && (collecting || failed) && tries < 2) {
         tries += 1;
-        timer = setTimeout(load, 25000);
+        timer = setTimeout(load, failureKind === "rate limit" ? 60000 : 25000);
       }
     };
     timer = setTimeout(load, 700);
@@ -1496,10 +1495,10 @@ export default function DerivationSurface({ problem = plantedProblem, demo = nul
         setClaimData({ key, result: null, evidence: null, failed: true, failureKind });
       }
       const collecting = Boolean(evidence && evidence.status === "collecting");
-      const mayPoll = failureKind !== "rate limit" && failureKind !== "offline";
+      const mayPoll = failureKind !== "offline";
       if (!cancelled && mayPoll && (collecting || failed) && tries < 2) {
         tries += 1;
-        timer = setTimeout(load, 25000);
+        timer = setTimeout(load, failureKind === "rate limit" ? 60000 : 25000);
       }
     };
     timer = setTimeout(load, 700);

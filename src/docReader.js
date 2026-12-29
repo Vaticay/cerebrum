@@ -233,7 +233,7 @@ export async function streamDocumentApi(body, opts = {}) {
     const reason = ctrl.signal.reason;
     const e = new Error(
       reason && reason.name === "TimeoutError"
-        ? "The request took too long. Please try again."
+        ? "The request took too long."
         : "The request was canceled."
     );
     e.code = reason && reason.name === "TimeoutError" ? "timeout" : "aborted";
@@ -243,13 +243,13 @@ export async function streamDocumentApi(body, opts = {}) {
   // cancel. The old fetch catch converted every failure to aborted,
   // so a reader who lost their connection was told they canceled.
   const networkError = () => {
-    const e = new Error("Could not reach the document service. Check your connection and try again.");
+    const e = new Error("Could not reach the document service.");
     e.code = "network_error";
     return e;
   };
   const incompleteError = () => {
     const e = new Error(
-      "The response stopped before it finished. Nothing is shown as final. Please try again."
+      "The response stopped before it finished. Nothing is shown as final."
     );
     e.code = "incomplete_stream";
     return e;
@@ -289,7 +289,7 @@ export async function streamDocumentApi(body, opts = {}) {
     }
     settled();
     const err = new Error(
-      (data && data.error) || "The document service didn't respond. Please try again."
+      (data && data.error) || "The document service did not respond."
     );
     err.code = (data && data.code) || null;
     throw err;
@@ -335,7 +335,7 @@ export async function streamDocumentApi(body, opts = {}) {
       donePayload = ev;
     } else if (ev.type === "error") {
       const e = new Error(
-        ev.error || "The document service reported an error. Please try again."
+        ev.error || "The document service reported an error."
       );
       e.code = ev.code || null;
       throw e;
@@ -385,7 +385,7 @@ export async function streamDocumentApi(body, opts = {}) {
     .some((field) => typeof donePayload[field] === "string" && donePayload[field].trim());
   const askedQuestion = !!(body && typeof body.query === "string" && body.query.trim());
   if (!answerText && (askedQuestion || ("answer" in donePayload && !summaryText))) {
-    const e = new Error("The document service sent back an empty answer. Please try again.");
+    const e = new Error("The document service sent back an empty answer.");
     e.code = "empty_answer";
     throw e;
   }
