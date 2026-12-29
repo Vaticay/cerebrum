@@ -111,7 +111,7 @@ await test("a groq written answer is never checked by the groq family", async ()
   } finally { globalThis.fetch = realFetch; }
 });
 
-await test("the checker prompt verdicts at most six cited claims and says so in counts", async () => {
+await test("the checker prompt verdicts at most four cited claims and says so in counts", async () => {
   const many = Array.from({ length: 10 }, (_, i) =>
     `Finding number ${i + 1} about honey and cough was reported clearly [1].`).join(" ");
   const realFetch = globalThis.fetch;
@@ -126,7 +126,7 @@ await test("the checker prompt verdicts at most six cited claims and says so in 
       { GEMINI_KEY: "k" }, null, trace, Date.now() + 6000, {});
     assert.ok(claims, "no verdict landed: " + JSON.stringify(trace));
     const inventoryLines = prompt.split("\n").filter((l) => /^\[\d+\] Finding number/.test(l));
-    assert.ok(inventoryLines.length <= 6,
+    assert.ok(inventoryLines.length <= 4,
       "prompt still carries every claim: " + inventoryLines.length);
     assert.ok(inventoryLines.length >= 1, "prompt carries no claims");
     assert.equal(claims.inventoryTotal, 10,

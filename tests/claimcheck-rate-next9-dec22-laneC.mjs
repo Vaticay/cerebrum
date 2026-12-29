@@ -123,11 +123,12 @@ await test("a tight ledger races two checker seats and keeps one unit for the re
 
 await test("a race tier cap leaves a rest window instead of eating the stage", () => {
   assert.equal(typeof S.factCheckRaceTierCapMs, "function", "factCheckRaceTierCapMs is not exported");
-  assert.equal(S.FACT_CHECK_REST_WINDOW_MS, 1500);
+  assert.equal(S.FACT_CHECK_REST_WINDOW_MS, 2500);
   // Stage left 6000 with rest tiers behind the race: the race
-  // tier caps at 4500, above every landed verdict in the
-  // traces, and the rest tier keeps 1500.
-  assert.equal(S.factCheckRaceTierCapMs(6000, true), 4500);
+  // tier caps at 3500, above every landed verdict in the
+  // traces, and the rest tier keeps 2500, a real chance
+  // instead of the named timeout 1500 bought on dosage.
+  assert.equal(S.factCheckRaceTierCapMs(6000, true), 3500);
   // No rest tier: the one tier keeps the full cap.
   assert.equal(S.factCheckRaceTierCapMs(6000, false), S.FACT_CHECK_TIER_CAP_MS);
   // A short stage never caps a tier under a real chance.
@@ -175,14 +176,14 @@ await test("an unparseable tier names its reply shape in the trace", async () =>
 });
 
 await test("the checker prompt bounds its own output", () => {
-  assert.ok(/at most six entries/i.test(src),
+  assert.ok(/at most four entries/i.test(src),
     "the prompt does not cap entries, compound clauses can multiply generation past the token cap");
 });
 
 await test("honest did not run stays and the cache schema moved", () => {
   assert.ok(src.includes("The claim check did not run"),
     "the did not run statement left the panel copy");
-  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v66"'),
+  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v67"'),
     "cache schema did not move, warm unchecked panels keep serving");
 });
 

@@ -49,6 +49,7 @@ const {
   COMPAT_LEG_TIMEOUT_OVERRIDES,
   LEG_PARK_DAILY_CAP_MS,
   LEG_PARK_RATE_LIMIT_MS,
+  LEG_PARK_FREE_LIMIT_MS,
   LEG_PARK_TIMEOUT_MS,
   LEG_TIMEOUT_PARK_THRESHOLD,
   DELAYED_RESCUE_WAIT_MS,
@@ -104,8 +105,10 @@ await test("short window 429s classify as rate limits", () => {
 await test("timeouts, circuit opens, and substance failures classify separately", () => {
   assert.equal(classifyLegFailure(TIMEOUT), "timeout");
   assert.equal(classifyLegFailure("circuit open for llm:groq; retry in 42s"), "circuit-open");
-  assert.equal(classifyLegFailure("groq:meta-llama/llama-3.3-70b-versatile: HTTP 404 . model not found"), "other");
-  assert.equal(classifyLegFailure(TOO_SHORT), "other");
+  // Wave four Lane B: a gone model and a short response are
+  // provider weather with their own parks, not other.
+  assert.equal(classifyLegFailure("groq:meta-llama/llama-3.3-70b-versatile: HTTP 404 . model not found"), "model-gone");
+  assert.equal(classifyLegFailure(TOO_SHORT), "too-short");
   assert.equal(classifyLegFailure("some model: no OpenRouter key configured"), "other");
 });
 
@@ -156,7 +159,7 @@ await test("a success or a different failure breaks the timeout streak", () => {
   recordLegOutcome(leg, true, null, T0 + 1);
   recordLegOutcome(leg, false, TIMEOUT, T0 + 2);
   assert.equal(legParkInfo(leg, T0 + 3), null, "success reset the streak");
-  recordLegOutcome(leg, false, "leg: HTTP 404 . model not found", T0 + 4);
+  recordLegOutcome(leg, false, "leg: HTTP 503 . provider unavailable", T0 + 4);
   recordLegOutcome(leg, false, TIMEOUT, T0 + 5);
   assert.equal(legParkInfo(leg, T0 + 6), null, "a substance failure reset the streak too");
 });
@@ -170,12 +173,14 @@ await test("a success clears an active park and counts the win", () => {
   assert.equal(legHealthSnapshot("groq:openai/gpt-oss-120b").successes, 1);
 });
 
-await test("substance failures never park", () => {
+await test("repeated short responses park after the threshold, one alone never does", () => {
   resetLegHealth();
   recordLegOutcome("@cf/openai/gpt-oss-20b", false, TOO_SHORT, T0);
+  assert.equal(legParkInfo("@cf/openai/gpt-oss-20b", T0 + 1), null, "one short response parks alone");
   recordLegOutcome("@cf/openai/gpt-oss-20b", false, TOO_SHORT, T0 + 1);
-  recordLegOutcome("@cf/openai/gpt-oss-20b", false, TOO_SHORT, T0 + 2);
-  assert.equal(legParkInfo("@cf/openai/gpt-oss-20b", T0 + 3), null);
+  const park = legParkInfo("@cf/openai/gpt-oss-20b", T0 + 3);
+  assert.ok(park, "repeated short responses never park and refire every wave");
+  assert.equal(park.parkClass, "too-short");
 });
 
 await test("the fastpath shares its model's health record", () => {
@@ -802,20 +807,22 @@ await test("the pollinations row is keyless, last, and on the OpenAI compatible 
   );
 });
 
-await test("pollinations labels bucket per provider and its cap parks at minute scale", () => {
+await test("pollinations labels bucket per provider and its empty pool parks five minutes", () => {
   assert.equal(synthesisBucketForLabel("pollinations:openai-fast"), "compat:pollinations");
-  // Its own FREE_LIMIT wording (HTTP 402, no 429 anywhere) must
-  // classify as a rate limit, or the capped leg never parks and
-  // refires in every wave while the shared pool is empty.
+  // Its own FREE_LIMIT wording (HTTP 402, no 429 anywhere)
+  // classifies as free limit: wave four probes read it on
+  // every spaced draw, so the pool was empty and the minute
+  // park lapsed between probes.
   assert.equal(
     classifyLegFailure('pollinations:openai-fast: HTTP 402 . {"status":402,"success":false,"error":{"code":"FREE_LIMIT","message":"Free limit reached'),
-    "rate-limit"
+    "free-limit"
   );
   resetLegHealth();
   recordLegOutcome("pollinations:openai-fast", false, 'pollinations:openai-fast: HTTP 402 . {"error":{"code":"FREE_LIMIT"}}', T0);
   const park = legParkInfo("pollinations:openai-fast", T0 + 1000);
   assert.ok(park, "a FREE_LIMIT failure parks the leg");
-  assert.equal(park.parkClass, "rate-limit");
+  assert.equal(park.parkClass, "free-limit");
+  assert.equal(park.untilMs - T0, LEG_PARK_FREE_LIMIT_MS);
 });
 
 await test("the keyless leg sends no bearer key and identifies Cerebrum by referrer", () => {

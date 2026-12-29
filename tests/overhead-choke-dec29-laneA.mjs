@@ -240,7 +240,7 @@ await test("typical overhead shape funds the tail six inside the ceiling", () =>
 });
 
 await test("cache schema moved so pre cut answers stop serving", () => {
-  assert.ok(searchSrc.includes('const CACHE_SCHEMA_VERSION = "v66"'),
+  assert.ok(searchSrc.includes('const CACHE_SCHEMA_VERSION = "v67"'),
     "cache schema still v65");
 });
 

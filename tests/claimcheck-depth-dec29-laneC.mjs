@@ -127,11 +127,13 @@ await test("eyes popcorn spicy shape: depth fires at the tail reserve, legs capp
   const atTail = depthPlan({ ledgerRemaining: S.SUBREQUEST_TAIL_RESERVE });
   assert.equal(atTail.fire, true,
     "depth still stands down on budget with the tail reserve standing: " + JSON.stringify(atTail));
-  assert.equal(atTail.legCap, 2, "depth race is not capped to the seats above the checker reserve");
-  const oneSeat = depthPlan({ ledgerRemaining: S.FACT_CHECK_SUBREQUEST_RESERVE + 2 });
-  assert.equal(oneSeat.fire, true, "one depth leg above the checker reserve refused");
+  // Wave four Lane B: one final floor repair leg also stands
+  // behind the checker, so the tail funds one depth leg.
+  assert.equal(atTail.legCap, 1, "depth race is not capped above checker, metering and repair seats");
+  const oneSeat = depthPlan({ ledgerRemaining: S.FACT_CHECK_SUBREQUEST_RESERVE + 3 });
+  assert.equal(oneSeat.fire, true, "one depth leg above the reserved seats refused");
   assert.equal(oneSeat.legCap, 1);
-  const noSeat = depthPlan({ ledgerRemaining: S.FACT_CHECK_SUBREQUEST_RESERVE + 1 });
+  const noSeat = depthPlan({ ledgerRemaining: S.FACT_CHECK_SUBREQUEST_RESERVE + 2 });
   assert.equal(noSeat.fire, false, "depth would spend the checker seats themselves");
   assert.equal(noSeat.reason, "budget");
 });
@@ -166,10 +168,10 @@ await test("seats reserved: the quality retry cannot spend the depth seat or the
 await test("thin cited pinned rescue fires above the checker reserve, capped at two legs", () => {
   const block = src.slice(src.indexOf("THIN CITED PINNED RESCUE"),
     src.indexOf("ADMISSION FLIP"));
-  assert.ok(block.includes("ledger.remaining() > FACT_CHECK_SUBREQUEST_RESERVE + 1"),
+  assert.ok(block.includes("ledger.remaining() > FACT_CHECK_SUBREQUEST_RESERVE + 1 + FINAL_FLOOR_REPAIR_RESERVE"),
     "thin cited rescue still gated on the whole tail reserve");
-  assert.ok(block.includes("Math.min(2, ledger.remaining() - FACT_CHECK_SUBREQUEST_RESERVE - 1)"),
-    "thin cited rescue race is not capped above the checker and metering units");
+  assert.ok(block.includes("Math.min(2, ledger.remaining() - FACT_CHECK_SUBREQUEST_RESERVE - 1 - FINAL_FLOOR_REPAIR_RESERVE)"),
+    "thin cited rescue race is not capped above checker, metering and repair units");
 });
 
 await test("markers survive strips: stemmed mechanism words bind the citation", () => {
@@ -202,7 +204,7 @@ await test("record ledger carries the same refusal count as the response ledger"
 });
 
 await test("cache schema moved so warm single source unchecked panels stop serving", () => {
-  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v66"'),
+  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v67"'),
     "cache schema did not move past v65");
 });
 

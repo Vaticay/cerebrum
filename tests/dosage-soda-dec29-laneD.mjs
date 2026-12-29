@@ -169,7 +169,7 @@ await test("mechanism papers seat and cite on the soda shape once retrieved", ()
 await test("zero citable rescue arms the cascade yield instead of trimming whole", () => {
   const block = src.slice(src.indexOf("PLAIN LANGUAGE SECOND RUNG"));
   const rescue = block.slice(0, block.indexOf("retrieval budget record"));
-  assert.ok(/zeroCitableRescueQuery\(rawQuery/.test(rescue),
+  assert.ok(/thinShelfRescuePlan\(\{/.test(rescue),
     "rescue rung does not build the field word query");
   assert.ok(/beginCascadeYield\(/.test(rescue),
     "rescue rung never arms the cascade yield on a zero citable shelf");

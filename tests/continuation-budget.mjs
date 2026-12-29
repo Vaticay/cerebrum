@@ -177,7 +177,10 @@ ok("the close clamps at the standard close and floors at zero at the reserve edg
 });
 
 ok("the citation repair carries the bounded close and the fact check gate is untouched", () => {
-  assert.ok(src.includes("retryCloseWindowMs(msLeft(), !!(settings && settings.factCheck))"),
+  // Wave four Lane B: the uncited draft repair prices the
+  // assembly reserve only, because no checkable draft stands
+  // behind it for the checker window to protect.
+  assert.ok(src.includes("retryCloseWindowMs(msLeft(), !!(settings && settings.factCheck), { spendCheckReserve: true })"),
     "the citation repair does not compute its bounded close");
   // PIN UPDATED (2026-12-22, second next wave Lane 3, q07
   // stitch): the bounded close still rides the call, now with
@@ -221,21 +224,18 @@ ok("the citation repair carries the bounded close and the fact check gate is unt
 });
 
 ok("the derived citation repair gate opens exactly where a real close plus the assembly reserve fit", () => {
-  // With the check on, the close floor binds first: the gate
-  // opens at 7,750 ms left (close 1,500, the reserve and margin
-  // intact behind it) and not one millisecond earlier.
-  assert.equal(citationRetryGateOpen(7750, true), true);
-  assert.equal(citationRetryGateOpen(7749, true), false);
-  // The Nov 6 verification batch specimens on 65d346f: FEV1's
-  // uncited winner reached the decision with about 8,000 ms
-  // left (gate now open, close ~1,750); FEV2's had about 7,000
-  // (close ~750, still stood down, correctly).
+  // Wave four Lane B, ears specimen: an uncited draft has no
+  // checkable answer, so the gate prices a real close plus
+  // the assembly reserve only. It opens at 4,000 ms left
+  // (close 1,500) and not one millisecond earlier, check on
+  // or off, because the checker window protects nothing here.
+  assert.equal(citationRetryGateOpen(4000, true), true);
+  assert.equal(citationRetryGateOpen(3999, true), false);
+  assert.equal(citationRetryGateOpen(6250, true), true, "ears shape still stands the repair down");
   assert.equal(citationRetryGateOpen(8000, true), true);
-  assert.equal(citationRetryGateOpen(7000, true), false);
-  // With the check off the close is the flat standard close, so
-  // the assembly reserve binds: open at 5,000 + 2,500 exactly.
-  assert.equal(citationRetryGateOpen(RETRY_RACE_CLOSE_MS + CITATION_RETRY_ASSEMBLY_RESERVE_MS, false), true);
-  assert.equal(citationRetryGateOpen(RETRY_RACE_CLOSE_MS + CITATION_RETRY_ASSEMBLY_RESERVE_MS - 1, false), false);
+  assert.equal(citationRetryGateOpen(7000, true), true);
+  assert.equal(citationRetryGateOpen(4000, false), true);
+  assert.equal(citationRetryGateOpen(3999, false), false);
   // A full budget opens under both readings, as the old gate did.
   assert.equal(citationRetryGateOpen(19000, true), true);
   assert.equal(citationRetryGateOpen(19000, false), true);

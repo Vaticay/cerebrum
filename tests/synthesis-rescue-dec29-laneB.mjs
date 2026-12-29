@@ -111,7 +111,7 @@ await test("legs and eyes shape: plain language rescue query keeps everyday word
 
 await test("handler wiring: zero citable gate runs the plain language rung and records it", () => {
   assert.ok(src.includes("plainLanguageRescue"), "plain language rung is not wired in the gather");
-  assert.ok(src.includes("citableCount === 0"), "rung is not gated on the zero citable shape");
+  assert.ok(src.includes("thinShelfRescuePlan({"), "rung is not gated on the thin shelf plan, zero citable included");
   assert.ok(src.includes("diag.plainLanguageRescue"), "rung outcome is not recorded on the diag");
 });
 

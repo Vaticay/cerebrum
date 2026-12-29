@@ -90,7 +90,10 @@ const skyOff = P("Blue sky defense battle: policy driven particulate reductions 
 await test("onion and sky shelf order seats mechanism, drops off class", () => {
   for (const q of ONION_QS) {
     const ordered = S.orderShelfForBridgeMechanism([onionOff, onionMech, onionMech2], [onionOff, onionMech, onionMech2], q);
-    assert.equal(ordered[0], onionMech, q);
+    // Wave four title first ordering: either mechanism paper
+    // may lead, the syn propanethial tearing title names two
+    // facets, the off class paper still leaves.
+    assert.ok([onionMech, onionMech2].includes(ordered[0]), q);
     assert.ok(!ordered.includes(onionOff), q);
     assert.ok(S.bridgeMechanismFacets(onionMech, q) >= 3, q);
   }
@@ -230,8 +233,8 @@ await test("dosage final floor plan cites two when papers exist", () => {
   }).fire, false);
 });
 
-await test("cache schema bumped past v65", () => {
-  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v66"'));
+await test("cache schema bumped past v66", () => {
+  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v67"'));
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

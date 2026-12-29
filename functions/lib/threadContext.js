@@ -209,6 +209,48 @@ function isSmallTalk(q) {
   return false;
 }
 
+/* Population constraint carriage (2026-12-29, answers wave
+ * four Lane C, melatonin specimens). The thread read the kids
+ * turn right, then the dose turn after it searched with no
+ * population at all: kids is an angle word, angle words never
+ * enter topicTerms, and the previous question alone was the
+ * fragment. The shelf filled with child papers for a general
+ * ask in one draw and adult papers could just as easily fill
+ * a kids dose shelf in the next. Population is a constraint,
+ * not an angle to drop. The current turn naming a population
+ * wins. Otherwise the most recent user turn naming one
+ * carries, because a dose fragment after a kids turn is still
+ * about kids until the person says otherwise. Someone and
+ * people name no population and reset nothing. */
+const POPULATION_PATTERNS = [
+  ["pregnant", /\b(pregnant|pregnancy|expecting a baby)\b/i, ["pregnancy", "pregnant"], "pregnant people"],
+  ["older", /\b(elderly|older (people|adults|person|men|women)|seniors?|old people)\b/i, ["older adults", "elderly"], "older adults"],
+  ["teen", /\b(teenagers?|teens?|adolescents?)\b/i, ["teenagers", "adolescents"], "teenagers"],
+  ["child", /\b(kids?|children|child|toddlers?|babies|baby|infants?|young children|little ones)\b/i, ["children", "kids"], "children"],
+  ["adult", /\b(adults?|grown[ -]?ups?|grown adult)\b/i, ["adults"], "adults"],
+];
+
+export function populationInText(text) {
+  const q = String(text || "");
+  for (const [key, re, terms, label] of POPULATION_PATTERNS) {
+    if (re.test(q)) return { key, terms: terms.slice(), label };
+  }
+  return null;
+}
+
+export function populationConstraintFor(query, history) {
+  const own = populationInText(query);
+  if (own) return { ...own, source: "current" };
+  const turns = Array.isArray(history) ? history : [];
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i];
+    if (!t || t.role !== "user") continue;
+    const carried = populationInText(t.content);
+    if (carried) return { ...carried, source: "thread" };
+  }
+  return { key: "none", terms: [], label: "no population named", source: "none" };
+}
+
 function isSubstantiveUserTurn(content) {
   const q = String(content || "").trim();
   if (q.length < 4) return false;
@@ -227,6 +269,7 @@ export function resolveThreadContext(query, history) {
     prevQuestion: "", prevAnswer: "", answerSubstance: "",
     citedSources: [], citedTitles: [], topicTerms: [], angleTerms: [],
     newTerms: [], searchQuery: q, standaloneQuestion: q,
+    population: populationConstraintFor(q, turns),
   };
   if (!q || !turns.length) return empty;
 
@@ -247,6 +290,21 @@ export function resolveThreadContext(query, history) {
       break;
     }
   }
+  /* The topic question is the most recent user turn that names
+   * a subject. When the previous question is itself a fragment
+   * (what about in kids), its content is all angle and the
+   * topic lives one turn back (does melatonin help people fall
+   * asleep faster). Reading only the fragment starved the dose
+   * turn of both topic and population. */
+  let topicQuestion = prevQuestion;
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i];
+    if (!t || t.role !== "user" || !isSubstantiveUserTurn(t.content)) continue;
+    const subjectWords = contentWords(t.content)
+      .filter((w) => !ANGLE.has(w) && !GENERIC.has(w));
+    if (subjectWords.length >= 2) { topicQuestion = String(t.content).trim(); break; }
+  }
+  const population = populationConstraintFor(q, turns);
   const answerSubstance = answerSubstanceOf(prevAnswer);
   const citedSources = collectCitedSources(turns, prevQuestion);
   const citedTitles = citedSources.map((s) => String((s && s.title) || "")).filter(Boolean);
@@ -261,7 +319,7 @@ export function resolveThreadContext(query, history) {
       if (!ANGLE.has(w) && !GENERIC.has(w) && !topicTerms.includes(w)) topicTerms.push(w);
     }
   };
-  addTopic(contentWords(prevQuestion));
+  addTopic(contentWords(topicQuestion));
   if (topicTerms.length < 2) {
     const titleFreq = new Map();
     for (const title of citedTitles) {
@@ -461,7 +519,7 @@ export function resolveThreadContext(query, history) {
   if (!dependent) {
     return {
       ...empty, reason, prevQuestion, prevAnswer, answerSubstance,
-      citedSources, citedTitles, topicTerms, angleTerms, newTerms,
+      citedSources, citedTitles, topicTerms, angleTerms, newTerms, population,
     };
   }
 
@@ -477,14 +535,38 @@ export function resolveThreadContext(query, history) {
    * thread concepts in the judged set, and the new substance
    * rides as keywords beside them. Angle and fragment follow
    * ups keep the sentence form they already prove out on. */
-  const searchQuery = substantiveFollowup
+  let searchQuery = substantiveFollowup
     ? [...topicTerms, ...newTerms.filter((w) => !GENERIC.has(w) && !topicTerms.includes(w))]
         .slice(0, 12).join(" ")
     : (added.length ? `${q} ${added.join(" ")}` : q);
+  /* Population and dose angle ride the search form by name.
+   * The dose specimen searched how much should someone take
+   * then melatonin fall asleep, constraints melatonin fall and
+   * asleep, and no dose word ever reached retrieval or judging,
+   * so the shelf was an efficacy shelf wearing a dose answer.
+   * A carried population the form never names is a constraint
+   * retrieval cannot honor. */
+  {
+    const formWords = new Set(tokens(searchQuery));
+    const extra = [];
+    if (population.key !== "none"
+        && !population.terms.some((term) => formWords.has(term.split(" ")[0]))) {
+      extra.push(population.terms[0]);
+    }
+    if (/\b(how much|how many|what dose|what amount|dosage|milligrams?|mg|mcg)\b/i.test(q)
+        && !/\b(dose|dosage|milligrams?|mg|mcg)\b/i.test(searchQuery)) {
+      extra.push("dosage");
+    }
+    if (extra.length) searchQuery = `${searchQuery} ${extra.join(" ")}`.trim();
+  }
   const standaloneQuestion =
     `Previous question: ${prevQuestion} ` +
     (topicTerms.length ? `Topic: ${topicTerms.join(" ")}. ` : "") +
     `Follow up on that same topic: ${q}` +
+    (population.key !== "none"
+      ? ` Population: ${population.label}` +
+        (population.source === "thread" ? ", carried from earlier in this thread." : ".")
+      : "") +
     (newTerms.length
       ? ` New substance in this follow up: ${newTerms.join(" ")}. ` +
         "Answer that new substance in the thread context, not the previous question again."
@@ -493,7 +575,7 @@ export function resolveThreadContext(query, history) {
   return {
     dependent: true, kind, reason, prevQuestion, prevAnswer,
     answerSubstance, citedSources, citedTitles, topicTerms,
-    angleTerms, newTerms, searchQuery, standaloneQuestion,
+    angleTerms, newTerms, searchQuery, standaloneQuestion, population,
   };
 }
 
@@ -520,6 +602,18 @@ export function threadPromptBlock(thread, query) {
       `New substance in this follow up: ${thread.newTerms.join(" ")}. ` +
       "Answer that new substance first, in the thread context above. " +
       "Do not answer the previous question again instead of it."
+    );
+  }
+  if (thread.population && thread.population.key !== "none") {
+    lines.push(
+      `Population constraint: this follow up is about ${thread.population.label}` +
+      (thread.population.source === "thread"
+        ? ", carried from earlier in this thread even though this turn does not repeat it. "
+        : ". ") +
+      "Lead with papers in that population. A paper in a different population does not answer " +
+      "dose or safety for this one: where no paper in front of you covers this population, say " +
+      "plainly that these papers do not cover it and the point cannot be checked from them, " +
+      "instead of borrowing another population result."
     );
   }
   if (/\b(how much|how many|what dose|what amount|dosage|milligrams?|mg|mcg)\b/i.test(String(query || ""))) {

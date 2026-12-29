@@ -87,7 +87,7 @@ await test("budget at the checker reserve blocks the retry and says so", () => {
   // a ledger with no leg above those seats stands down.
   const atTail = plan({ ledgerRemaining: S.SUBREQUEST_TAIL_RESERVE });
   assert.equal(atTail.fire, true, JSON.stringify(atTail));
-  assert.equal(atTail.legCap, 2);
+  assert.equal(atTail.legCap, 1, "wave four: the final floor repair leg stands behind the checker");
   const p = plan({ ledgerRemaining: S.FACT_CHECK_SUBREQUEST_RESERVE + 1 });
   assert.equal(p.fire, false);
   assert.equal(p.reason, "budget");
