@@ -1203,6 +1203,53 @@ export function effectiveRetrievalDeadlineMs(deadlineMs, gatherStartMs) {
   if (deadlineMs == null || !Number.isFinite(Number(deadlineMs))) return null;
   return Math.max(Number(deadlineMs), Number(gatherStartMs) + MIN_RETRIEVAL_SLICE_MS);
 }
+/* EXPANSION WAIT INSIDE THE SLICE (2026-12-30, search smart
+ * lane A, lead in drinking water specimen): model concept
+ * expansion ran before the method lane with a flat 6,500 ms
+ * wait, inside a retrieval slice that ends 6,000 ms after
+ * request start when the claim check is on. A slow expansion
+ * therefore spent the whole slice before any paper source was
+ * asked, the method lane gate read a spent budget and never
+ * ran, and the ladder plus its reasks ran past the stage
+ * grace, so the stage race discarded the pool whole. The
+ * expansion wait now reserves retrieval time behind it: the
+ * lane and the first fanout keep at least
+ * RETRIEVAL_RESERVE_AFTER_EXPANSION_MS of the slice, and a
+ * slice already spent waits zero and the deterministic
+ * fallback groups carry the question. No deadline named, or
+ * a wide slice, keeps the historic wait exactly. */
+export const CONCEPT_EXPANSION_MAX_WAIT_MS = 6500;
+export const RETRIEVAL_RESERVE_AFTER_EXPANSION_MS = 3500;
+export function conceptExpansionWaitMs(deadlineMs, nowMs) {
+  if (deadlineMs == null || !Number.isFinite(Number(deadlineMs))) {
+    return CONCEPT_EXPANSION_MAX_WAIT_MS;
+  }
+  const left = Number(deadlineMs) - Number(nowMs)
+    - RETRIEVAL_RESERVE_AFTER_EXPANSION_MS;
+  return Math.max(0, Math.min(CONCEPT_EXPANSION_MAX_WAIT_MS, Math.floor(left)));
+}
+/* REASK INSIDE THE STAGE GRACE (same lane, same specimen):
+ * the Europe PMC and Crossref reasks each granted a fresh
+ * 1,200 ms window after the retrieval deadline, sequentially
+ * in one fanout, while the retrieval stage backstop kills
+ * the gather at the deadline plus 1,000 ms and discards the
+ * pool. Two lawful reasks therefore guaranteed a stage
+ * timeout with papers already in hand. A reask now ends
+ * inside that grace, leaving room for the shelf build, and
+ * one fanout spends at most one reask window in total (the
+ * shared guard at the two sites). No deadline named keeps
+ * the historic window. */
+export const RETRIEVAL_REASK_GRACE_MS = 500;
+export function retrievalReaskDeadlineMs(deadlineMs, nowMs) {
+  const now = Number(nowMs);
+  if (deadlineMs == null || !Number.isFinite(Number(deadlineMs))) {
+    return now + CROSSREF_REASK_WINDOW_MS;
+  }
+  return Math.min(
+    now + CROSSREF_REASK_WINDOW_MS,
+    Number(deadlineMs) + RETRIEVAL_REASK_GRACE_MS
+  );
+}
 /* settleByDeadline(promises, deadlineMs): Promise.allSettled
  * with a wall clock. Every input's outcome is recorded as it
  * lands; when the deadline passes, the call resolves with the
@@ -4409,7 +4456,13 @@ export function isNonLiterature(p) {
 // and cited sets change. Warm rows stop serving. Old rows
 // orphaned, never deleted. Coordinator note: one bump covers
 // the wave if another lane bumps.
-const CACHE_SCHEMA_VERSION = "v74"; // functionality lane A search smart
+// v75 (2026-12-30, search smart wave): lead method retrieval
+// seats subject and presence vocabulary inside the slice, dough
+// rising bridge and gate mechanism rescue, everyday carrier
+// expansion, and empty rescue rungs, so gathered pools, shelves,
+// and cited sets change. Warm rows stop serving. Old rows
+// orphaned, never deleted.
+const CACHE_SCHEMA_VERSION = "v75"; // search smart wave
 
 // The canonical scholarly source list's display names, comma
 // joined, derived from functions/lib/product.js (2026-10-14,
@@ -5812,6 +5865,28 @@ const CONCEPT_GROUPS = [
   ["bread go stale", "starch retrogradation", "crumb firming",
    "bread goes stale", "bread get stale", "bread gets stale",
    "bread staling", "amylopectin recrystallization"],
+  // 2026-12-30 (search smart Lane B, dough probe): dough
+  // rising had no bridge at all. Live on f3419e5 the plain
+  // question gathered 66, shelved 7 leaves and dough
+  // fortification papers, and cited 0, because leave and
+  // sitting became central concepts, the fallback expansion
+  // read leave as leaves, and concept queries searched
+  // sitting position. The field writes yeast fermentation,
+  // carbon dioxide and leavening. Same moon ordering: the
+  // asker phrase first, the field names directly behind it
+  // sharing no word with the phrase so the bridge pickers
+  // take them, then the other phrasings people use. Bare
+  // dough, yeast, gas and rise stay out: each names other
+  // literatures on its own, so only the phrase forms key
+  // this group, and a fortification paper engaging dough
+  // alone still engages no mechanism concept.
+  ["dough get bigger", "yeast fermentation", "carbon dioxide",
+   "leavening", "dough gets bigger", "dough rise",
+   "dough rises", "dough rising", "dough puff up",
+   "dough puffs up", "dough doubles", "dough expand",
+   "dough expands", "dough expansion", "dough proofing",
+   "gas production", "gas retention", "bread dough rise",
+   "dough volume", "fermented dough"],
   ["stitch in my side",
    "exercise related transient abdominal pain",
    "abdominal pain during exercise", "side stitch",
@@ -7138,6 +7213,27 @@ const EXPANSION_FRAMING_WORDS = new Set([
   "person", "someone", "anyone",
 ]);
 
+// Scene frame words (2026-12-30, search smart Lane B, dough
+// probe): on a plain mechanism question the everyday scene
+// around the process, leave it sitting out, on the counter,
+// as it rests, is how the person asked, not a concept a
+// paper phrases differently and not an AND rung a paper must
+// print. Live on f3419e5 leave and sitting became central
+// concepts and expansion targets, the fallback read leave
+// as leaves, concept queries searched sitting position, and
+// the shelf filled with leaves papers. The set is read only
+// when a bridge mechanism topic resolves, so a research
+// question about sitting, counters or rest keeps every word
+// exactly as before.
+const SCENE_FRAME_WORDS = new Set([
+  "leave", "sitting", "sits", "sat", "counter", "alone",
+  "rests", "resting", "rested", "unattended",
+]);
+function isSceneFrameWord(query, term) {
+  if (!SCENE_FRAME_WORDS.has(String(term || "").toLowerCase())) return false;
+  try { return !!bridgeMechanismTopic(query); } catch { return false; }
+}
+
 // Negation leads (2026-10-13): a concept that denotes an ABSENCE can
 // never be a positive boolean requirement. Live probe on build
 // 553caa4: "Has anyone assayed digestive enzymes in whole gut
@@ -7934,6 +8030,136 @@ function bridgeCandidateMembers(group, term, query, extend = false) {
   return out;
 }
 
+/* Everyday carrier vocabulary (2026-12-30, search smart
+ * Lane C). Plain questions name the act in everyday verbs
+ * the literature never prints: tell if there is lead in the
+ * water, dough get bigger sitting out, batter puff up. The
+ * hand phrase groups cover topics somebody already noticed,
+ * soda fizz and popcorn pop among them, and a fresh topic
+ * with no group searched the asker words alone. On the
+ * Dec 30 live probes that meant lead method empty and a
+ * dough shelf of leaves papers gated to zero, because
+ * leave expanded to leaves and sitting to a posture. The
+ * carrier below maps the everyday verb family, not one
+ * topic, to the field words papers use, with the subject
+ * class narrowing the sense where the verb alone is
+ * ambiguous. Presence method: tell, check, test, or find
+ * out whether a substance is in a medium carries
+ * detection, determination, analysis, and monitoring, not
+ * the enzyme assay words. Leavened expansion: a dough,
+ * batter, or bread subject that rises, puffs, swells, or
+ * gets bigger carries fermentation, leavening, and gas
+ * production. Gas escape and generic expansion cover the
+ * kin shapes. Retrieval only, every consumer: the focused
+ * bridge string, the plain string tail, the method leg,
+ * and the gather lookup attachment. The citation gate
+ * reads none of it and judges exactly what it judged
+ * before. A curated phrase bridge always wins over a
+ * carrier, and an activity or state check, how active an
+ * enzyme is, check if it is working, resolves no presence
+ * carrier and keeps the assay vocabulary. */
+export const EVERYDAY_CARRIER_VOCABULARY = {
+  "presence method": ["detection", "determination", "analysis",
+    "monitoring", "quantification", "screening"],
+  "leavened expansion": ["fermentation", "leavening",
+    "carbon dioxide production", "dough expansion", "gas production"],
+  "gas escape": ["carbon dioxide", "effervescence",
+    "bubble nucleation", "gas release", "dissolved gas"],
+  "generic expansion": ["expansion", "volume increase",
+    "swelling", "water uptake", "hydration"],
+};
+const CARRIER_SCENE_WORDS = new Set([
+  "leave", "leaves", "sitting", "counter", "overnight", "home",
+  "shows", "show", "whether", "theres", "there", "coming", "full",
+  "bubbles", "bubble", "bigger", "rise", "rises", "rising", "swell",
+  "swells", "puff", "puffs", "check", "test", "tests", "tell",
+  "know", "find", "see", "people", "drinking", "has", "have",
+  "while", "after", "before", "when", "oven", "growing",
+]);
+export function everydayCarrierFor(query) {
+  const q = String(query || "").toLowerCase().replace(/\s+/g, " ").trim();
+  if (!q) return null;
+  const make = (kind, term) => ({
+    kind, term: term || null,
+    vocabulary: [...EVERYDAY_CARRIER_VOCABULARY[kind]],
+  });
+  // Presence method: a determination verb paired with a
+  // presence marker, there is, has, contains, is in, or a
+  // test or check for a named substance. The marker is the
+  // bound: an activity, purity, or working state check
+  // carries none of them and stays on the assay words.
+  const presenceVerb = q.match(
+    /\b(tell|know|check|test|find out|see|figure out|screen)\b/);
+  const presenceMarker =
+    /\b(?:if|whether)\b[^?]*\b(?:there is|there are|theres|has|have|contains?|is in|are in|growing in)\b/.test(q)
+    || /^(?:how|what|which|can|do|is there a way)\b[^?]*\b(?:test|check|screen|testing|checking)\b[^?]*\bfor\b/.test(q);
+  if (presenceVerb && presenceMarker
+      && /^(?:how|what|which|can|do|is there a way)\b/.test(q)) {
+    return make("presence method", presenceVerb[1].split(" ")[0]);
+  }
+  if (!/^(?:why|how|what makes|how come)\b/.test(q)) return null;
+  const change = q.match(
+    /\b(get bigger|gets bigger|grow bigger|grows bigger|puff up|puffs up|swell up|swells up|rise up|rises|rise|rising|puff|puffs|swell|swells|expand|expands|inflate|inflates|full of bubbles|bubbles)\b/);
+  const leavenedSubject =
+    /\b(dough|sourdough|batter|bread|pizza|rolls?|buns?|pastry)\b/.test(q);
+  if (leavenedSubject && change) {
+    return make("leavened expansion", change[1].split(" ").pop());
+  }
+  if (/\b(fizz|fizzy|fizzes|fizzing|efferves\w*|bubbles up|bubble up)\b/.test(q)) {
+    const term = q.match(/\b(fizz|fizzy|fizzes|fizzing|bubbles|bubble)\b/);
+    return make("gas escape", term ? term[1] : "fizz");
+  }
+  if (change && /\b(get bigger|gets bigger|puff up|puffs up|swell up|swells up|rise up|expand|expands|inflate|inflates)\b/.test(q)) {
+    return make("generic expansion", change[1].split(" ").pop());
+  }
+  return null;
+}
+/* The subject words a carrier string trails: the central
+ * concepts and central content terms, scene and carrier
+ * words out, so the string names the field act beside the
+ * thing asked about and nothing else. Lead water, pizza
+ * dough, sourdough. Capped at three. */
+export function everydayCarrierSubjectTerms(query) {
+  const out = [];
+  const push = (raw) => {
+    const t = String(raw || "").toLowerCase().trim();
+    if (!t || t.includes(" ") || out.length >= 3) return;
+    if (CARRIER_SCENE_WORDS.has(t)) return;
+    try { if (isGateFunctionWord(t)) return; } catch { /* keep */ }
+    if (!out.includes(t)) out.push(t);
+  };
+  try {
+    for (const c of questionCentralConcepts(query, null) || []) push(c && c.term);
+  } catch { /* content terms below stand */ }
+  try {
+    for (const t of centralContentTerms(query) || []) push(t);
+  } catch { /* central concepts stand */ }
+  return out;
+}
+/* Hang the carrier vocabulary on the everyday verb term in
+ * the gather lookup only, the same discipline as the
+ * measurement vocabulary attachment: the boolean, the
+ * plain strings, and the scorer read it in this request,
+ * the recorded groups and the citation gate never see it.
+ * Presence method is attached by attachMeasurementVocabulary
+ * instead, so one attachment owns that shape. Returns the
+ * carrier, or null. Never throws. */
+export function attachEverydayCarrierVocabulary(query, dynLookup) {
+  try {
+    const carrier = everydayCarrierFor(query);
+    if (!carrier || carrier.kind === "presence method" || !carrier.term) return null;
+    if (dynLookup instanceof Map) {
+      const current = dynLookup.get(carrier.term);
+      const rest = current
+        ? [...current].filter((m) => String(m).toLowerCase() !== carrier.term)
+        : [];
+      dynLookup.set(carrier.term,
+        new Set([carrier.term, ...carrier.vocabulary, ...rest]));
+    }
+    return carrier;
+  } catch { return null; }
+}
+
 /* Phrase concept bridge terms (2026-12-22, afternoon
  * retrieval gaps, Lane B). A question can spell its central
  * concept as a phrase, look bigger, clean the air, while the
@@ -7982,6 +8208,24 @@ export function phraseConceptBridgeTerms(query, dynLookup, existing = []) {
   // asker's surface words alone.
   if (isMirrorFogShapeQuery(query) && !out.includes("condensation")) {
     return ["condensation", "fogging", ...out].slice(0, 4);
+  }
+  // Everyday carrier tail (2026-12-30, Lane C): no phrase
+  // concept resolved, so the plain string would carry the
+  // asker words alone, dough sitting leave bigger. The
+  // carrier field words ride the tail instead. A resolved
+  // phrase bridge above always wins, and a question with
+  // no carrier keeps its exact string.
+  if (out.length === 0) {
+    try {
+      const carrier = everydayCarrierFor(query);
+      if (carrier) {
+        for (const member of carrier.vocabulary.slice(0, 2)) {
+          const words = member.split(/[^a-z0-9]+/).filter(Boolean);
+          if (words.every((w) => existingWords.has(w))) continue;
+          if (!out.includes(member)) out.push(member);
+        }
+      }
+    } catch { /* the plain string stands */ }
   }
   return out;
 }
@@ -8049,6 +8293,30 @@ export function focusedPhraseBridgeQuery(query, dynLookup) {
   if (!bridge.length && isMirrorFogShapeQuery(query)) {
     bridge.push("condensation", "fogging");
   }
+  // Everyday carrier bridge (2026-12-30, Lane C): a fresh
+  // plain topic with no hand group and no model phrase
+  // group still gets a focused string in field words,
+  // fermentation leavening dough, detection determination
+  // lead water, instead of no bridge at all and a rescue
+  // rung repeating the asker words. Curated and model
+  // bridges above always win. The subject words trail,
+  // scene words out, inside the same eight word cap.
+  if (!bridge.length) {
+    try {
+      const carrier = everydayCarrierFor(query);
+      if (carrier) {
+        const parts = carrier.vocabulary.slice(0, 2);
+        let words = parts.join(" ").split(/\s+/).length;
+        for (const t of everydayCarrierSubjectTerms(query)) {
+          if (words + 1 > 8) break;
+          if (parts.some((part) => part.split(/[^a-z0-9]+/).includes(t))) continue;
+          parts.push(t);
+          words++;
+        }
+        return parts.join(" ");
+      }
+    } catch { /* no bridge stands */ }
+  }
   if (!bridge.length) return null;
   const carried = new Set(bridge.flatMap((b) => b.split(/[^a-z0-9]+/).filter(Boolean)));
   const parts = [...bridge];
@@ -8064,6 +8332,14 @@ export function focusedPhraseBridgeQuery(query, dynLookup) {
     // papers. The phrase concept already carries the degree
     // in the gate; retrieval does not need it again.
     if (BRIDGE_DEGREE_WORDS.has(term)) continue;
+    // Scene frame (2026-12-30, search smart Lane B, dough
+    // probe): leave, sitting, counter and rests trailing the
+    // field names ask the plain engines for the scene shelf
+    // the live dough run shelved, leaves and sitting
+    // position papers. The bridge words already carry the
+    // process. Retrieval only: the gate still judges the
+    // same concepts.
+    if (isSceneFrameWord(query, term)) continue;
     // Late Lane B, stomach motility: eat and eaten state the
     // fasting condition in the words the motility papers do
     // not use. Carrying them in the focused string asks the
@@ -8717,6 +8993,7 @@ export function expansionCentralConcepts(query) {
       try { if (isGateFunctionWord(term)) return; } catch { /* keep the term */ }
       if (QUERY_FILLER_WORDS.has(term)) return;
       if (EXPANSION_FRAMING_WORDS.has(term)) return;
+      if (isSceneFrameWord(q, term)) return;
     }
     seenKeys.add(key);
     out.push({ term, quantity: !!quantity });
@@ -9209,12 +9486,20 @@ export async function defaultConceptGroupCall(query, env, timing, ledger = null)
 // injectable for tests; it receives (query, env) and may return the
 // reply as raw text or an already-parsed value. Fails open to [] on
 // any error, timeout, or rate limit. Never throws.
-export async function llmConceptGroups(query, env, callImpl, ledger = null) {
+export async function llmConceptGroups(query, env, callImpl, ledger = null, opts = null) {
   let timer = null;
   try {
+    // Slice bounded wait (2026-12-30, search smart lane A):
+    // the caller may cap how long expansion may hold the
+    // gather, so retrieval keeps its reserved share of the
+    // slice. No cap named keeps the historic wait.
+    const waitMs = opts && Number.isFinite(Number(opts.waitMs))
+      ? Math.max(0, Math.floor(Number(opts.waitMs)))
+      : CONCEPT_EXPANSION_MAX_WAIT_MS;
+    if (waitMs <= 0) return [];
     const doCall = typeof callImpl === "function" ? callImpl : defaultConceptGroupCall;
     const timeout = new Promise((resolve) => {
-      timer = setTimeout(() => resolve(null), 6500);
+      timer = setTimeout(() => resolve(null), waitMs);
     });
     const raw = await Promise.race([
       Promise.resolve().then(() => doCall(query, env, undefined, ledger)),
@@ -10652,6 +10937,33 @@ export function buildStructuredQuery(query, dynLookup) {
       .join(" OR ");
   }
 
+  // Everyday carrier boolean (2026-12-30, Lane C): the
+  // anchor race below ANDed the scene words on the dough
+  // specimen, dough AND leave AND sitting, and fell to a
+  // loose OR on the lead specimen, drinking OR lead, whose
+  // subject words are too short to win anchor slots. On a
+  // presence method or leavened expansion carrier shape
+  // with no curated phrase group, the boolean is the
+  // subject words AND the carrier field words as one OR
+  // group: lead AND water AND (detection OR determination
+  // OR analysis OR monitoring), dough AND (fermentation OR
+  // leavening OR ...). Retrieval only: the gate judges the
+  // same concepts it judged before, and every other shape
+  // keeps the anchor race exactly as shipped.
+  try {
+    const carrier = everydayCarrierFor(query);
+    if (carrier && (carrier.kind === "presence method"
+        || carrier.kind === "leavened expansion")
+        && curatedPhraseGroupsInQuestion(query).length === 0) {
+      const subject = everydayCarrierSubjectTerms(query);
+      if (subject.length > 0) {
+        const vocab = carrier.vocabulary
+          .map((m) => (m.includes(" ") ? '"' + m + '"' : m)).join(" OR ");
+        return [...subject, "(" + vocab + ")"].join(" AND ");
+      }
+    }
+  } catch { /* the anchor race below stands */ }
+
   // ---- Natural-language questions ----
   // Previously this returned the query verbatim. A question like "What types of
   // enzymes do insects have to degrade plastic compounds, and how do gut
@@ -10790,6 +11102,7 @@ export function buildStructuredQuery(query, dynLookup) {
   // those terms are a recall aid, not a gate.
   const eligible = ranked.filter(
     (x) => x.spec >= 0.5 && !QUERY_FRAMING_WORDS.has(x.t) && !isGateFunctionWord(x.t)
+      && !isSceneFrameWord(query, x.t)
   );
   const anchors = eligible.slice(0, 4).map((x) => x.t);
   // 2026-10-13 (rescore panel, Search retrieval 635 to 545): subject
@@ -12294,6 +12607,18 @@ export function resolveMeasurementIntent(query) {
   if (/\bhow\b[^?]*\b(?:count|counts|counting|date|dates|dating|track|tracks|tracking|identify|identifies|identifying|figure out|figures out|figuring out)\b/.test(lc)) {
     return { measurement: true, signal: "how determination verb" };
   }
+  // Presence determination (2026-12-30, Lane C): find out
+  // or see whether a substance is present is the same ask
+  // as tell or check if, in words the verb lists above do
+  // not carry. The everyday carrier resolver is the one
+  // authority for that shape, presence marker included, so
+  // the intent and the carrier vocabulary cannot disagree.
+  try {
+    const carrier = everydayCarrierFor(lc);
+    if (carrier && carrier.kind === "presence method") {
+      return { measurement: true, signal: "presence determination" };
+    }
+  } catch { /* the patterns above stand */ }
   return { measurement: false, signal: null };
 }
 
@@ -12381,6 +12706,21 @@ export function measurementIntentTerm(query) {
   for (const w of words) {
     if (MEASUREMENT_INTENT_ACTION_VERBS.has(w)) return w;
   }
+  // Presence ask with no action verb (2026-12-30, Lane C):
+  // how do people tell if there is lead in the water named
+  // no operative noun and no listed verb, tell being ask
+  // framing on every other shape, so the attachment was a
+  // no op on exactly the plain method question it exists
+  // for. On a presence carrier shape the asking verb is
+  // the only term the detection vocabulary can hang on.
+  // The action verb pass above still wins first, so tell
+  // beside doing or working never becomes the term.
+  try {
+    const carrier = everydayCarrierFor(query);
+    if (carrier && carrier.kind === "presence method" && carrier.term) {
+      return carrier.term;
+    }
+  } catch { /* no intent term stands */ }
   return null;
 }
 
@@ -12409,7 +12749,18 @@ export function attachMeasurementVocabulary(query, dynLookup) {
     if (dynLookup instanceof Map) {
       const current = dynLookup.get(term);
       const rest = current ? [...current].filter((m) => String(m).toLowerCase() !== term) : [];
-      dynLookup.set(term, new Set([term, ...MEASUREMENT_INTENT_VOCABULARY, ...rest]));
+      // Presence vocabulary (2026-12-30, Lane C): a
+      // substance presence ask hangs detection words, not
+      // activity and assay, which name enzyme work and
+      // pull the wrong shelf for lead in water and kin.
+      let vocabulary = MEASUREMENT_INTENT_VOCABULARY;
+      try {
+        const carrier = everydayCarrierFor(query);
+        if (carrier && carrier.kind === "presence method") {
+          vocabulary = carrier.vocabulary;
+        }
+      } catch { /* assay vocabulary stands */ }
+      dynLookup.set(term, new Set([term, ...vocabulary, ...rest]));
     }
     return term;
   } catch { return null; }
@@ -12431,7 +12782,98 @@ export function attachMeasurementVocabulary(query, dynLookup) {
 // Returns an array of plain terms, never quoted: the lane
 // query is a loose string, and the engines read its words
 // loosely, exactly as the existing lane vocabulary does.
+// Presence method shape (2026-12-30, search smart lane A):
+// the question asks whether something is present in a medium
+// or a place, in plain words: tell if there is lead in
+// drinking water, check if tap water has lead, what test
+// shows whether lead is in drinking water, test water for
+// lead. The papers that answer it speak detection, testing,
+// sampling, and analysis, not assay. A quantity or activity
+// ask (how active, how strong, whether it is working, how
+// much work) is not this shape and keeps the assay
+// vocabulary exactly, which is what keeps the MNP strings
+// byte identical.
+export function isPresenceMethodQuestion(query) {
+  const lc = String(query || "").toLowerCase().replace(/\s+/g, " ").trim();
+  if (!lc || !detectMeasurementIntent(lc)) return false;
+  if (/\b(?:working|works|active|activity|effective|effectiveness|potent|potency|strong|strength)\b/.test(lc)) return false;
+  if (/\bhow\s+(?:much|active|strong|effective|potent)\b/.test(lc)) return false;
+  if (/\b(?:tell|tells|know|knows|check|checks|checking|test|tests|testing)\b[^?]*\b(?:if|whether)\b/.test(lc)) return true;
+  if (/^(?:what|which)\s+(?:test|tests|check|checks)\b/.test(lc)) return true;
+  if (/\b(?:check|checks|checking|test|tests|testing|look|looking)\b[^?]*\bfor\b/.test(lc)) return true;
+  if (/\bhow\b[^?]*\b(?:measured|detected|tested|checked|sampled|analy[sz]ed)\b[^?]*\b(?:in|for)\b/.test(lc)) return true;
+  if (/\bhow\b[^?]*\bin\b[^?]*\b(?:measured|detected|tested|checked|sampled|analy[sz]ed)\b/.test(lc)) return true;
+  return false;
+}
+export const PRESENCE_METHOD_VOCABULARY = [
+  "detection", "testing", "sampling", "analysis",
+];
+
+// The question's subject words in surface order, framing
+// stripped (same lane): the substance and the medium a
+// presence question names. Short subject words (lead, water,
+// tap, milk, radon) are boost reliant by the anchor race
+// rule, so the expanded core below dropped every one of
+// them and the lane query was generic method words with no
+// subject at all. These words are the fallback core when
+// the expanded core is weak. Asking verbs, operative nouns,
+// quantity adjectives, person words, and the lab setting
+// never seat here.
+const METHOD_SUBJECT_FRAMING = new Set([
+  "tell", "tells", "know", "knows", "show", "shows", "find", "finds",
+  "lab", "labs", "laboratory", "strong", "active", "effective",
+  "potent", "working", "works", "much", "many",
+]);
+export function methodSubjectWords(query) {
+  let surface = "";
+  try { surface = canonicalQueryForms(query).surface || ""; } catch { surface = String(query || ""); }
+  let intentTerm = null;
+  try { intentTerm = measurementIntentTerm(query); } catch { intentTerm = null; }
+  const out = [];
+  const seen = new Set();
+  for (const raw of surface.toLowerCase().split(/[^a-z0-9]+/)) {
+    const w = raw.trim();
+    if (!w || w.length <= 2 || seen.has(w)) continue;
+    if (intentTerm && w === intentTerm) continue;
+    if (METHOD_SUBJECT_FRAMING.has(w)) continue;
+    if (STRUCTURAL_OPERATIVE_NOUNS.has(w)) continue;
+    try {
+      if (isGateFunctionWord(w) || QUERY_FILLER_WORDS.has(w)
+        || EXPANSION_FRAMING_WORDS.has(w) || STOPWORDS.has(w)) continue;
+    } catch { /* keep the word */ }
+    seen.add(w);
+    out.push(w);
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
 export function methodLaneCoreTerms(query, dynLookup) {
+  // Presence subject (2026-12-30, Lane C): the core below
+  // drops boost reliant terms, and lead and water are both
+  // short everyday words with no table entry, so the lead
+  // method core came back empty and the leg fell back to
+  // the generic lane query. On a presence shape the
+  // carrier subject words are the core, short or not.
+  try {
+    const carrier = everydayCarrierFor(query);
+    if (carrier && carrier.kind === "presence method") {
+      // Merge union (2026-12-30, search smart merge): the
+      // carrier subject can drop the medium on some plain
+      // shapes (tap water, their water), so the surface
+      // subject words seat beside it, substance and medium
+      // both named.
+      const merged = [];
+      const seenTerms = new Set();
+      for (const t of [...methodSubjectWords(query), ...everydayCarrierSubjectTerms(query)]) {
+        const key = String(t).toLowerCase();
+        if (seenTerms.has(key)) continue;
+        seenTerms.add(key);
+        merged.push(t);
+      }
+      if (merged.length > 0) return merged;
+    }
+  } catch { /* the expanded core below stands */ }
   const out = [];
   const seen = new Set();
   const push = (t) => {
@@ -12460,6 +12902,25 @@ export function methodLaneCoreTerms(query, dynLookup) {
       push(m);
     }
   }
+  // Weak core subject fallback (2026-12-30, search smart
+  // lane A): when the expanded core holds fewer than two
+  // terms, or none of the question's subject words, the
+  // boost reliant drop has eaten the subject itself (lead
+  // and water are both short table free words). The lane
+  // then searched generic method words alone. The subject
+  // words seat bare instead, in surface order, so the lane
+  // and the method leg carry the substance and the medium.
+  // A strong expanded core (the MNP fungus alternates, the
+  // enzyme core) stands byte identical: this branch reads
+  // only a core that cannot name the topic on its own.
+  try {
+    if (detectMeasurementIntent(query)) {
+      const subject = methodSubjectWords(query);
+      const coreWords = new Set(out.map((t) => String(t).toLowerCase()));
+      const weak = out.length < 2 || !subject.some((w) => coreWords.has(w));
+      if (weak && subject.length > 0) return subject;
+    }
+  } catch { /* the expanded core stands */ }
   return out;
 }
 
@@ -12488,9 +12949,24 @@ export function methodLaneUsesExpandedCore(topThree) {
 // is empty too, the lane query stands as the last fallback.
 export function methodLegQuery(rawQuery, laneQuery, dynLookup) {
   try {
+    // Presence leg (2026-12-30, Lane C): subject words
+    // beside detection, determination, and analysis, the
+    // words method papers for a substance in a medium
+    // print. The assay tail below stands for activity
+    // questions exactly as shipped.
+    const carrier = everydayCarrierFor(rawQuery);
+    if (carrier && carrier.kind === "presence method") {
+      const core = methodLaneCoreTerms(rawQuery, dynLookup);
+      if (core.length > 0) {
+        return core.join(" ") + " detection determination analysis monitoring";
+      }
+    }
     const subjectPhrase = methodSubjectPhrase(rawQuery);
     if (subjectPhrase) return subjectPhrase + " determination assay activity measurement";
     const core = methodLaneCoreTerms(rawQuery, dynLookup);
+    if (core.length > 0 && isPresenceMethodQuestion(rawQuery)) {
+      return core.join(" ") + " " + PRESENCE_METHOD_VOCABULARY.join(" ");
+    }
     if (core.length > 0) return core.join(" ") + " assay determination measurement";
   } catch { /* the lane query stands */ }
   return laneQuery;
@@ -12543,6 +13019,12 @@ export const MECHANISM_ENGAGEMENT_WORDS = [
   // words, so a lane paper on droplet condensation carries
   // mechanism engagement instead of tier 0.
   "condensation", "fogging",
+  // 2026-12-30 (search smart Lane B, dough probe): the
+  // fermentation process words. A yeast fermentation and
+  // proofing paper carried tier 0 because fermentation,
+  // leavening and proofing named no listed process, so the
+  // mechanism shelf could not read it as engagement.
+  "fermentation", "ferment", "leavening", "proofing",
 ];
 
 // One regex over the vocabulary: word boundary, any listed
@@ -13567,6 +14049,39 @@ const BRIDGE_MECHANISM_TOPICS = [
     // paper. Ingredient fortification and storage quality
     // are not the browning mechanism.
     off: /\b(steamed bread|bread staling|staling|acrylamide|tea bread|butter bread|hydroxymethylfurfural formation|brewer|spent yeast|inulin|calcium salts|freezing wheat dough|frozen dough|fortif\w*|storage)\b/,
+  },
+  // 2026-12-30 (search smart Lane B, dough probe): dough
+  // rising had a concept group in no table and no bridge
+  // topic, so no shelf order, no facet scoring and no
+  // plain why reading bound the question, and the shelf
+  // filled with leaves and fortification papers. Same
+  // structure as every topic above. The phrases are the
+  // plain forms people use, bigger, rise, puff up, doubles
+  // and expand beside dough, so the scene words around
+  // them, leave it sitting out, on the counter, as it
+  // rests, never become the topic.
+  {
+    name: "dough rise",
+    phrases: ["dough get bigger", "dough gets bigger",
+      "dough rise", "dough rises", "dough rising",
+      "bread dough rise", "dough puff up", "dough puffs up",
+      "dough doubles", "dough expand", "dough expands",
+      "dough bigger when", "dough grow bigger",
+      "dough grows bigger", "dough swell", "dough swells"],
+    steps: "For this question the mechanism chain to teach first, in order and only where the papers carry each step, is yeast in the dough fermenting sugars, carbon dioxide gas being produced and diffusing into small gas cells already in the dough, those gas cells expanding as more gas enters them, and the gluten network stretching around the cells and retaining the gas so the dough volume increases while it rests. Temperature and yeast activity set the pace, and a step no paper carries is named as missing after the steps the papers do carry, never invented and never led with.",
+    facets: [
+      /\b(yeast fermentation|saccharomyces|ferment\w+ sugars|leavening)\b/,
+      /\b(carbon dioxide|gas production|gas retention|gas cells?|gas bubbles?)\b/,
+      /\b(gluten (network|matrix)|retains? (the )?gas|holds? the gas|gas cell stability)\b/,
+      /\b(dough (volume|expansion)|volume increases|loaf volume|proofing|expanding gas|gas cells expand|bubbles grow)\b/,
+      /\b(fermentation rate|yeast activity|bubble (growth|expansion|stability)|dough rises)\b/,
+    ],
+    // The live shelf itself: leaves and fortification,
+    // frozen dough storage, barley phenotyping at dough
+    // ripeness and hygienic quality of cooked dough are
+    // other literatures sharing the dough word. Their
+    // titles name them outright.
+    off: /\b(fortif\w*|leaves|frozen dough|phenotyping|hygienic|shelf life|dough ripeness|cooked dough)\b/,
   },
 ];
 
@@ -14617,7 +15132,17 @@ const METHOD_TITLE_RE = new RegExp(
   "|\\bassays?\\b" +
   "|\\bmethods?\\s+(?:for|of|to)\\s+(?:measur|determin|estimat|quantif|assay)" +
   "|\\b(?:improvements?|advances?|criteria|comparison|evaluation|validation)\\s+(?:in|of|for)\\s+(?:the\\s+)?(?:determination|estimation|quantification|measurement|assays?)\\b" +
-  "|\\b(?:measuring|determining|quantifying|assaying)\\b[^.]*\\b(?:activity|concentration|levels?)\\b",
+  "|\\b(?:measuring|determining|quantifying|assaying)\\b[^.]*\\b(?:activity|concentration|levels?)\\b" +
+  // Presence method titles (2026-12-30, search smart lane
+  // A): detection, testing, sampling, and analysis papers
+  // are the method literature for a presence question, and
+  // they earned tier 0, so a seated lead testing paper
+  // could not lead a method shelf. Bounded forms only: a
+  // detection or analysis of something, testing or sampling
+  // for or in a medium, a method for detecting or testing.
+  "|\\b(?:detection|analysis)\\s+of\\b" +
+  "|\\b(?:testing|sampling)\\s+(?:for|in|of)\\b" +
+  "|\\bmethods?\\s+(?:for|of|to)\\s+(?:detect|test|sampl|analy[sz])",
   "i");
 const METHOD_ABSTRACT_RE = new RegExp(
   "\\bactivity\\s+(?:was|were|is|has been)\\s+(?:measured|determined|assayed|estimated|quantified)\\b" +
@@ -27248,6 +27773,16 @@ export function citationGateStandard(query, dynLookup) {
     // field through, or the rescue silently drops at exactly
     // the layers that bind citations.
     measurementIntent: detectMeasurementIntent(query),
+    // Judging query (2026-12-30, search smart Lane B, dough
+    // probe): carried so the mechanism rescue below can read
+    // the bridge topic and its facets for the question being
+    // judged. Every reconstruction of a standard for
+    // paperClearsCitationGate must thread this field through
+    // from the gate context query, or the rescue silently
+    // drops at exactly the layers that bind citations, the
+    // same threading rule mechanismShape and
+    // measurementIntent already carry.
+    query: String(query || ""),
   };
   // One judged set per question (2026-10-23, logic audit
   // L3-11): computed once here and recorded on the standard.
@@ -27649,6 +28184,61 @@ export function paperClearsCitationGate(paper, standard) {
         verdict = false;
       }
     }
+    /* MECHANISM RESCUE (2026-12-30, search smart Lane B,
+     * dough probe): the method rescue above, for mechanism
+     * papers on a bridge topic. Live on f3419e5 the dough
+     * shelf held no mechanism paper at all, and the judged
+     * concepts were the scene words leave and sitting beside
+     * dough, so a paper teaching yeast fermentation, gas
+     * cells and the gluten network in its own field words
+     * could engage one judged concept and die at this gate
+     * however squarely it answered the question. The rescue
+     * demands all of its own guards: the question resolves a
+     * bridge mechanism topic, the paper teaches at least two
+     * of that topic mechanism facets, its title does not name
+     * an off class literature, it engages at least one judged
+     * concept, and the depth requirement stands exactly as
+     * the main verdict reads it, abstract engagement or title
+     * engagement for an abstract less paper. A paper engaging
+     * the subject word alone with no facet teaching, the
+     * leaves fortification shelf shape, gains nothing here,
+     * and a question with no bridge topic never reaches this
+     * branch. It sits after the aspect rule on purpose: a
+     * phrase concept carrying a comparative, dough get
+     * bigger, is satisfied in substance by facet teaching,
+     * and the aspect rule would otherwise flip the rescue
+     * verdict on wording the mechanism paper never prints. */
+    if (!verdict && std.query) {
+      try {
+        if (bridgeMechanismTopic(std.query)
+            && !bridgeMechanismOffClass(paper, std.query)
+            && bridgeMechanismFacets(paper, std.query) >= 2) {
+          const judgedHits = aggregateConceptSetHits(judged, gateRecordFor);
+          const absText = String(usableAbstract(paper) || "");
+          const hasAbs = absText.trim().length > 0;
+          /* Anchor token: the judged set can hold the phrase
+           * concept and a frame group with no bare subject
+           * concept beside them, dough puff up beside puff,
+           * so a mechanism paper naming dough itself engages
+           * no judged concept through group wording. A content
+           * token of a judged term, named in the paper, is
+           * the topical tie; the facet teaching above is what
+           * separates it from a subject word collision. */
+          const anchorTokens = [...new Set(judged.flatMap((c) =>
+            String((c && c.term) || "").toLowerCase()
+              .split(/[^a-z0-9]+/).filter((t) => t.length >= 4
+                && !SCENE_FRAME_WORDS.has(t))))];
+          const anchorInAbstract = hasAbs
+            && textMentionsAnyNeedle(absText, anchorTokens);
+          const anchorInTitle = textMentionsAnyNeedle(
+            String(paper.title || ""), anchorTokens);
+          const depth = judgedHits.inAbstract >= 1 || anchorInAbstract
+            || (!hasAbs && (judgedHits.inTitle >= 1 || anchorInTitle));
+          if ((judgedHits.total >= 1 || anchorInAbstract || anchorInTitle)
+              && depth) verdict = true;
+        }
+      } catch { /* the standard's own verdict stands */ }
+    }
     // TAIL DISCIPLINE (2026-10-14, wave nine): on a mechanism
     // question, a paper whose only engagement is application
     // or delivery vocabulary does not clear, however many
@@ -27938,7 +28528,7 @@ export function subjectEngagingRescue(paper, gateCtx) {
   const centralTerms = ctx.centralTerms || [];
   const centralConcepts = Array.isArray(ctx.centralConcepts) ? ctx.centralConcepts : [];
   if (groups.length === 0 && centralTerms.length === 0 && centralConcepts.length === 0) return false;
-  const std = { groups, centralTerms, subjectGroup: ctx.subjectGroup || null, centralConcepts, mechanismShape: !!ctx.mechanismShape };
+  const std = { groups, centralTerms, subjectGroup: ctx.subjectGroup || null, centralConcepts, mechanismShape: !!ctx.mechanismShape, query: ctx.query || "" };
   try {
     if (!paperClearsCitationGate(p, std)) return false;
     const hits = centralConceptHits(p, gateJudgedConcepts(std));
@@ -28032,7 +28622,7 @@ export function anchorCarriesPaper(paper, gateCtx) {
   const p = paper || {};
   const hay = ((p.title || "") + " " + (usableAbstract(p) || ""));
   if (!textMentionsAnyNeedle(hay, needles)) return false;
-  const std = { groups: ctx.groups || [], centralTerms: ctx.centralTerms || [], subjectGroup: ctx.subjectGroup || null, centralConcepts: Array.isArray(ctx.centralConcepts) ? ctx.centralConcepts : [], mechanismShape: !!ctx.mechanismShape };
+  const std = { groups: ctx.groups || [], centralTerms: ctx.centralTerms || [], subjectGroup: ctx.subjectGroup || null, centralConcepts: Array.isArray(ctx.centralConcepts) ? ctx.centralConcepts : [], mechanismShape: !!ctx.mechanismShape, query: ctx.query || "" };
   const judged = gateJudgedConcepts(std);
   if (judged.length > 0) {
     const hits = centralConceptHits(p, judged);
@@ -28076,7 +28666,7 @@ export function paperIsCitable(paper, idx, gateCtx) {
   if (groups.length === 0 && centralTerms.length === 0 && centralConcepts.length === 0) return unscored ? false : (paperGateScore(p) ?? -1) >= TOPICAL_GATE_FLOOR;
   if (idx && ctx.existenceIdx && idx === ctx.existenceIdx) return true;
   if (anchorCarriesPaper(p, ctx)) return true;
-  return paperClearsCitationGate(p, { groups, centralTerms, subjectGroup: ctx.subjectGroup || null, centralConcepts, mechanismShape: !!ctx.mechanismShape, measurementIntent: !!ctx.measurementIntent });
+  return paperClearsCitationGate(p, { groups, centralTerms, subjectGroup: ctx.subjectGroup || null, centralConcepts, mechanismShape: !!ctx.mechanismShape, measurementIntent: !!ctx.measurementIntent, query: ctx.query || "" });
 }
 
 export function conceptGateContext(papers, query, dynLookup) {
@@ -28846,7 +29436,7 @@ export function conceptGateKeeps(paper, idx, gateCtx) {
   // The anchor satisfies one concept only (2026-10-23, L3-10),
   // the same narrowed carry paperIsCitable applies.
   if (anchorCarriesPaper(p, ctx)) return true;
-  return paperClearsCitationGate(p, { groups: ctx.groups || [], centralTerms: ctx.centralTerms || [], subjectGroup: ctx.subjectGroup || null, centralConcepts: Array.isArray(ctx.centralConcepts) ? ctx.centralConcepts : [], mechanismShape: !!ctx.mechanismShape, measurementIntent: !!ctx.measurementIntent });
+  return paperClearsCitationGate(p, { groups: ctx.groups || [], centralTerms: ctx.centralTerms || [], subjectGroup: ctx.subjectGroup || null, centralConcepts: Array.isArray(ctx.centralConcepts) ? ctx.centralConcepts : [], mechanismShape: !!ctx.mechanismShape, measurementIntent: !!ctx.measurementIntent, query: ctx.query || "" });
 }
 
 // The extractive evidence prune: the papers an extractive answer
@@ -36334,6 +36924,10 @@ const THIN_SHELF_RESCUE_QUERIES = {
   "soda fizz": "carbon dioxide solubility pressure release bubble nucleation carbonated drink",
   "toast brown": "maillard reaction bread crust browning melanoidin",
   "eyes water wind": "reflex tearing corneal trigeminal tear evaporation wind air currents ocular desiccation",
+  // 2026-12-30 (search smart Lane B, dough probe): the
+  // rescue speaks the chain by name, not the asker scene
+  // words leave and sitting that poisoned the first rung.
+  "dough rise": "yeast fermentation carbon dioxide gas production dough proofing leavening gluten network",
 };
 
 /* THIN SHELF RESCUE PRICING (answers wave five Lane A, eyes
@@ -36375,6 +36969,144 @@ export function thinShelfRescuePlan({ query = "", citableCount = 0,
   return { ...base, fire: true, query: rescueQuery, reason };
 }
 
+/* EMPTY RESCUE SEATING (2026-12-30, search smart Lane D,
+ * dough and lead specimens): dough gathered 66, shelf 7,
+ * gate left zero citable, and the thin rescue plan fired
+ * its trigger only to skip on retrieval budget spent at
+ * the late seat, behind ladder continuation and the floor
+ * legs that spent the slice. The early seat funded bridge
+ * mechanism depth only, so a gated zero shelf with no
+ * bridge topic waited last for the one rung built for it.
+ * Zero citable is the empty outcome, whatever the raw
+ * shelf count says, and it seats first beside mechanism
+ * depth. One citable paper can still answer, so a thin
+ * non bridge shelf keeps the late order exactly. */
+export function thinShelfRescueEarlySeat(plan) {
+  if (!plan || !plan.fire) return false;
+  if (plan.citableCount === 0) return true;
+  return !!(plan.topic && plan.mechanismPapers !== null
+    && plan.mechanismPapers !== undefined && plan.mechanismPapers < 2);
+}
+
+/* SECOND RUNG (same lane): a fired first rescue that
+ * still leaves citable under two earns one more rung on
+ * carriers the first rung did not use, inside the same
+ * request and the same pricing. Two citable seats the
+ * floor and stands the rung down. A first rung that
+ * skipped hit a budget or room wall the second rung
+ * would hit again, so it earns nothing. */
+export function thinShelfRescueSecondRung({ firstFired = false,
+  citableCount = 0, budgetLeft = false } = {}) {
+  if (!firstFired || !budgetLeft) return false;
+  return Math.max(0, Math.floor(Number(citableCount) || 0)) < 2;
+}
+
+/* Rescue carriers by rung (same lane): the first rung
+ * speaks field words to Europe PMC, OpenAlex, and
+ * Semantic Scholar. The second rung speaks the broader
+ * plain form to carriers the first rung did not use,
+ * Crossref and PubMed first, then Europe PMC in
+ * citation order. Same partial pricing at the call
+ * site, same shelf rebuild, same gate. */
+export function thinShelfRescueLegs({ secondRung = false, plainQ = "",
+  ledger = null, openAlexKey = "", s2Key = "", ncbiKey = "",
+  deadlineMs = null } = {}) {
+  if (secondRung) {
+    return {
+      names: ["crossref", "pubmed", "europePMC"],
+      legs: [
+        () => crossref(plainQ, 12, ledger, { deadlineMs }),
+        () => pubmed(plainQ, 12, ncbiKey, ledger),
+        () => europePMC(plainQ, 12, ledger, { sort: "CITED desc" }),
+      ],
+    };
+  }
+  return {
+    names: ["europePMC", "openAlex", "semanticScholar"],
+    legs: [
+      () => europePMC(plainQ, 12, ledger),
+      () => openAlex(plainQ, 12, openAlexKey, ledger),
+      () => semanticScholar(plainQ, 10, s2Key, ledger),
+    ],
+  };
+}
+
+/* HANDLER CARRIER RESCUE PLAN (same lane, lead specimen):
+ * the retrieval stage timed out, the fallback shelf held
+ * zero papers, and every rescue behind it priced itself
+ * out. The minimum results re gather inherits the spent
+ * retrieval ceiling and the expired slice, and the model
+ * rescue gate demanded a full concept query of yield room
+ * the ledger no longer held, so no second rung ever fired
+ * and the request served no results over a literature
+ * that exists. When the shelf holds zero real papers
+ * after the guarantee, one carrier rung fires inside the
+ * request: the broader plain form of the resolved search,
+ * three carriers priced partial against the cascade yield
+ * allowance the empty shelf already owns, so one funded
+ * carrier runs one carrier and the synthesis race stays
+ * funded past the yield ceiling. The rung settles inside
+ * the rescue deadline less a writing window, because a
+ * rescue that seats papers still needs time to write
+ * from them. A shelf holding real papers never fires it:
+ * thin and gated shelves are the gather rescue above.
+ * Follow up turns search and judge the resolved thread
+ * form, never the fragment the person typed. */
+export const EMPTY_CARRIER_RESCUE_MAX_MS = 3500;
+export const EMPTY_CARRIER_RESCUE_MIN_MS = 1200;
+export function emptyCarrierRescuePlan({ query = "", searchQuery = "",
+  threadDependent = false, isFollowupMode = false,
+  paperCount = 0, realPaperCount = 0, retrievalTimedOut = false,
+  ledgerUsed = null, yieldAllowance = null,
+  nowMs = null, rescueDeadlineMs = null } = {}) {
+  const judgingQuery = effectiveJudgingQuery({
+    query, searchQuery, threadDependent, isFollowupMode,
+  });
+  const real = Math.max(0, Math.floor(Number(realPaperCount) || 0));
+  const base = { fire: false, targetCited: 2, query: null,
+    judgingQuery, sourceCount: 0, deadlineMs: null,
+    retrievalTimedOut: !!retrievalTimedOut,
+    paperCount: Math.max(0, Math.floor(Number(paperCount) || 0)),
+    realPaperCount: real, reason: null };
+  if (real > 0) return { ...base, reason: "shelf holds real papers" };
+  if (!judgingQuery) return { ...base, reason: "no question to search" };
+  let carrierQuery = null;
+  try {
+    const candidates = minimumResultsCandidates(judgingQuery);
+    if (candidates.length > 0) carrierQuery = candidates[0].q;
+  } catch { carrierQuery = null; }
+  if (!carrierQuery) carrierQuery = plainLanguageRescueQuery(judgingQuery);
+  if (!carrierQuery) return { ...base, reason: "no carrier words to search" };
+  let sourceCount = 3;
+  if (ledgerUsed !== null && ledgerUsed !== undefined
+      && yieldAllowance !== null && yieldAllowance !== undefined) {
+    const room = Math.floor(Number(yieldAllowance))
+      - Math.floor(Number(ledgerUsed));
+    sourceCount = Number.isFinite(room)
+      ? Math.max(0, Math.min(3, room)) : 3;
+  }
+  if (sourceCount < 1) {
+    return { ...base, query: carrierQuery,
+      reason: "yield ceiling spent, synthesis stays funded" };
+  }
+  const now = Number(nowMs);
+  const rescueDeadline = Number(rescueDeadlineMs);
+  let deadlineMs = null;
+  if (Number.isFinite(now) && Number.isFinite(rescueDeadline)) {
+    const windowMs = rescueDeadline - MIN_WAVE_WINDOW_MS - now;
+    if (windowMs < EMPTY_CARRIER_RESCUE_MIN_MS) {
+      return { ...base, query: carrierQuery, sourceCount,
+        reason: "no writing window left behind the rung" };
+    }
+    deadlineMs = now + Math.min(EMPTY_CARRIER_RESCUE_MAX_MS, windowMs);
+  }
+  return { ...base, fire: true, query: carrierQuery, sourceCount,
+    deadlineMs,
+    reason: retrievalTimedOut
+      ? "retrieval timed out on an empty shelf"
+      : "empty shelf after the minimum results guarantee" };
+}
+
 /* PLAIN WHY CONSTRAINT DROP (2026-12-29, Lane B, hiccups
  * specimen): a plain why question in everyday words minted the
  * literal constraints hiccups eating and fast, the topic
@@ -36404,6 +37136,20 @@ export function isPlainWhyQuestion(query) {
   try {
     if (curatedPhraseGroupsInQuestion(q).length > 0) return true;
     if (curatedParaphraseGroupInQuestion(q)) return true;
+  } catch { /* first person test below stands */ }
+  // Everyday food and drink carrier (2026-12-30, Lane C):
+  // why does dough get bigger sitting out resolved no
+  // curated group, so the glued scene phrase leave sitting
+  // stood as a constraint and retrieval searched it. A
+  // leavened expansion or gas escape carrier is the same
+  // everyday mechanism shape the curated group test names.
+  // Generic expansion and presence shapes do not qualify,
+  // and the quoted span and stated quantity guards above
+  // stand unchanged.
+  try {
+    const carrier = everydayCarrierFor(q);
+    if (carrier && (carrier.kind === "leavened expansion"
+        || carrier.kind === "gas escape")) return true;
   } catch { /* first person test below stands */ }
   return /\b(i|me|my|we|our)\b/i.test(q);
 }
@@ -36475,6 +37221,12 @@ export function buildRescueDiagnostics(input = {}) {
       trigger: capStr(plain.trigger, 80),
       mechanismBefore: num(plain.mechanismBefore),
       mechanismAfter: num(plain.mechanismAfter),
+      secondRung: plain.secondRung && typeof plain.secondRung === "object" ? {
+        query: capStr(plain.secondRung.query, 160),
+        skipped: capStr(plain.secondRung.skipped, 80),
+        count: num(plain.secondRung.count),
+        citableAfter: num(plain.secondRung.citableAfter),
+      } : null,
     } : null,
     gate: {
       shelf: stageCount("shelf"),
@@ -38433,11 +39185,12 @@ async function gatherPapersBody(rawQuery, opts) {
       // when an earlier gather in this invocation already spent it,
       // the skip is recorded (diag.llmExpansionAttempt.skipped) so a
       // live check can tell "budget" apart from "tried, got nothing".
-      if (ledger && !ledger.retrievalRoom()) {
+      const expansionWaitMs = conceptExpansionWaitMs(_retrievalDeadlineMs, Date.now());
+      if ((ledger && !ledger.retrievalRoom()) || expansionWaitMs <= 0) {
         dynBudgetSkipped = true;
       } else {
         if (ledger) ledger.setStage("expansion");
-        dynGroups = await llmConceptGroups(surfaceQuery, (opts && opts.env) || null, undefined, ledger);
+        dynGroups = await llmConceptGroups(surfaceQuery, (opts && opts.env) || null, undefined, ledger, { waitMs: expansionWaitMs });
         if (ledger) ledger.setStage("retrieval");
         if (dynGroups.length > 0) dynLookup = buildDynLookup(dynGroups);
       }
@@ -38513,6 +39266,20 @@ async function gatherPapersBody(rawQuery, opts) {
       }
       attachMeasurementVocabulary(rawQuery, dynLookup);
     }
+  } catch { /* the attachment is an addition, never a requirement */ }
+  // EVERYDAY CARRIER ATTACHMENT (2026-12-30, Lane C): the
+  // mechanism carrier vocabulary hangs on the everyday
+  // verb term in the same lookup only discipline, so a
+  // dough rising question carries fermentation and
+  // leavening into the boolean and plain strings even
+  // when the model expansion leg returned nothing. Raw
+  // query, same reason as the measurement attachment.
+  try {
+    if (!dynLookup) {
+      if (Array.isArray(dynGroups) && dynGroups.length > 0) dynLookup = buildDynLookup(dynGroups);
+      else dynLookup = new Map();
+    }
+    attachEverydayCarrierVocabulary(rawQuery, dynLookup);
   } catch { /* the attachment is an addition, never a requirement */ }
   // Surface keys, lemmatized aliases (wave seven): the lookup
   // above is keyed by surface terms, but the relevance scorer
@@ -39227,6 +39994,11 @@ async function gatherPapersBody(rawQuery, opts) {
   // the long tail then fires under the rung's remaining plan.
   const runFanoutPairs = async (fanoutResult) => {
     const pairs = (fanoutResult && fanoutResult.pairs) || [];
+    // One reask window per fanout (2026-12-30, search smart
+    // lane A): the Europe PMC and Crossref reasks below
+    // shared no guard, so both could spend a fresh window
+    // after the slice, sequentially, past the stage grace.
+    let reaskSpent = false;
     const fire = (p) => {
       try { return Promise.resolve(p.fetch()); }
       catch (e) { return Promise.reject(e); }
@@ -39363,11 +40135,13 @@ async function gatherPapersBody(rawQuery, opts) {
               /retrieval deadline|abort/i.test(cutEp.value.fetchError))
           );
           const epAsk = epPair && epPair.epmcAsk;
-          if (epSliceCut && epAsk &&
+          const epReaskDeadline = retrievalReaskDeadlineMs(_retrievalDeadlineMs, Date.now());
+          if (epSliceCut && epAsk && !reaskSpent && epReaskDeadline > Date.now() &&
               Number(epAsk.deadlineMs) === Number(_retrievalDeadlineMs) &&
               (!ledger || typeof ledger.retrievalRoom !== "function" || ledger.retrievalRoom() > 0) &&
               Date.now() - _searchStart < GATHER_PAPERS_BUDGET_MS - CROSSREF_REASK_WINDOW_MS) {
-            epAsk.deadlineMs = Date.now() + CROSSREF_REASK_WINDOW_MS;
+            reaskSpent = true;
+            epAsk.deadlineMs = epReaskDeadline;
             const reAsked = await settleByDeadline([fire(epPair)], epAsk.deadlineMs);
             if (reAsked && reAsked[0] && reAsked[0].status === "fulfilled") {
               headResults[epIdx] = reAsked[0];
@@ -39414,10 +40188,12 @@ async function gatherPapersBody(rawQuery, opts) {
           cutCr.value.length === 0 && typeof cutCr.value.fetchError === "string" &&
           /retrieval deadline|abort/i.test(cutCr.value.fetchError))
       );
-      if (sliceCut && ask && crPair &&
+      const crReaskDeadline = retrievalReaskDeadlineMs(_retrievalDeadlineMs, Date.now());
+      if (sliceCut && ask && crPair && !reaskSpent && crReaskDeadline > Date.now() &&
           (!ledger || typeof ledger.retrievalRoom !== "function" || ledger.retrievalRoom() > 0) &&
           Date.now() - _searchStart < GATHER_PAPERS_BUDGET_MS - CROSSREF_REASK_WINDOW_MS) {
-        ask.deadlineMs = Date.now() + CROSSREF_REASK_WINDOW_MS;
+        reaskSpent = true;
+        ask.deadlineMs = crReaskDeadline;
         const reAsked = await settleByDeadline([fire(crPair)], ask.deadlineMs);
         if (reAsked && reAsked[0] && reAsked[0].status === "fulfilled") {
           fundedByName.set("crossref", reAsked[0]);
@@ -40016,7 +40792,15 @@ async function gatherPapersBody(rawQuery, opts) {
                 : exposureShape
                   ? (restrictionExposurePhrases(rawQuery, dynLookup) || [])
                   : ["assay", "determination", "measurement", "method"];
-      const laneQuery = [...laneCoreTerms, ...laneVocabulary].join(" ").trim();
+      // Presence vocabulary (2026-12-30, search smart lane
+      // A): a presence method question seats detection,
+      // testing, sampling, and analysis papers, so the lane
+      // legs carry those words instead of the assay set.
+      // Every other shape keeps its vocabulary exactly.
+      const effectiveLaneVocabulary = methodShape && isPresenceMethodQuestion(rawQuery)
+        ? PRESENCE_METHOD_VOCABULARY
+        : laneVocabulary;
+      const laneQuery = [...laneCoreTerms, ...effectiveLaneVocabulary].join(" ").trim();
       if (laneQuery) {
         const totalBeforeLane = results.reduce(
           (n, r) => n + (r.status === "fulfilled" ? (r.value || []).length : 0), 0
@@ -40076,11 +40860,11 @@ async function gatherPapersBody(rawQuery, opts) {
           // both shapes so the legs can never drift apart.
           const laneBoolean = exposureShape && exposureBoolean ? exposureBoolean : moonShape ? moonIllusionLaneBoolean() : mirrorShape ? mirrorFogLaneBoolean() : null;
           const laneCalls = laneBoolean ? [
-            europePMC(laneBoolean, 12, ledger, { sort: "CITED desc" }),
+            europePMC(laneBoolean, 12, ledger, { sort: "CITED desc", deadlineMs: _retrievalDeadlineMs }),
             pubmed(laneBoolean, 12, ncbiKey, ledger, { structuredQuery: laneBoolean }),
             openAlex(laneQuery, 12, openAlexKey, ledger, { sort: "cited_by_count:desc" }),
           ] : [
-            europePMC(laneQuery, 12, ledger, { sort: "CITED desc" }),
+            europePMC(laneQuery, 12, ledger, { sort: "CITED desc", deadlineMs: _retrievalDeadlineMs }),
             openAlex(laneQuery, 12, openAlexKey, ledger, { sort: "cited_by_count:desc" }),
             semanticScholar(laneQuery, 10, s2Key, ledger, { sort: "citationCount:desc" }),
           ];
@@ -40122,7 +40906,7 @@ async function gatherPapersBody(rawQuery, opts) {
           }
           if (foundingForm) {
             laneCalls.push(
-              europePMC(foundingForm, 12, ledger, { sort: "CITED desc" }),
+              europePMC(foundingForm, 12, ledger, { sort: "CITED desc", deadlineMs: _retrievalDeadlineMs }),
               openAlex(foundingForm, 12, openAlexKey, ledger, { sort: "cited_by_count:desc" }),
             );
             laneNames.push("europePMC", "openAlex");
@@ -40168,6 +40952,24 @@ async function gatherPapersBody(rawQuery, opts) {
   // the lane at its old position below.
   if (methodShape) await runFoundationalLane();
   for (let i = 0; i < rungs.length && i < MAX_LADDER_RUNGS; i++) {
+    // Slice spent ladder trim (2026-12-30, search smart lane
+    // A): rung one fired with no time gate at all, so a lane
+    // that consumed the slice was followed by a fanout every
+    // source of which the settle cut at once, plus reasks
+    // past the stage grace, and the stage race discarded
+    // the lane papers already in hand. When the slice is
+    // spent and papers already hold, the ladder stands down
+    // and the pool returns inside the grace. An empty pool
+    // still fires rung one as the last chance, with its
+    // reask capped inside the grace.
+    if (!_budgetLeft()) {
+      const heldPapers = results.reduce(
+        (n, r) => n + (r && r.status === "fulfilled" ? (r.value || []).length : 0), 0);
+      if (heldPapers > 0) {
+        budgetTrims.push("ladder-rung-slice-spent");
+        break;
+      }
+    }
     // Subrequest ledger gate (2026-10-13): the primary rung always
     // fires . it is the retrieval the answer stands on. A loosening
     // rung is a fresh ~17 fetch fanout, so it may only START while
@@ -40524,7 +41326,15 @@ async function gatherPapersBody(rawQuery, opts) {
     const topicForRecall = orgInfo.hasOrganism
       ? orgInfo.orgPhrases[0] + " " + ranked.slice(0, 3).join(" ")
       : ranked.slice(0, 4).join(" ");
-    const recalled = await recallTopicMemory(topicForRecall, opts.db, ledger).catch(() => null);
+    // Slice bounded recall (2026-12-30, search smart lane
+    // A): this await read no deadline, so a slow store read
+    // could hold the gather past the stage grace.
+    const recalledSlots = await _settle([
+      recallTopicMemory(topicForRecall, opts.db, ledger).catch(() => null),
+    ]);
+    const recalled = recalledSlots[0] && recalledSlots[0].status === "fulfilled"
+      ? recalledSlots[0].value
+      : null;
     if (recalled && recalled.bestTerms && recalled.bestTerms.length > 0) {
       const recalledQueries = recalled.bestTerms.slice(0, affordableUnits(2, 4));
       const memResults = await _settle(
@@ -42368,6 +43178,16 @@ async function gatherPapersBody(rawQuery, opts) {
   // for . derived from the score distribution itself, no training data needed.
   let rerankedFinal = scoredFinal;
   const msLeft = GATHER_PAPERS_BUDGET_MS - (Date.now() - _searchStart);
+  // Slice gate (2026-12-30, search smart lane A): the rerank
+  // gate read only the 20 second gather budget, so after a
+  // 6 second slice expired it still ran unbounded embedding
+  // calls and pushed the gather past the stage grace, where
+  // the pool was discarded whole. The rerank is advisory and
+  // keyword order stands without it, so it yields unless
+  // real slice time remains for it.
+  const sliceLeftForRerank = _retrievalDeadlineMs == null
+    ? Infinity
+    : _retrievalDeadlineMs - Date.now();
   // Subrequest budget (2026-10-14, Defect 3): the rerank's roughly
   // SUBREQUEST_RERANK_COST bindings (embedding runs, the budget
   // check's statements, the neuron metering) were the one large
@@ -42378,7 +43198,7 @@ async function gatherPapersBody(rawQuery, opts) {
   // reserve is no longer intact; the keyword score order stands,
   // exactly this block's own failure contract. The check runs
   // before checkEmbeddingBudget spends anything of its own.
-  if (!isNameQuery && scoredFinal.length >= 2 && opts && opts.env && msLeft > 4000 && (!ledger || ledger.retrievalRoom(0))) {
+  if (!isNameQuery && scoredFinal.length >= 2 && opts && opts.env && msLeft > 4000 && sliceLeftForRerank > 2000 && (!ledger || ledger.retrievalRoom(0))) {
     // Adaptive alpha from keyword score variance (coefficient of variation).
     // Missing scores are a typed absence (2026-10-23, L3-14):
     // a paper with no finite score contributes nothing to the
@@ -42750,72 +43570,88 @@ async function gatherPapersBody(rawQuery, opts) {
      * never re searches its own query. A plan that did
      * not fire on the first shelf can still fire on the
      * late call after the floor legs. The early seat
-     * funds mechanism depth only, a bridge topic under
-     * two mechanism papers. A thin shelf already
-     * holding two keeps the late order. */
+     * funds mechanism depth, a bridge topic under two
+     * mechanism papers, and since the dough specimen a
+     * gated zero shelf too: zero citable is the empty
+     * outcome and seats first, whatever the raw shelf
+     * count says. A thin shelf already holding one
+     * citable paper keeps the late order. A fired first
+     * rung still under two citable earns one second rung
+     * on carriers the first rung did not use. */
     let thinRescueAttempted = false;
+    let thinRescueFired = false;
+    let thinRescueSecondAttempted = false;
     const runThinShelfRescue = async (earlySeat = false) => {
-      if (thinRescueAttempted) return;
+      const secondRung = !earlySeat && thinRescueAttempted
+        && thinShelfRescueSecondRung({
+          firstFired: thinRescueFired, citableCount,
+          budgetLeft: _budgetLeft(),
+        });
+      if (thinRescueAttempted && !secondRung) return;
+      if (secondRung && thinRescueSecondAttempted) return;
+      const mechCount = bridgeMechanismTopic(rawQuery)
+        ? gatheredOut.papers.filter((paper) =>
+            bridgeMechanismIsMechanismPaper(paper, rawQuery)).length
+        : null;
       // PLAIN LANGUAGE SECOND RUNG (2026-12-29, Lane B legs
       // and eyes, Lane D soda): one more rung in field words
       // across three sources, shelf rebuilt over what it
-      // brings. Wave four Lane D: thinShelfRescuePlan is the
-      // trigger, citable under the cited two floor or a
-      // bridge mechanism shelf under two mechanism papers,
-      // not zero citable alone, onion and sky specimens.
-      // Pricing is three first calls inside headroom;
-      // under three, the cascade yield arms once.
-      const thinPlan = thinShelfRescuePlan({
-        query: rawQuery,
-        citableCount,
-        gatheredCount: funnel.gathered,
+      // brings. Trigger: citable under two, or mechanism
+      // shelf under two. Under three funded, yield arms.
+      const thinPlan = thinShelfRescuePlan({ query: rawQuery,
+        citableCount, gatheredCount: funnel.gathered,
         shelfCount: gatheredOut.papers.length,
-        mechanismPapers: bridgeMechanismTopic(rawQuery)
-          ? gatheredOut.papers.filter((paper) =>
-              bridgeMechanismIsMechanismPaper(paper, rawQuery)).length
-          : null,
-        dynLookup,
-      });
-      if (earlySeat && !(thinPlan.topic
-        && thinPlan.mechanismPapers !== null
-        && thinPlan.mechanismPapers < 2)) return;
+        mechanismPapers: mechCount, dynLookup });
+      if (earlySeat && !thinShelfRescueEarlySeat(thinPlan)) return;
       if (thinPlan.fire && !isNameQuery) {
-        thinRescueAttempted = true;
-        const plainQ = thinPlan.query;
+        if (secondRung) thinRescueSecondAttempted = true;
+        else thinRescueAttempted = true;
+        const plainQ = secondRung
+          ? (plainLanguageRescueQuery(rawQuery) || thinPlan.query)
+          : thinPlan.query;
+        const recordSkip = (record) => {
+          diag.plainLanguageRescue = secondRung
+            ? { ...(diag.plainLanguageRescue || {}), secondRung: record }
+            : record;
+        };
         if (!plainQ) {
-          diag.plainLanguageRescue = { skipped: "no plain words to search" };
+          recordSkip({ skipped: "no plain words to search" });
         } else if (!_budgetLeft()) {
-          diag.plainLanguageRescue = { query: plainQ, skipped: "retrieval budget spent", trigger: thinPlan.reason };
+          recordSkip({ query: plainQ, skipped: "retrieval budget spent", trigger: thinPlan.reason });
         } else {
+          // Partial pricing: funded sources run, yield at zero.
           const headroomNow = retrievalHeadroomOf(ledger);
-          /* Partial pricing (wave five Lane A): funded
-           * sources run, Europe PMC first. Yield arms
-           * only at zero funded sources. */
           const pricedFirstCalls = thinShelfRescueSourceCount(headroomNow);
-          const yieldPlain = pricedFirstCalls > 0
-            ? false
-            : beginCascadeYield(
-                gatheredOut.papers.length, SUBREQUEST_CONCEPT_QUERY_COST, true);
+          const yieldPlain = pricedFirstCalls > 0 ? false
+            : beginCascadeYield(gatheredOut.papers.length,
+                SUBREQUEST_CONCEPT_QUERY_COST, true);
           const rescueSourceCount = yieldPlain ? 3 : pricedFirstCalls;
           if (!yieldPlain && (rescueSourceCount < 1
-              || !roomOrTrim("plain-language-rescue", rescueSourceCount))) {
-            diag.plainLanguageRescue = { query: plainQ, skipped: "no subrequest room", yieldArmed: false, trigger: thinPlan.reason };
+              || !roomOrTrim(secondRung
+                ? "plain-language-rescue-second-rung"
+                : "plain-language-rescue", rescueSourceCount))) {
+            recordSkip({ query: plainQ, skipped: "no subrequest room", yieldArmed: false, trigger: thinPlan.reason });
           } else {
             try {
               if (yieldPlain) diag.cascadeYield = "plain-language-rescue";
-              const rescueLegs = [
-                () => europePMC(plainQ, 12, ledger),
-                () => openAlex(plainQ, 12, openAlexKey, ledger),
-                () => semanticScholar(plainQ, 10, s2Key, ledger),
-              ].slice(0, rescueSourceCount);
+              const carrierSet = thinShelfRescueLegs({ secondRung,
+                plainQ, ledger, openAlexKey, s2Key, ncbiKey,
+                deadlineMs: _retrievalDeadlineMs });
+              const rescueLegs = carrierSet.legs.slice(0, rescueSourceCount);
+              const rescueNames = carrierSet.names.slice(0, rescueSourceCount);
+              thinRescueFired = true;
               const plainResults = await _settle(rescueLegs.map((fire) => fire()));
-              stampLegPapers(plainResults,
-                ["europePMC", "openAlex", "semanticScholar"].slice(0, rescueSourceCount));
+              stampLegPapers(plainResults, rescueNames);
               results = results.concat(plainResults);
-              diag.plainLanguageRescue = { query: plainQ, count: legCount(plainResults), yieldArmed: yieldPlain, trigger: thinPlan.reason, mechanismBefore: thinPlan.mechanismPapers };
+              diag.plainLanguageRescue = secondRung
+                ? { ...(diag.plainLanguageRescue || {}), secondRung: { query: plainQ, count: legCount(plainResults), yieldArmed: yieldPlain, trigger: thinPlan.reason, sources: rescueNames } }
+                : { query: plainQ, count: legCount(plainResults), yieldArmed: yieldPlain, trigger: thinPlan.reason, mechanismBefore: thinPlan.mechanismPapers };
               endCascadeYield(yieldPlain);
               await rebuildShelfAfterLeg();
               diag.plainLanguageRescue.citableAfter = citableCount;
+              if (secondRung && diag.plainLanguageRescue.secondRung) {
+                diag.plainLanguageRescue.secondRung.citableAfter = citableCount;
+              }
               diag.plainLanguageRescue.mechanismAfter = bridgeMechanismTopic(rawQuery)
                 ? gatheredOut.papers.filter((paper) =>
                     bridgeMechanismIsMechanismPaper(paper, rawQuery)).length
@@ -42962,6 +43798,11 @@ async function gatherPapersBody(rawQuery, opts) {
         }
       } catch (cbErr) { console.error("[Cerebrum] search.js shifted requery:", cbErr); }
     }
+    await runThinShelfRescue();
+    /* Second rung seat (Lane D): whichever seat fired the
+     * first rung, early or late, a shelf still under two
+     * citable gets the one second rung here, priced and
+     * budget gated inside the call. */
     await runThinShelfRescue();
   }
   // The retrieval budget record (2026-10-22, L2-2): the real
@@ -45631,6 +46472,96 @@ async function runSearchPipeline(pctx) {
             }
           }
         } catch (cbErr) { console.error("[Cerebrum] search.js min-results-guarantee:", cbErr); }
+      }
+      /* EMPTY CARRIER RESCUE (2026-12-30, search smart
+       * Lane D, lead specimen): the guarantee re gather
+       * inherits the spent ceiling and the expired slice,
+       * so on a timed out empty shelf it can return zero
+       * without any carrier ever firing. One bounded
+       * carrier rung runs here, inside the request, on
+       * the broader plain form of the resolved search,
+       * priced partial against the yield allowance and
+       * seated through the same late admission the model
+       * rescue uses, judged on the resolved form so a
+       * follow up thread is never judged on its fragment.
+       * Name searches stand down: authorship is the
+       * signal there, not topicality. */
+      try {
+        const carrierPapers0 = gResult.papers || [];
+        const carrierReal0 = carrierPapers0.filter(
+          (p) => !isEncyclopediaSource(p)).length;
+        if (carrierReal0 === 0 && !extractPersonNameFromQuery(query)) {
+          const retrievalEntry0 = stageHealth.find(
+            (entry) => entry && entry.name === "retrieval");
+          const carrierPlan = emptyCarrierRescuePlan({
+            query, searchQuery,
+            threadDependent: !!(threadContext && threadContext.dependent),
+            isFollowupMode,
+            paperCount: carrierPapers0.length,
+            realPaperCount: carrierReal0,
+            retrievalTimedOut: !!(
+              (gResult._diag && gResult._diag.errorType === "StageTimeout")
+              || (retrievalEntry0 && retrievalEntry0.ok === false
+                && retrievalEntry0.skipReason === "stage timed out")),
+            ledgerUsed: ledger ? ledger.used() : null,
+            yieldAllowance: SUBREQUEST_YIELD_ALLOWANCE,
+            nowMs: Date.now(),
+            rescueDeadlineMs: rescueDeadlineFor(
+              requestDeadline, !!(settings && settings.factCheck)),
+          });
+          if (!gResult._diag) gResult._diag = {};
+          if (!carrierPlan.fire) {
+            gResult._diag.emptyCarrierRescue = {
+              skipped: carrierPlan.reason, query: carrierPlan.query,
+              sourceCount: carrierPlan.sourceCount,
+              retrievalTimedOut: carrierPlan.retrievalTimedOut,
+            };
+          } else {
+            const carrierLegs = [
+              () => europePMC(carrierPlan.query, 12, ledger),
+              () => openAlex(carrierPlan.query, 12, env.OPENALEX_KEY || "", ledger),
+              () => semanticScholar(carrierPlan.query, 10, env.SEMANTIC_SCHOLAR_KEY || "", ledger),
+            ].slice(0, carrierPlan.sourceCount);
+            const carrierNames = ["europePMC", "openAlex", "semanticScholar"]
+              .slice(0, carrierPlan.sourceCount);
+            const carrierResults = await settleByDeadline(
+              carrierLegs.map((fire) => fire()), carrierPlan.deadlineMs);
+            const carrierCandidates = [];
+            carrierResults.forEach((r, i) => {
+              if (r && r.status === "fulfilled" && Array.isArray(r.value)
+                  && !r.value.fetchError) {
+                for (const p of r.value) {
+                  try {
+                    if (p && typeof p === "object" && !p._fromSource) {
+                      p._fromSource = carrierNames[i];
+                    }
+                  } catch { /* best effort */ }
+                  carrierCandidates.push(p);
+                }
+              }
+            });
+            if (!Array.isArray(gResult.papers)) gResult.papers = [];
+            const carrierAdmission = admitLatePapers(gResult.papers || [], carrierCandidates, carrierPlan.judgingQuery, null);
+            for (const p of carrierAdmission.admitted) gResult.papers.push(p);
+            gResult._diag.emptyCarrierRescue = {
+              query: carrierPlan.query,
+              judgingQuery: carrierPlan.judgingQuery,
+              reason: carrierPlan.reason,
+              retrievalTimedOut: carrierPlan.retrievalTimedOut,
+              sources: carrierNames,
+              returned: carrierCandidates.length,
+              admitted: carrierAdmission.admitted.length,
+              failures: carrierAdmission.failures.slice(0, 10),
+            };
+          }
+          try {
+            if (retrievalEntry0) {
+              retrievalEntry0.emptyCarrierRescue = gResult._diag.emptyCarrierRescue;
+            }
+          } catch { /* the record stamp is best effort */ }
+        }
+      } catch (cbErr) {
+        console.error("[Cerebrum] search.js empty carrier rescue:", cbErr);
       }
       // Operator-visible flag: this request ran the Pro depth pipeline.
       if (gResult._diag) gResult._diag.proSearchDepth = isProSearch;
