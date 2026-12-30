@@ -59,6 +59,7 @@ const {
   paperConceptGroupHits,
   isSystematicOrSurveyPaper,
   evidenceClassInfo,
+  resetLegHealth,
   isSystematicReviewVenue,
 } = await import(join(root, "functions/api/search.js"));
 
@@ -66,6 +67,10 @@ let passed = 0;
 const failures = [];
 
 async function test(name, fn) {
+  // Each fixture is its own draw in a fresh isolate: short
+  // parks now cascade across stages (wave eight Lane D), so
+  // one fixture's capped leg must not park the next fixture's.
+  resetLegHealth();
   try {
     await fn();
     passed++;

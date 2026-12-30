@@ -950,6 +950,31 @@ export function factCheckRaceTierCapMs(stageLeftMs, hasRestTier) {
     Math.floor(Number(stageLeftMs)) - FACT_CHECK_REST_WINDOW_MS
   ));
 }
+/* Race cap prices the rest tiers that stand (2026-12-30,
+ * answers wave eight Lane B, spicy and dosage specimens):
+ * winner exclusion removed mistral, the race seats read
+ * gemini, workers, openrouter, and the only rest tier was
+ * the gated openrouter fallback. The race cap still held
+ * the full 2,500 ms rest window back for it, so gemini
+ * timed out at exactly 3,500 ms on both draws and the
+ * fallback then answered 429 in tens of ms, the shape it
+ * answers in trace after trace. A rest window is worth
+ * holding only for a tier that can land inside it. When
+ * the rest tiers are openrouter only, the race seats keep
+ * the stage minus a 1,000 ms slice for the fallback and
+ * the compact retry seat behind them. A real rest tier
+ * keeps the pinned window exactly as before. */
+export function factCheckRaceCapMs(stageLeftMs, restTiers) {
+  const tiers = Array.isArray(restTiers) ? restTiers : [];
+  const plausibleRest = tiers.some((t) =>
+    t !== "openrouter" && t !== "openrouter-fallback");
+  if (plausibleRest) return factCheckRaceTierCapMs(stageLeftMs, true);
+  if (!Number.isFinite(Number(stageLeftMs))) return FACT_CHECK_TIER_CAP_MS;
+  return Math.max(2500, Math.min(
+    FACT_CHECK_TIER_CAP_MS,
+    Math.floor(Number(stageLeftMs)) - 1000
+  ));
+}
 
 /* ONE DEADLINE, PER TIER FRACTIONS (2026-10-23, logic audit
  * L5-9): the reserve above is the stage's one budget and its
@@ -4313,7 +4338,13 @@ export function isNonLiterature(p) {
 // change. Warm rows stop serving. Old rows orphaned, never
 // deleted. Coordinator note: one bump covers the wave if
 // another lane bumps.
-const CACHE_SCHEMA_VERSION = "v70"; // wave seven leg traces, prompt fit, OpenRouter last leg, kids dosage shelf
+// v71 (2026-12-30, answers wave eight, Lane C): admission
+// openings read on any question, so drafts that once shipped
+// an admission over a supporting shelf now retry and score
+// lower in the race. Warm rows stop serving. Old rows
+// orphaned, never deleted. Coordinator note: one bump
+// covers the wave if another lane bumps.
+const CACHE_SCHEMA_VERSION = "v71"; // wave eight admission openings
 
 // The canonical scholarly source list's display names, comma
 // joined, derived from functions/lib/product.js (2026-10-14,
@@ -6047,11 +6078,26 @@ const CONCEPT_GROUPS = [
    "wind make my eyes", "wind makes my eyes water",
    "eyes tear up in wind", "lacrimation wind",
    "tear evaporation wind",
+   // Wave eight Lane A asker forms: eyes run in cold air
+   // and cold air makes my eyes water spelled no member,
+   // so the gate judged cold and air as separate concepts
+   // and every mechanism paper read not citable. Asker
+   // forms here, field forms in the tail below.
+   "eyes run in cold", "eyes get watery",
+   "eyes watering in cold", "eyes water in cold",
+   "cold air makes my eyes water", "cold air make my eyes",
+   "eyes tear up in the cold",
+   // No tears stream down my face member here: its face
+   // token let a face pains classification engage the
+   // group in the validation passes. The topic phrase
+   // list carries that shape, this group does not.
    // Gate tail, same shape: a tearing abstract writing
    // lacrimation and tear evaporation alone never spells
    // the phrases above.
    "lacrimation", "tear evaporation",
-   "ocular surface drying", "corneal sensory"],
+   "ocular surface drying", "corneal sensory",
+   "reflex lacrimation", "ocular desiccation",
+   "corneal nerve endings", "lacrimal secretion"],
   ["dogs tilt their heads", "meaningful verbal stimuli",
    "lateralised mental functions",
    "dog tilt its head when i talk",
@@ -8889,30 +8935,32 @@ export function clampStageLegTimeout({ startedAt, now, budgetMs, wantMs, legsAft
 export function auxLegHealthLabel(leg) {
   if (!leg || !leg.model) return null;
   if (leg.cf) return leg.model;
-  if (leg.via === "groq") return "groq:" + leg.model;
-  if (leg.via === "gemini") return "gemini:" + leg.model;
-  // 2026-10-25 (free legs wave): the second Gemini key's legs get
-  // their own label, never the bare model name — a bare name would
-  // bucket into the shared OpenRouter pool in the health store and
-  // inherit its daily cap parks.
-  if (leg.via === "gemini2") return "gemini2:" + leg.model;
+  // Every compat provider leg carries its provider prefix, the
+  // same label its synthesis wave seat races under. A bare
+  // model name buckets into the shared OpenRouter pool in the
+  // health store, so a Mistral or Pollinations leg read and
+  // wrote the wrong pool's parks (2026-12-30, wave eight
+  // Lane D). OpenRouter legs keep the bare free model name,
+  // which is their synthesis label.
+  if (leg.via && COMPAT_PROVIDER_IDS.has(leg.via)) return leg.via + ":" + leg.model;
   if (leg.via === "workers-ai") return leg.model;
   return leg.model;
 }
 export function auxLegParked(leg) {
   const label = auxLegHealthLabel(leg);
   if (!label) return false;
-  // Only LONG parks skip an auxiliary leg: a daily cap or a
-  // provider restriction is the failure that will still be true
-  // when synthesis runs seconds later, and it is the measured
-  // harm (an auxiliary leg proves the cap, synthesis leads with
-  // the capped model anyway). A 60 second rate limit cooldown
-  // or a timeout park is the race path's concern; the auxiliary
-  // stages are sequential and already fall through a sick leg
-  // on their own, and skipping on short parks would let one
-  // stage's transient failure starve the other's first leg.
-  const park = legParkInfo(label) || bucketParkInfo(label);
-  return !!(park && (park.parkClass === "daily-cap" || park.parkClass === "model-restricted" || park.parkClass === "model-gone"));
+  // The parking cascade (2026-12-30, wave eight Lane D): a
+  // park is a park in every stage, not only the long ones.
+  // The old rule honored daily caps and restrictions here and
+  // let a rate limit, free limit, request rejected or timeout
+  // park earned seconds earlier refire in the next stage,
+  // which is how one capped leg kept spending seats across a
+  // whole request while the trace read cap classes on most
+  // draws. Skipping never starves the stage: the leg list is
+  // ordered remaining free legs first and OpenRouter last, so
+  // the stage hands off to the next leg, and a stage whose
+  // legs are all parked fails open exactly as before.
+  return !!(legParkInfo(label) || bucketParkInfo(label));
 }
 async function auxLegHttpError(leg, r) {
   let body = "";
@@ -13220,7 +13268,29 @@ const BRIDGE_MECHANISM_TOPICS = [
       "wind make my eyes", "wind makes my eyes water",
       "eyes tear up in wind", "eyes tear up in the wind",
       "eyes water when the wind hits", "wind hits my eyes",
-      "wind blowing in my face", "wind blows in my face"],
+      "wind blowing in my face", "wind blows in my face",
+      // Wave eight Lane A, plain mismatched forms: eyes run,
+      // get watery, cold air, tears streaming. Live eyes read
+      // single source and every one of these shapes resolved
+      // no topic at all, so no steps, no shelf order, and no
+      // mechanism rescue trigger. Each phrase keeps the scene
+      // token, wind or cold, so onion cutting and sad crying
+      // never claim the topic.
+      "eyes run in cold", "eyes run in the wind",
+      "eyes run when its cold", "eyes run when it's cold",
+      "eyes run like a tap", "eyes get watery",
+      "eyes go watery", "watery eyes in the wind",
+      "watery eyes in cold", "eyes watering in cold",
+      "eyes water in cold", "eyes water in cold weather",
+      "cold air make my eyes", "cold air makes my eyes",
+      "cold air makes eyes water", "eyes tear up in the cold",
+      "eyes tear up when its cold", "eyes tear up when it's cold",
+      "eyes watering when its windy", "eyes watering when it's windy",
+      "eyes water when its windy", "eyes water when it's windy",
+      "eyes water on a windy", "eyes watering on a windy",
+      "tears stream down my face when the wind",
+      "tears run down my face in the wind",
+      "eyes water when i ride", "eyes watering when i ride"],
     // Wave five Lane A, eyes specimen: no steps scaffold, so
     // the compact prompt carried no chain to teach, and the
     // digest led. Same shape as onion and sky.
@@ -13385,6 +13455,13 @@ export function bridgeMechanismTopic(query) {
     const hit = paraphrasePhraseMatch(query,
       BRIDGE_MECHANISM_TOPICS.map((t) => ({ key: t.name, phrases: t.phrases })),
       { minCoverage: 0.75, requireSceneToken: true });
+    /* Illness cold guard (wave eight Lane A): eyes run
+     * when i have a cold paraphrase matched eyes run
+     * when its cold, but that cold is the illness, not
+     * cold air on the ocular surface. Exact naming
+     * above stands untouched. */
+    if (hit && hit.key === "eyes water wind"
+      && /\b(have|has|had|got|catch|caught|getting) a cold\b/.test(lc)) return null;
     if (hit) return hit.key;
   } catch { /* exact topic stands */ }
   return null;
@@ -13771,7 +13848,7 @@ export function isMechanismTeachQuery(query) {
 // sentence shape, the retrieved papers focus instead on,
 // is the same dodge in its other wording.
 const MECHANISM_ADMISSION_OPEN_RE =
-  /\bno second (?:retrieved )?(?:source|paper|study)\b|\b(?:evidence|papers|studies|research) points? to (?:no|yes)\b[^.]{0,100}\b(?:does not|do not|not settle|unsettled|inconclusive)\b|\bdoes not settle (?:the|this) question\b|\b(?:retrieved (?:papers|sources|source materials?|studies)|source materials?|papers (?:retrieved|here|below)|studies (?:retrieved|here))\b[^.]{0,160}\b(?:do(?:es)? not|did not|not directly|discuss\w*|address\w*|cover\w*|study|studies|measure\w*|examine\w*|detail\w*|describe\w*|explain\w*)\b|\bdo(?:es)? not (?:directly )?(?:explain|measure|address|answer|examine|study|cover|detail|describe)\b|\bnot directly (?:explain\w*|measur\w*|address\w*|answer\w*|examin\w*|studi\w*|detail\w*|describ\w*)\b|\b(?:retrieved )?(?:papers|sources|studies) focus instead\b|\bi could not find\b[^.]{0,80}\b(?:explanation|mechanism|answer)\b/i;
+  /\bno second (?:retrieved )?(?:source|paper|study)\b|\b(?:evidence|papers|studies|research) points? to (?:no|yes)\b[^.]{0,100}\b(?:does not|do not|not settle|unsettled|inconclusive)\b|\bdoes not settle (?:the|this) question\b|\b(?:retrieved (?:papers|sources|source materials?|studies)|source materials?|papers (?:retrieved|here|below)|studies (?:retrieved|here))\b[^.]{0,160}\b(?:do(?:es)? not|did not|not directly|discuss\w*|address\w*|cover\w*|study|studies|measure\w*|examine\w*|detail\w*|describe\w*|explain\w*)\b|\bdo(?:es)? not (?:directly )?(?:explain|measure|address|answer|examine|study|cover|detail|describe)\b|\bnot directly (?:explain\w*|measur\w*|address\w*|answer\w*|examin\w*|studi\w*|detail\w*|describ\w*)\b|\b(?:retrieved )?(?:papers|sources|studies) focus instead\b|\bi could not find\b[^.]{0,80}\b(?:explanation|mechanism|answer)\b|\bbroader than (?:the )?(?:papers|sources|studies|evidence|retrieved \w+)\b[^.]{0,80}\b(?:establish|support|show|prove)\b|\bcan(?:not|'t| not) be (?:determined|established|answered|concluded)\b|\bcould not be (?:determined|established|answered|concluded)\b|\bcan(?:not|'t| not) (?:determine|say|tell|establish|conclude)\b[^.]{0,80}\b(?:from|whether|why|how)\b|\b(?:papers|sources|studies|evidence)(?: here| retrieved| presented| below)?\b[^.]{0,60}\bdo(?:es)? not (?:establish|show|prove|confirm|settle)\b|\bnot enough evidence\b|\binsufficient evidence\b|\bevidence (?:is )?(?:insufficient|not enough|too (?:thin|weak|limited))\b|\bno (?:clear|direct|sufficient) evidence\b[^.]{0,60}\b(?:to|that|whether|why|how)\b/i;
 
 /* Framing defects (2026-12-30, answers wave six Lane D).
  * The wave five after draw wrote every answer and still
@@ -13829,6 +13906,153 @@ function isPaperFramedSentence(sentence) {
   return PAPER_FRAME_RES.some((re) => re.test(s));
 }
 
+/* Short answer section, heading variants (2026-12-30,
+ * answers wave eight Lane C). The wave seven sky draft
+ * opened under a bold heading carrying a suffix, the
+ * mechanism in plain words, and the exact heading match
+ * read the heading line itself as the short answer, so
+ * no admission and no taught facet was ever seen. The
+ * section reader takes the heading with or without
+ * bold marks and with any suffix on the line. */
+function shortAnswerText(answer) {
+  const text = String(answer || "");
+  const m = text.match(/^#{1,6}\s*\**\s*The short answer\b[^\n]*\n+([\s\S]*?)(?=\n#{1,6}\s|$)/im);
+  if (m) return m[1].trim();
+  return (text.split(/\n{2,}/)[0] || "").trim();
+}
+
+/* Admission opening verdict (2026-12-30, answers wave
+ * eight Lane C). The dodge verdict above binds bridge
+ * topics only, so a kids follow up opening with a cannot
+ * be determined admission over child papers that answer
+ * it shipped unretried and unpenalised, and the sky
+ * broader than the papers opening read as no admission
+ * at all. This reading is general: an admission in the
+ * first sentence of the short answer dodges only where
+ * papers on the shelf support the question. Support is
+ * counted in plain concepts, with small synonym groups
+ * for the everyday words papers rename, kid for
+ * children and pediatric, bedtime for sleep, sun for
+ * sunlight. A paper supports the question when it
+ * carries at least three of the question concepts and
+ * at least half of them, or every concept on a short
+ * question. A named population must match: a question
+ * about kids is not supported by an adult paper that
+ * shares the other words. A sentence saying a group
+ * was not analysed or not included is dropped before
+ * counting, so a mention of exclusion never seats a
+ * paper as support. On a bridge topic the mechanism
+ * facet papers count as support beside the concept
+ * count. Where no paper supports the question the
+ * admission is honest and stands, and a negative
+ * finding is an answer, never an admission. */
+const ADMISSION_CONCEPT_GROUPS = [
+  ["kid", "kids", "child", "children", "pediatric", "paediatric",
+    "adolescent", "adolescents", "toddler", "toddlers", "youth"],
+  ["sleep", "asleep", "bedtime", "bedtimes", "insomnia", "sleepless"],
+  ["fall", "falls", "fell", "falling"],
+  ["sun", "sunlight", "sunshine", "solar"],
+  ["day", "daytime"],
+  ["adult", "adults"],
+  ["elderly", "older", "senior", "seniors"],
+  ["pregnant", "pregnancy"],
+  ["woman", "women", "female", "females"],
+  ["man", "men", "male", "males"],
+];
+const ADMISSION_POPULATION_GROUPS = new Set([0, 5, 6, 7, 8, 9]);
+const ADMISSION_GENERIC_WORDS = new Set([
+  "help", "helps", "good", "bad", "work", "works", "working",
+  "make", "makes", "get", "gets", "come", "comes", "look",
+  "looks", "looking", "appear", "appears", "seem", "seems",
+  "cannot", "really", "actually", "much", "many", "thing",
+  "things", "way", "ways", "happen", "happens", "cause",
+  "causes", "caused", "affect", "affects", "effect", "effects",
+]);
+function admissionStem(word) {
+  let w = String(word || "").toLowerCase();
+  if (w.length > 4 && w.endsWith("ies")) w = w.slice(0, -3) + "y";
+  else if (w.length > 4 && w.endsWith("es")) w = w.slice(0, -2);
+  else if (w.length > 3 && w.endsWith("s")) w = w.slice(0, -1);
+  return w;
+}
+function admissionConceptOf(word) {
+  const w = String(word || "").toLowerCase();
+  for (let i = 0; i < ADMISSION_CONCEPT_GROUPS.length; i++) {
+    if (ADMISSION_CONCEPT_GROUPS[i].includes(w)) return "group" + i;
+  }
+  return admissionStem(w);
+}
+function admissionQueryConcepts(query) {
+  const out = new Set();
+  for (const w of String(query || "").toLowerCase().split(/[^a-z0-9]+/)) {
+    if (!w || ADMISSION_GENERIC_WORDS.has(w)) continue;
+    let stop = false;
+    try { stop = EXTRACT_STOPWORDS.has(w); } catch { stop = false; }
+    if (stop) continue;
+    if (w.length <= 2 && !ADMISSION_CONCEPT_GROUPS.some((g) => g.includes(w))) continue;
+    out.add(admissionConceptOf(w));
+  }
+  return out;
+}
+function admissionPaperConcepts(paper) {
+  const p = paper || {};
+  let text = String(p.title || "") + ". "
+    + String((usableAbstract(p) || p.abstract || ""));
+  // A group named only to say it was not studied is not
+  // support for a question about that group.
+  text = text.split(/(?<=[.!?])\s+/).filter((sentence) =>
+    !/\b(?:not|no|never|without)\b[^.]{0,50}\b(?:analys\w*|analyz\w*|includ\w*|studied|examined|enrolled|recruited|assessed)\b/i
+      .test(sentence)).join(" ");
+  const out = new Set();
+  for (const w of text.toLowerCase().split(/[^a-z0-9]+/)) {
+    if (w) out.add(admissionConceptOf(w));
+  }
+  return out;
+}
+export function admissionOpeningVerdict(answer, query, papers) {
+  const list = Array.isArray(papers) ? papers : [];
+  const opening = shortAnswerText(answer).replace(
+    /^One retrieved study is the only source cited for this answer[^.]*\.\s*/i, "");
+  const first = (opening.split(/(?<=[.!?])\s+/)[0] || "").trim();
+  const admissionFirst = !!first && MECHANISM_ADMISSION_OPEN_RE.test(first);
+  const concepts = admissionQueryConcepts(query);
+  const needed = concepts.size === 0 ? Infinity
+    : Math.min(concepts.size, Math.max(3, Math.ceil(concepts.size / 2)));
+  const population = [...concepts].filter((c) =>
+    c.startsWith("group") && ADMISSION_POPULATION_GROUPS.has(Number(c.slice(5))));
+  let supportedPapers = 0;
+  for (const paper of list) {
+    if (!paper) continue;
+    let supports = false;
+    try {
+      supports = !!bridgeMechanismEntry(query)
+        && (bridgeMechanismIsMechanismPaper(paper, query)
+          || bridgeMechanismFacets(paper, query) >= 3);
+    } catch { supports = false; }
+    if (!supports && concepts.size > 0) {
+      const have = admissionPaperConcepts(paper);
+      const shared = [...concepts].filter((c) => have.has(c)).length;
+      supports = shared >= needed
+        && population.every((c) => have.has(c));
+    }
+    if (supports) supportedPapers++;
+  }
+  return {
+    admissionFirst,
+    supportedPapers,
+    dodges: admissionFirst && supportedPapers >= 1,
+  };
+}
+
+/* The admission retry instruction names the fault in
+ * plain words, mechanism or finding first, admission
+ * after and only for the part papers truly miss. No
+ * dash characters, like every contract block. */
+export function admissionOpeningRetryLine(verdict = {}) {
+  void verdict;
+  return "A previous draft opened with an admission that the papers cannot answer the question, even though papers on the shelf support an answer. Write the answer again. Put the mechanism or the finding in the first sentence, in plain words with citations riding as support, and put any admission after it, only for a narrow part the papers truly miss or do not cover. ";
+}
+
 export function mechanismTeachVerdict(answer, query, papers) {
   const entry = bridgeMechanismEntry(query);
   const list = Array.isArray(papers) ? papers : [];
@@ -13855,8 +14079,7 @@ export function mechanismTeachVerdict(answer, query, papers) {
       admissionTail: false, framingDrift: false, dodges: false };
   }
   const text = String(answer || "");
-  const shortMatch = text.match(/##\s*The short answer\s*\n+([\s\S]*?)(?=\n##\s|$)/i);
-  const short = (shortMatch ? shortMatch[1] : text.split(/\n{2,}/)[0] || "").trim();
+  const short = shortAnswerText(text);
   // The single source notice the handler prepends is not
   // the model opening. Read past it before judging.
   const opening = short.replace(
@@ -18623,6 +18846,17 @@ export function parseDeepFactCheckJSON(raw) {
   // and the old string only read threw on it, recording a
   // healthy tier as error. Read every real shape: a string, an
   // array of parts, or an object carrying text.
+  // Object response (2026-12-30, answers wave eight Lane B,
+  // legs and dosage specimens): the workers tier read
+  // unparseable reply empty on both draws. A binding reply
+  // that carries the verdict object itself, not a string,
+  // read as empty text here and the landed check was lost.
+  // An object carrying the entries list is the reply.
+  let parsedDirect = null;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)
+      && [raw.claims, raw.verdicts, raw.results].some((v) => Array.isArray(v))) {
+    parsedDirect = raw;
+  }
   let rawText = "";
   if (typeof raw === "string") rawText = raw;
   else if (Array.isArray(raw)) {
@@ -18643,42 +18877,57 @@ export function parseDeepFactCheckJSON(raw) {
   const arrStart = txt.indexOf("[");
   const start = arrStart >= 0 && (objStart === -1 || arrStart < objStart) ? arrStart : objStart;
   const end = start === arrStart && arrStart >= 0 ? txt.lastIndexOf("]") : txt.lastIndexOf("}");
-  if (start === -1 || end === -1 || end <= start) return null;
-  let parsed = null;
-  try {
-    parsed = JSON.parse(txt.slice(start, end + 1));
-  } catch {
-    // Truncated tail salvage (same lane): a tier that hits its
-    // token cap mid array used to lose every verdict it had
-    // already written. Complete claim objects ahead of the cut
-    // are real verdicts; read those and drop the torn tail.
-    const listKeyAt = ['"claims"', '"verdicts"', '"results"']
-      .map((k) => txt.indexOf(k)).filter((i) => i >= 0);
-    const claimsAt = txt.indexOf("[", listKeyAt.length ? Math.min(...listKeyAt) : 0);
-    if (claimsAt === -1) return null;
-    const salvaged = [];
-    let i = claimsAt + 1;
-    while (i < txt.length) {
-      while (i < txt.length && /[\s,]/.test(txt[i])) i++;
-      if (txt[i] !== "{") break;
-      let depth = 0; let inString = false; let escaped = false; let j = i;
-      for (; j < txt.length; j++) {
-        const ch = txt[j];
-        if (inString) {
-          if (escaped) escaped = false;
-          else if (ch === "\\") escaped = true;
-          else if (ch === '"') inString = false;
-        } else if (ch === '"') inString = true;
-        else if (ch === "{") depth++;
-        else if (ch === "}") { depth--; if (depth === 0) { j++; break; } }
+  let parsed = parsedDirect;
+  if (!parsed && start !== -1 && end > start) {
+    try {
+      parsed = JSON.parse(txt.slice(start, end + 1));
+    } catch {
+      // Verdict object salvage (2026-12-30, answers wave
+      // eight Lane B, melatonin specimen): mistral answered
+      // 1,315 chars, not whole JSON, and the old salvage
+      // still lost every verdict. It demanded the list key
+      // ahead of the array and stopped at the first object
+      // it could not parse, so prose ahead of the JSON, a
+      // trailing comma, or one torn entry ahead of complete
+      // ones dropped the whole check. Complete verdict
+      // objects anywhere in the reply are real verdicts:
+      // scan every balanced object, repair trailing commas,
+      // keep the ones carrying a status, and drop the rest.
+      // The status and quote gates below still decide what
+      // counts, so salvage cannot manufacture a verdict.
+      const salvaged = [];
+      let i = 0;
+      while (i < txt.length && salvaged.length < 12) {
+        if (txt[i] !== "{") { i++; continue; }
+        let depth = 0; let inString = false; let escaped = false; let j = i;
+        for (; j < txt.length; j++) {
+          const ch = txt[j];
+          if (inString) {
+            if (escaped) escaped = false;
+            else if (ch === "\\") escaped = true;
+            else if (ch === '"') inString = false;
+          } else if (ch === '"') inString = true;
+          else if (ch === "{") depth++;
+          else if (ch === "}") { depth--; if (depth === 0) { j++; break; } }
+        }
+        if (depth !== 0) { i++; continue; }
+        let obj = null;
+        try { obj = JSON.parse(txt.slice(i, j)); } catch {
+          try { obj = JSON.parse(txt.slice(i, j).replace(/,\s*([}\]])/g, "$1")); }
+          catch { obj = null; }
+        }
+        if (obj && typeof obj === "object"
+            && (typeof obj.status === "string" || typeof obj.verdict === "string")) {
+          salvaged.push(obj);
+          i = j;
+        } else {
+          i++;
+        }
       }
-      if (depth !== 0) break;
-      try { salvaged.push(JSON.parse(txt.slice(i, j))); } catch { break; }
-      i = j;
+      if (salvaged.length > 0) parsed = { claims: salvaged };
     }
-    if (salvaged.length === 0) return null;
-    parsed = { claims: salvaged };
   }
+  if (!parsed) return null;
   const entries = Array.isArray(parsed) ? parsed
     : parsed && [parsed.claims, parsed.verdicts, parsed.results].find((v) => Array.isArray(v));
   if (!entries) return null;
@@ -18955,22 +19204,30 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
   const GEMINI_CHECK_MODEL = "gemini-3.5-flash-lite";
   const MISTRAL_CHECK_MODEL = "open-mistral-nemo";
   const WORKERS_CHECK_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+  // Parking cascade (2026-12-30, wave eight Lane D): every
+  // tier carries the leg health label its synthesis seat
+  // races under, so a leg capped in synthesis never refires
+  // as a checker seconds later, and a cap a checker proves
+  // parks the leg, and its shared pool, for every later
+  // stage. This stage used to read and write no leg health
+  // at all, and discarded error bodies, so daily cap wording
+  // never reached the classifier here.
   const tierDefs = [
-    { tier: "gemini", model: GEMINI_CHECK_MODEL, key: env ? (env.GEMINI_KEY || "") : "",
+    { tier: "gemini", model: GEMINI_CHECK_MODEL, label: "gemini:" + GEMINI_CHECK_MODEL, key: env ? (env.GEMINI_KEY || "") : "",
       url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
       noKey: "no Gemini key is configured" },
-    { tier: "gemini2", model: GEMINI_CHECK_MODEL, key: env ? (env.GEMINI_KEY_2 || "") : "",
+    { tier: "gemini2", model: GEMINI_CHECK_MODEL, label: "gemini2:" + GEMINI_CHECK_MODEL, key: env ? (env.GEMINI_KEY_2 || "") : "",
       url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
       noKey: "no second Gemini key is configured", quietWhenExcluded: true },
-    { tier: "mistral", model: MISTRAL_CHECK_MODEL, key: env ? (env.MISTRAL_KEY || "") : "",
+    { tier: "mistral", model: MISTRAL_CHECK_MODEL, label: "mistral:" + MISTRAL_CHECK_MODEL, key: env ? (env.MISTRAL_KEY || "") : "",
       url: "https://api.mistral.ai/v1/chat/completions",
       noKey: "no Mistral key is configured" },
-    { tier: "workers-ai", model: WORKERS_CHECK_MODEL, workers: true,
+    { tier: "workers-ai", model: WORKERS_CHECK_MODEL, label: WORKERS_CHECK_MODEL, workers: true,
       noKey: "the Workers AI binding is not available in this environment" },
-    { tier: "openrouter", model: OR_VALIDATE, key: openRouterKey(env),
+    { tier: "openrouter", model: OR_VALIDATE, label: OR_VALIDATE, key: openRouterKey(env),
       url: "https://openrouter.ai/api/v1/chat/completions", openRouter: true,
       noKey: "no OpenRouter key is configured" },
-    { tier: "openrouter-fallback", model: OR_VALIDATE_FALLBACK, key: openRouterKey(env),
+    { tier: "openrouter-fallback", model: OR_VALIDATE_FALLBACK, label: OR_VALIDATE_FALLBACK, key: openRouterKey(env),
       url: "https://openrouter.ai/api/v1/chat/completions", openRouter: true, gated: true,
       noKey: "no OpenRouter key is configured" },
   ];
@@ -18992,6 +19249,9 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
       const entry = notes.get(def.tier);
       if (entry) trace.push(entry);
     }
+    for (const [tier, entry] of notes) {
+      if (!tierDefs.some((d) => d.tier === tier)) trace.push(entry);
+    }
   };
   const eligible = [];
   for (const name of fireOrder) {
@@ -19007,6 +19267,15 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
       : !!def.key;
     if (!configured) {
       noteTier(def.tier, def.workers ? "no-binding" : "no-key", def.noKey);
+      continue;
+    }
+    // A parked tier takes no race seat: the seat goes to the
+    // next remaining free bucket in fire order, OpenRouter
+    // still last, and the trace names the skip as parked so
+    // the counts never read it as a raced failure.
+    const park = legParkInfo(def.label) || bucketParkInfo(def.label);
+    if (park) {
+      noteTier(def.tier, "parked", "parked (" + park.reason + ")");
       continue;
     }
     eligible.push(def);
@@ -19030,7 +19299,7 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
     });
     return filled.length > 0 ? filled : null;
   };
-  let raceRestCount = 0;
+  let raceRestTierNames = [];
   const runTier = async (def, control, opts = {}) => {
     const t0 = Date.now();
     const done = (outcome, detail, claims) => ({ def, outcome, detail, claims: claims || null, ms: Date.now() - t0 });
@@ -19042,26 +19311,40 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
     if (stageLeftMs() <= 0) {
       return done("no-time", "the fact check stage deadline passed before this tier could fire");
     }
-    // Race tiers leave the rest window standing (next9 lane
-    // C, factCheckRaceTierCapMs); rest tiers keep the whole
-    // remaining stage.
+    // Recheck at fire time, not only at seat time: a tier
+    // behind the race can meet a park an earlier tier just
+    // earned, above all the gated OpenRouter fallback behind
+    // a primary that proved the shared daily cap.
+    const firePark = legParkInfo(def.label) || bucketParkInfo(def.label);
+    if (firePark) {
+      return done("parked", "parked (" + firePark.reason + ")");
+    }
+    // Race tiers leave the rest window standing for a rest
+    // tier that can land inside it (next9 lane C, then wave
+    // eight Lane B, factCheckRaceCapMs); rest tiers keep
+    // the whole remaining stage.
     const capMs = Math.min(
       tierCapMs(FACT_CHECK_TIER_CAP_MS, 1),
-      opts.race ? factCheckRaceTierCapMs(stageLeftMs(), raceRestCount > 0) : FACT_CHECK_TIER_CAP_MS
+      opts.race ? factCheckRaceCapMs(stageLeftMs(), raceRestTierNames) : FACT_CHECK_TIER_CAP_MS
     );
+    const tierMessages = opts.messages || messages;
+    const tierMaxTokens = opts.maxTokens || 850;
     try {
       if (def.workers) {
         if (ledger) ledger.spendBinding("fact-check", 1);
         let timer = null;
         const out = await Promise.race([
-          env.AI.run(def.model, { messages, max_tokens: 650 }),
+          env.AI.run(def.model, { messages: tierMessages, max_tokens: tierMaxTokens }),
           new Promise((_, reject) => {
             timer = setTimeout(() => reject(new Error("timed out")), capMs);
             control.abortWorkers = () => { clearTimeout(timer); reject(new Error("superseded")); };
           }),
         ]).finally(() => { if (timer) clearTimeout(timer); });
         const claims = fillClaimText(parseDeepFactCheckJSON((out && out.response) || ""));
-        if (claims) return done("ok", null, claims);
+        if (claims) {
+          recordLegOutcome(def.label, true);
+          return done("ok", null, claims);
+        }
         return done("unparseable", "the response did not yield a usable claim, " + factCheckReplyShape((out && out.response) || ""));
       }
       if (ledger) ledger.spend();
@@ -19074,16 +19357,27 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
             Authorization: "Bearer " + def.key,
             ...(def.openRouter ? { "HTTP-Referer": "https://askcerebrum.org", "X-Title": "Cerebrum" } : {}),
           },
-          body: JSON.stringify({ model: def.model, temperature: 0, max_tokens: 650, ...(def.extraBody || {}), messages }),
+          body: JSON.stringify({ model: def.model, temperature: 0, max_tokens: tierMaxTokens, ...(def.extraBody || {}), messages: tierMessages }),
           signal: control.controller.signal,
         });
         if (!r.ok) {
-          await r.text().catch(() => {});
+          // The body classifies the cap: daily wording past
+          // the head rides as fixed tokens, so a daily capped
+          // checker parks for hours, not a minute, and the
+          // shared pool parks with it. The trace detail keeps
+          // its plain shape and carries no body text.
+          let body = "";
+          try { body = String(await r.text()); } catch { /* body is diagnostic only */ }
+          recordLegOutcome(def.label, false,
+            new Error(providerLegErrorText(def.label, r.status, body)));
           return done("http-" + r.status, "the " + def.tier + " validate model answered HTTP " + r.status);
         }
         const j = await r.json();
         const claims = fillClaimText(parseDeepFactCheckJSON(j?.choices?.[0]?.message?.content || ""));
-        if (claims) return done("ok", null, claims);
+        if (claims) {
+          recordLegOutcome(def.label, true);
+          return done("ok", null, claims);
+        }
         return done("unparseable", "the response did not yield a usable claim, " + factCheckReplyShape(j?.choices?.[0]?.message?.content || ""));
       } finally {
         clearTimeout(timer);
@@ -19095,13 +19389,21 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
         return done("budget", "the subrequest ledger was spent before this tier");
       }
       const aborted = tierErr && (tierErr.name === "AbortError" || /abort|timed out/i.test(msg));
+      // A real timeout feeds the leg timeout streak, so two
+      // in a row park the leg for later stages. A superseded
+      // loser returned above and records nothing: being beaten
+      // to a verdict is not sickness.
+      recordLegOutcome(def.label, false,
+        aborted ? new Error(def.label + ": timed out") : tierErr);
       return done(aborted ? "timeout" : "error", msg);
     }
   };
   let orTierOutcome = null;
+  const tierOutcomes = new Map();
   const recordOutcome = (result) => {
-    noteTier(result.def.tier, result.outcome, result.detail, result.ms);
-    if (result.def.tier === "openrouter") orTierOutcome = result.outcome;
+    noteTier(result.traceTier || result.def.tier, result.outcome, result.detail, result.ms);
+    if (!result.traceTier) tierOutcomes.set(result.def.tier, result.outcome);
+    if (result.def.tier === "openrouter" && !result.traceTier) orTierOutcome = result.outcome;
   };
   const finishFrom = (result) => {
     recordOutcome(result);
@@ -19123,7 +19425,7 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
   const raceDefs = raceTierNames
     .map((tier) => racePool.find((d) => d.tier === tier)).filter(Boolean);
   let restDefs = eligible.filter((d) => !raceDefs.includes(d));
-  raceRestCount = restDefs.length;
+  raceRestTierNames = restDefs.map((d) => d.tier);
   const raceWinner = await new Promise((resolve) => {
     if (raceDefs.length === 0) { resolve(null); return; }
     let nextIdx = 0;
@@ -19207,7 +19509,7 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
           || restDefs.find((d) => !d.gated);
         if (!pick) return;
         restDefs = restDefs.filter((d) => d !== pick);
-        raceRestCount = restDefs.length;
+        raceRestTierNames = restDefs.map((d) => d.tier);
         startDef(pick, false);
       }, hedgeMs);
     }
@@ -19224,10 +19526,22 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
   // tier met a spent ledger. The gated fallback still leads
   // when the primary validate model met the saturation
   // signature, because that is the one shape it exists for.
+  /* Gated fallback arms behind its primary (2026-12-30,
+   * answers wave eight Lane B, legs and toast specimens):
+   * when the race seats left openrouter itself in the rest
+   * tiers, the gate below read its outcome before it had
+   * fired, filtered the fallback out whole, and the last
+   * unit stranded behind a 429 with no tier left to spend
+   * it. Rest tiers now run in eligible order with the
+   * gated fallback last, and it arms when the primary
+   * already met the saturation signature or stands in
+   * the rest sequence ahead of it. The compact retry seat
+   * fires between them on a tight ledger. */
   const restOrder = [...restDefs].sort((a, b) =>
-    (a.gated ? 0 : 1) - (b.gated ? 0 : 1));
+    (a.gated ? 1 : 0) - (b.gated ? 1 : 0));
   const restEligible = restOrder.filter((def) =>
-    !def.gated || orTierOutcome === "http-429" || orTierOutcome === "timeout");
+    !def.gated || orTierOutcome === "http-429" || orTierOutcome === "timeout"
+    || restDefs.some((d) => d.tier === "openrouter"));
   /* Rest tiers race together (2026-12-29, answers wave four
    * Lane C, dosage specimen): sequential rest tiers split the
    * rest window, the gated fallback spent its slice on a 429
@@ -19250,6 +19564,58 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
    * tier that lands early still leaves the repair seat
    * standing, because the sequence stops on its verdict.
    */
+  /* Compact retry seat (2026-12-30, answers wave eight
+   * Lane B, legs toast melatonin specimens): winner
+   * exclusion leaves one real checker seat a draw, and
+   * when that seat answered 429, timed out, or returned
+   * an empty or torn reply, the last unit bought the
+   * gated openrouter fallback, which answered 429 in
+   * tens of ms on every wave seven draw. The tier that
+   * nearly landed is the better last chance. It retries
+   * once on a compact job, the first two claims of the
+   * spine, inside whatever stage window remains, ahead
+   * of the gated fallback on a tight ledger and behind
+   * the rest race when the ledger funds both. A 429 tier
+   * never retries, its quota does not refill inside one
+   * request, and the fallback still fires when no retry
+   * candidate stands. The retry traces under its own
+   * tier name so the first failure stays on the record. */
+  let retrySeatUsed = false;
+  const runRetrySeat = async () => {
+    if (retrySeatUsed) return null;
+    const retryable = ["unparseable", "timeout", "http-503", "error"];
+    let candidate = null;
+    for (const outcome of retryable) {
+      candidate = eligible.find((d) => !d.openRouter
+        && tierOutcomes.get(d.tier) === outcome);
+      if (candidate) break;
+    }
+    if (!candidate) return null;
+    if (stageLeftMs() < 1200) return null;
+    if (ledger && typeof ledger.remaining === "function"
+        && ledger.remaining() <= ledgerReserveUnits) return null;
+    retrySeatUsed = true;
+    const compactInventory = promptInventory.slice(0, 2);
+    const compactBlock = "\n\nCLAIM INVENTORY (built by code from the answer; verdict every entry, "
+      + "returning its number as sentence_index):\n"
+      + compactInventory.map((e, i) => "[" + (i + 1) + "] " + e.sentence).join("\n");
+    const compactSources = buildFactCheckSourceBlock(
+      papers, compactInventory.flatMap((e) => e.citations), compactInventory);
+    const compactMessages = [
+      { role: "system", content: DEEP_FACT_CHECK_SYSTEM_PROMPT },
+      { role: "user", content: "ANSWER TO FACT-CHECK:" + compactBlock
+        + "\n\nSOURCES (numbered to match the [N] citation markers on the inventory sentences):\n"
+        + compactSources },
+    ];
+    const control = { controller: new AbortController(), superseded: false, finished: false, startedAt: Date.now(), abortWorkers: null };
+    const result = await runTier(candidate, control,
+      { messages: compactMessages, maxTokens: 400 });
+    control.finished = true;
+    result.traceTier = candidate.tier + "-retry";
+    if (result.claims) return result;
+    recordOutcome(result);
+    return null;
+  };
   const restFunded = !ledger || typeof ledger.remaining !== "function"
     || ledger.remaining() >= restEligible.length + ledgerReserveUnits;
   if (restEligible.length > 1 && restFunded) {
@@ -19290,6 +19656,8 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
       }
     });
     if (restWinner) return finishFrom(restWinner);
+    const retryWinner = await runRetrySeat();
+    if (retryWinner) return finishFrom(retryWinner);
   } else {
     // No verdict landed in the race, so the repair seat
     // yields to the rest tiers in order (same lane): a
@@ -19299,12 +19667,18 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
     // so the seat survives whenever an early rest tier lands.
     ledgerReserveUnits = 0;
     for (const def of restEligible) {
+      if (def.gated) {
+        const retryWinner = await runRetrySeat();
+        if (retryWinner) return finishFrom(retryWinner);
+      }
       const control = { controller: new AbortController(), superseded: false, finished: false, startedAt: Date.now(), abortWorkers: null };
       const result = await runTier(def, control);
       control.finished = true;
       if (result.claims) return finishFrom(result);
       recordOutcome(result);
     }
+    const retryWinner = await runRetrySeat();
+    if (retryWinner) return finishFrom(retryWinner);
   }
   flushTrace();
   return null;
@@ -25906,6 +26280,90 @@ export function questionCentralConcepts(query, dynLookup) {
         if (subsumedStems.has(paraphraseStem(c.term))) concepts.splice(i, 1);
       }
     }
+    /* Bridge scene subsumption (answers wave eight
+     * Lane A, eyes specimen): why do my eyes run in
+     * cold air minted the eyes phrase concept beside
+     * cold, the common cold group, bare eyes, and
+     * cold air, the freezing group. Every mechanism
+     * paper engaged the eyes group alone and died
+     * under the two concept rule, shelf 6 citable 1
+     * live. The wind phrasing worked only because its
+     * scene words stayed bare. When a bridge topic
+     * resolves and its phrase concept is in the set, a
+     * concept whose whole term sits inside that phrase
+     * term is the same scene stated twice, whatever
+     * group it carries, and the subject flag moves to
+     * the phrase concept when it landed on a scene
+     * word. Concepts outside the phrase term stand. */
+    try {
+      const entry = bridgeMechanismEntry(q);
+      /* Scoped to the eyes topic this lane owns: seating
+       * the bridge concept for every topic changed onion
+       * and sky retrieval composition in the everyday
+       * drill and emptied their final list. Other topics
+       * keep the old concept set until their own lane
+       * proves the same shape. */
+      if (entry && entry.name === "eyes water wind") {
+        const qLow = q.toLowerCase();
+        /* A topic resolved by paraphrase, eyes tear up
+         * every time i go out in the cold, seats no
+         * phrase concept at all, so the gate judged
+         * tear, eyes, and the common cold group and no
+         * mechanism paper could clear. Seat the bridge
+         * group concept itself, named by the exact
+         * topic phrase when the question spells one. */
+        const hasBridge = concepts.some((c) => c.group
+          && entry.phrases.some((p) => c.group.has(p)));
+        if (!hasBridge) {
+          const group = CONCEPT_GROUPS.find((g) =>
+            entry.phrases.some((p) => g.includes(p)));
+          if (group) {
+            const exact = entry.phrases.find((p) => qLow.includes(p));
+            concepts.unshift({ term: exact || entry.phrases[0],
+              group: new Set(group), subject: true });
+          }
+        }
+        const bridgeConcepts = concepts.filter((c) => c.term
+          && c.term.includes(" ") && c.group
+          && entry.phrases.some((p) => c.group.has(p)));
+        for (const pc of bridgeConcepts) {
+          const phraseToks = new Set(pc.term.split(/[^a-z0-9]+/).filter(Boolean));
+          const pcAt = qLow.indexOf(pc.term);
+          for (let i = concepts.length - 1; i >= 0; i--) {
+            const c = concepts[i];
+            /* Grouped concepts only: a bare scene word,
+             * wind, eyes, face, never blocks the gate,
+             * and the validation passes read it. The
+             * grouped scene concept is the one demanding
+             * a second engagement field papers cannot
+             * give. */
+            if (c === pc || !c.term || !c.group) continue;
+            const toks = c.term.split(/[^a-z0-9]+/).filter(Boolean);
+            const inside = toks.length > 0 && toks.every((t) => phraseToks.has(t));
+            /* Span overlap, same scene: cold air starts
+             * inside eyes run in cold and extends one
+             * word past it. Overlapping spans in the
+             * question are one scene, not two concepts. */
+            const cAt = qLow.indexOf(c.term);
+            const overlaps = pcAt >= 0 && cAt >= 0
+              && cAt < pcAt + pc.term.length && pcAt < cAt + c.term.length;
+            /* Stem subsumption for the paraphrase seat:
+             * tear, eyes, and cold are tokens of the
+             * bridge group members themselves, the same
+             * scene in the asker's other words. */
+            const groupStems = new Set();
+            for (const member of pc.group) {
+              for (const stem of paraphraseContentStems(member)) groupStems.add(stem);
+            }
+            const stemInside = toks.length === 1
+              && groupStems.has(paraphraseStem(c.term));
+            if (!inside && !overlaps && !stemInside) continue;
+            if (c.subject) pc.subject = true;
+            concepts.splice(i, 1);
+          }
+        }
+      }
+    } catch { /* scene concepts stand */ }
   }
   qccCacheSet(dynLookup, q, concepts);
   return concepts;
@@ -28730,12 +29188,42 @@ export function deepClaimEvidenceVerified(claim, answer, papers) {
  * from the denominator as unattributed. */
 export function attributeDeepFactCheckClaims(claims, answer, papers) {
   const pool = Array.isArray(papers) ? papers : [];
-  return (Array.isArray(claims) ? claims : []).map((c) => ({
-    ...c,
-    unattributed: c && c.kind === "universal"
-      ? typeof c.sourceIndex === "number" && (c.sourceIndex < 1 || c.sourceIndex > Math.min(pool.length, FACT_CHECK_SHOWN_SOURCES))
-      : !deepClaimEvidenceVerified(c, answer, pool),
-  }));
+  return (Array.isArray(claims) ? claims : []).map((c) => {
+    if (c && c.kind === "universal") {
+      return {
+        ...c,
+        unattributed: typeof c.sourceIndex === "number" && (c.sourceIndex < 1 || c.sourceIndex > Math.min(pool.length, FACT_CHECK_SHOWN_SOURCES)),
+      };
+    }
+    if (deepClaimEvidenceVerified(c, answer, pool)) {
+      return { ...c, unattributed: false };
+    }
+    // Quote rebind (2026-12-30, answers wave eight Lane B,
+    // eyes specimen): two of four verdicts shipped
+    // unattributed although the check ran. A tier that
+    // names the wrong source index while quoting, word for
+    // word, the paper its sentence actually cites has
+    // bound the evidence and mislabeled it. When the quote
+    // stands verbatim in exactly one paper the sentence
+    // cites, the verdict rebinds to that paper. A quote
+    // from an uncited paper, a quoteless refusal, and a
+    // quote standing in two cited papers all stay
+    // unattributed, so nothing here manufactures support.
+    if (c && (c.status === "supported" || c.status === "thin") && c.quote) {
+      const markers = claimSentenceCitationMarkers(c.claim, answer);
+      if (markers && markers.size > 0) {
+        const shown = Math.min(pool.length, FACT_CHECK_SHOWN_SOURCES);
+        const hits = [...markers].filter((n) =>
+          n >= 1 && n <= shown
+          && String(usableAbstract(pool[n - 1]) || "").trim()
+          && quoteIsVerbatimInAbstract(c.quote, pool[n - 1]));
+        if (hits.length === 1) {
+          return { ...c, sourceIndex: hits[0], unattributed: false };
+        }
+      }
+    }
+    return { ...c, unattributed: true };
+  });
 }
 
 /* dedupeFactCheckClaims(factCheck): the finished panel is
@@ -33409,8 +33897,13 @@ async function postChatCompletionOnce({ url, key, model, messages, maxTokens, ti
     });
     if (!r.ok) {
       // Nuance #24: surface Retry-After so the backoff layer honors it
-      // instead of guessing.
-      const err = new Error("HTTP " + r.status);
+      // instead of guessing. The error text carries the class
+      // wording tokens from the body (wave eight Lane D), so a
+      // daily cap read here parks like a daily cap everywhere
+      // instead of a bare status nobody can classify.
+      let body = "";
+      try { body = String(await r.text()); } catch { /* body is diagnostic only */ }
+      const err = new Error(providerLegErrorText(model, r.status, body));
       err.status = r.status;
       try {
         const ra = r.headers.get("retry-after");
@@ -35360,6 +35853,8 @@ export function buildRescueDiagnostics(input = {}) {
       admissionTail: bool(dodge.admissionTail),
       framingDrift: bool(dodge.framingDrift),
       dodges: bool(dodge.dodges),
+      admissionOpening: bool(dodge.admissionOpening),
+      supportedPapers: num(dodge.supportedPapers),
       retryFired: bool(dodge.retryFired),
     } : null,
     minSupport: minSupport ? {
@@ -35577,8 +36072,7 @@ export function scoreAnswerQuality(answer, query, opts = {}) {
   // measured that setting.
   try {
     const text = String(answer);
-    const shortMatch = text.match(/##\s*The short answer\s*\n+([\s\S]*?)(?=\n##\s|$)/i);
-    const short = shortMatch ? shortMatch[1].trim() : text.split(/\n{2,}/)[0] || "";
+    const short = shortAnswerText(text);
     const admissionRe = /\b(?:unaddressed|not directly measured|does not address (?:this|the) (?:phenomenon|question|mechanism)|do(?:es)? not answer\b|do(?:es)? not (?:provide|report) (?:direct )?measurements|no direct measurements)\b/i;
     if (admissionRe.test(text) && !admissionRe.test(short)) score -= 18;
     const nullRe = /\bno statistically significant\b|\bnot statistically significant\b/i;
@@ -35605,6 +36099,17 @@ export function scoreAnswerQuality(answer, query, opts = {}) {
   try {
     if (papers && papers.length > 0) {
       const verdict = mechanismTeachVerdict(answer, query, papers);
+      /* Admission opening penalty (wave eight Lane C):
+       * a supported admission opening on a question with
+       * no bridge topic, the kids cannot be determined
+       * shape, scored at the ceiling and beat the finding
+       * first draft in the race. It pays the admission
+       * share here. An honest admission over a shelf that
+       * misses the question pays nothing. */
+      if (!verdict.dodges
+          && admissionOpeningVerdict(answer, query, papers).dodges) {
+        score -= 22;
+      }
       if (verdict.dodges) {
         let penalty = 0;
         if (verdict.admissionFirst) penalty += 22;
@@ -36155,6 +36660,17 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
   // only implementation (2026-09-12: no early clearTimeout . the
   // timeout covers the whole operation).
   const tryLeg = async (name, url, headers, model) => {
+    // Parking cascade (2026-12-30, wave eight Lane D): the
+    // resolver legs carry their synthesis health labels. A
+    // parked leg is skipped and named parked, a refusal
+    // records its class from the body, and no leg retries
+    // itself seconds after a 429. The stage hands off to
+    // the next remaining free leg, OpenRouter last.
+    const leg = { via: name, model };
+    if (auxLegParked(leg)) {
+      legOutcomes[name] = "parked";
+      return null;
+    }
     const c = new AbortController();
     const t = setTimeout(() => c.abort(), 4000);
     try {
@@ -36171,7 +36687,7 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
         signal: c.signal,
       });
       if (!r.ok) {
-        await r.text().catch(() => {});
+        recordLegOutcome(auxLegHealthLabel(leg), false, await auxLegHttpError(leg, r));
         legOutcomes[name] = "http-" + r.status;
         return null;
       }
@@ -36198,6 +36714,7 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
           }
         }
         if (parsed && typeof parsed.intent === "string") {
+          recordLegOutcome(auxLegHealthLabel(leg), true);
           legOutcomes[name] = "ok";
           return parsed;
         }
@@ -36205,6 +36722,8 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
       legOutcomes[name] = "unparsed-" + txt.length;
       return null;
     } catch (e) {
+      recordLegOutcome(auxLegHealthLabel(leg), false,
+        e && e.name === "AbortError" ? new Error(auxLegHealthLabel(leg) + ": timed out") : e);
       legOutcomes[name] = "error-" + ((e && e.name) || "unknown");
       return null;
     } finally {
@@ -36229,23 +36748,6 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
     if (out) {
       legOutcomes.openrouter = "not-fired-first-leg-ok";
       return out;
-    }
-    if (legOutcomes.gemini === "http-429") {
-      legOutcomes.geminiFirst = "http-429";
-      await new Promise((r) => setTimeout(r, 1500));
-      const retry = await tryLeg(
-        "gemini",
-        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-        {
-          "Content-Type": "application/json",
-          Authorization: "Bearer " + geminiToken,
-        },
-        "gemini-3.5-flash-lite"
-      );
-      if (retry) {
-        legOutcomes.openrouter = "not-fired-first-leg-ok";
-        return retry;
-      }
     }
   } else {
     legOutcomes.gemini = geminiToken ? "not-fired-no-history" : "not-fired-no-token";
@@ -36410,6 +36912,12 @@ async function describeImage(dataUrl, question, token, ledger = null) {
   if (!token || !dataUrl) return null;
   const visionModels = OR_VISION_MODELS;
   for (const model of visionModels) {
+    // Parking cascade (2026-12-30, wave eight Lane D): the
+    // vision leg draws the shared OpenRouter free pool, so a
+    // parked pool skips it and its own cap parks the pool
+    // for synthesis. Free models only, as everywhere.
+    if (!isOpenRouterFreeModel(model)) continue;
+    if (legParkInfo(model) || bucketParkInfo(model)) continue;
     try {
       const c = new AbortController();
       const t = setTimeout(() => c.abort(), 9000);
@@ -36448,11 +36956,19 @@ async function describeImage(dataUrl, question, token, ledger = null) {
         signal: c.signal,
       });
       clearTimeout(t);
-      if (!r.ok) continue;
+      if (!r.ok) {
+        recordLegOutcome(model, false, await auxLegHttpError({ model }, r));
+        continue;
+      }
       const j = await r.json();
       const txt = (j?.choices?.[0]?.message?.content || "").trim();
-      if (txt && txt.length > 10) return txt.slice(0, 2000);
-    } catch {
+      if (txt && txt.length > 10) {
+        recordLegOutcome(model, true);
+        return txt.slice(0, 2000);
+      }
+    } catch (e) {
+      recordLegOutcome(model, false,
+        e && e.name === "AbortError" ? new Error(model + ": timed out") : e);
       // try next model
     }
   }
@@ -41471,6 +41987,124 @@ async function gatherPapersBody(rawQuery, opts) {
       } catch { return shelf.length; }
     };
     let citableCount = countCitable(gatheredOut.papers);
+    const rebuildShelfAfterLeg = async () => {
+      funnel.gathered = 0;
+      funnel.duplicates = 0;
+      funnel.nonLiterature = 0;
+      funnel.deduped = 0;
+      funnel.ranked = 0;
+      funnel.nonEnglishInner = 0;
+      funnel.excludedRetracted = 0;
+      funnel.typeRemovedBySource = {};
+      delete diag.floorRelaxed;
+      gatheredOut = await processGathered(results);
+      citableCount = countCitable(gatheredOut.papers);
+    };
+    const stampLegPapers = (settled, names) => {
+      (settled || []).forEach((r, i) => {
+        if (r && r.status === "fulfilled" && Array.isArray(r.value)) {
+          for (const p of r.value) {
+            try { if (p && typeof p === "object" && !p._fromSource) p._fromSource = names[i]; } catch { /* best effort */ }
+          }
+        }
+      });
+    };
+    const legCount = (settled) => (settled || []).reduce(
+      (n, r) => n + (r.status === "fulfilled" && Array.isArray(r.value) && !r.value.fetchError ? r.value.length : 0), 0);
+
+    /* FUNDED DEPTH SEAT (answers wave eight Lane A, eyes
+     * specimen): the rescue sat last, behind ladder
+     * continuation and the review, citation ordered, and
+     * shifted form legs. Live eyes shelf 6 citable 1, the
+     * one rung speaking mechanism words skipped whole,
+     * retrieval budget spent, and the answer shipped
+     * single source. The rescue query speaks the missing
+     * facet, so it is funded first, on the first shelf
+     * reading, before generic legs spend the time slice
+     * and the subrequest headroom. Generic legs still run
+     * after it while the floor is unmet. A fired rescue
+     * never re searches its own query. A plan that did
+     * not fire on the first shelf can still fire on the
+     * late call after the floor legs. The early seat
+     * funds mechanism depth only, a bridge topic under
+     * two mechanism papers. A thin shelf already
+     * holding two keeps the late order. */
+    let thinRescueAttempted = false;
+    const runThinShelfRescue = async (earlySeat = false) => {
+      if (thinRescueAttempted) return;
+      // PLAIN LANGUAGE SECOND RUNG (2026-12-29, Lane B legs
+      // and eyes, Lane D soda): one more rung in field words
+      // across three sources, shelf rebuilt over what it
+      // brings. Wave four Lane D: thinShelfRescuePlan is the
+      // trigger, citable under the cited two floor or a
+      // bridge mechanism shelf under two mechanism papers,
+      // not zero citable alone, onion and sky specimens.
+      // Pricing is three first calls inside headroom;
+      // under three, the cascade yield arms once.
+      const thinPlan = thinShelfRescuePlan({
+        query: rawQuery,
+        citableCount,
+        gatheredCount: funnel.gathered,
+        shelfCount: gatheredOut.papers.length,
+        mechanismPapers: bridgeMechanismTopic(rawQuery)
+          ? gatheredOut.papers.filter((paper) =>
+              bridgeMechanismIsMechanismPaper(paper, rawQuery)).length
+          : null,
+        dynLookup,
+      });
+      if (earlySeat && !(thinPlan.topic
+        && thinPlan.mechanismPapers !== null
+        && thinPlan.mechanismPapers < 2)) return;
+      if (thinPlan.fire && !isNameQuery) {
+        thinRescueAttempted = true;
+        const plainQ = thinPlan.query;
+        if (!plainQ) {
+          diag.plainLanguageRescue = { skipped: "no plain words to search" };
+        } else if (!_budgetLeft()) {
+          diag.plainLanguageRescue = { query: plainQ, skipped: "retrieval budget spent", trigger: thinPlan.reason };
+        } else {
+          const headroomNow = retrievalHeadroomOf(ledger);
+          /* Partial pricing (wave five Lane A): funded
+           * sources run, Europe PMC first. Yield arms
+           * only at zero funded sources. */
+          const pricedFirstCalls = thinShelfRescueSourceCount(headroomNow);
+          const yieldPlain = pricedFirstCalls > 0
+            ? false
+            : beginCascadeYield(
+                gatheredOut.papers.length, SUBREQUEST_CONCEPT_QUERY_COST, true);
+          const rescueSourceCount = yieldPlain ? 3 : pricedFirstCalls;
+          if (!yieldPlain && (rescueSourceCount < 1
+              || !roomOrTrim("plain-language-rescue", rescueSourceCount))) {
+            diag.plainLanguageRescue = { query: plainQ, skipped: "no subrequest room", yieldArmed: false, trigger: thinPlan.reason };
+          } else {
+            try {
+              if (yieldPlain) diag.cascadeYield = "plain-language-rescue";
+              const rescueLegs = [
+                () => europePMC(plainQ, 12, ledger),
+                () => openAlex(plainQ, 12, openAlexKey, ledger),
+                () => semanticScholar(plainQ, 10, s2Key, ledger),
+              ].slice(0, rescueSourceCount);
+              const plainResults = await _settle(rescueLegs.map((fire) => fire()));
+              stampLegPapers(plainResults,
+                ["europePMC", "openAlex", "semanticScholar"].slice(0, rescueSourceCount));
+              results = results.concat(plainResults);
+              diag.plainLanguageRescue = { query: plainQ, count: legCount(plainResults), yieldArmed: yieldPlain, trigger: thinPlan.reason, mechanismBefore: thinPlan.mechanismPapers };
+              endCascadeYield(yieldPlain);
+              await rebuildShelfAfterLeg();
+              diag.plainLanguageRescue.citableAfter = citableCount;
+              diag.plainLanguageRescue.mechanismAfter = bridgeMechanismTopic(rawQuery)
+                ? gatheredOut.papers.filter((paper) =>
+                    bridgeMechanismIsMechanismPaper(paper, rawQuery)).length
+                : null;
+            } catch (cbErr) {
+              endCascadeYield(yieldPlain);
+              console.error("[Cerebrum] search.js plain language rescue:", cbErr);
+            }
+          }
+        }
+      }
+    };
+    await runThinShelfRescue(true);
     let nextRung = ladderRungsExecuted;
     while (
       citableCount < SHELF_FLOOR_MINIMUM
@@ -41511,31 +42145,6 @@ async function gatherPapersBody(rawQuery, opts) {
     // the same citable count and each rebuilding the shelf before
     // the next decision reads it. None of them is gated on raw
     // arrivals (L2-3's rule, continued).
-    const rebuildShelfAfterLeg = async () => {
-      funnel.gathered = 0;
-      funnel.duplicates = 0;
-      funnel.nonLiterature = 0;
-      funnel.deduped = 0;
-      funnel.ranked = 0;
-      funnel.nonEnglishInner = 0;
-      funnel.excludedRetracted = 0;
-      funnel.typeRemovedBySource = {};
-      delete diag.floorRelaxed;
-      gatheredOut = await processGathered(results);
-      citableCount = countCitable(gatheredOut.papers);
-    };
-    const stampLegPapers = (settled, names) => {
-      (settled || []).forEach((r, i) => {
-        if (r && r.status === "fulfilled" && Array.isArray(r.value)) {
-          for (const p of r.value) {
-            try { if (p && typeof p === "object" && !p._fromSource) p._fromSource = names[i]; } catch { /* best effort */ }
-          }
-        }
-      });
-    };
-    const legCount = (settled) => (settled || []).reduce(
-      (n, r) => n + (r.status === "fulfilled" && Array.isArray(r.value) && !r.value.fetchError ? r.value.length : 0), 0);
-
     // REVIEW LEG (L2-7): effectiveness questions get a dedicated
     // review and meta analysis retrieval leg, because the default
     // type filters excluded that evidence class upstream
@@ -41629,78 +42238,7 @@ async function gatherPapersBody(rawQuery, opts) {
         }
       } catch (cbErr) { console.error("[Cerebrum] search.js shifted requery:", cbErr); }
     }
-    // PLAIN LANGUAGE SECOND RUNG (2026-12-29, Lane B legs
-    // and eyes, Lane D soda): one more rung in field words
-    // across three sources, shelf rebuilt over what it
-    // brings. Wave four Lane D: thinShelfRescuePlan is the
-    // trigger, citable under the cited two floor or a
-    // bridge mechanism shelf under two mechanism papers,
-    // not zero citable alone, onion and sky specimens.
-    // Pricing is three first calls inside headroom, follow
-    // ons draw the rest; under three headroom the cascade
-    // yield arms once, bounded by its ceiling, which keeps
-    // authorization, synthesis, and the tail funded.
-    const thinPlan = thinShelfRescuePlan({
-      query: rawQuery,
-      citableCount,
-      gatheredCount: funnel.gathered,
-      shelfCount: gatheredOut.papers.length,
-      mechanismPapers: bridgeMechanismTopic(rawQuery)
-        ? gatheredOut.papers.filter((paper) =>
-            bridgeMechanismIsMechanismPaper(paper, rawQuery)).length
-        : null,
-      dynLookup,
-    });
-    if (thinPlan.fire && !isNameQuery) {
-      const plainQ = thinPlan.query;
-      if (!plainQ) {
-        diag.plainLanguageRescue = { skipped: "no plain words to search" };
-      } else if (!_budgetLeft()) {
-        diag.plainLanguageRescue = { query: plainQ, skipped: "retrieval budget spent", trigger: thinPlan.reason };
-      } else {
-        const headroomNow = retrievalHeadroomOf(ledger);
-        /* Partial rescue pricing (wave five Lane A, eyes
-         * specimen): headroom under three with the cascade
-         * yield already spent skipped the rescue whole.
-         * The sources headroom funds now run, Europe PMC
-         * first. The yield still arms only at zero funded
-         * sources, bounded by its ceiling. */
-        const pricedFirstCalls = thinShelfRescueSourceCount(headroomNow);
-        const yieldPlain = pricedFirstCalls > 0
-          ? false
-          : beginCascadeYield(
-              gatheredOut.papers.length, SUBREQUEST_CONCEPT_QUERY_COST, true);
-        const rescueSourceCount = yieldPlain ? 3 : pricedFirstCalls;
-        if (!yieldPlain && (rescueSourceCount < 1
-            || !roomOrTrim("plain-language-rescue", rescueSourceCount))) {
-          diag.plainLanguageRescue = { query: plainQ, skipped: "no subrequest room", yieldArmed: false, trigger: thinPlan.reason };
-        } else {
-          try {
-            if (yieldPlain) diag.cascadeYield = "plain-language-rescue";
-            const rescueLegs = [
-              () => europePMC(plainQ, 12, ledger),
-              () => openAlex(plainQ, 12, openAlexKey, ledger),
-              () => semanticScholar(plainQ, 10, s2Key, ledger),
-            ].slice(0, rescueSourceCount);
-            const plainResults = await _settle(rescueLegs.map((fire) => fire()));
-            stampLegPapers(plainResults,
-              ["europePMC", "openAlex", "semanticScholar"].slice(0, rescueSourceCount));
-            results = results.concat(plainResults);
-            diag.plainLanguageRescue = { query: plainQ, count: legCount(plainResults), yieldArmed: yieldPlain, trigger: thinPlan.reason, mechanismBefore: thinPlan.mechanismPapers };
-            endCascadeYield(yieldPlain);
-            await rebuildShelfAfterLeg();
-            diag.plainLanguageRescue.citableAfter = citableCount;
-            diag.plainLanguageRescue.mechanismAfter = bridgeMechanismTopic(rawQuery)
-              ? gatheredOut.papers.filter((paper) =>
-                  bridgeMechanismIsMechanismPaper(paper, rawQuery)).length
-              : null;
-          } catch (cbErr) {
-            endCascadeYield(yieldPlain);
-            console.error("[Cerebrum] search.js plain language rescue:", cbErr);
-          }
-        }
-      }
-    }
+    await runThinShelfRescue();
   }
   // The retrieval budget record (2026-10-22, L2-2): the real
   // ledger counts for this gather, stamped on the diag so the
@@ -47574,7 +48112,17 @@ async function runSearchPipeline(pctx) {
         // Single attempt (2026-12-22, next8 Lane A): the brief
         // is speculative, and a retrying extraction on a rate
         // limited leg burned wave 2's ledger ahead of wave 2.
-        if (m) legs.push(cleanLeg(postChatCompletion({ url: pv.url, key: pv.key, model: m, messages: msgs, maxTokens: 300, timeoutMs: 10000, ledger, maxAttempts: 1 })));
+        // Parking cascade (2026-12-30, wave eight Lane D): the
+        // brief leg is a synthesis leg under its wave label.
+        // A park wave 1 just earned skips the brief outright
+        // instead of refiring the capped leg three times, and
+        // the brief outcome records back into the same store.
+        const briefLabel = m ? pv.id + ":" + m : null;
+        if (m && !legParkInfo(briefLabel) && !bucketParkInfo(briefLabel)) {
+          legs.push(cleanLeg(postChatCompletion({ url: pv.url, key: pv.key, model: m, messages: msgs, maxTokens: 300, timeoutMs: 10000, ledger, maxAttempts: 1 }))
+            .then((out) => { recordLegOutcome(briefLabel, true); return out; },
+              (e) => { recordLegOutcome(briefLabel, false, e); throw e; }));
+        }
       }
       if (legs.length === 0) return Promise.reject(new Error("brief: no provider available"));
       return Promise.any(legs);
@@ -49172,6 +49720,15 @@ async function runSearchPipeline(pctx) {
       // cleared both, so the dodge shipped unretried.
       const mechanismVerdict = mechanismTeachVerdict(answer, judgingQuery, evidencePapers);
       const mechanismDodge = mechanismVerdict.dodges;
+      /* Admission opening dodge (wave eight Lane C): the
+       * mechanism verdict binds bridge topics only, so a
+       * cannot be determined opening over supporting child
+       * papers shipped unretried. The general verdict reads
+       * any question and dodges only where the shelf
+       * supports it, so an honest admission stands. */
+      const admissionVerdict = admissionOpeningVerdict(answer, judgingQuery, evidencePapers);
+      const admissionDodge = admissionVerdict.dodges;
+      const openingDodge = mechanismDodge || admissionDodge;
       // The citation binding check (2026-10-14, wave eight
       // round three, Job 5): the panel measured a wave winner
       // landing at 2,519 ms inside a 7,349 ms synthesis stage —
@@ -49212,7 +49769,7 @@ async function runSearchPipeline(pctx) {
           draftPassesBinding = binding.passes;
         }
       } catch { draftPassesBinding = false; }
-      if (draftPassesBinding && qualityScore < 35 && !mechanismDodge) {
+      if (draftPassesBinding && qualityScore < 35 && !openingDodge) {
         aiAttempts.push({ wave: "quality", ok: true, summary: "quality retry skipped: draft passes the citation binding" });
       }
       // 2026-09-12: the retry race costs up to 12s . only when the global
@@ -49233,19 +49790,23 @@ async function runSearchPipeline(pctx) {
       // the serving legs already carried, fresh seats and
       // citations required, instead of the full evidence
       // prompt the free fleet refuses for size.
-      const dodgePlan = mechanismDodge
+      const dodgePlan = openingDodge
         ? mechanismDodgeRetryPlan(msLeft(), !!(settings && settings.factCheck))
         : { fire: false, closeMs: RETRY_RACE_CLOSE_MS };
       const qualityRetryFires = qualityScore < 35 && !draftPassesBinding
         && token && msLeft() > 9000
         && (synthesisDeadline - Date.now()) > RETRY_RACE_CLOSE_MS;
-      const dodgeRetryFires = mechanismDodge && dodgePlan.fire;
-      dodgeDiag = { ...mechanismVerdict, retryFired: !!dodgeRetryFires };
+      const dodgeRetryFires = openingDodge && dodgePlan.fire;
+      dodgeDiag = { ...mechanismVerdict,
+        admissionOpening: admissionVerdict.admissionFirst,
+        supportedPapers: admissionVerdict.supportedPapers,
+        retryFired: !!dodgeRetryFires };
       if (dodgeRetryFires || qualityRetryFires) {
         const retryMsgs = dodgeRetryFires
           ? (compactMessages || messages).map((m, i, arr) => i === arr.length - 1
             ? { ...m, content: String((m && m.content) || "") +
-              "\n\n" + mechanismFramingRetryLine(mechanismVerdict) +
+              "\n\n" + (mechanismDodge ? mechanismFramingRetryLine(mechanismVerdict) : "") +
+              (admissionDodge ? admissionOpeningRetryLine(admissionVerdict) : "") +
               " Cite at least two different papers for the steps they teach where two of them support claims in the answer, and put any admission after the mechanism, only for a part the papers truly miss. " +
               (bridgeMechanismSteps(judgingQuery) || "") }
             : { ...m })
@@ -49284,8 +49845,9 @@ async function runSearchPipeline(pctx) {
             // whatever it scores (next7 Lane 3): swapping
             // one admission opening for another is not a
             // repair.
-            const retryDodges = mechanismTeachVerdict(retryProcessed, judgingQuery, evidencePapers).dodges;
-            if (mechanismDodge
+            const retryDodges = mechanismTeachVerdict(retryProcessed, judgingQuery, evidencePapers).dodges
+              || admissionOpeningVerdict(retryProcessed, judgingQuery, evidencePapers).dodges;
+            if (openingDodge
               ? (!retryDodges && retryScore >= qualityScore - 10)
               : retryScore > qualityScore) {
               answer = retryProcessed;

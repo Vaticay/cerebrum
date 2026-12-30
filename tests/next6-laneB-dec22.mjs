@@ -6,7 +6,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const src = readFileSync(join(root, "functions/api/search.js"), "utf8");
 const S = await import(join(root, "functions/api/search.js"));
 let passed = 0; const failures = [];
-async function test(name, fn) { try { await fn(); passed++; console.log(`  ok ${name}`); } catch (e) { failures.push(name); console.log(`  FAIL ${name} ${e.message}`); } }
+// Fresh isolate per fixture: checker caps park legs now (wave eight Lane D).
+async function test(name, fn) { S.resetLegHealth(); try { await fn(); passed++; console.log(`  ok ${name}`); } catch (e) { failures.push(name); console.log(`  FAIL ${name} ${e.message}`); } }
 
 /* Lane B, next6 Dec 22 2026. Fact check actually running live.
    Parent probes after the next5 ship (61aca40) still read claim

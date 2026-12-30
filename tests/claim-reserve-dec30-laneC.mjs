@@ -22,6 +22,10 @@ const src = readFileSync(join(root, "functions/api/search.js"), "utf8");
 let passed = 0;
 const failures = [];
 async function test(name, fn) {
+  // Each fixture is its own draw in a fresh isolate: checker
+  // caps now park legs across stages (wave eight Lane D), so
+  // one fixture's 429 must not park the next fixture's tiers.
+  S.resetLegHealth();
   try { await fn(); passed++; console.log(`  ok ${name}`); }
   catch (e) {
     failures.push({ name, error: e });

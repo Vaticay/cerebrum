@@ -234,7 +234,7 @@ await test("dosage final floor plan cites two when papers exist", () => {
 });
 
 await test("cache schema bumped past v66", () => {
-  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v70"'));
+  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v71"'));
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed`);
