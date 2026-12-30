@@ -86,7 +86,11 @@ await test("post winner accounting leaves the checker reserve standing", () => {
   assert.equal(S.postWinnerAccountingAffordable(7, true), true);
   assert.equal(S.postWinnerAccountingAffordable(6, false), true);
   assert.equal(S.postWinnerAccountingAffordable(5, false), false);
-  assert.ok(src.includes("postWinnerAccountingAffordable(ledger.remaining(), !!settings.factCheck)"),
+  // Wave five Lane C: the handler also reserves the final
+  // floor repair seat behind the checker seats.
+  assert.equal(S.postWinnerAccountingAffordable(7, true, { reserveRepairSeat: true }), false);
+  assert.equal(S.postWinnerAccountingAffordable(8, true, { reserveRepairSeat: true }), true);
+  assert.ok(src.includes("postWinnerAccountingAffordable(ledger.remaining(), !!settings.factCheck, { reserveRepairSeat: true })"),
     "the accounting block does not read the gate");
 });
 
@@ -183,7 +187,7 @@ await test("the checker prompt bounds its own output", () => {
 await test("honest did not run stays and the cache schema moved", () => {
   assert.ok(src.includes("The claim check did not run"),
     "the did not run statement left the panel copy");
-  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v67"'),
+  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v68"'),
     "cache schema did not move, warm unchecked panels keep serving");
 });
 

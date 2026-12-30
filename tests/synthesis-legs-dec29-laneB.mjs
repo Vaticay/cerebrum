@@ -166,8 +166,8 @@ await test("cascade ordering: pinned small prompt races after wave two, before b
 });
 
 await test("prompt size and citation forcing: compact prompt shrinks, every factual sentence carries a marker", () => {
-  assert.ok(src.includes("let budget = 4800;"), "compact evidence budget still 7000 chars of abstracts");
-  assert.ok(src.includes("compactShownCount >= 4"), "compact prompt still shows five complete abstracts");
+  assert.ok(src.includes("const budget = 4800;"), "compact evidence budget still 7000 chars of abstracts");
+  assert.ok(src.includes("indices.length >= 4"), "compact prompt still shows five complete abstracts");
   assert.ok(/clampMessages\(\s*\[[\s\S]{0,400}?\],\s*12000\s*\)/.test(src),
     "compact prompt clamp still 16000 chars");
   assert.ok(src.includes("Every factual sentence ends with its citation marker"),

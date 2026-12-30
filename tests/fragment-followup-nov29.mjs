@@ -236,7 +236,7 @@ function installMocks() {
             return chatRes(JSON.stringify({
               intent: "followup_deeper",
               needs_search: true,
-              resolved_query: "how much melatonin should someone take to fall asleep dosage",
+              resolved_query: "how much melatonin should someone take to fall asleep dosage adults dose range safety",
               topic: "melatonin dose",
               reasoning: "the follow up asks the dose for the melatonin the conversation is about",
             }));
@@ -367,7 +367,7 @@ await test("drill: the fragment follow up's routing story is recorded leg by leg
     assert.equal(d.isFollowupMode, true, "the fragment turn did not enter follow up mode");
     assert.equal(d.branch, "deep-followup", "the fragment did not take the deep branch: " + d.branch);
     assert.equal(d.searchForm, "followup-form", "the fragment's search form is not the follow up form: " + d.searchForm);
-    assert.equal(d.searchQuery, "how much should someone take then melatonin sleep dosage", "the searched string is not the follow up form on the conversation's subject: " + d.searchQuery);
+    assert.equal(d.searchQuery, "how much should someone take then melatonin sleep dosage adults dose range safety", "the searched string is not the follow up form on the conversation's subject: " + d.searchQuery);
     assert.equal(t2.synthesisMode, "ai",
       "with the routing repaired and the resolver dead the follow up served " + t2.synthesisMode + " instead of a written answer; answer head: " + String(t2.answer || "").slice(0, 200));
     assert.ok(d.shelf && typeof d.shelf.cited === "number", "the shelf outcome is not recorded: " + JSON.stringify(d.shelf));
@@ -401,7 +401,7 @@ await test("drill: with the Groq leg answering in contract, the story records th
     assert.equal(d.resolvedProposed, true, "the resolved proposal is not recorded");
     assert.equal(d.auditOk, true, "the audit verdict on the proposal is not recorded as ok: " + d.auditOk);
     assert.equal(d.searchForm, "resolved", "the searched form is not the resolved query: " + d.searchForm);
-    assert.equal(d.searchQuery, "how much melatonin should someone take to fall asleep dosage",
+    assert.equal(d.searchQuery, "how much melatonin should someone take to fall asleep dosage adults dose range safety",
       "the searched string is not the resolved query: " + d.searchQuery);
     assert.equal(t2.synthesisMode, "ai",
       "with the resolver alive the follow up served " + t2.synthesisMode + " instead of a written answer; answer head: " + String(t2.answer || "").slice(0, 200));

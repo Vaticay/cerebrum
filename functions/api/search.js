@@ -635,6 +635,31 @@ export function factCheckRescueAllowance(remaining, factCheckOn, opts = {}) {
   return Math.max(left - reserve, Math.min(1, left));
 }
 
+/* PINNED RACE KEEPS THE CHECKER SEATS (2026-12-30, answers
+ * wave five Lane C, hiccups and melatonin specimens): both
+ * written answers came from the early pinned race, and that
+ * race was the one synthesis spender allowed to spend the
+ * tail whole. At four or fewer units remaining it capped at
+ * every unit standing, so hiccups reached the checker gate
+ * at zero and melatonin reached it at two, where both race
+ * seats answered 429 and the rest tiers met the repair
+ * reserve. The pinned prompt is still the answer chance on
+ * a starved ledger, so one leg always fires while a unit
+ * stands. Past that leg the three checker seats and the
+ * repair seat behind them stand, exactly as the waves and
+ * retries already price them. The final floor site reads
+ * the same cap: a repair race that lands on the last unit
+ * ships unchecked under the final floor contract, and a
+ * wider race there only spends seats the checker already
+ * used. Check off keeps the old four leg spend. */
+export function pinnedSynthesisLegCap(remaining, factCheckOn) {
+  const left = Math.max(0, Math.floor(Number(remaining) || 0));
+  if (left === 0) return 0;
+  if (!factCheckOn) return Math.min(4, left);
+  const reserve = FACT_CHECK_SUBREQUEST_RESERVE + FINAL_FLOOR_REPAIR_RESERVE;
+  return Math.min(4, Math.max(1, left - reserve));
+}
+
 /* WAVE ALLOWANCE KEEPS THE CHECKER RESERVE (2026-12-22, next9
  * lane C, claim check rate). The three unit reserve above bound
  * only the rescue waves. The main waves and the post winner
@@ -682,10 +707,16 @@ export function waveLegAllowance(remaining, waveCost, opts = {}) {
  * operator bookkeeping and already yields to correctness in
  * its own comment. With the check on it now fires only when
  * the checker reserve survives its charge. */
-export function postWinnerAccountingAffordable(remaining, factCheckOn) {
+export function postWinnerAccountingAffordable(remaining, factCheckOn, opts = {}) {
   const left = Math.max(0, Math.floor(Number(remaining) || 0));
   if (!factCheckOn) return left > 5;
-  return left - 4 >= FACT_CHECK_SUBREQUEST_RESERVE;
+  // Repair seat (2026-12-30, wave five Lane C): accounting
+  // priced the three checker seats and spent the fourth unit
+  // the final floor repair stands on. The handler reserves
+  // it by name, the same opt every wave now passes.
+  const reserve = FACT_CHECK_SUBREQUEST_RESERVE
+    + (opts.reserveRepairSeat ? FINAL_FLOOR_REPAIR_RESERVE : 0);
+  return left - 4 >= reserve;
 }
 
 /* PER TIER SLICE INSIDE THE STAGE BUDGET (2026-10-21, answer
@@ -759,7 +790,16 @@ export function factCheckRaceSeats(ledgerRemaining, eligibleCount, opts = {}) {
   }
   const reserve = opts.reserveRepairSeat ? FINAL_FLOOR_REPAIR_RESERVE : 0;
   const left = Math.max(0, Math.floor(Number(ledgerRemaining) || 0)) - reserve;
-  return Math.min(left > FACT_CHECK_SUBREQUEST_RESERVE ? 3 : 2, eligible);
+  // Seats never promise more legs than usable units stand
+  // (2026-12-30, wave five Lane C, melatonin and spicy
+  // specimens): two units with the repair seat behind them
+  // read as one usable unit and still seated two race legs,
+  // so the second seat met the repair reserve at fire time
+  // and no rest tier ever got the unit. One seat races and
+  // one unit stands for a rest tier, which may spend the
+  // repair unit only when no verdict has landed.
+  if (left <= 0) return 0;
+  return Math.min(left > FACT_CHECK_SUBREQUEST_RESERVE ? 3 : 2, eligible, left);
 }
 /* RACE SEATS SPAN BUCKETS (2026-12-29, Lane C, ears
  * specimen): the winner was a groq gpt oss leg, so the groq
@@ -4116,7 +4156,16 @@ export function isNonLiterature(p) {
 // shelves, and cited sets change. Warm rows stop serving.
 // Old rows orphaned, never deleted. Coordinator note: one
 // bump covers the wave if another lane bumps.
-const CACHE_SCHEMA_VERSION = "v67";
+// v68 (2026-12-30, answers wave five, Lane D): dose shelves
+// order by population and dose range evidence so a disease
+// trial and a children audit stop leading a general adult
+// dose answer, dose retrieval names adults dose range
+// safety, and legs and toast mechanism facets, off classes,
+// step chains, and rescue queries deepen, so gathered
+// pools, shelves, and cited sets change. Warm rows stop
+// serving. Old rows orphaned, never deleted. Coordinator
+// note: one bump covers the wave if another lane bumps.
+const CACHE_SCHEMA_VERSION = "v68";
 
 // The canonical scholarly source list's display names, comma
 // joined, derived from functions/lib/product.js (2026-10-14,
@@ -4294,9 +4343,32 @@ async function checkRetraction(doi, ledger = null) {
   }
 }
 
+/* How many retraction checks fit before synthesis (2026-12-30,
+ * answers wave five Lane C, melatonin specimen): the round
+ * priced the answer reserve alone, and the tail reserve
+ * inside that arithmetic still prices the claim check at
+ * one unit. The checker now stands on three seats with a
+ * repair seat behind them, so the round yields the three
+ * units past the one already priced. Melatonin validation
+ * model legs stood down on time, this round spent the whole
+ * five unit validation allowance, synthesis spent nine, and
+ * the checker reached its gate with two units. The round is
+ * the opportunistic second net behind the title marker
+ * screen, so it yields first. Check off keeps the old fit,
+ * and the validation phase allowance still binds through
+ * phaseFits. */
+export function retractionRoundFits(remaining, phaseFits, factCheckOn) {
+  const left = Math.max(0, Math.floor(Number(remaining) || 0));
+  const phase = phaseFits == null || !Number.isFinite(Number(phaseFits))
+    ? Infinity : Math.max(0, Math.floor(Number(phaseFits)));
+  const checkerExtra = factCheckOn
+    ? FACT_CHECK_SUBREQUEST_RESERVE + FINAL_FLOOR_REPAIR_RESERVE - 1 : 0;
+  return Math.min(Math.max(0, left - SUBREQUEST_ANSWER_RESERVE - checkerExtra), phase);
+}
+
 // Flag the top N papers with retraction/concern status. Runs in parallel with a
 // short timeout so it never blocks the answer. Papers without a DOI are skipped.
-async function flagRetractions(papers, topN = 8, ledger = null) {
+async function flagRetractions(papers, topN = 8, ledger = null, opts = {}) {
   let targets = papers.slice(0, topN).filter((p) => {
     const doi = extractDoi(p.url);
     return !!doi;
@@ -4327,11 +4399,10 @@ async function flagRetractions(papers, topN = 8, ledger = null) {
   // read as fully run.
   const offered = targets.length;
   if (ledger) {
-    const reserveFits = Math.max(0, ledger.remaining() - SUBREQUEST_ANSWER_RESERVE);
     const phaseFits = (typeof ledger.inValidationPhase === "function" && ledger.inValidationPhase())
       ? Math.max(0, ledger.validationAllowance() - ledger.validationSpent())
       : Infinity;
-    const fits = Math.min(reserveFits, phaseFits);
+    const fits = retractionRoundFits(ledger.remaining(), phaseFits, !!(opts && opts.factCheckOn));
     if (fits < targets.length) targets = targets.slice(0, fits);
   }
   await Promise.allSettled(targets.map(async (p) => {
@@ -12851,31 +12922,53 @@ const BRIDGE_MECHANISM_TOPICS = [
     phrases: ["legs shake after", "legs shaking after workout",
       "muscles shake when i exercise",
       "muscles shake after exercise", "legs wobble after",
-      "legs tremble after", "muscles tremble after",
-      "muscles shake after"],
+      "legs wobbly after", "legs tremble after",
+      "muscles tremble after", "muscles shake after",
+      "quads shake after", "legs shaking after exercise",
+      "arms shake after lifting", "muscles wobble after"],
+    // Wave five Lane D: legs had no step chain, so synthesis
+    // taught metabolites and stopped before the shaking
+    // itself. The chain lands on motor units and tremor.
+    steps: "For this question the mechanism chain to teach first, in order and only where the papers carry each step, is hard contractions spending phosphocreatine and raising inorganic phosphate and other metabolites, excitation contraction coupling and calcium handling weakening so each fiber makes less force, motor units dropping out while larger units are recruited and firing grows more synchronized, force steadiness falling, and ordinary physiological tremor amplified into visible shaking until metabolites clear in recovery. A step no paper carries is named as missing after the steps the papers do carry, never invented and never led with.",
     facets: [
-      /\b(muscle fatigue|fatigued muscle|neuromuscular fatigue)\b/,
-      /\b(motor units?|motor unit discharge)\b/,
-      /\b(tremor|shaking)\b/,
-      /\b(force steadiness|firing rates|recruits larger)\b/,
-      /\b(metabolite|calcium handling|recovers)\b/,
+      /\b(muscle fatigue|fatigued muscle|neuromuscular fatigue|fatiguing contractions?)\b/,
+      /\b(motor units?|motor unit discharge|motor unit recruitment|recruits? larger motor|discharge synchroni[sz]\w*|synchroni[sz]\w* discharge)\b/,
+      /\b(physiological tremor|tremor|shaking|force fluctuations?)\b/,
+      /\b(force steadiness|firing rates?|discharge rates?)\b/,
+      /\b(metabolites?|inorganic phosphate|phosphocreatine)\b/,
+      /\b(calcium handling|excitation contraction coupling|group iii|group iv afferents?|crossbridge)\b/,
     ],
-    off: /\b(restless legs|bite their nails|supplement use|de stressing|personality traits|pregnancy)\b/,
+    // Wave five Lane D: the live shelf cited a smartphone
+    // sonar fatigue sensor beside the mechanism paper.
+    // Sensing the fatigue is not the mechanism of shaking.
+    off: /\b(restless legs|bite their nails|supplement use|de stressing|personality traits|pregnancy|smartphones?|sonar|wearable|biosensors?|sensors?|signal processing|rehabilitation|myomonitor|commodity)\b/,
   },
   {
     name: "eyes water wind",
     phrases: ["eyes water when wind", "eyes water in the wind",
       "eyes water when the wind", "eyes watering in the wind",
       "wind make my eyes", "wind makes my eyes water",
-      "eyes tear up in wind"],
+      "eyes tear up in wind", "eyes tear up in the wind",
+      "eyes water when the wind hits", "wind hits my eyes",
+      "wind blowing in my face", "wind blows in my face"],
+    // Wave five Lane A, eyes specimen: no steps scaffold, so
+    // the compact prompt carried no chain to teach, and the
+    // digest led. Same shape as onion and sky.
+    steps: "For this question the mechanism chain to teach first, in order and only where the papers carry each step, is wind or moving air speeding evaporation from the tear film, the ocular surface drying and cooling, corneal trigeminal nerve endings sensing that drying, and reflex tearing from the lacrimal gland adding protective tears. A step no paper carries is named as missing after the steps the papers do carry, never invented and never led with.",
     facets: [
-      /\b(reflex tearing|lacrimation|lacrimal gland)\b/,
-      /\b(corneal trigeminal|corneal sensory|trigeminal nerve endings)\b/,
-      /\b(tear film|tear evaporation|evaporation from the tear)\b/,
-      /\b(ocular surface (drying|dry)|dries the ocular|surface drying)\b/,
-      /\b(wind|moving air|protective tears|extra tears)\b/,
+      /\b(reflex tearing|reflex lacrimation|lacrimation|lacrimal gland|lacrimal secretion|tear secretion)\b/,
+      /\b(corneal trigeminal|corneal sensory|corneal nerves?|corneal nerve endings|corneal innervation|trigeminal nerve endings|trigeminal afferents?)\b/,
+      /\b(tear film|tear evaporation|evaporation from the tear|evaporative tear|tear film breakup|tear film break up)\b/,
+      /\b(ocular surface (drying|dry|desiccation)|ocular desiccation|dries the ocular|surface drying|corneal desiccation|desiccation stress)\b/,
+      /\b(wind|moving air|ambient air currents?|air currents?|protective tears|extra tears)\b/,
     ],
-    off: /\b(lachrymatory|onions?|syn propanethial|intravitreal|cerium oxide|plastics and human health)\b/,
+    // Wave five Lane A: the live shelf led with a dry eye
+    // digest and seated therapeutics, graft versus host, and
+    // limbal stem papers over the corneal nerves paper.
+    // Their titles name the disease management literature,
+    // not the wind tearing mechanism, so they read off
+    // class at title level here.
+    off: /\b(lachrymatory|onions?|syn propanethial|intravitreal|cerium oxide|plastics and human health|tfos|dews|dry eye disease|therapeutics|graft versus host|limbal stem|ion channels|case report|trigeminal neuralgia)\b/,
   },
   {
     name: "dogs tilt heads",
@@ -12918,7 +13011,9 @@ const BRIDGE_MECHANISM_TOPICS = [
       "eyes watering after cutting", "cutting up an onion",
       "eyes water when cutting onions",
       "cry when you cut onions", "eyes sting when cutting onions",
-      "chopping onions makes", "slicing onions makes"],
+      "chopping onions makes", "slicing onions makes",
+      "cut up an onion", "eyes tear up when you cut",
+      "tear up when you cut an onion"],
     steps: "For this question the mechanism chain to teach first, in order and only where the papers carry each step, is cutting rupturing onion cells, enzymes meeting sulfur precursors they were kept apart from, syn propanethial s oxide forming and escaping as a volatile lachrymatory factor, the gas reaching corneal trigeminal endings, and reflex tearing flushing the irritant away. A step no paper carries is named as missing after the steps the papers do carry, never invented and never led with.",
     facets: [
       /\b(lachrymatory factor|lachrymatory factor synthase|lachrymator|syn propanethial|propanethial s oxide|propanethial)\b/,
@@ -12967,17 +13062,23 @@ const BRIDGE_MECHANISM_TOPICS = [
     name: "toast brown",
     phrases: ["bread turn brown", "bread turns brown",
       "toast turn brown", "toast turns brown",
+      "toast goes brown", "bread go brown",
       "bread get brown", "bread gets brown",
-      "bread brown in the toaster", "brown when you toast"],
-    steps: "For this question the mechanism chain to teach first, in order and only where the papers carry each step, is the bread surface heating and drying in the toaster, amino acids and reducing sugars reacting in the Maillard reaction, brown melanoidin pigments forming in the crust, and caramelization of sugars adding colour at higher heat. A step no paper carries is named as missing after the steps the papers do carry, never invented and never led with.",
+      "bread brown in the toaster", "brown when you toast",
+      "toast brown instead", "bread brown and crispy"],
+    steps: "For this question the mechanism chain to teach first, in order and only where the papers carry each step, is the bread surface heating and drying in the toaster until it can rise past the boiling point of water, amino groups from bread proteins and amino acids reacting with reducing sugars in the nonenzymatic Maillard reaction, brown melanoidin pigments forming in the crust and deepening with time and temperature, and caramelization of sugars adding colour only at hotter and drier spots, a secondary route beside Maillard browning in bread. A step no paper carries is named as missing after the steps the papers do carry, never invented and never led with.",
     facets: [
-      /\b(maillard reaction|maillard browning)\b/,
-      /\b(amino acids? and (reducing )?sugars?|reducing sugars?)\b/,
-      /\b(melanoidins?|brown pigments?)\b/,
-      /\b(crust browning|bread crust|surface (heats|heating|dries|drying))\b/,
-      /\b(caramelization|caramelisation|toasting temperature|heat treatment)\b/,
+      /\b(maillard reaction|maillard browning|maillard products?|nonenzymatic browning|non enzymatic browning)\b/,
+      /\b(amino acids?|amino groups?|reducing sugars?|carbonyl compounds?)\b/,
+      /\b(melanoidins?|brown pigments?|crust colou?r)\b/,
+      /\b(crust browning|bread crust|surface (heats|heating|dries|drying)|water activity|moisture loss)\b/,
+      /\b(caramelization|caramelisation|toasting temperature|heat treatment|browning kinetics)\b/,
     ],
-    off: /\b(steamed bread|bread staling|staling|acrylamide|tea bread|butter bread|hydroxymethylfurfural formation)\b/,
+    // Wave five Lane D: the live shelf cited a brewer yeast
+    // ingredient paper and a frozen dough inulin storage
+    // paper. Ingredient fortification and storage quality
+    // are not the browning mechanism.
+    off: /\b(steamed bread|bread staling|staling|acrylamide|tea bread|butter bread|hydroxymethylfurfural formation|brewer|spent yeast|inulin|calcium salts|freezing wheat dough|frozen dough|fortif\w*|storage)\b/,
   },
 ];
 
@@ -14308,27 +14409,88 @@ const POPULATION_TIERS = {
   older: { older: 3, adult: 2, general: 2, teen: 0, pregnant: 0, child: 0 },
   pregnant: { pregnant: 3, adult: 1, general: 1, teen: 0, older: 0, child: 0 },
 };
+/* DOSE PAPER SCORE (2026-12-30, answers wave five Lane D,
+ * dosage specimen): population order alone left a multiple
+ * sclerosis trial printing 3 mg and a children prescribing
+ * audit as the two papers synthesis cited for a general
+ * dose ask, because they were the papers that printed a
+ * number and the shelf scored every general paper alike.
+ * On a dose ask the shelf also reads dose evidence: a dose
+ * range, a guideline or review, and safety data lead. A
+ * disease specific trial and a prescribing audit are real
+ * papers about their own population and practice, and they
+ * sit behind general dose evidence unless the ask names
+ * that condition or that audit. Ordering and slot yield
+ * only, the gate already ran. */
+const DOSE_DISEASE_TITLE_RE = /\b(multiple sclerosis|parkinson|alzheimer|cancer|oncology|covid|hospitali[sz]ed|inpatients?|shift work|jet lag|traumatic brain|developmental disabilities|autism|schizophrenia|bipolar|epilepsy|stroke|dementia|fibromyalgia|chronic pain)\b/i;
+export function dosePaperScore(paper, queryText = "") {
+  const title = String((paper && paper.title) || "").toLowerCase();
+  const abstract = String((paper && (paper.abstract || "")) || "").toLowerCase();
+  const hay = title + " " + abstract;
+  const ask = String(queryText || "").toLowerCase();
+  let score = 0;
+  if (/\b(dosage|dose|dosing)\b/.test(title)) score += 4;
+  if (/\b(guideline|systematic review|meta analysis|meta-analysis)\b/.test(title)) score += 3;
+  else if (/\b(guideline|systematic review|meta analysis|meta-analysis)\b/.test(abstract)) score += 1;
+  if (/\d+(?:\.\d+)?\s*(?:mg|mcg|micrograms?|milligrams?|g)\s*(?:to|and|-|\u2013)\s*\d+(?:\.\d+)?\s*(?:mg|mcg|micrograms?|milligrams?|g)?\b/.test(hay)) score += 5;
+  else if (/\bdoses? of\b[^.]{0,80}\d+(?:\.\d+)?\s*(?:mg|mcg)\b/.test(hay)) score += 3;
+  else if (/\d+(?:\.\d+)?\s*(?:mg|mcg)\b/.test(hay)) score += 1;
+  if (/\b(recommended dose|optimal dose|dose response|dose-response|dose ranging|dose selection)\b/.test(hay)) score += 3;
+  if (/\b(safety|adverse|side effects?|tolerability|next day sleepiness|morning grogginess)\b/.test(hay)) score += 2;
+  const disease = title.match(DOSE_DISEASE_TITLE_RE);
+  if (disease && !ask.includes(disease[0].replace(/s$/, ""))) score -= 5;
+  if (/\b(clinical audit|prescribing practices|prescription patterns|prevalence of .* use|patterns of .* use)\b/.test(title)
+      && !/\b(audit|prescribing|prevalence)\b/.test(ask)) score -= 4;
+  return score;
+}
+
 export function orderShelfForPopulation(shelf, pool, populationKey, opts = {}) {
   const list = Array.isArray(shelf) ? shelf.slice() : [];
   if (list.length === 0) return list;
   const tiers = POPULATION_TIERS[populationKey] || POPULATION_TIERS.none;
-  const tierOf = (paper) => tiers[paperPopulationClass(paper)] ?? 1;
+  const dose = !!opts.dose;
+  const queryText = String(opts.queryText || "");
+  const tierOf = (paper) => {
+    let t = tiers[paperPopulationClass(paper)] ?? 1;
+    /* A general dose ask leads general adult first: adult
+     * papers over general, general over adult subpopulation
+     * and child papers. Non dose general shelves keep the
+     * wave four order exactly. */
+    if (dose && (!populationKey || populationKey === "none")) {
+      const cls = paperPopulationClass(paper);
+      t = { adult: 3, general: 2, older: 1, teen: 1, pregnant: 1, child: 0 }[cls] ?? t;
+    }
+    return t;
+  };
+  const doseOf = (paper) => dose ? dosePaperScore(paper, queryText) : 0;
   if (opts.pullIn && Array.isArray(pool)) {
     const inShelf = new Set(list);
-    const extras = pool.filter((paper) => paper && !inShelf.has(paper) && tierOf(paper) >= 2);
-    extras.sort((a, b) => tierOf(b) - tierOf(a));
+    const extras = pool.filter((paper) => paper && !inShelf.has(paper)
+      && (tierOf(paper) >= 2 || (dose && tierOf(paper) >= 1 && doseOf(paper) >= 4)));
+    extras.sort((a, b) => (tierOf(b) - tierOf(a)) || (doseOf(b) - doseOf(a)));
     for (const extra of extras) {
       let idx = -1;
       for (let i = list.length - 1; i >= 0; i--) {
         if (tierOf(list[i]) === 0) { idx = i; break; }
+      }
+      if (idx < 0 && dose) {
+        /* A dose range paper in population also displaces a
+         * same tier paper with no dose evidence, the disease
+         * trial shape, when the gap is clear. */
+        let worst = Infinity;
+        for (let i = 0; i < list.length; i++) {
+          if (tierOf(extra) < tierOf(list[i])) continue;
+          if (doseOf(extra) < doseOf(list[i]) + 4) continue;
+          if (doseOf(list[i]) < worst) { worst = doseOf(list[i]); idx = i; }
+        }
       }
       if (idx < 0) break;
       list.splice(idx, 1);
       list.push(extra);
     }
   }
-  const tiered = list.map((paper, i) => ({ paper, i, t: tierOf(paper) }));
-  tiered.sort((a, b) => (b.t - a.t) || (a.i - b.i));
+  const tiered = list.map((paper, i) => ({ paper, i, t: tierOf(paper), d: doseOf(paper) }));
+  tiered.sort((a, b) => (b.t - a.t) || (b.d - a.d) || (a.i - b.i));
   return tiered.map((x) => x.paper);
 }
 
@@ -16887,6 +17049,16 @@ export function topicOverlapFilter(rawQuery, papers, dynLookup) {
       }
       const hits = groupTouches(p, resolvedGroups);
       const conceptHits = filterConcepts.length > 0 ? centralConceptHits(p, filterConcepts).total : 0;
+      /* Bridge facet survival (answers wave five Lane A,
+       * onion specimen): shelf 6 collapsed to afterPasses 1
+       * while lachrymatory papers sat on it. Mechanism
+       * papers write field words the asker groups may touch
+       * once or never. Two bridge facets is the mechanism
+       * engagement the shelf ordering itself seats on, so
+       * such a paper survives the passes and still faces
+       * the citation gate exactly like any survivor. */
+      if (bridgeMechanismTopic(rawQuery)
+          && bridgeMechanismFacets(p, rawQuery) >= 2) return true;
       if (hits === 0 && conceptHits === 0) {
         p._filteredReason = "Paper touches none of the query's resolved concept groups . likely a different research field entirely";
         return false;
@@ -17152,6 +17324,10 @@ export function topicOverlapFilter(rawQuery, papers, dynLookup) {
     // rotation pin caught it the same day).
     const subjectSigs = new Set(subjectSets.map((s) => setSig(s)));
     const furtherHit = hitIdx.some((i) => !subjectSigs.has(setSig(acceptSets[i])));
+    // Bridge facet survival, singleton accounting: see the
+    // grouped path above. Same two facet bar, same gate after.
+    if (bridgeMechanismTopic(rawQuery)
+        && bridgeMechanismFacets(p, rawQuery) >= 2) return true;
     if (hitCount < required && !(subjectHit && furtherHit)) {
       p._filteredReason = `Paper only shares ${hitCount} of the query's ${acceptSets.length} distinct core topic concepts (needs ${required}) . likely coincidental keyword overlap from a different research field`;
       return false;
@@ -18140,7 +18316,7 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
   // function returns null: the honest result is did not run,
   // never a self check.
   const synthesisModel = (opts && (opts.synthesisModel || opts.winnerModel)) || null;
-  const ledgerReserveUnits = Math.max(0, Math.floor(Number(opts && opts.ledgerReserveUnits) || 0));
+  let ledgerReserveUnits = Math.max(0, Math.floor(Number(opts && opts.ledgerReserveUnits) || 0));
   // An inventory handed in by the handler is authoritative
   // even when empty (2026-12-22, next4 lane D): rebuilding
   // here resurrected an uncited central claim as a one entry
@@ -18345,7 +18521,7 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
     );
     try {
       if (def.workers) {
-        if (ledger) ledger.spendBinding("factcheck", 1);
+        if (ledger) ledger.spendBinding("fact-check", 1);
         let timer = null;
         const out = await Promise.race([
           env.AI.run(def.model, { messages, max_tokens: 650 }),
@@ -18481,8 +18657,15 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
   // the primary validate model met the saturation signature,
   // then any tier the race seats left out, one at a time while
   // time and ledger remain.
+  // Rest order keeps eligible order past the gated fallback
+  // (2026-12-30, wave five Lane C, spicy specimen): openrouter
+  // jumped ahead of mistral and workers, so on a two unit
+  // ledger its 429 spent the last unit and the mistral rest
+  // tier met a spent ledger. The gated fallback still leads
+  // when the primary validate model met the saturation
+  // signature, because that is the one shape it exists for.
   const restOrder = [...restDefs].sort((a, b) =>
-    (a.gated ? 0 : a.tier === "openrouter" ? 1 : 2) - (b.gated ? 0 : b.tier === "openrouter" ? 1 : 2));
+    (a.gated ? 0 : 1) - (b.gated ? 0 : 1));
   const restEligible = restOrder.filter((def) =>
     !def.gated || orTierOutcome === "http-429" || orTierOutcome === "timeout");
   /* Rest tiers race together (2026-12-29, answers wave four
@@ -18495,8 +18678,20 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
    * a tight ledger keeps the sequential order and spends one
    * unit at a time. Losers abort as superseded, never as
    * failures, and a check that did not run still says so. */
+  /* Rest race funding prices the repair seat too (2026-12-30,
+   * wave five Lane C): the old test counted rest seats alone,
+   * so two units raced two rest tiers, the first spent down
+   * to the repair reserve, and the second met it as budget
+   * although its verdict was the last chance standing. A rest
+   * race now fires only when every seat and the repair seat
+   * stand after it. Tighter ledgers run the rest tiers in
+   * order below, where the repair unit yields only after a
+   * rest tier has failed and no verdict has landed. A rest
+   * tier that lands early still leaves the repair seat
+   * standing, because the sequence stops on its verdict.
+   */
   const restFunded = !ledger || typeof ledger.remaining !== "function"
-    || ledger.remaining() >= restEligible.length;
+    || ledger.remaining() >= restEligible.length + ledgerReserveUnits;
   if (restEligible.length > 1 && restFunded) {
     const restWinner = await new Promise((resolve) => {
       let inFlight = 0;
@@ -18536,6 +18731,13 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
     });
     if (restWinner) return finishFrom(restWinner);
   } else {
+    // No verdict landed in the race, so the repair seat
+    // yields to the rest tiers in order (same lane): a
+    // checked answer with no repair leg behind it beats an
+    // unchecked answer guarding a repair for a check that
+    // never ran. The sequence stops on the first verdict,
+    // so the seat survives whenever an early rest tier lands.
+    ledgerReserveUnits = 0;
     for (const def of restEligible) {
       const control = { controller: new AbortController(), superseded: false, finished: false, startedAt: Date.now(), abortWorkers: null };
       const result = await runTier(def, control);
@@ -22645,9 +22847,18 @@ export function applyIndictedClaimTreatment(answer, strippedRecords) {
  * still ships single. */
 export const SINGLE_SOURCE_SCOPE_LINE =
   "One retrieved study is the only source cited for this answer, and no second retrieved source addresses this question.";
-export function scopeSingleSourceAnswer(answer) {
+/* Deep shelf scope line (2026-12-30, Lane B, onion and eyes
+ * specimens): the line above claims no second retrieved
+ * source addresses the question. Over a shelf of 11 papers
+ * that claim is false, and it framed the whole answer as an
+ * admission. When the shelf holds more papers, the line
+ * says only what is true: one of them is cited. */
+export const DEEP_SHELF_SCOPE_LINE =
+  "Only one of the retrieved studies is cited for this answer, so it rests on that one study alone.";
+export function scopeSingleSourceAnswer(answer, opts = {}) {
   let text = String(answer || "");
-  const SCOPE_LINE = SINGLE_SOURCE_SCOPE_LINE;
+  const shelfCount = Math.floor(Number(opts && opts.shelfCount) || 0);
+  const SCOPE_LINE = shelfCount >= 2 ? DEEP_SHELF_SCOPE_LINE : SINGLE_SOURCE_SCOPE_LINE;
   const blocks = sectionizeAnswer(text);
   if (!blocks.length) return text;
   const FIELD_NOUN_RES = [
@@ -22693,17 +22904,19 @@ export function scopeSingleSourceAnswer(answer) {
  * confidence and gaps counted is the set that ships. */
 export const SINGLE_SOURCE_DISAGREEMENT_LINE =
   "With one cited source, there is no second retrieved finding for it to disagree with, so no disagreement can be shown.";
-export function reconcileSingleSourceScope(answer, citedCount) {
+export function reconcileSingleSourceScope(answer, citedCount, shelfCount = 0) {
   const text = String(answer || "");
   const n = Math.max(0, Math.floor(Number(citedCount) || 0));
   if (n === 1) {
-    return text.includes(SINGLE_SOURCE_SCOPE_LINE)
-      ? text : scopeSingleSourceAnswer(text);
+    return text.includes(SINGLE_SOURCE_SCOPE_LINE) || text.includes(DEEP_SHELF_SCOPE_LINE)
+      ? text : scopeSingleSourceAnswer(text, { shelfCount });
   }
   if (!text.includes(SINGLE_SOURCE_SCOPE_LINE) &&
+      !text.includes(DEEP_SHELF_SCOPE_LINE) &&
       !text.includes(SINGLE_SOURCE_DISAGREEMENT_LINE)) return text;
   return text
     .split(SINGLE_SOURCE_SCOPE_LINE).join("")
+    .split(DEEP_SHELF_SCOPE_LINE).join("")
     .split(SINGLE_SOURCE_DISAGREEMENT_LINE).join("")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n");
@@ -22715,12 +22928,21 @@ export function reconcileSingleSourceScope(answer, citedCount) {
  * shown count are removed; the sentence itself stands uncited,
  * and the downstream gates judge what remains. */
 export function restrictCitationsToShown(answer, shownCount) {
-  const cap = Number(shownCount) || 0;
-  if (cap <= 0) return { text: String(answer || ""), removed: [] };
+  /* Shown indices, not just a count (2026-12-30, Lane B):
+   * the shown set can skip a long paper, and the pinned rung
+   * shows its own papers, so eligibility is the set of shelf
+   * numbers some serving leg actually saw. A plain count
+   * still reads as the first papers, as before. */
+  const allowed = Array.isArray(shownCount) || shownCount instanceof Set
+    ? new Set([...shownCount].map((n) => Math.floor(Number(n) || 0)).filter((n) => n >= 1))
+    : null;
+  const cap = allowed ? 0 : (Number(shownCount) || 0);
+  if (!allowed && cap <= 0) return { text: String(answer || ""), removed: [] };
+  if (allowed && allowed.size === 0) return { text: String(answer || ""), removed: [] };
   const removed = [];
   const text = String(answer || "").replace(/\[(\d+)\]/g, (m, n) => {
     const idx = parseInt(n, 10);
-    if (idx > cap) { removed.push(idx); return ""; }
+    if (allowed ? !allowed.has(idx) : idx > cap) { removed.push(idx); return ""; }
     return m;
   }).replace(/ {2,}(?=[.,;:!?])/g, "").replace(/ {2,}/g, " ");
   return { text, removed };
@@ -27507,6 +27729,28 @@ export function factCheckCounts(factCheck) {
   };
 }
 
+/* factCheckCheckedClaimCount(factCheck): how many claims a
+ * check actually verdicted (2026-12-30, answers wave five
+ * Lane C, spicy and dosage specimens). The terms fallback
+ * counts names in factCheckCounts, because its panel states
+ * a name presence result in those fields, and the stage
+ * outcome then read that count as claim verdicts: both
+ * specimens shipped stage outcome ran with verdicts and
+ * stage ok true although every deep tier had failed and no
+ * claim was ever checked. Name presence is not a claim
+ * verdict, the same ledger separation factCheckSupport
+ * keeps. The stage outcome and its second derivation read
+ * this count, so a terms panel reads ran no countable and
+ * the record never certifies a check that did not land.
+ * Provenance keeps its traced total, its established
+ * denominator. */
+export function factCheckCheckedClaimCount(factCheck) {
+  if (!factCheck || typeof factCheck !== "object") return 0;
+  if (factCheckKind(factCheck) === "terms") return 0;
+  const counts = factCheckCounts(factCheck);
+  return counts ? counts.checked : 0;
+}
+
 /* factCheckOverallFromCounts(counts): the one overall rule
  * (2026-10-23, logic audit L5-14), shared by every site that
  * constructs an overall: the deep construction in the
@@ -31727,6 +31971,49 @@ export function distinctCitedCount(answer, maxIndex) {
   return seen.size;
 }
 
+/* COMPACT SHOWN PLAN (2026-12-30, answers wave five Lane B,
+ * eyes and toast specimens): the compact prompt walked the
+ * shelf in order and broke at the first paper whose complete
+ * abstract bust the remaining 4800 char budget. A long digest
+ * leading the shelf starved the shown set to one or two
+ * papers over shelves of 11 to 14, synthesis could only ever
+ * cite what it was shown, and the depth retry then reraced
+ * that same prompt asking for three citations it could not
+ * give. The plan caps each shown abstract, skips a paper
+ * that does not fit instead of breaking on it, and never
+ * shows fewer than three papers while the shelf holds three,
+ * shrinking the cap before it shrinks the count. Indices
+ * stay shelf numbers, so markers bind exactly as before. */
+export function compactShownPlan(papers) {
+  const list = (Array.isArray(papers) ? papers : [])
+    .map((p, i) => ({ p, idx: i + 1 }))
+    .filter((e) => e.p && String(e.p.title || "").trim());
+  if (list.length === 0) return { indices: [], shownCount: 0, abstractCap: 1400, abstractCaps: [] };
+  const budget = 4800;
+  const cost = (e, cap) => Math.min((usableAbstract(e.p) || "").length, cap)
+    + String(e.p.title || "").length + 120;
+  let abstractCap = 1400;
+  const indices = [];
+  let spent = 0;
+  for (const e of list) {
+    if (indices.length >= 4) break;
+    const c = cost(e, abstractCap);
+    if (indices.length > 0 && spent + c > budget) continue;
+    indices.push(e.idx);
+    spent += c;
+  }
+  if (indices.length < Math.min(3, list.length)) {
+    abstractCap = 1000;
+    indices.length = 0;
+    for (const e of list) {
+      if (indices.length >= Math.min(4, list.length)) break;
+      indices.push(e.idx);
+    }
+  }
+  indices.sort((a, b) => a - b);
+  return { indices, shownCount: indices.length, abstractCap, abstractCaps: indices.map(() => abstractCap) };
+}
+
 export function labelUncitedSources(sources, answer) {
   const cited = new Set();
   const re = /\[(\d+)\]/g;
@@ -33375,12 +33662,55 @@ export function buildCitationRetryMessages(messages) {
 export function pinnedShelfIndices(papers, query) {
   const list = Array.isArray(papers) ? papers : [];
   const out = [];
+  const usable = (paper) => paper && String(paper.title || "").trim()
+    && String(usableAbstract(paper) || paper.abstract || "").trim();
   for (let i = 0; i < list.length && out.length < 4; i++) {
     const paper = list[i];
-    if (!paper || !String(paper.title || "").trim()) continue;
-    if (!String(usableAbstract(paper) || paper.abstract || "").trim()) continue;
+    if (!usable(paper)) continue;
     if (query && bridgeMechanismOffClass(paper, query)) continue;
     out.push(i + 1);
+  }
+  /* Thin shelf pin fill (answers wave five Lane A, onion
+   * specimen): the sole finalList paper was the lachrymatory
+   * factor synthase crystal structure. Off class there is an
+   * ordering demotion, it does not lead once tearing papers
+   * seat, but the pin read it as exclusion, pinned indices
+   * came back empty, the early pinned race stood down with
+   * no pinned paper, and the late site required two papers,
+   * so no pinned repair ever fired on the one shelf shape
+   * that needed it. When fewer than two papers pin, a facet
+   * strong off class paper fills the pin: at least three
+   * bridge facets, or a title facet with two facets total.
+   * A weak off class paper, a market or digest title with
+   * one facet, still never pins. */
+  if (query && out.length < 2) {
+    for (let i = 0; i < list.length && out.length < 4; i++) {
+      const paper = list[i];
+      if (!usable(paper) || out.includes(i + 1)) continue;
+      if (!bridgeMechanismOffClass(paper, query)) continue;
+      const facets = bridgeMechanismFacets(paper, query);
+      const titleFacets = bridgeMechanismTitleFacets(paper, query);
+      if (facets >= 3 || (titleFacets >= 1 && facets >= 2)) out.push(i + 1);
+    }
+    out.sort((a, b) => a - b);
+  }
+  /* Second paper pinned (2026-12-30, Lane B, onion
+   * specimen): a shelf holding more papers pinned only one
+   * when the rest had no usable abstract, so the pinned rung
+   * built to recover a second source could only cite one.
+   * The fill pass pins title only papers, still on class,
+   * until two papers stand. A title only paper can be cited
+   * for what its title states, which is the compact prompt
+   * rule for the same shape. */
+  if (out.length < 2 && list.length >= 2) {
+    for (let i = 0; i < list.length && out.length < 2; i++) {
+      const paper = list[i];
+      if (!paper || !String(paper.title || "").trim()) continue;
+      if (out.includes(i + 1)) continue;
+      if (query && bridgeMechanismOffClass(paper, query)) continue;
+      out.push(i + 1);
+    }
+    out.sort((a, b) => a - b);
   }
   return out;
 }
@@ -33453,6 +33783,28 @@ export function buildPinnedSynthesisRetryMessages({ query = "", searchQuery = ""
   ];
 }
 
+/* DEPTH RETRY PROMPT (2026-12-30, Lane B, toast specimen):
+ * the citation depth retry reraced the compact prompt and
+ * appended cite at least three. When that prompt showed
+ * fewer papers than the target, the ask was impossible and
+ * the retry kept the one source draft. Shown under target,
+ * the retry races the pinned prompt instead, which pins up
+ * to four shelf papers by their shelf numbers and forces a
+ * second paper. Shown deep enough, the compact prompt and
+ * its target line stand exactly as before. */
+export function buildDepthRetryMessages({ compactMessages = [], shownCount = 0,
+  target = 3, query = "", searchQuery = "", papers = [] } = {}) {
+  const shown = Math.floor(Number(shownCount) || 0);
+  const want = Math.max(2, Math.floor(Number(target) || 3));
+  if (shown < want && Array.isArray(papers) && papers.length >= 2) {
+    return buildPinnedSynthesisRetryMessages({ query, searchQuery, papers });
+  }
+  const msgs = Array.isArray(compactMessages) ? compactMessages : [];
+  return msgs.map((m, i, arr) => i === arr.length - 1
+    ? { ...m, content: m.content + "\n\nCite at least " + want + " different sources inline for the answer's key claims, using the numbered sources above. Cite each source only for a claim that source itself supports." }
+    : m);
+}
+
 export function pinnedRetryAcceptable(answer, papers, pinnedIndices) {
   const pinned = new Set((Array.isArray(pinnedIndices) ? pinnedIndices : [])
     .map((n) => Math.floor(Number(n) || 0)).filter((n) => n >= 1));
@@ -33501,6 +33853,7 @@ export function admissionAnswerVerdict(answer, query) {
     return { admits: false, reason: "no strong admission" };
   }
   const body = text.replace(/one retrieved study is the only source cited[^.]*\./i, "")
+    .replace(/only one of the retrieved studies is cited[^.]*\./i, "")
     .replace(/i could not find one in the papers retrieved here\.[^.]*\./i, "");
   const taught = MECHANISM_TAUGHT_RE.test(body)
     && /\[\d+\]/.test(body)
@@ -33580,9 +33933,34 @@ export function doseSafetyLineFor(query, searchQuery = "") {
     || /\bsame amount\b/i.test(text);
   if (!doseShape) return "";
   return "Dose safety: report only the doses the papers in front of you studied, "
-    + "each with its citation, and say plainly where the papers do not cover "
-    + "this person or this age. Do not tell this person, or their child, how "
-    + "much to take, and do not turn a studied dose into a personal directive.";
+    + "each with its citation, and lead with the studied dose range in the "
+    + "population asked about, or in general adults where no population was "
+    + "named, with timing and the safety or adverse effects the papers report. "
+    + "A dose studied in one disease or condition, or in a prescribing audit, "
+    + "is not the general answer: name it only as that condition or audit, "
+    + "never as what someone in general takes. Say plainly where the papers "
+    + "do not cover this person or this age. Do not tell this person, or their "
+    + "child, how much to take, and do not turn a studied dose into a personal directive.";
+}
+
+/* DOSE SEARCH FORM (2026-12-30, answers wave five Lane D):
+ * a fresh dose ask searched its own words alone, how much
+ * melatonin should i take, and retrieval shelved whatever
+ * printed a number. The searched form names the dose range
+ * and safety literature, and adults where no population was
+ * named, because general adult is who the answer leads
+ * with. A named or carried population keeps its own term
+ * and gains no adult word. Words append, never substitute. */
+export function doseSearchForm(query, searchQuery, populationKey = "none") {
+  const form = String(searchQuery || query || "").trim();
+  if (!doseSafetyLineFor(query, form)) return form;
+  const lc = form.toLowerCase();
+  const extra = [];
+  if (!/\b(dose|dosage|milligrams?|mg|mcg)\b/.test(lc)) extra.push("dosage");
+  if ((!populationKey || populationKey === "none") && !lc.includes("adult")) extra.push("adults");
+  if (!lc.includes("dose range")) extra.push("dose range");
+  if (!lc.includes("safety")) extra.push("safety");
+  return extra.length ? form + " " + extra.join(" ") : form;
 }
 
 /* DOSE DEPTH RESCUE PLAN (answers wave three Lane D,
@@ -33614,7 +33992,7 @@ export function populationPromptLine(population, query = "", searchQuery = "") {
     : " ";
   if (key === "none") {
     return "Population: no population was named, so this is a general ask. "
-      + "Lead with adult and general papers. Do not lead with a child specific paper or present a child regimen as the answer. "
+      + "Lead with general adult dose range papers first, then general papers. Do not lead with a child specific paper, a children audit, or a trial in one disease or condition, and do not present a child regimen or a condition specific dose as the general answer. "
       + "Where the papers in front of you cover a dose only in children, say plainly that they do not cover a general adult dose and that point cannot be checked from these papers."
       + mechanism;
   }
@@ -33640,11 +34018,18 @@ export function populationPromptLine(population, query = "", searchQuery = "") {
  * only at two cited sources. A failed rescue keeps the
  * honest single source answer and its scope line. */
 export function claimDepthRescuePlan({ citedCount = 0, evidenceCount = 0,
-  pinnedAttempted = false } = {}) {
+  pinnedAttempted = false, checkerDropped = false } = {}) {
   const base = { fire: false, acceptMin: 2, reason: null };
   if (Math.floor(Number(citedCount) || 0) !== 1) return { ...base, reason: "cited count is not one" };
   if (Math.floor(Number(evidenceCount) || 0) < 2) return { ...base, reason: "no second paper on the shelf" };
-  if (pinnedAttempted) return { ...base, reason: "pinned rung already fired" };
+  /* Checker cut second chance (2026-12-30, Lane B, hiccups
+   * specimen): pinned fired before the checker, the checker
+   * then cut the answer to one cited source, and this rescue
+   * stood down because pinned had fired, over a shelf of
+   * eleven. A checker cut to one is a new defect the earlier
+   * pinned race never saw, so it earns one more pinned race.
+   * Without the cut, the earlier attempt still stands. */
+  if (pinnedAttempted && !checkerDropped) return { ...base, reason: "pinned rung already fired" };
   return { fire: true, acceptMin: 2, reason: "answer cited one over a deeper shelf after the claim check" };
 }
 
@@ -33737,8 +34122,25 @@ const THIN_SHELF_RESCUE_QUERIES = {
   "sky blue": "why sky blue rayleigh scattering sunlight air molecules",
   "popcorn pop": "popcorn pericarp rupture steam pressure starch expansion",
   "spicy nose": "capsaicin trigeminal gustatory rhinitis nasal secretion",
-  "toast brown": "bread crust browning maillard reaction amino acids sugars heat",
+  "legs shake workout": "muscle fatigue tremor motor unit recruitment force steadiness",
+  "toast brown": "maillard reaction bread crust browning melanoidin",
+  "eyes water wind": "reflex tearing corneal trigeminal tear evaporation wind air currents ocular desiccation",
 };
+
+/* THIN SHELF RESCUE PRICING (answers wave five Lane A, eyes
+ * specimen): the rescue priced all three sources or none.
+ * Eyes had mechanism shelf under two, cascade yield already
+ * spent by the foundational lane, headroom under three, so
+ * the one rung speaking mechanism words skipped whole with
+ * no subrequest room. A rescue that can fund one source
+ * runs one source, Europe PMC first. Zero headroom still
+ * runs none, and the answer reserve stays untouched. */
+export function thinShelfRescueSourceCount(headroom) {
+  if (headroom === null || headroom === undefined) return 3;
+  const h = Math.floor(Number(headroom));
+  if (!Number.isFinite(h)) return 3;
+  return Math.max(0, Math.min(3, h));
+}
 export function thinShelfRescuePlan({ query = "", citableCount = 0,
   gatheredCount = 0, shelfCount = 0, mechanismPapers = null,
   dynLookup = null } = {}) {
@@ -34052,6 +34454,17 @@ export function scoreAnswerQuality(answer, query, opts = {}) {
       if (binding.rate !== null) {
         score += binding.rate * 30 + (binding.centralSurvives ? 5 : 0);
       }
+      /* Citation depth term (2026-12-30, Lane B, ears
+       * specimen): binding rate alone rewards a draft that
+       * hugs one abstract, so a one source draft scored at
+       * the ceiling and beat deeper drafts in the race.
+       * Distinct cited sources earn up to the depth floor,
+       * and one cited source over a deeper shelf pays. */
+      const distinctCited = distinctCitedCount(answer, papers.length);
+      if (papers.length >= 2) {
+        score += Math.min(3, distinctCited) * 4;
+        if (distinctCited === 1) score -= 8;
+      }
     } catch { /* a binding failure scores as no checked support */ }
   } else {
     const substantive = String(answer).split(/(?<=[.!?])\s+/).filter((s) => s.trim().length >= 25);
@@ -34191,6 +34604,18 @@ export async function raceBest(calls, query, graceMs = 1500, maxFinishers = 3, o
     }
     return true;
   };
+  /* Shallow cited finisher (2026-12-30, Lane B, hiccups
+   * specimen): a draft citing one paper over a deeper shelf
+   * counted as cited, started the short grace, and closed
+   * the race ahead of a deeper draft seconds behind it. It
+   * now holds the race open on the uncited window, the same
+   * bounded wait, and only deeper finishers count toward
+   * the early close. */
+  const deepCited = (r) => {
+    if (!carriesCitations(r)) return false;
+    if (!opts.papers || opts.papers.length < 2) return true;
+    return distinctCitedCount(String((r && r.answer) || ""), opts.papers.length) >= 2;
+  };
   // LLM-AS-JUDGE (2026-10-07): when the top two heuristic scores are within
   // JUDGE_MARGIN points, the heuristic can't reliably tell them apart . a
   // cheap judge model breaks the tie. opts.judge is an async
@@ -34251,6 +34676,23 @@ export async function raceBest(calls, query, graceMs = 1500, maxFinishers = 3, o
           } catch { entry.bindingPasses = false; entry.bindingRate = null; }
         }
         const eligible = scored.filter((e) => e.bindingPasses);
+        /* Deep draft eligibility (2026-12-30, Lane B): a
+         * draft citing two papers with one paraphrased claim
+         * missing the binding bar was excluded outright, so
+         * the one source draft that hugged its abstract won
+         * by eligibility, not quality. A deeper draft whose
+         * binding rate still holds half its claims stays in
+         * the pool and wins or loses on score. The strips
+         * downstream still remove any marker that does not
+         * bind, so nothing unbound ships on this. */
+        if (opts.papers.length >= 2) {
+          for (const entry of scored) {
+            if (eligible.includes(entry)) continue;
+            const distinct = distinctCitedCount(
+              String((entry.s && entry.s.answer) || ""), opts.papers.length);
+            if (distinct >= 2 && (entry.bindingRate || 0) >= 0.5) eligible.push(entry);
+          }
+        }
         if (eligible.length > 0) {
           scored.length = 0;
           scored.push(...eligible);
@@ -34299,7 +34741,7 @@ export async function raceBest(calls, query, graceMs = 1500, maxFinishers = 3, o
       // must not close the race ahead of a cited leg still in
       // flight. Cited finishers keep the early close.
       else if (evidenceMode
-        ? successes.filter(carriesCitations).length >= maxFinishers
+        ? successes.filter(deepCited).length >= maxFinishers
         : successes.length >= maxFinishers) finish();
     };
 
@@ -34307,8 +34749,12 @@ export async function raceBest(calls, query, graceMs = 1500, maxFinishers = 3, o
       if (settled) return;
       successes.push(r);
       if (!graceTimer) {
-        if (!evidenceMode || carriesCitations(r)) {
+        if (!evidenceMode || deepCited(r)) {
           graceTimer = setTimeout(finish, Math.max(0, graceMs));
+        } else if (carriesCitations(r)) {
+          // Shallow cited first finisher: hold for a deeper
+          // draft on the same bounded window (see deepCited).
+          graceTimer = setTimeout(finish, Math.max(0, graceMs, UNCITED_GRACE_MS));
         } else if (!opts.requireCitations) {
           // First finisher is uncited: hold the race open for
           // the longer uncited window (see UNCITED_GRACE_MS).
@@ -40201,22 +40647,32 @@ async function gatherPapersBody(rawQuery, opts) {
         diag.plainLanguageRescue = { query: plainQ, skipped: "retrieval budget spent", trigger: thinPlan.reason };
       } else {
         const headroomNow = retrievalHeadroomOf(ledger);
-        const pricedFirstCalls = 3;
-        const yieldPlain = (headroomNow !== null && headroomNow >= pricedFirstCalls)
+        /* Partial rescue pricing (wave five Lane A, eyes
+         * specimen): headroom under three with the cascade
+         * yield already spent skipped the rescue whole.
+         * The sources headroom funds now run, Europe PMC
+         * first. The yield still arms only at zero funded
+         * sources, bounded by its ceiling. */
+        const pricedFirstCalls = thinShelfRescueSourceCount(headroomNow);
+        const yieldPlain = pricedFirstCalls > 0
           ? false
           : beginCascadeYield(
               gatheredOut.papers.length, SUBREQUEST_CONCEPT_QUERY_COST, true);
-        if (!yieldPlain && !roomOrTrim("plain-language-rescue", pricedFirstCalls)) {
+        const rescueSourceCount = yieldPlain ? 3 : pricedFirstCalls;
+        if (!yieldPlain && (rescueSourceCount < 1
+            || !roomOrTrim("plain-language-rescue", rescueSourceCount))) {
           diag.plainLanguageRescue = { query: plainQ, skipped: "no subrequest room", yieldArmed: false, trigger: thinPlan.reason };
         } else {
           try {
             if (yieldPlain) diag.cascadeYield = "plain-language-rescue";
-            const plainResults = await _settle([
-              europePMC(plainQ, 12, ledger),
-              openAlex(plainQ, 12, openAlexKey, ledger),
-              semanticScholar(plainQ, 10, s2Key, ledger),
-            ]);
-            stampLegPapers(plainResults, ["europePMC", "openAlex", "semanticScholar"]);
+            const rescueLegs = [
+              () => europePMC(plainQ, 12, ledger),
+              () => openAlex(plainQ, 12, openAlexKey, ledger),
+              () => semanticScholar(plainQ, 10, s2Key, ledger),
+            ].slice(0, rescueSourceCount);
+            const plainResults = await _settle(rescueLegs.map((fire) => fire()));
+            stampLegPapers(plainResults,
+              ["europePMC", "openAlex", "semanticScholar"].slice(0, rescueSourceCount));
             results = results.concat(plainResults);
             diag.plainLanguageRescue = { query: plainQ, count: legCount(plainResults), yieldArmed: yieldPlain, trigger: thinPlan.reason, mechanismBefore: thinPlan.mechanismPapers };
             endCascadeYield(yieldPlain);
@@ -42349,16 +42805,22 @@ async function runSearchPipeline(pctx) {
     const populationConstraint = (populationRead.source === "thread" && !threadContext.dependent)
       ? { key: "none", terms: [], label: "no population named", source: "none" }
       : populationRead;
-    if (resolvedSearchQuery && (threadContext.dependent || populationConstraint.key !== "none")) {
+    if (resolvedSearchQuery && (threadContext.dependent || populationConstraint.key !== "none"
+        || /\b(how much|how many|what dose|what amount|dosage|milligrams?|mg|mcg)\b/i.test(query))) {
       const form = resolvedSearchQuery.toLowerCase();
       const extra = [];
       if (populationConstraint.key !== "none"
           && !populationConstraint.terms.some((term) => form.includes(term.split(" ")[0]))) {
         extra.push(populationConstraint.terms[0]);
       }
-      if (/\b(how much|how many|what dose|what amount|dosage|milligrams?|mg|mcg)\b/i.test(query)
-          && !/\b(dose|dosage|milligrams?|mg|mcg)\b/i.test(form)) {
-        extra.push("dosage");
+      if (/\b(how much|how many|what dose|what amount|dosage|milligrams?|mg|mcg)\b/i.test(query)) {
+        if (!/\b(dose|dosage|milligrams?|mg|mcg)\b/i.test(form)) extra.push("dosage");
+        /* Wave five Lane D: dosage alone gathered a disease
+         * trial and a children audit. Dose retrieval names
+         * the adult range and safety literature. */
+        if (populationConstraint.key === "none" && !form.includes("adult")) extra.push("adults");
+        if (!form.includes("dose range")) extra.push("dose range");
+        if (!form.includes("safety")) extra.push("safety");
       }
       if (extra.length) resolvedSearchQuery = resolvedSearchQuery + " " + extra.join(" ");
     }
@@ -42506,6 +42968,7 @@ async function runSearchPipeline(pctx) {
       // the programmatic passes below judged the anchored shelf
       // against the fragment and emptied it (2026-11-15, follow up
       // trace lane).
+      deepQuery = doseSearchForm(query, deepQuery, populationConstraint.key);
       searchQuery = deepQuery;
 
       if (followupDiag) {
@@ -42682,6 +43145,8 @@ async function runSearchPipeline(pctx) {
       // previous question's analyzed topic terms) is the follow up
       // search form on this path, and the deep follow up branch
       // builds the same form through followupSearchForm.
+      searchQuery = doseSearchForm(query, searchQuery, populationConstraint.key);
+      if (followupDiag) followupDiag.searchQuery = searchQuery;
       // Launch LLM query generation IN PARALLEL with mechanical search.
       // Zero extra latency . if mechanical search finds enough papers, we
       // discard the LLM queries. If it doesn't, they're already ready.
@@ -43809,7 +44274,9 @@ async function runSearchPipeline(pctx) {
        * population tail on a dose or explicit population ask. */
       evidencePapers = orderShelfForPopulation(evidencePapers, papers,
         populationConstraint.key,
-        { pullIn: populationConstraint.key !== "none" || !!doseSafetyLineFor(query, searchQuery) });
+        { pullIn: populationConstraint.key !== "none" || !!doseSafetyLineFor(query, searchQuery),
+          dose: !!doseSafetyLineFor(query, searchQuery),
+          queryText: query + " " + searchQuery });
     } else if (citablePapers.length > 0) {
       // CITATION SELECTION (2026-10-14, fourth panel): the slice
       // is taken from the citable pool ordered by concept group
@@ -43856,7 +44323,9 @@ async function runSearchPipeline(pctx) {
        * population ask. */
       evidencePapers = orderShelfForPopulation(evidencePapers, citedPool,
         populationConstraint.key,
-        { pullIn: populationConstraint.key !== "none" || !!doseSafetyLineFor(query, searchQuery) });
+        { pullIn: populationConstraint.key !== "none" || !!doseSafetyLineFor(query, searchQuery),
+          dose: !!doseSafetyLineFor(query, searchQuery),
+          queryText: query + " " + searchQuery });
     } else {
       evidencePapers = [];
     }
@@ -44073,7 +44542,7 @@ async function runSearchPipeline(pctx) {
     if (evidencePapers.length > 0 && prepLeftMs >= 1200) {
       try {
         ledger.setStage("retraction");
-        const retractionRound = await flagRetractions(evidencePapers, 8, ledger);
+        const retractionRound = await flagRetractions(evidencePapers, 8, ledger, { factCheckOn: !!settings.factCheck });
         // A round the budget cut (either cap) is a trim of the
         // validation block, recorded on its stage record below.
         if (retractionRound && retractionRound.checked < retractionRound.offered) {
@@ -45054,6 +45523,8 @@ async function runSearchPipeline(pctx) {
     // tail it never saw, and citation eligibility below is
     // restricted to exactly this set.
     let compactShownCount = 0;
+    let compactShownIndices = [];
+    let compactAbstractCap = 1400;
     if (useEvidence) {
       /* PROMPT SIZE (2026-12-29, answers wave four Lane B): five
        * complete abstracts at a 7000 char budget under a 16000
@@ -45063,22 +45534,26 @@ async function runSearchPipeline(pctx) {
        * Four papers whole at 4800 chars still carries multiple
        * sources past the depth floor, and the pinned prompt
        * behind it is smaller again. */
-      let budget = 4800;
-      for (const p of evidencePapers) {
-        if (compactShownCount >= 4) break;
-        const cost = (usableAbstract(p) || "").length + String(p.title || "").length + 120;
-        if (compactShownCount > 0 && cost > budget) break;
-        budget -= cost;
-        compactShownCount++;
+      const shownPlan = compactShownPlan(evidencePapers);
+      compactShownCount = shownPlan.shownCount;
+      compactShownIndices = shownPlan.indices;
+      compactAbstractCap = shownPlan.abstractCap;
+      if (compactShownCount === 0 && evidencePapers.length > 0) {
+        compactShownCount = 1;
+        compactShownIndices = [1];
       }
-      if (compactShownCount === 0 && evidencePapers.length > 0) compactShownCount = 1;
     }
     const compactMessages = (() => {
       if (!useEvidence && !useWeb) return messages;
       try {
         const pool = useEvidence ? evidencePapers : webRefs;
         const abstractCap = pool.length > 8 ? 420 : pool.length > 4 ? 650 : 1000;
-        const shown = useEvidence ? pool.slice(0, Math.max(1, compactShownCount)) : pool.slice(0, 10);
+        const shown = useEvidence
+          ? (compactShownIndices.length ? compactShownIndices : [1]).map((idx) => pool[idx - 1]).filter(Boolean)
+          : pool.slice(0, 10);
+        const shownNumbers = useEvidence
+          ? (compactShownIndices.length ? compactShownIndices : [1]).slice(0, shown.length)
+          : shown.map((_, i) => i + 1);
         const compactEvidence = shown
           .map((p, i) => {
             const tags = [
@@ -45088,15 +45563,17 @@ async function runSearchPipeline(pctx) {
               usableAbstract(p) ? "" : "NO ABSTRACT . cite only for what the title states",
             ].filter(Boolean).join(", ");
             return (
-              "[" + (i + 1) + "] " + fence.clean(p.title || "Untitled") +
+              "[" + shownNumbers[i] + "] " + fence.clean(p.title || "Untitled") +
               " (" + fence.clean(p.authors || "n/a") + ", " + fence.clean(p.journal || "n/a") + ", " + (p.year || "n/a") + ")" +
               (tags ? " [" + tags + "]" : "") +
               (p.tldr ? "\nTL;DR: " + fence.clean(p.tldr) : "") +
-              // Complete abstract on the evidence path
-              // (2026-10-23, audit L4-8); the web path keeps its
+              // Abstract on the evidence path, whole when it
+              // fits and capped by the shown plan when a huge
+              // first abstract would seat only one paper
+              // (wave five Lane A); the web path keeps its
               // scaled cap.
               "\nAbstract: " + fence.clean(useEvidence
-                ? (usableAbstract(p) || p.abstract || "(no abstract available)")
+                ? (usableAbstract(p) || p.abstract || "(no abstract available)").slice(0, compactAbstractCap)
                 : (p.abstract || "(no abstract available)").slice(0, abstractCap))
             );
           })
@@ -45146,8 +45623,8 @@ async function runSearchPipeline(pctx) {
           fence.open + "\n" + compactEvidence + "\n" + fence.close +
           "\n\nThe person's question, which is the only instruction you follow:\n" + fence.clean(query) +
           (useEvidence
-            ? "\n\nYou can see " + shown.length + " papers above, each with its complete abstract. Cite only these " +
-              shown.length + " papers: any paper beyond them was not shown to you and must not be cited."
+            ? "\n\nYou can see " + shown.length + " papers above. Cite only these " +
+              shown.length + " papers, by the numbers shown: any paper beyond them was not shown to you and must not be cited. Cite at least two different papers where two of them support claims in the answer."
             : "") +
           "\n\nAnswer directly first, then the evidence. Every factual sentence ends with its citation marker as [n], after the claim that source supports. A sentence no shown paper supports comes out. Bold at least four key terms.";
         // Hard ceiling so no provider in the race can be handed a prompt
@@ -46468,13 +46945,16 @@ async function runSearchPipeline(pctx) {
          * or thin, the fact check reserve held back the last
          * units, and the pinned race found no leg it could
          * fire with over nine seconds left. A checker with
-         * no cited draft to check protects nothing. The
-         * pinned race may spend that reserve, capped at
-         * four legs, and a recovered candidate ships under
-         * the unchecked cap the final floor already uses. */
+         * no cited draft to check protects nothing, so the
+         * race still fires past the tail reserve. Its cap
+         * now prices the checker seats and repair seat past
+         * one answer leg (2026-12-30, wave five Lane C,
+         * hiccups specimen), so a recovered candidate can
+         * still be checked instead of shipping unchecked
+         * because its own race spent the seats. */
         const r = await plannedRetryRace(msgs, Math.min(maxTokens, 900), 12000, "pinned", [],
           plan.closeMs, { requireCitations: true, freshLegs: true, pinnedShelf: true,
-            legCap: legCap == null ? 4 : legCap, spendTailReserve: true });
+            legCap: legCap == null ? pinnedSynthesisLegCap(ledger.remaining(), !!(settings && settings.factCheck)) : legCap, spendTailReserve: true });
         if (!r || typeof r.answer !== "string") {
           return { text: null, attempted: true, reason: r === "closed" ? "race closed" : "no leg could fire" };
         }
@@ -46857,7 +47337,7 @@ async function runSearchPipeline(pctx) {
         // 429 away from being no wave at all.
         ...compatLegDescriptors(1, "w1", compactMessages, maxTokens, wave1Timeout, w1Abort.signal),
         ...(cfBound ? CF_WAVE1.map((m) => ({ label: m, bucket: "workers-ai", fetchCost: 1, wave: 1, fire: () => callCF(m, compactMessages, maxTokens, cfLegTimeoutMs(m, wave1Timeout)) })) : []),
-      ]);
+      ], { reserveRepairSeat: true });
       try {
         // raceBest (not Promise.any): wait for the first success, then give
         // other legs a short grace window so a slower-but-better model can
@@ -46987,7 +47467,7 @@ async function runSearchPipeline(pctx) {
         ...compatLegDescriptors(2, "w2", wave2Messages, maxTokens, wave2Timeout, w2Abort.signal),
         ...(cfBound ? CF_WAVE2.map((m) => ({ label: m, bucket: "workers-ai", fetchCost: 1, wave: 2, fire: () => callCF(m, wave2Messages, maxTokens, wave2Timeout) })) : []),
         ...(token ? OR_WAVE2.map((m) => ({ label: m, bucket: "openrouter", fetchCost: 1, wave: 2, fire: () => callOR(m, wave2Messages, maxTokens, wave2Timeout, w2Abort.signal) })) : []),
-      ]);
+      ], { reserveRepairSeat: true });
       if (wave2Calls.length > 0) {
         try {
           // raceBest with a tighter grace (wave 2 runs on a thinner budget).
@@ -47028,16 +47508,14 @@ async function runSearchPipeline(pctx) {
      * and binding, one on a one paper shelf. If it stands down
      * for time the late overrun site below still gets its
      * reading; if it fires and fails, later rungs do not
-     * refire it. On a roomy ledger the cap keeps the checker
-     * seats standing. On a tight ledger this race is the
-     * answer chance itself, so it may spend down to zero and
-     * ship unchecked rather than assemble. */
+     * refire it. The cap keeps the checker seats and the
+     * repair seat standing past one answer leg (2026-12-30,
+     * wave five Lane C): hiccups and melatonin both won here
+     * and reached the checker with zero and two units. */
     if (!aiOK && wavesAllowed && !budgetDenied && !skipWavesForDefinition
         && useEvidence && evidencePapers.length >= 1 && !pinnedRescueAttempted) {
-      const earlyPinnedRemaining = ledger.remaining();
-      const earlyPinnedLegCap = earlyPinnedRemaining <= 4
-        ? Math.max(1, earlyPinnedRemaining)
-        : Math.min(4, earlyPinnedRemaining - FACT_CHECK_SUBREQUEST_RESERVE);
+      const earlyPinnedLegCap = pinnedSynthesisLegCap(
+        ledger.remaining(), !!(settings && settings.factCheck));
       const earlyPinned = await runPinnedSynthesisRetry(msLeft(), earlyPinnedLegCap);
       if (earlyPinned.attempted) pinnedRescueAttempted = true;
       if (earlyPinned.text) {
@@ -47113,18 +47591,22 @@ async function runSearchPipeline(pctx) {
         // abstracts (2026-10-23, audit L4-8): this tier used to
         // slice abstracts at 280 characters, the most sliced
         // view of all, while its citations counted the same.
-        const shownCount = useEvidence ? Math.max(1, compactShownCount) : 5;
-        const compact = pool
-          .slice(0, shownCount)
+        const shownIdx = useEvidence
+          ? (compactShownIndices.length ? compactShownIndices : [1])
+          : [1, 2, 3, 4, 5];
+        const shownCount = shownIdx.length;
+        const compact = shownIdx
+          .map((idx) => ({ p: pool[idx - 1], idx }))
+          .filter((e) => e.p)
           .map(
-            (p, i) =>
-              "[" + (i + 1) + "] " + p.title + " (" + (p.journal || "n/a") + ", " + (p.year || "n/a") + ")\n" +
-              "Abstract: " + (useEvidence ? (usableAbstract(p) || p.abstract || "") : (p.abstract || "").slice(0, 280))
+            (e) =>
+              "[" + e.idx + "] " + e.p.title + " (" + (e.p.journal || "n/a") + ", " + (e.p.year || "n/a") + ")\n" +
+              "Abstract: " + (useEvidence ? (usableAbstract(e.p) || e.p.abstract || "").slice(0, compactAbstractCap) : (e.p.abstract || "").slice(0, 280))
           )
           .join("\n\n");
         return "Sources:\n\n" + briefBlock + compact +
           (useEvidence
-            ? "\n\nYou can see " + shownCount + " papers above, each with its complete abstract. Cite only these " + shownCount + " papers."
+            ? "\n\nYou can see " + shownCount + " papers above. Cite only these " + shownCount + " papers, by the numbers shown, and cite at least two different papers where two support the answer."
             : "") +
           "\n\n---\nQuestion: " + query;
       })();
@@ -47527,8 +48009,14 @@ async function runSearchPipeline(pctx) {
     // answer and still runs every quality and citation pass
     // below. A loss leaves the assembled tier as the last
     // honest resort, labeled as assembled.
+    /* One paper shelf late pin (wave five Lane A, onion
+     * specimen): this site required two papers while the
+     * early site stood down on an empty pin, so a one paper
+     * finalList never got a pinned repair at any site. The
+     * plan already prices a one paper pin and acceptance
+     * still needs its citation to bind. */
     if (!aiOK && wavesAllowed && !budgetDenied && !skipWavesForDefinition
-        && useEvidence && evidencePapers.length >= 2 && !pinnedRescueAttempted) {
+        && useEvidence && evidencePapers.length >= 1 && !pinnedRescueAttempted) {
       const pinnedWindowMs = requestDeadline + DELAYED_RESCUE_OVERRUN_MS - Date.now();
       const pinnedResult = await runPinnedSynthesisRetry(pinnedWindowMs);
       if (pinnedResult.attempted) pinnedRescueAttempted = true;
@@ -47575,7 +48063,7 @@ async function runSearchPipeline(pctx) {
     // answer package suite caught it). Accounting yields to
     // correctness: fire only when at least 2 survive the block.
     if (aiOK && llmBudget && llmBudget.ok
-        && postWinnerAccountingAffordable(ledger.remaining(), !!settings.factCheck)) {
+        && postWinnerAccountingAffordable(ledger.remaining(), !!settings.factCheck, { reserveRepairSeat: true })) {
       try {
         const winLeg = aiAttempts.find((a) => a && typeof a.wave === "number" && a.ok === true && typeof a.model === "string");
         const completionChars = typeof answer === "string" ? answer.length : 0;
@@ -47848,7 +48336,7 @@ async function runSearchPipeline(pctx) {
           // with a 12s cap like the quality retry above.
           // WAVE TEN (item 15): planned retry race, as above.
           try {
-            const r = await plannedRetryRace(retryMsgs2, maxTokens, 12000, "citation", [], closeMs, { requireCitations: true, freshLegs: true });
+            const r = await plannedRetryRace(retryMsgs2, maxTokens, 12000, "citation", [], closeMs, { requireCitations: true, freshLegs: true, reserveRepairSeat: true });
             const cleaned = r && typeof r.answer === "string" ? postProcessAnswer(r.answer) : "";
             // Accepted only when it fixed the defect: real citations
             // to the shelf. A longer uncited draft is not an upgrade.
@@ -47970,7 +48458,11 @@ async function runSearchPipeline(pctx) {
       // cites a paper no leg ever saw in full. Those markers go.
       try {
         if (useEvidence && compactShownCount > 0) {
-          const restricted = restrictCitationsToShown(answer, compactShownCount);
+          const shownEligible = new Set(compactShownIndices);
+          try {
+            for (const idx of pinnedShelfIndices(evidencePapers, judgingQuery)) shownEligible.add(idx);
+          } catch { /* compact shown set stands */ }
+          const restricted = restrictCitationsToShown(answer, [...shownEligible]);
           if (restricted.removed.length > 0) answer = restricted.text;
         }
       } catch { /* a mechanical pass must never break the answer */ }
@@ -48156,11 +48648,15 @@ async function runSearchPipeline(pctx) {
           } else {
             const winnerEntry = [...aiAttempts].reverse().find((a) => a && a.ok && typeof a.model === "string");
             const winnerLabel = winnerEntry ? winnerEntry.model : null;
-            const retryMsgs = (compactMessages || messages).map((m, i, arr) => i === arr.length - 1
-              ? { ...m, content: m.content + "\n\nCite at least " + depthPlan.target + " different sources inline for the answer's key claims, using the numbered sources above. Cite each source only for a claim that source itself supports." }
-              : m);
+            const retryMsgs = buildDepthRetryMessages({
+              compactMessages: compactMessages || messages,
+              shownCount: compactShownCount,
+              target: depthPlan.target,
+              query, searchQuery: judgingQuery, papers: evidencePapers,
+            });
+            if (compactShownCount < depthPlan.target) formattingRelaxed = true;
             minSupportOutcome.retried = true;
-            const r = await plannedRetryRace(retryMsgs, maxTokens, 12000, "depth", winnerLabel ? [winnerLabel] : [], depthPlan.closeMs, { requireCitations: true, freshLegs: true, legCap: depthPlan.legCap });
+            const r = await plannedRetryRace(retryMsgs, maxTokens, 12000, "depth", winnerLabel ? [winnerLabel] : [], depthPlan.closeMs, { requireCitations: true, freshLegs: true, legCap: depthPlan.legCap, reserveRepairSeat: true });
             if (r && typeof r.answer === "string") {
               minSupportOutcome.retryModel = r.model || null;
               let candidate = postProcessAnswer(r.answer);
@@ -48274,7 +48770,7 @@ async function runSearchPipeline(pctx) {
     // mechanically, and the outcome record says so.
     try {
       if (aiOK && useEvidence && distinctCitedCount(answer, evidencePapers.length) === 1) {
-        answer = scopeSingleSourceAnswer(answer);
+        answer = scopeSingleSourceAnswer(answer, { shelfCount: evidencePapers.length });
         if (minSupportOutcome) minSupportOutcome.scopedBody = true;
         else minSupportOutcome = { singleSource: true, scopedBody: true };
       }
@@ -48728,6 +49224,8 @@ async function runSearchPipeline(pctx) {
     const factCheckT0 = Date.now();
     let factCheckAttempted = false;
     let factCheckBudgetSkipped = false;
+    const citedBeforeChecker = (aiOK && useEvidence)
+      ? distinctCitedCount(answer, evidencePapers.length) : 0;
     // WAVE THIRTEEN (2026-10-14, brief item 3): the claim
     // check's trace and its named non attempt causes. The trace
     // collects every tier attempt deepFactCheck makes (and,
@@ -49195,7 +49693,7 @@ async function runSearchPipeline(pctx) {
       // or the light terms tier ran), which separates
       // tiers-failed from ran-no-countable below.
       const factCheckStageCountable = factCheckResult
-        ? (factCheckCounts(factCheckResult) || { checked: 0 }).checked
+        ? factCheckCheckedClaimCount(factCheckResult)
         : 0;
       const factCheckStageRanCheck = factCheckStageProducedResult ||
         factCheckTrace.some((t) => t && (t.outcome === "ok" || t.outcome === "nothing-to-verify"));
@@ -49505,7 +50003,7 @@ async function runSearchPipeline(pctx) {
             budgetSkipped: factCheckBudgetSkipped,
             attempted: factCheckAttempted || factCheckActuallyChecked(factCheckResult),
             ranCheck: secondRanCheck,
-            countable: (factCheckCounts(factCheckResult) || { checked: 0 }).checked,
+            countable: factCheckCheckedClaimCount(factCheckResult),
             tiersAllFailed: factCheckTraceAllFailed(factCheckTrace),
           }),
         };
@@ -49666,7 +50164,7 @@ async function runSearchPipeline(pctx) {
         } catch { /* the record amendment is best effort */ }
         try {
           if (distinctCitedCount(answer, evidencePapers.length) === 1) {
-            answer = scopeSingleSourceAnswer(answer);
+            answer = scopeSingleSourceAnswer(answer, { shelfCount: evidencePapers.length });
           }
         } catch { /* scoping must never break the answer */ }
       } else {
@@ -49693,6 +50191,7 @@ async function runSearchPipeline(pctx) {
           citedCount: distinctCitedCount(answer, evidencePapers.length),
           evidenceCount: evidencePapers.length,
           pinnedAttempted: pinnedRescueAttempted,
+          checkerDropped: factCheckAttempted && citedBeforeChecker >= 2,
         });
         if (dosePlan.fire) {
           const doseRescue = await runPinnedSynthesisRetry(msLeft());
@@ -50599,7 +51098,7 @@ async function runSearchPipeline(pctx) {
       if (aiOK && useEvidence) {
         const finalCitedCount = labelUncitedSources(sourceList, answer)
           .filter((x) => x && !x.uncited).length;
-        answer = reconcileSingleSourceScope(answer, finalCitedCount);
+        answer = reconcileSingleSourceScope(answer, finalCitedCount, evidencePapers.length);
         if (minSupportOutcome) {
           minSupportOutcome.singleSource = finalCitedCount === 1;
           minSupportOutcome.scopedBody = finalCitedCount === 1;

@@ -65,6 +65,7 @@ const ANGLE = new Set([
   "younger", "age", "ages", "best", "better", "worse", "worst", "worth",
   "effective", "effectiveness", "start", "starts", "stop", "stops",
   "normal", "typical", "usual", "recommended", "enough",
+  "regular", "else", "general", "generally",
   "lasting", "last", "lasts", "tolerance", "mechanism", "compared",
   "versus", "alternative", "alternatives", "interaction", "interactions",
   "combined", "alone", "together", "food", "empty", "stomach",
@@ -238,7 +239,19 @@ export function populationInText(text) {
   return null;
 }
 
+/* An explicit return to the general case resets a carried
+ * population (answers wave five Lane D): back to regular
+ * people after a kids thread is a general ask again, and
+ * shelving it as children would borrow the wrong dose in
+ * the other direction. Someone alone still resets nothing,
+ * because a dose fragment after a kids turn is about kids
+ * until the person says otherwise. */
+const POPULATION_RESET = /\b(regular people|normal people|everyone else|in general|generally|for people in general|back to (regular|normal|everyone))\b/i;
+
 export function populationConstraintFor(query, history) {
+  if (POPULATION_RESET.test(String(query || "")) && !populationInText(query)) {
+    return { key: "none", terms: [], label: "no population named", source: "current" };
+  }
   const own = populationInText(query);
   if (own) return { ...own, source: "current" };
   const turns = Array.isArray(history) ? history : [];
@@ -553,9 +566,25 @@ export function resolveThreadContext(query, history) {
         && !population.terms.some((term) => formWords.has(term.split(" ")[0]))) {
       extra.push(population.terms[0]);
     }
-    if (/\b(how much|how many|what dose|what amount|dosage|milligrams?|mg|mcg)\b/i.test(q)
-        && !/\b(dose|dosage|milligrams?|mg|mcg)\b/i.test(searchQuery)) {
-      extra.push("dosage");
+    if (/\b(how much|how many|what dose|what amount|dose|dosage|milligrams?|mg|mcg)\b/i.test(q)) {
+      /* Dose retrieval speaks dose range and safety, not
+       * dosage alone (answers wave five Lane D, dosage
+       * specimen): dosage alone gathered a multiple
+       * sclerosis trial with an explicit 3 mg and a children
+       * prescribing audit, the two papers that printed a
+       * number, and no general adult dose range paper at
+       * all. A general dose ask retrieves as an adult dose
+       * ask, because general adult is the population the
+       * answer must lead with. A carried or named
+       * population keeps its own term above. */
+      if (!/\b(dose|dosage|milligrams?|mg|mcg)\b/i.test(searchQuery)) {
+        extra.push("dosage");
+      }
+      if (population.key === "none" && !formWords.has("adults")) {
+        extra.push("adults");
+      }
+      if (!/dose range/i.test(searchQuery)) extra.push("dose range");
+      if (!formWords.has("safety")) extra.push("safety");
     }
     if (extra.length) searchQuery = `${searchQuery} ${extra.join(" ")}`.trim();
   }

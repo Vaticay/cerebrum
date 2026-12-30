@@ -277,7 +277,7 @@ await test("admission dodge fires on one mechanism paper, taught stands", () => 
 });
 
 await test("cache schema bumped past v66", () => {
-  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v67"'));
+  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v68"'));
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed`);
