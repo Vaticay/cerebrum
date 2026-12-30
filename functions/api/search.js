@@ -964,12 +964,40 @@ export function factCheckRaceTierCapMs(stageLeftMs, hasRestTier) {
  * the stage minus a 1,000 ms slice for the fallback and
  * the compact retry seat behind them. A real rest tier
  * keeps the pinned window exactly as before. */
-export function factCheckRaceCapMs(stageLeftMs, restTiers) {
+/* No rest tier standing reserves the compact retry window
+ * (2026-12-30, answers wave nine Lane B, hiccups and onion
+ * specimens): winner exclusion plus parked buckets left
+ * workers ai as the only eligible tier on both draws. The
+ * cap above read an empty rest list the same as an
+ * openrouter only one and held 1,000 ms back, the sole seat
+ * timed out at exactly 5,000 ms, and the compact retry seat
+ * needs 1,200 ms left to fire, so the slice bought nothing
+ * and no second chance ever ran. A window held back has to
+ * fit the seat it is held for. With no rest tier standing
+ * the race cap now leaves this window for the compact
+ * retry, 1,800 ms of the 6,000 ms stage, so the seat keeps
+ * 4,200 ms, past every landed workers stage in the wave
+ * eight draw (2,764 to 4,056 ms), and the retry clears its
+ * firing gate with a real compact job window. When the
+ * ledger cannot fund the retry unit the seat keeps its
+ * full cap instead of paying for a window nothing can use.
+ * Openrouter only rest keeps the wave eight slice, because
+ * the gated fallback standing there is a real second
+ * chance that answers fast either way. */
+export const FACT_CHECK_RETRY_WINDOW_MS = 1800;
+export function factCheckRaceCapMs(stageLeftMs, restTiers, opts = {}) {
   const tiers = Array.isArray(restTiers) ? restTiers : [];
   const plausibleRest = tiers.some((t) =>
     t !== "openrouter" && t !== "openrouter-fallback");
   if (plausibleRest) return factCheckRaceTierCapMs(stageLeftMs, true);
   if (!Number.isFinite(Number(stageLeftMs))) return FACT_CHECK_TIER_CAP_MS;
+  if (tiers.length === 0) {
+    if (opts && opts.retryFunded === false) return FACT_CHECK_TIER_CAP_MS;
+    return Math.max(2500, Math.min(
+      FACT_CHECK_TIER_CAP_MS,
+      Math.floor(Number(stageLeftMs)) - FACT_CHECK_RETRY_WINDOW_MS
+    ));
+  }
   return Math.max(2500, Math.min(
     FACT_CHECK_TIER_CAP_MS,
     Math.floor(Number(stageLeftMs)) - 1000
@@ -1473,14 +1501,30 @@ export function mechanismDodgeRetryPlan(msLeftMs, factCheckOn) {
  *     counts for the leg that shares its cap).
  *   - otherwise wait, retrying the preferred leg (Groq's main) plus
  *     the roster ranked by recorded wins in this isolate. */
+/* PINNED FAILURES COUNT (2026-12-30, answers wave nine Lane D,
+ * dosage specimen): retrieval ran long, waves one to three and
+ * the rescue never fired inside their windows, and the early
+ * pinned race was the only synthesis turn. Its three legs
+ * limited inside 600 ms and two fresh legs were budget skipped,
+ * then the answer shipped assembled, because this planner and
+ * the final sweep read numeric waves only and the pinned trail
+ * was invisible to both. A pinned leg that raced and failed is
+ * a leg failure like any wave leg. Planner stamps are not:
+ * a budget skipped leg never fired, so it neither counts as a
+ * failure nor disqualifies the fresh leg it names. */
+export function synthesisLegFailures(attempts) {
+  return (Array.isArray(attempts) ? attempts : []).filter(
+    (a) => a && (typeof a.wave === "number" || a.wave === "pinned")
+      && typeof a.model === "string" && a.ok === false && !a.parked
+      && !a.plannedSkip && !a.budgetSkipped
+  );
+}
 export function planDelayedRescue(attempts, opts = {}) {
   const nowMs = opts.nowMs != null ? opts.nowMs : Date.now();
   const requestDeadlineMs = opts.requestDeadlineMs != null ? opts.requestDeadlineMs : nowMs;
   const rosterLabels = Array.isArray(opts.rosterLabels) ? opts.rosterLabels : [];
   const preferredLabel = opts.preferredLabel || null;
-  const legFailures = (Array.isArray(attempts) ? attempts : []).filter(
-    (a) => a && typeof a.wave === "number" && typeof a.model === "string" && a.ok === false && !a.parked
-  );
+  const legFailures = synthesisLegFailures(attempts);
   if (legFailures.length === 0) {
     // FIRST FIRE (2026-11-06, 100 percent answer success lane):
     // the empty trail has a second shape the original contract
@@ -1660,9 +1704,7 @@ export function planFinalSweep(attempts, opts = {}) {
   const requestDeadlineMs = opts.requestDeadlineMs != null ? opts.requestDeadlineMs : nowMs;
   const rosterLabels = Array.isArray(opts.rosterLabels) ? opts.rosterLabels : [];
   const preferredLabel = opts.preferredLabel || null;
-  const legFailures = (Array.isArray(attempts) ? attempts : []).filter(
-    (a) => a && typeof a.wave === "number" && typeof a.model === "string" && a.ok === false && !a.parked
-  );
+  const legFailures = synthesisLegFailures(attempts);
   if (legFailures.length === 0 && !opts.wavesNeverFired) {
     return { action: "skip", reason: "no leg failures recorded", summary: null };
   }
@@ -4344,7 +4386,13 @@ export function isNonLiterature(p) {
 // lower in the race. Warm rows stop serving. Old rows
 // orphaned, never deleted. Coordinator note: one bump
 // covers the wave if another lane bumps.
-const CACHE_SCHEMA_VERSION = "v71"; // wave eight admission openings
+// v72 (2026-12-30, answers wave nine, Lane A): sky mechanism
+// reading, sky gate members, scope line after the mechanism
+// paragraph, and the cited mechanism headline exemption, so
+// gathered pools, shelves, and cited sets change. Warm rows
+// stop serving. Old rows orphaned, never deleted. Coordinator
+// note: one bump covers the wave if another lane bumps.
+const CACHE_SCHEMA_VERSION = "v72"; // wave nine sky depth
 
 // The canonical scholarly source list's display names, comma
 // joined, derived from functions/lib/product.js (2026-10-14,
@@ -5776,7 +5824,14 @@ const CONCEPT_GROUPS = [
    "sky is blue", "sky color near the horizon", "sunset sky", "sky at sunset",
    // Wave seven Lane D asker form: see blue when we look
    // up at the sky spelled no member. Tail only.
-   "blue when we look up", "blue when you look up"],
+   "blue when we look up", "blue when you look up",
+   // Wave nine Lane A printed forms, tail only: a colour of
+   // the daytime sky paper naming Rayleigh theory and
+   // scattered blue light spelled no gate member and died
+   // at the citation gate while application papers citing
+   // Rayleigh scattering by name cleared it.
+   "rayleigh theory", "colour of the sky", "color of the sky",
+   "scattered blue light"],
   ["feel colder than", "thermal conductivity",
    "thermal effusivity", "feels colder than",
    "metal feel colder", "metal feels colder",
@@ -6896,7 +6951,9 @@ export const CONCEPT_GROUP_RELATIONS = [
       "orange at sunset", "sunset colors", "blue sky",
       "sky is blue", "sky color near the horizon", "sunset sky", "sky at sunset",
       "blue when we look up", "blue when you look up",
-      "rayleigh scattering"],
+      "rayleigh scattering", "rayleigh theory",
+      "colour of the sky", "color of the sky",
+      "scattered blue light"],
     narrower: [],
     broader: [],
     related: ["atmospheric scattering"],
@@ -13385,7 +13442,12 @@ const BRIDGE_MECHANISM_TOPICS = [
       // Wave seven Lane D: see blue when we look up at the
       // sky read no topic, so no steps and no shelf order
       // bound the answer.
-      "blue when we look up", "blue when you look up"],
+      "blue when we look up", "blue when you look up",
+      // Wave nine Lane A plain forms: blue sky daytime and
+      // sky blue in the day spelled no member and read no
+      // topic, so no steps and no rescue bound them.
+      "blue sky daytime", "sky blue daytime", "sky blue in the day",
+      "blue in the daytime", "look blue in the daytime"],
     steps: "For this question the mechanism chain to teach first, in order and only where the papers carry each step, is sunlight entering air, air molecules scattering short blue wavelengths far more strongly than red, scattered blue light reaching the eye from every direction, and the clear sky therefore looks blue. Ozone absorption trimming part of the spectrum is a secondary detail after that landing, and any measurement of the scattering comes after the mechanism, if at all. A step no paper carries is named as missing after the steps the papers do carry, never invented and never led with.",
     drift: /\b(measurements?|measured|coefficient|instrument readings?|lidar|calibration)\b/,
     driftAsked: /\b(measure|measured|measurement|coefficient|how much)\b/,
@@ -13408,7 +13470,13 @@ const BRIDGE_MECHANISM_TOPICS = [
     // density measurement and remote sensing titles. Rayleigh
     // in the title seated them as mechanism papers, so the
     // shown set read deep while one paper carried the answer.
-    off: /\b(blue sky defense|blue sky action|policy driven|particulate|cardiovascular health|outdoor activity|beijing|galax\w*|exoplanet|dehazing|lidar|satellite|calibration|hexafluoride|aerosol particles|laser induced|ribosome|illuminance|plasmas?|glow discharge|atmospheric density|density measurement|remote sensing|water bodies)\b/,
+    // Wave nine Lane A: the live shelf behind the one cited
+    // cross section paper was femtosecond laser, quantum
+    // scattering with a minimal length, fluoride glasses and
+    // optical fiber titles. Rayleigh in the title seated
+    // them as mechanism papers, the count read five, and
+    // the thin shelf rescue never fired.
+    off: /\b(blue sky defense|blue sky action|policy driven|particulate|cardiovascular health|outdoor activity|beijing|galax\w*|exoplanet|dehazing|lidar|satellite|calibration|hexafluoride|aerosol particles|laser induced|ribosome|illuminance|plasmas?|glow discharge|atmospheric density|density measurement|remote sensing|water bodies|femtosecond|quantum scattering|minimal length|thomson scattering|brillouin|fluoride glasses|optical fibers?|optical fibres?|entropy mode|laser pulse)\b/,
   },
   // Wave four Lane D: toast had a bridge query but no
   // bridge topic, so no shelf order, no dodge verdict, and
@@ -13509,8 +13577,31 @@ export function bridgeMechanismTitleFacets(paper, query) {
 }
 
 export function bridgeMechanismIsMechanismPaper(paper, query) {
-  if (!bridgeMechanismTopic(query)) return false;
+  const topic = bridgeMechanismTopic(query);
+  if (!topic) return false;
   if (bridgeMechanismOffClass(paper, query)) return false;
+  /* Sky depth reading (answers wave nine Lane A): Rayleigh
+   * in a title is the name of a whole application
+   * literature, laser pulses, glasses, fibers, quantum
+   * theory, so a lone title facet seated those papers as
+   * sky mechanism and the mechanism count read five over
+   * a shelf that cited one. For this topic a mechanism
+   * paper carries at least two facets, or the sky scene
+   * facet itself, or Rayleigh scattering read in its air
+   * context, atmospheric gases and air molecules, the
+   * cross section paper shape that did carry the answer.
+   * Other topics keep the title facet reading. */
+  if (topic === "sky blue") {
+    const entry = bridgeMechanismEntry(query);
+    const p = paper || {};
+    const hay = (String(p.title || "") + " "
+      + (usableAbstract(p) || p.abstract || ""))
+      .toLowerCase().replace(/[-\u2010-\u2015]/g, " ");
+    if (bridgeMechanismFacets(paper, query) >= 2) return true;
+    if (entry && entry.facets[4] && entry.facets[4].test(hay)) return true;
+    return /\brayleigh scattering\b/.test(hay)
+      && /\b(atmospheric gases|air molecules|nitrogen|oxygen|atmosphere)\b/.test(hay);
+  }
   return bridgeMechanismFacets(paper, query) >= 2
     || bridgeMechanismTitleFacets(paper, query) >= 1;
 }
@@ -14051,6 +14142,193 @@ export function admissionOpeningVerdict(answer, query, papers) {
 export function admissionOpeningRetryLine(verdict = {}) {
   void verdict;
   return "A previous draft opened with an admission that the papers cannot answer the question, even though papers on the shelf support an answer. Write the answer again. Put the mechanism or the finding in the first sentence, in plain words with citations riding as support, and put any admission after it, only for a narrow part the papers truly miss or do not cover. ";
+}
+
+/* Opening drift verdict (2026-12-30, answers wave nine
+ * Lane C, kids specimen). The kids follow up wrote, cited
+ * two, and read the thread, then opened on gut microbiota
+ * and light schedules in children with melatonin nowhere
+ * in the short answer. No admission led it, so the
+ * admission verdict stood down, and no bridge topic bound
+ * it, so the mechanism verdict stood down too. The shelf
+ * had done the same drift first: population order promoted
+ * papers matching children and sleep over papers studying
+ * the subject the thread named.
+ *
+ * The subject anchor is the first content word of the
+ * judged form that names neither the population nor the
+ * outcome nor the asking frame. A resolved follow up puts
+ * the thread subject first, melatonin supplementation
+ * sleep latency pediatric children, and a plain ask does
+ * the same, does melatonin help kids fall asleep. Papers
+ * carrying the anchor in the title study the subject. A
+ * paper matching only the population and the outcome is
+ * adjacent background, however good it is on its own
+ * ground, and it never leads an explicit population shelf
+ * or a short answer while a subject paper stands. */
+const SUBJECT_FRAME_WORDS = new Set([
+  "what", "how", "why", "when", "where", "which", "who", "does", "do",
+  "did", "is", "are", "was", "were", "can", "could", "should", "would",
+  "about", "tell", "explain", "give", "show", "find", "please", "really",
+  "actually", "still", "also", "just", "very", "much", "many", "more",
+  "less", "good", "bad", "safe", "safety", "help", "helps", "helped",
+  "work", "works", "working", "make", "makes", "made", "get", "gets",
+  "take", "takes", "taking", "give", "gives", "use", "uses", "using",
+  "used", "effect", "effects", "affect", "affects", "cause", "causes",
+  "caused", "change", "changes", "happen", "happens", "thing", "things",
+  "way", "ways", "supplement", "supplements", "supplementation",
+  "dose", "dosage", "doses", "amount", "amounts", "milligram",
+  "milligrams", "mg", "mcg", "daily", "nightly", "every", "night",
+  "nights", "day", "days", "week", "weeks", "month", "months",
+  "year", "years", "old", "age", "ages", "aged", "long", "term",
+  "problem", "problems", "issue", "issues", "disorder", "disorders",
+  "study", "studies", "paper", "papers", "research", "evidence",
+  "trial", "trials", "review", "reviews", "people", "person",
+  "someone", "anyone", "everyone", "human", "humans", "patient",
+  "patients", "healthy", "general", "generally", "regular", "normal",
+]);
+const SUBJECT_OUTCOME_WORDS = new Set([
+  "sleep", "asleep", "bedtime", "bedtimes", "insomnia", "sleepless",
+  "latency", "onset", "fall", "falls", "fell", "falling", "faster",
+  "fast", "wake", "wakes", "waking", "awake", "tired", "sleepy",
+  "drowsy", "grogginess", "groggy", "hyper", "hyperactivity",
+]);
+const SUBJECT_POPULATION_WORDS = new Set([
+  "kid", "kids", "child", "children", "pediatric", "paediatric",
+  "adolescent", "adolescents", "teen", "teens", "teenager",
+  "teenagers", "toddler", "toddlers", "baby", "babies", "infant",
+  "infants", "youth", "young", "little", "daughter", "daughters",
+  "son", "sons", "granddaughter", "grandson", "niece", "nephew",
+  "adult", "adults", "elderly", "older", "senior", "seniors",
+  "grandma", "grandpa", "grandmother", "grandfather", "grandparents",
+  "pregnant", "pregnancy", "breastfeeding", "nursing", "woman",
+  "women", "female", "females", "man", "men", "male", "males",
+  "one", "two", "three", "four", "five", "six", "seven", "eight",
+  "nine", "ten", "eleven", "twelve", "thirteen", "fourteen",
+  "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+  "twenty",
+]);
+function populationSubjectCandidates(query) {
+  const out = [];
+  for (const w of String(query || "").toLowerCase().split(/[^a-z0-9]+/)) {
+    if (!w || w.length < 3 || /^\d+$/.test(w)) continue;
+    if (SUBJECT_FRAME_WORDS.has(w) || SUBJECT_OUTCOME_WORDS.has(w)
+      || SUBJECT_POPULATION_WORDS.has(w)) continue;
+    let stop = false;
+    try { stop = EXTRACT_STOPWORDS.has(w); } catch { stop = false; }
+    if (stop) continue;
+    const stem = admissionStem(w);
+    if (!out.includes(stem)) out.push(stem);
+  }
+  return out;
+}
+export function populationSubjectAnchor(query, papers = null) {
+  const candidates = populationSubjectCandidates(query);
+  if (candidates.length === 0) return "";
+  /* The raw follow up rides ahead of the resolved form in
+   * the shelf query text, and its everyday words, nod off,
+   * sleepy hormone, name no paper. With papers in hand the
+   * anchor is the first candidate a title actually studies,
+   * so the resolved subject behind the slang still seats.
+   * No title candidate keeps the first candidate, and the
+   * shelf guard then leaves the order whole. */
+  if (Array.isArray(papers) && papers.length > 0) {
+    for (const candidate of candidates) {
+      if (papers.some((paper) => paper
+        && paperSubjectAnchorScore(paper, candidate) >= 3)) {
+        return candidate;
+      }
+    }
+  }
+  return candidates[0];
+}
+function anchorInText(anchor, text) {
+  if (!anchor) return false;
+  for (const w of String(text || "").toLowerCase().split(/[^a-z0-9]+/)) {
+    if (w && admissionStem(w) === anchor) return true;
+  }
+  return false;
+}
+/* Title anchor studies the subject, abstract anchor may
+ * only mention it in passing, the gut paper naming
+ * melatonin as one signal in its network. The scores keep
+ * that distance everywhere the shelf, the shown set, the
+ * pin, and the verdict read them. */
+export function paperSubjectAnchorScore(paper, anchor) {
+  if (!paper || !anchor) return 0;
+  if (anchorInText(anchor, paper.title)) return 3;
+  const abstract = String((usableAbstract(paper) || paper.abstract || ""));
+  return anchorInText(anchor, abstract) ? 1 : 0;
+}
+function openingPopulationLabel(query) {
+  const concepts = admissionQueryConcepts(query);
+  if (concepts.has("group0")) return "children";
+  if (concepts.has("group5")) return "adults";
+  if (concepts.has("group6")) return "older adults";
+  if (concepts.has("group7")) return "pregnant people";
+  if (concepts.has("group8")) return "women";
+  if (concepts.has("group9")) return "men";
+  return "";
+}
+export function openingDriftVerdict(answer, query, papers) {
+  const list = Array.isArray(papers) ? papers : [];
+  const anchor = populationSubjectAnchor(query);
+  const label = openingPopulationLabel(query);
+  const opening = shortAnswerText(answer).replace(
+    /^One retrieved study is the only source cited for this answer[^.]*\.\s*/i, "");
+  const sentences = opening.split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim()).filter(Boolean);
+  const first = sentences[0] || "";
+  const admissionFirst = !!first && MECHANISM_ADMISSION_OPEN_RE.test(first);
+  /* Support is a title subject paper the population shelf
+   * would seat ahead of drift, in the asked population or
+   * general. An adult only subject paper on a kids ask is
+   * not support for leading with its result, and a shelf
+   * with no subject paper cannot be retried into one, so
+   * the adjacent opening stands there. */
+  let supportedPapers = 0;
+  if (anchor && label) {
+    const population = populationConstraintFor(query, []);
+    const tiers = POPULATION_TIERS[population.key] || POPULATION_TIERS.none;
+    for (const paper of list) {
+      if (!paper || paperSubjectAnchorScore(paper, anchor) < 3) continue;
+      if ((tiers[paperPopulationClass(paper)] ?? 1) >= 2) supportedPapers++;
+    }
+  }
+  const anchorFirst = anchorInText(anchor, first);
+  const populationOpening = !label
+    || sentences.slice(0, 2).some((sentence) => {
+      const have = new Set();
+      for (const w of sentence.toLowerCase().split(/[^a-z0-9]+/)) {
+        if (w) have.add(admissionConceptOf(w));
+      }
+      return [...admissionQueryConcepts(query)].some((c) =>
+        c.startsWith("group")
+        && ADMISSION_POPULATION_GROUPS.has(Number(c.slice(5)))
+        && have.has(c));
+    });
+  const driftFirst = !!anchor && !!label && !admissionFirst
+    && (!anchorFirst || !populationOpening);
+  return {
+    anchor,
+    populationLabel: label,
+    supportedPapers,
+    admissionFirst,
+    anchorFirst,
+    populationOpening,
+    driftFirst,
+    dodges: driftFirst && supportedPapers >= 1,
+  };
+}
+export function openingDriftRetryLine(verdict = {}) {
+  const v = verdict && typeof verdict === "object" ? verdict : {};
+  const subject = v.anchor ? String(v.anchor) : "the subject asked about";
+  const label = v.populationLabel ? String(v.populationLabel) : "the population asked about";
+  return "A previous draft opened with an adjacent topic instead of the finding the question asks about. "
+    + "Write the answer again. Put what the papers show about " + subject
+    + " in " + label + " in the first sentence, in plain words with citations riding as support. "
+    + "A paper about " + label + " that never studies " + subject
+    + " is background only, so it comes after the finding or not at all, and any admission comes after the finding, only for a narrow part the papers truly miss. ";
 }
 
 export function mechanismTeachVerdict(answer, query, papers) {
@@ -15189,8 +15467,38 @@ export function orderShelfForPopulation(shelf, pool, populationKey, opts = {}) {
    * then the rest. Non dose shelves keep tier order whole. */
   const driftAmount = (paper) => dose && doseAmountScore(paper) > 0
     && !doseBearingPaper(paper, queryText);
+  /* Subject bucket (wave nine Lane C, kids specimen):
+   * population tier alone seated gut microbiota and light
+   * schedule papers in children ahead of every melatonin
+   * paper, because they matched the population and the
+   * outcome while missing the subject. On an explicit
+   * population ask that is not a dose ask, the order is
+   * subject in population, subject general, subject
+   * mentioned in population, subject mentioned general,
+   * population only drift, then the rest. An other
+   * population subject paper stays at the floor, so an
+   * adult result never leads a kids shelf. No title
+   * subject paper in shelf or pool keeps the tier order
+   * whole, and dose shelves keep their buckets whole. */
+  const subjectAnchor = (!dose && populationKey && populationKey !== "none")
+    ? populationSubjectAnchor(queryText,
+      [...list, ...(Array.isArray(pool) ? pool : [])])
+    : "";
+  const anchorOf = (paper) => subjectAnchor
+    ? paperSubjectAnchorScore(paper, subjectAnchor) : 0;
+  const subjectActive = !!subjectAnchor
+    && [...list, ...(Array.isArray(pool) ? pool : [])]
+      .some((paper) => paper && tierOf(paper) >= 2 && anchorOf(paper) >= 3);
+  const subjectBucketOf = (paper) => {
+    if (!subjectActive) return 0;
+    const tier = tierOf(paper);
+    const anchor = anchorOf(paper);
+    if (anchor >= 3) return tier >= 3 ? 5 : tier === 2 ? 4 : tier === 1 ? 3 : 0;
+    if (anchor >= 1) return tier >= 3 ? 3 : tier === 2 ? 2 : 0;
+    return tier >= 3 ? 1 : 0;
+  };
   const bucketOf = (paper) => {
-    if (!dose) return 0;
+    if (!dose) return subjectBucketOf(paper);
     if (leadOf(paper)) return 4;
     if (tierOf(paper) >= 2 && !driftAmount(paper)) return 3;
     if (tierOf(paper) >= 1 && doseBearingPaper(paper, queryText)) return 2;
@@ -15202,7 +15510,9 @@ export function orderShelfForPopulation(shelf, pool, populationKey, opts = {}) {
     const extras = pool.filter((paper) => paper && !inShelf.has(paper)
       && (tierOf(paper) >= 2 || (dose && tierOf(paper) >= 1 && doseOf(paper) >= 4))
       && !(dose && doseAmountScore(paper) > 0 && !doseBearingPaper(paper, queryText)));
-    extras.sort((a, b) => (bucketOf(b) - bucketOf(a)) || (tierOf(b) - tierOf(a))
+    extras.sort((a, b) => (bucketOf(b) - bucketOf(a))
+      || ((subjectActive ? anchorOf(b) : 0) - (subjectActive ? anchorOf(a) : 0))
+      || (tierOf(b) - tierOf(a))
       || (doseOf(b) - doseOf(a)));
     /* A dose bearing pool paper also displaces an amount
      * free shelf paper in population, not only a tier zero
@@ -15225,8 +15535,23 @@ export function orderShelfForPopulation(shelf, pool, populationKey, opts = {}) {
     for (const extra of extras) {
       if (list.includes(extra)) continue;
       let idx = -1;
-      for (let i = list.length - 1; i >= 0; i--) {
-        if (tierOf(list[i]) === 0) { idx = i; break; }
+      /* A subject pool paper displaces population only
+       * drift, not only an other population tail: the kids
+       * shelf was four child drift papers deep and the
+       * melatonin papers stood in the pool unseated. */
+      if (subjectActive && bucketOf(extra) >= 4) {
+        for (let i = list.length - 1; i >= 0; i--) {
+          if (bucketOf(list[i]) <= 1) { idx = i; break; }
+        }
+      }
+      if (idx < 0) {
+        for (let i = list.length - 1; i >= 0; i--) {
+          if (tierOf(list[i]) !== 0) continue;
+          if (subjectActive && anchorOf(extra) < 3
+            && anchorOf(list[i]) >= 3) continue;
+          idx = i;
+          break;
+        }
       }
       if (idx < 0 && dose) {
         /* A dose range paper in population also displaces a
@@ -15255,8 +15580,8 @@ export function orderShelfForPopulation(shelf, pool, populationKey, opts = {}) {
       list.push(extra);
     }
   }
-  const tiered = list.map((paper, i) => ({ paper, i, t: tierOf(paper), d: doseOf(paper), b: bucketOf(paper) }));
-  tiered.sort((a, b) => (b.b - a.b) || (b.t - a.t) || (b.d - a.d) || (a.i - b.i));
+  const tiered = list.map((paper, i) => ({ paper, i, t: tierOf(paper), d: doseOf(paper), b: bucketOf(paper), a: subjectActive ? anchorOf(paper) : 0 }));
+  tiered.sort((a, b) => (b.b - a.b) || (b.a - a.a) || (b.t - a.t) || (b.d - a.d) || (a.i - b.i));
   return tiered.map((x) => x.paper);
 }
 
@@ -19300,6 +19625,7 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
     return filled.length > 0 ? filled : null;
   };
   let raceRestTierNames = [];
+  let raceRetryFunded = true;
   const runTier = async (def, control, opts = {}) => {
     const t0 = Date.now();
     const done = (outcome, detail, claims) => ({ def, outcome, detail, claims: claims || null, ms: Date.now() - t0 });
@@ -19314,8 +19640,16 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
     // Recheck at fire time, not only at seat time: a tier
     // behind the race can meet a park an earlier tier just
     // earned, above all the gated OpenRouter fallback behind
-    // a primary that proved the shared daily cap.
-    const firePark = legParkInfo(def.label) || bucketParkInfo(def.label);
+    // a primary that proved the shared daily cap. The compact
+    // retry seat is the one exception for a per leg park
+    // (wave nine Lane B): a checker timeout that completes a
+    // timeout streak parks its own leg, and the retry exists
+    // for exactly that tier, so reading the park there kills
+    // the second chance with the first attempt's own record.
+    // A shared bucket park still blocks it, because a daily
+    // capped pool does not refill inside one request.
+    const firePark = (opts.retrySeat ? null : legParkInfo(def.label))
+      || bucketParkInfo(def.label);
     if (firePark) {
       return done("parked", "parked (" + firePark.reason + ")");
     }
@@ -19325,7 +19659,10 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
     // the whole remaining stage.
     const capMs = Math.min(
       tierCapMs(FACT_CHECK_TIER_CAP_MS, 1),
-      opts.race ? factCheckRaceCapMs(stageLeftMs(), raceRestTierNames) : FACT_CHECK_TIER_CAP_MS
+      opts.race
+        ? factCheckRaceCapMs(stageLeftMs(), raceRestTierNames,
+          { retryFunded: raceRetryFunded })
+        : FACT_CHECK_TIER_CAP_MS
     );
     const tierMessages = opts.messages || messages;
     const tierMaxTokens = opts.maxTokens || 850;
@@ -19426,6 +19763,13 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
     .map((tier) => racePool.find((d) => d.tier === tier)).filter(Boolean);
   let restDefs = eligible.filter((d) => !raceDefs.includes(d));
   raceRestTierNames = restDefs.map((d) => d.tier);
+  // The retry window is only worth holding when a unit
+  // stands for the retry seat past the race seats (wave
+  // nine Lane B). Behind an empty rest list the repair
+  // reserve yields to the retry, so the unit behind the
+  // race seats is the funding test.
+  raceRetryFunded = !ledger || typeof ledger.remaining !== "function"
+    || ledger.remaining() > raceDefs.length;
   const raceWinner = await new Promise((resolve) => {
     if (raceDefs.length === 0) { resolve(null); return; }
     let nextIdx = 0;
@@ -19604,12 +19948,18 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
     const compactMessages = [
       { role: "system", content: DEEP_FACT_CHECK_SYSTEM_PROMPT },
       { role: "user", content: "ANSWER TO FACT-CHECK:" + compactBlock
+        // Shorter verdicts inside the short window (wave nine
+        // Lane B): generation length is the latency the retry
+        // window buys, so the compact job asks for a quote of
+        // at most 15 words and a justification of at most 8,
+        // inside the same verbatim quote rule.
+        + "\n\nKeep each quote to at most 15 words and each justification to at most 8 words."
         + "\n\nSOURCES (numbered to match the [N] citation markers on the inventory sentences):\n"
         + compactSources },
     ];
     const control = { controller: new AbortController(), superseded: false, finished: false, startedAt: Date.now(), abortWorkers: null };
     const result = await runTier(candidate, control,
-      { messages: compactMessages, maxTokens: 400 });
+      { messages: compactMessages, maxTokens: 400, retrySeat: true });
     control.finished = true;
     result.traceTier = candidate.tier + "-retry";
     if (result.claims) return result;
@@ -20791,7 +21141,25 @@ export function scopeExistenceAnswer(answer, query, papers, opts = {}) {
           if (headlineSentence && s === headlineSentence && !HEADLINE_QUALIFIER_RE.test(s)) {
             const bareYesNo = /^\s*(yes|no)\b/i.exec(s);
             const universalAffirmative = /\b(all|every|always)\b/i.test(s);
-            if ((bareYesNo || universalAffirmative) && !headlineSupported(s)) {
+            /* Cited mechanism headline (answers wave nine
+             * Lane A, sky specimen): scattered blue light
+             * reaches the eye from every direction is the
+             * mechanism landing, not a field wide universal,
+             * yet the every reading replaced the whole
+             * opening sentence with the broader than the
+             * papers admission. A bridge topic headline
+             * that teaches a facet and carries a citation
+             * stands. Bare yes and no leads keep the gate. */
+            let mechanismHeadline = false;
+            if (universalAffirmative && !bareYesNo && cites) {
+              try {
+                const entry = bridgeMechanismEntry(query);
+                mechanismHeadline = !!entry
+                  && entry.facets.some((re) => re.test(s.toLowerCase()));
+              } catch { mechanismHeadline = false; }
+            }
+            if ((bareYesNo || universalAffirmative) && !mechanismHeadline
+              && !headlineSupported(s)) {
               changedLine = true;
               changedAny = true;
               if (bareYesNo) {
@@ -23876,7 +24244,17 @@ export function scopeSingleSourceAnswer(answer, opts = {}) {
     if (/short answer|summary/i.test(block.headingText || h)) {
       const lines = block.lines.map((ln) =>
         FIELD_NOUN_RES.reduce((acc, [re, rep]) => acc.replace(re, rep), ln));
-      if (!lines.some((ln) => ln.includes(SCOPE_LINE))) lines.unshift(SCOPE_LINE);
+      /* Mechanism first (answers wave nine Lane A): the
+       * scope line opened the short answer, so a written
+       * mechanism answer read as an admission before it
+       * taught anything. The honesty stays in the short
+       * answer, after its first paragraph. A short answer
+       * with no paragraph still carries the line alone. */
+      if (!lines.some((ln) => ln.includes(SCOPE_LINE))) {
+        const first = lines.findIndex((ln) => String(ln || "").trim());
+        if (first >= 0) lines.splice(first + 1, 0, SCOPE_LINE);
+        else lines.unshift(SCOPE_LINE);
+      }
       out.push({ heading: block.heading, lines });
     } else if (/disagree/i.test(block.headingText || h)) {
       out.push({ heading: block.heading, headingText: block.headingText, lines: [SINGLE_SOURCE_DISAGREEMENT_LINE] });
@@ -33254,6 +33632,46 @@ export function compactShownPlan(papers, opts = {}) {
       }
     }
   }
+  /* Subject seat (wave nine Lane C, kids specimen): the
+   * shown plan walked shelf order and seated gut and light
+   * papers in children while the melatonin papers stood
+   * deeper, so synthesis opened on the drift it was shown.
+   * On an explicit population ask that is not a dose ask,
+   * up to two title subject papers in population or
+   * general take shown seats, swapping population only
+   * drift first. A title subject paper never yields. */
+  const subjectAnchor = (populationKey !== "none" && !(opts && opts.dose))
+    ? populationSubjectAnchor(String((opts && opts.queryText) || ""),
+      list.map((e) => e.p))
+    : "";
+  const anchorOf = (paper) => subjectAnchor
+    ? paperSubjectAnchorScore(paper, subjectAnchor) : 0;
+  const subjectActive = !!subjectAnchor && list.some((e) =>
+    tierOf(e.p) >= 2 && anchorOf(e.p) >= 3);
+  if (subjectActive) {
+    const subjectEntries = list
+      .filter((e) => tierOf(e.p) >= 2 && anchorOf(e.p) >= 3)
+      .sort((a, b) => (tierOf(b.p) - tierOf(a.p)) || (a.idx - b.idx));
+    let guard = 0;
+    while (guard++ < 4
+      && indices.filter((idx) => entryOf(idx)
+        && tierOf(entryOf(idx).p) >= 2
+        && anchorOf(entryOf(idx).p) >= 3).length
+        < Math.min(2, subjectEntries.length)) {
+      const extra = subjectEntries.find((e) => !indices.includes(e.idx));
+      if (!extra) break;
+      if (indices.length < 4) { indices.push(extra.idx); continue; }
+      let swapAt = -1;
+      for (let i = indices.length - 1; i >= 0; i--) {
+        const shown = entryOf(indices[i]);
+        if (!shown || anchorOf(shown.p) >= 3) continue;
+        if (anchorOf(shown.p) === 0) { swapAt = i; break; }
+        if (swapAt < 0) swapAt = i;
+      }
+      if (swapAt < 0) break;
+      indices[swapAt] = extra.idx;
+    }
+  }
   /* Population seat (wave seven Lane D, kids specimen):
    * the shown plan walked shelf order, so a kids ask could
    * be shown four adult and general papers while the child
@@ -33261,7 +33679,9 @@ export function compactShownPlan(papers, opts = {}) {
    * the adult result or admitted the gap. An explicit
    * population seats up to two of its papers, swapping out
    * other population papers first. The dose bearing paper
-   * never yields its seat here. */
+   * never yields its seat here. A subject paper in
+   * population seats ahead of population only drift, and
+   * a title subject paper never yields to drift. */
   if (populationKey !== "none") {
     const queryText = String((opts && opts.queryText) || "");
     const totalInPop = list.filter((e) => inPopulation(e.p)).length;
@@ -33269,7 +33689,10 @@ export function compactShownPlan(papers, opts = {}) {
     while (guard++ < 4
       && indices.filter((idx) => entryOf(idx) && inPopulation(entryOf(idx).p)).length
         < Math.min(2, totalInPop)) {
-      const extra = list.find((e) => inPopulation(e.p) && !indices.includes(e.idx));
+      const extra = list
+        .filter((e) => inPopulation(e.p) && !indices.includes(e.idx))
+        .sort((a, b) => ((subjectActive ? anchorOf(b.p) : 0)
+          - (subjectActive ? anchorOf(a.p) : 0)) || (a.idx - b.idx))[0];
       if (!extra) break;
       if (indices.length < 4) { indices.push(extra.idx); continue; }
       let swapAt = -1;
@@ -33277,6 +33700,8 @@ export function compactShownPlan(papers, opts = {}) {
         const shown = entryOf(indices[i]);
         if (!shown || inPopulation(shown.p)) continue;
         if (opts && opts.dose && doseBearingPaper(shown.p, queryText)) continue;
+        if (subjectActive && anchorOf(extra.p) < 3
+          && anchorOf(shown.p) >= 3) continue;
         if (tierOf(shown.p) === 0) { swapAt = i; break; }
         if (swapAt < 0) swapAt = i;
       }
@@ -35106,9 +35531,25 @@ export function pinnedShelfIndices(papers, query, searchQuery = "") {
     return cls === pinPopulation.key
       || (pinPopulation.key === "child" && cls === "teen");
   };
+  /* Subject first in the pin (wave nine Lane C): population
+   * first pinned gut and light papers in children ahead of
+   * the melatonin papers, so the repair rung rebuilt the
+   * drift opening from the papers it was handed. A title
+   * subject paper in population or general pins ahead of
+   * population only drift. No explicit population, or no
+   * title subject paper, keeps the pin order whole. */
+  const pinAnchor = (pinPopulation.key && pinPopulation.key !== "none")
+    ? populationSubjectAnchor(searchQuery || query, list) : "";
+  const pinTiers = POPULATION_TIERS[pinPopulation.key] || POPULATION_TIERS.none;
+  const pinSubject = (paper) => !!pinAnchor
+    && (pinTiers[paperPopulationClass(paper)] ?? 1) >= 2
+    && paperSubjectAnchorScore(paper, pinAnchor) >= 3;
+  const pinSubjectActive = list.some((paper) => paper && pinSubject(paper));
   const pinOrder = list.map((paper, i) => i)
-    .sort((a, b) => (Number(inPinPopulation(list[b]))
-      - Number(inPinPopulation(list[a]))) || (a - b));
+    .sort((a, b) => ((pinSubjectActive
+      ? Number(pinSubject(list[b])) - Number(pinSubject(list[a])) : 0))
+      || (Number(inPinPopulation(list[b]))
+        - Number(inPinPopulation(list[a]))) || (a - b));
   for (const i of pinOrder) {
     if (out.length >= 4) break;
     const paper = list[i];
@@ -35251,7 +35692,33 @@ export function buildPinnedSynthesisRetryMessages({ query = "", searchQuery = ""
   const list = Array.isArray(papers) ? papers : [];
   const pinned = pinnedShelfIndices(list, query, searchQuery);
   const doseShape = !!doseSafetyLineFor(query, searchQuery);
-  const blocks = pinned.map((idx) => {
+  /* Subject papers present first in the pinned prompt
+   * (wave nine Lane C, kids specimen): pin selection
+   * seated the melatonin papers, then block order by
+   * shelf number put gut and light papers in children
+   * back in front of the model. Citation numbers stay
+   * shelf numbers. Only presentation order moves, and
+   * only on an explicit population ask with a title
+   * subject paper pinned. */
+  const pinPopulation = populationConstraintFor(searchQuery || query, []);
+  const pinAnchor = (pinPopulation.key && pinPopulation.key !== "none" && !doseShape)
+    ? populationSubjectAnchor(searchQuery || query, list) : "";
+  const pinTiers = POPULATION_TIERS[pinPopulation.key] || POPULATION_TIERS.none;
+  const pinRank = (idx) => {
+    const paper = list[idx - 1] || {};
+    const tier = pinTiers[paperPopulationClass(paper)] ?? 1;
+    const anchor = pinAnchor ? paperSubjectAnchorScore(paper, pinAnchor) : 0;
+    if (anchor >= 3 && tier >= 3) return 5;
+    if (anchor >= 3 && tier === 2) return 4;
+    if (anchor >= 1 && tier >= 3) return 3;
+    if (anchor >= 1 && tier === 2) return 2;
+    return tier >= 3 ? 1 : 0;
+  };
+  const presented = pinAnchor
+    && pinned.some((idx) => pinRank(idx) >= 4)
+    ? pinned.slice().sort((a, b) => (pinRank(b) - pinRank(a)) || (a - b))
+    : pinned;
+  const blocks = presented.map((idx) => {
     const paper = list[idx - 1] || {};
     const abstract = String(usableAbstract(paper) || paper.abstract || "").slice(0, 850);
     /* The amount sentence rides past the cap on a dose ask:
@@ -35467,6 +35934,12 @@ export function doseSafetyLineFor(query, searchQuery = "") {
   const doseShape = /\b(what dose|what amount|dosage|milligrams?|micrograms?|mcg)\b/i.test(text)
     || /\bhow (much|many)\b[^?]*\b(take|use|give|grams?|milligrams?|mg|mcg|tablets?|capsules?)\b/i.test(text)
     || /\bshould\b[^?]*\b(take|give)\b[^?]*\b(amount|dose|mg|milligrams?)\b/i.test(text)
+    /* Plain take shape (wave nine Lane D): what do grown ups
+     * usually take names no dose word, so no safety line rode
+     * and no dose form searched. A person subject taking or
+     * using something is a dose ask. What a thing takes to
+     * work is mechanism and stays out. */
+    || /\bwhat (?:do|does|should|can) (?:i|you|people|adults?|someone|anyone|kids?|children|grown ups|they|we)\b[^?]*\b(take|use|give)\b/i.test(text)
     || /\bsame amount\b/i.test(text);
   if (!doseShape) return "";
   return "Dose safety: report only the doses the papers in front of you studied, "
@@ -35493,8 +35966,24 @@ export function doseSafetyLineFor(query, searchQuery = "") {
  * with. A named or carried population keeps its own term
  * and gains no adult word. Words append, never substitute. */
 export function doseSearchForm(query, searchQuery, populationKey = "none") {
-  const form = String(searchQuery || query || "").trim();
+  let form = String(searchQuery || query || "").trim();
   if (!doseSafetyLineFor(query, form)) return form;
+  /* Prior efficacy angle out (wave nine Lane D, dosage
+   * specimen): the resolver carried the thread efficacy
+   * question into the dose form, melatonin dosage
+   * effectiveness sleep latency adults dose range safety, and
+   * coverage judging then demanded effectiveness and latency
+   * words the adult range papers do not print, so the shelf
+   * cited an aged care audit and a pediatric paper with no
+   * general adult amount. The dose ask replaces the efficacy
+   * angle. Words the person named stand, and the indication
+   * word beside them, sleep, stays. */
+  const own = String(query || "").toLowerCase();
+  form = form.split(/\s+/).filter((word) => {
+    const bare = word.toLowerCase().replace(/[^a-z]/g, "");
+    if (!["effectiveness", "efficacy", "latency"].includes(bare)) return true;
+    return new RegExp("\\b" + bare + "\\b").test(own);
+  }).join(" ");
   const lc = form.toLowerCase();
   const extra = [];
   if (!/\b(dose|dosage|milligrams?|mg|mcg)\b/.test(lc)) extra.push("dosage");
@@ -35547,8 +36036,24 @@ export function populationPromptLine(population, query = "", searchQuery = "") {
       older: "older adults", pregnant: "pregnant people" }[key] || key;
   const carried = population && population.source === "thread"
     ? ", carried from earlier in this thread" : "";
+  /* Subject first opening (wave nine Lane C, kids
+   * specimen): lead with papers in that population read
+   * as lead with the gut and light papers in children,
+   * and the short answer never named melatonin. The
+   * opening contract names the subject from the searched
+   * form, the population, and the finding, in the first
+   * sentence. Population only papers are background. */
+  const anchor = populationSubjectAnchor(searchQuery || query);
+  const subject = anchor || "the subject asked about";
+  const opening = "Put what the papers show about " + subject
+    + " in " + label + " in the first sentence, in plain words "
+    + "with citations riding as support, before any adjacent topic. "
+    + "A paper about " + label + " that never studies " + subject
+    + " is background only and never leads the answer. ";
   return `Population: this answer is about ${label}${carried}. `
-    + "Lead with papers in that population. A dose or safety result from a different population does not answer for this one. "
+    + opening
+    + "Lead with papers in that population that study " + subject
+    + ", then general papers that study it. A dose or safety result from a different population does not answer for this one. "
     + `Where no paper in front of you covers ${label}, say plainly that these papers do not cover ${label} and that point cannot be checked from them, instead of borrowing an adult or other population result.`
     + mechanism;
 }
@@ -35854,6 +36359,7 @@ export function buildRescueDiagnostics(input = {}) {
       framingDrift: bool(dodge.framingDrift),
       dodges: bool(dodge.dodges),
       admissionOpening: bool(dodge.admissionOpening),
+      openingDrift: bool(dodge.openingDrift),
       supportedPapers: num(dodge.supportedPapers),
       retryFired: bool(dodge.retryFired),
     } : null,
@@ -36106,8 +36612,22 @@ export function scoreAnswerQuality(answer, query, opts = {}) {
        * first draft in the race. It pays the admission
        * share here. An honest admission over a shelf that
        * misses the question pays nothing. */
+      const judgedQuery = (opts && opts.judgingQuery) || query;
       if (!verdict.dodges
-          && admissionOpeningVerdict(answer, query, papers).dodges) {
+          && admissionOpeningVerdict(answer, judgedQuery, papers).dodges) {
+        score -= 22;
+      }
+      /* Opening drift penalty (wave nine Lane C, kids
+       * specimen): a confident opening on gut microbiota
+       * in children, with melatonin nowhere in the short
+       * answer, bound its claims and scored at the ceiling
+       * over the finding first draft. It pays the opening
+       * share here. A shelf with no subject paper pays
+       * nothing, because the adjacent opening may be the
+       * honest answer there. The judged form carries the
+       * thread subject the raw follow up never names. */
+      if (!verdict.dodges
+          && openingDriftVerdict(answer, judgedQuery, papers).dodges) {
         score -= 22;
       }
       if (verdict.dodges) {
@@ -36221,7 +36741,7 @@ export async function raceBest(calls, query, graceMs = 1500, maxFinishers = 3, o
       for (const s of successes) {
         let score = 0;
         try {
-          score = scoreAnswerQuality(s && s.answer, query, opts.papers ? { papers: opts.papers } : {});
+          score = scoreAnswerQuality(s && s.answer, query, opts.papers ? { papers: opts.papers, judgingQuery: opts.judgingQuery || query } : {});
         } catch (cbErr) { console.error("[Cerebrum] search.js raceBest: scoreAnswerQuality threw:", cbErr); }
         scored.push({ s, score });
       }
@@ -48504,7 +49024,7 @@ async function runSearchPipeline(pctx) {
       // keeps the race open inside its close window until a
       // cited draft lands or every leg settles.
       const retryResult = await raceWithCloseWindow(raceBest(legs, query, 500, 3, {
-        ...(useEvidence ? { papers: evidencePapers } : {}),
+        ...(useEvidence ? { papers: evidencePapers, judgingQuery } : {}),
         requireCitations: !!(opts && opts.requireCitations),
       }), closeWindowMs);
       if (retryResult === "closed") {
@@ -48955,7 +49475,7 @@ async function runSearchPipeline(pctx) {
         // decided by the binding gated score, and race eligibility
         // reads the per claim binding against the evidence set.
         const winner = await Promise.race([
-          raceBest(wave1Calls, query, w1Grace, 3, useEvidence ? { papers: evidencePapers } : {}),
+          raceBest(wave1Calls, query, w1Grace, 3, useEvidence ? { papers: evidencePapers, judgingQuery } : {}),
           new Promise((_, reject) => setTimeout(
             () => reject(new Error("synthesis-deadline: wave 1 exceeded budget")),
             Math.max(1, synthesisDeadline - Date.now())
@@ -49078,7 +49598,7 @@ async function runSearchPipeline(pctx) {
           // No LLM judge (2026-10-23, audit L4-14): same binding
           // gated scoring as wave 1.
           const winner = await Promise.race([
-            raceBest(wave2Calls, query, w2Grace, 3, useEvidence ? { papers: evidencePapers } : {}),
+            raceBest(wave2Calls, query, w2Grace, 3, useEvidence ? { papers: evidencePapers, judgingQuery } : {}),
             new Promise((_, reject) => setTimeout(
               () => reject(new Error("synthesis-deadline: wave 2 exceeded budget")),
               Math.max(1, synthesisDeadline - Date.now())
@@ -49287,7 +49807,7 @@ async function runSearchPipeline(pctx) {
         // through to Wave 4's honest extractive fallback . quality still wins.
         const w3Grace = Math.min(800, Math.max(0, synthesisWindowMs(synthesisDeadline, Date.now())));
         const winner = await Promise.race([
-          raceBest(bulletproofLegs, query, w3Grace, 3, useEvidence ? { papers: evidencePapers } : {}),
+          raceBest(bulletproofLegs, query, w3Grace, 3, useEvidence ? { papers: evidencePapers, judgingQuery } : {}),
           new Promise((_, reject) => setTimeout(
             () => reject(new Error("synthesis-deadline: wave 3 exceeded budget")),
             Math.max(1, synthesisDeadline - Date.now())
@@ -49397,7 +49917,7 @@ async function runSearchPipeline(pctx) {
             // would end past the rescue deadline.
             const rescueGraceMs = Math.min(1000, Math.max(0, rescueWindowMs - 2000));
             const winner = await Promise.race([
-              raceBest(rescueLegs, query, rescueGraceMs, 3, useEvidence ? { papers: evidencePapers } : {}),
+              raceBest(rescueLegs, query, rescueGraceMs, 3, useEvidence ? { papers: evidencePapers, judgingQuery } : {}),
               new Promise((_, reject) => setTimeout(
                 () => reject(new Error("rescue-deadline: rescue exceeded its window before the fact check reserve")),
                 Math.max(1, rescueDeadlineMs - Date.now())
@@ -49527,7 +50047,7 @@ async function runSearchPipeline(pctx) {
         } else {
           try {
             const winner = await Promise.race([
-              raceBest(delayedLegs, query, 1000, 3, useEvidence ? { papers: evidencePapers } : {}),
+              raceBest(delayedLegs, query, 1000, 3, useEvidence ? { papers: evidencePapers, judgingQuery } : {}),
               new Promise((_, reject) => setTimeout(
                 () => reject(new Error("delayed-rescue-deadline: retry exceeded the rescue deadline")),
                 Math.max(1, delayedRescueDeadline - 2500 - Date.now())
@@ -49591,7 +50111,7 @@ async function runSearchPipeline(pctx) {
         } else {
           try {
             const winner = await Promise.race([
-              raceBest(sweepLegs, query, 1000, 3, useEvidence ? { papers: evidencePapers } : {}),
+              raceBest(sweepLegs, query, 1000, 3, useEvidence ? { papers: evidencePapers, judgingQuery } : {}),
               new Promise((_, reject) => setTimeout(
                 () => reject(new Error("final-sweep-deadline: retry exceeded the rescue deadline")),
                 Math.max(1, finalSweepDeadline - 2500 - Date.now())
@@ -49712,7 +50232,7 @@ async function runSearchPipeline(pctx) {
     // examples of what NOT to do. This is the "intelligence amplifier" . even
     // if the first model produces garbage, we catch it and try again.
     if (aiOK && useEvidence && evidencePapers.length > 0) {
-      const qualityScore = scoreAnswerQuality(answer, query, { papers: evidencePapers });
+      const qualityScore = scoreAnswerQuality(answer, query, { papers: evidencePapers, judgingQuery });
       // Next6 Lane A: a draft that dodges a mechanism its
       // cited papers carry is a failing draft at any
       // score. The old gate retried only under 35 with
@@ -49728,7 +50248,18 @@ async function runSearchPipeline(pctx) {
        * supports it, so an honest admission stands. */
       const admissionVerdict = admissionOpeningVerdict(answer, judgingQuery, evidencePapers);
       const admissionDodge = admissionVerdict.dodges;
-      const openingDodge = mechanismDodge || admissionDodge;
+      /* Opening drift dodge (wave nine Lane C, kids
+       * specimen): a confident gut microbiota opening in
+       * children, melatonin nowhere in the short answer,
+       * shipped unretried because no admission led it and
+       * no bridge topic bound it. The drift verdict reads
+       * the subject the judged form names and dodges only
+       * where a title subject paper supports the finding,
+       * so an adjacent opening over a subject free shelf
+       * stands. */
+      const driftVerdict = openingDriftVerdict(answer, judgingQuery, evidencePapers);
+      const driftDodge = driftVerdict.dodges;
+      const openingDodge = mechanismDodge || admissionDodge || driftDodge;
       // The citation binding check (2026-10-14, wave eight
       // round three, Job 5): the panel measured a wave winner
       // landing at 2,519 ms inside a 7,349 ms synthesis stage —
@@ -49798,8 +50329,10 @@ async function runSearchPipeline(pctx) {
         && (synthesisDeadline - Date.now()) > RETRY_RACE_CLOSE_MS;
       const dodgeRetryFires = openingDodge && dodgePlan.fire;
       dodgeDiag = { ...mechanismVerdict,
+        dodges: openingDodge,
         admissionOpening: admissionVerdict.admissionFirst,
         supportedPapers: admissionVerdict.supportedPapers,
+        openingDrift: driftVerdict.driftFirst,
         retryFired: !!dodgeRetryFires };
       if (dodgeRetryFires || qualityRetryFires) {
         const retryMsgs = dodgeRetryFires
@@ -49807,6 +50340,7 @@ async function runSearchPipeline(pctx) {
             ? { ...m, content: String((m && m.content) || "") +
               "\n\n" + (mechanismDodge ? mechanismFramingRetryLine(mechanismVerdict) : "") +
               (admissionDodge ? admissionOpeningRetryLine(admissionVerdict) : "") +
+              (driftDodge ? openingDriftRetryLine(driftVerdict) : "") +
               " Cite at least two different papers for the steps they teach where two of them support claims in the answer, and put any admission after the mechanism, only for a part the papers truly miss. " +
               (bridgeMechanismSteps(judgingQuery) || "") }
             : { ...m })
@@ -49836,7 +50370,7 @@ async function runSearchPipeline(pctx) {
               RETRY_RACE_CLOSE_MS, { reserveDepthSeat: true, reserveRepairSeat: true });
           if (r && typeof r.answer === "string") {
             const retryProcessed = postProcessAnswer(r.answer);
-            const retryScore = scoreAnswerQuality(retryProcessed, query, { papers: evidencePapers });
+            const retryScore = scoreAnswerQuality(retryProcessed, query, { papers: evidencePapers, judgingQuery });
             // A retry that teaches the mechanism replaces a
             // dodging draft even at a near score: binding
             // rewards summary wording, and the dodge
@@ -49846,7 +50380,8 @@ async function runSearchPipeline(pctx) {
             // one admission opening for another is not a
             // repair.
             const retryDodges = mechanismTeachVerdict(retryProcessed, judgingQuery, evidencePapers).dodges
-              || admissionOpeningVerdict(retryProcessed, judgingQuery, evidencePapers).dodges;
+              || admissionOpeningVerdict(retryProcessed, judgingQuery, evidencePapers).dodges
+              || openingDriftVerdict(retryProcessed, judgingQuery, evidencePapers).dodges;
             if (openingDodge
               ? (!retryDodges && retryScore >= qualityScore - 10)
               : retryScore > qualityScore) {

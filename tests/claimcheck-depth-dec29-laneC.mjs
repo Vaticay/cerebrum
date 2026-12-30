@@ -207,7 +207,7 @@ await test("record ledger carries the same refusal count as the response ledger"
 });
 
 await test("cache schema moved so warm single source unchecked panels stop serving", () => {
-  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v71"'),
+  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v72"'),
     "cache schema did not move past v65");
 });
 

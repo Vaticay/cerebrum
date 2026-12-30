@@ -87,6 +87,13 @@ const ANGLE = new Set([
   "grandma", "grandpa", "grandmother", "grandfather", "grandparents",
   "granddaughter", "grandson", "niece", "nephew",
   "nursing", "breastfeeding", "old",
+  /* Grown ups usually take (wave nine Lane D, dosage
+   * specimen): grown, ups and usually read as new substance,
+   * so and what do grown ups usually take searched as a new
+   * question naming no substance at all. They are population
+   * and framing angle words, like adults and usual beside
+   * them. A named new substance still stays new. */
+  "grown", "ups", "usually",
   "three", "four", "five", "six", "seven", "eight", "nine", "ten",
   "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
   "seventeen",
@@ -186,6 +193,11 @@ const SMALL_TALK = /^(hi|hello|hey|thanks|thank you|ok|okay|cool|great|nice|bye|
 const CORRECTION = /^(that|this|it)['’]?s\s+(wrong|incorrect|not right|false)|^(actually|no,?\s+it['’]?s|correction[:,])|you\s+(got|had|were)\s+(that|this|it)\s+wrong|^wrong\b|\bthat['’]?s\s+not\s+(right|correct|true)\b/i;
 const META = /\b(what about|how about|tell me more|more about|expand on|elaborate|clarify|go deeper|dig deeper|you (said|mentioned|wrote|missed|forgot)|main point|main finding|focus on|and what|what else|anything else)\b/i;
 const BACK_REF = /\b(it|its|that|this|they|them|their|those|these|he|she|his|her|him|the (effect|result|finding|dose|risk|benefit|timing|amount|duration|frequency|same|one|other)|same (thing|way|effect))\b/i;
+/* Dose ask shape, one reading for dependence, the searched
+ * form and the safety line. The plain take shape, what do
+ * grown ups usually take, names no dose word and read as no
+ * dose ask at every site (wave nine Lane D). */
+const DOSE_ASK_RE = /\b(how much|how many|what dose|what amount|dose|dosage|milligrams?|mg|mcg)\b|\bwhat (?:do|does|should|can) (?:i|you|people|adults?|someone|anyone|kids?|children|grown ups|they|we)\b[^?]*\b(take|use|give)\b/i;
 const DUMMY_IT = /^(is|was)\s+it\s+(true|false|possible|likely)\s+that\b|^what\s+is\s+it\s+like\b|^how\s+is\s+it\s+that\b/i;
 const DUMMY_WEATHER = /\bit\s+(rains?|snows?|hails?|thunders?)\b/i;
 /* Framing modifiers that name no substance of their own. They
@@ -544,7 +556,7 @@ export function resolveThreadContext(query, history) {
     words.length <= 14 && capitalizedNew.length === 0 &&
     newNonAngle.filter((w) => !FRAMING_NEW.has(w)).length === 0 &&
     (content.length === 0 ||
-      /\b(how much|how many|what dose|what amount|dosage|milligrams?|mg|mcg)\b/i.test(q))
+      DOSE_ASK_RE.test(q))
   ) {
     dependent = true;
     kind = "followup";
@@ -611,7 +623,7 @@ export function resolveThreadContext(query, history) {
         && !population.terms.some((term) => formWords.has(term.split(" ")[0]))) {
       extra.push(population.terms[0]);
     }
-    if (/\b(how much|how many|what dose|what amount|dose|dosage|milligrams?|mg|mcg)\b/i.test(q)) {
+    if (DOSE_ASK_RE.test(q)) {
       /* Dose retrieval speaks dose range and safety, not
        * dosage alone (answers wave five Lane D, dosage
        * specimen): dosage alone gathered a multiple
@@ -698,7 +710,7 @@ export function threadPromptBlock(thread, query) {
       "instead of borrowing another population result."
     );
   }
-  if (/\b(how much|how many|what dose|what amount|dosage|milligrams?|mg|mcg)\b/i.test(String(query || ""))) {
+  if (DOSE_ASK_RE.test(String(query || ""))) {
     lines.push(
       "Dose safety: report only the doses the papers in front of you studied, " +
       "each with its citation, and lead with the studied dose range in the " +
