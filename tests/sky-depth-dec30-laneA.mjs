@@ -179,7 +179,7 @@ await test("headline gate keeps a cited mechanism sentence with every in it", ()
 await test("wiring: funded rescue seat and cache bump present", () => {
   assert.ok(src.includes("await runThinShelfRescue(true);"),
     "funded rescue call site present");
-  assert.match(src, /CACHE_SCHEMA_VERSION = "v72"/, "cache bumped to v72");
+  assert.match(src, /CACHE_SCHEMA_VERSION = "v73"/, "cache bumped to v72");
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

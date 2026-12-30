@@ -4386,13 +4386,20 @@ export function isNonLiterature(p) {
 // lower in the race. Warm rows stop serving. Old rows
 // orphaned, never deleted. Coordinator note: one bump
 // covers the wave if another lane bumps.
+// v73 (2026-12-30, answers wave ten, Lane C): dosage
+// condition drift shape, general adult range seat, plain
+// amount phrasings, and the checker leg reserve on follow
+// ups, so gathered pools, shelves, and cited sets change.
+// Warm rows stop serving. Old rows orphaned, never deleted.
+// Coordinator note: one bump covers the wave if another
+// lane bumps.
 // v72 (2026-12-30, answers wave nine, Lane A): sky mechanism
 // reading, sky gate members, scope line after the mechanism
 // paragraph, and the cited mechanism headline exemption, so
 // gathered pools, shelves, and cited sets change. Warm rows
 // stop serving. Old rows orphaned, never deleted. Coordinator
 // note: one bump covers the wave if another lane bumps.
-const CACHE_SCHEMA_VERSION = "v72"; // wave nine sky depth
+const CACHE_SCHEMA_VERSION = "v73"; // wave ten dosage claim
 
 // The canonical scholarly source list's display names, comma
 // joined, derived from functions/lib/product.js (2026-10-14,
@@ -15383,12 +15390,45 @@ export function doseAmountScore(paper) {
  * about its own ground, and its amount is not the general
  * answer. Naming the condition or the audit makes it the
  * paper asked for. */
+/* Named condition shape (wave ten Lane C, dosage specimen):
+ * a tuberous sclerosis complex dosage trial printed 5 mg
+ * and 10 mg and read as general dose evidence, because the
+ * condition stood in no drift list and a list alone will
+ * always miss the next rare condition. A title naming a
+ * syndrome, complex, disease, or disorder past the sleep
+ * indication itself, or patients with a named condition
+ * that is not insomnia, is condition drift on a general
+ * dose ask. Naming a distinctive condition word in the
+ * ask keeps the trial, the same rule the list carries. */
+export function doseDiseaseTitleDrift(paper, queryText = "") {
+  const title = String((paper && paper.title) || "").toLowerCase();
+  const ask = String(queryText || "").toLowerCase();
+  const listed = title.match(DOSE_DISEASE_TITLE_RE);
+  if (listed) {
+    return ask.includes(listed[0].replace(/s$/, "")) ? "" : listed[0];
+  }
+  const cleaned = title
+    .replace(/\bsleep[ -]wake\b/g, "sleep")
+    .replace(/\bsleep disorders?\b/g, "sleep")
+    .replace(/\bsleep disturbance\b/g, "sleep");
+  const shaped = cleaned.match(/\b(syndrome|complex|disease|disorder)\b/)
+    || cleaned.match(/\bpatients with (?!(?:primary |chronic )?insomnia|sleep\b)([a-z]+)/);
+  if (!shaped) return "";
+  const generic = new Set(["melatonin", "dosage", "dosing", "dose",
+    "sleep", "disorder", "disease", "syndrome", "complex", "effect",
+    "effects", "patients", "adults", "children", "study", "trial",
+    "treatment", "therapy", "safety", "efficacy", "randomised",
+    "randomized", "controlled", "clinical", "general"]);
+  const named = title.split(/[^a-z]+/).some((word) =>
+    word.length > 4 && !generic.has(word)
+    && new RegExp("\\b" + word + "\\b").test(ask));
+  return named ? "" : shaped[0];
+}
 export function doseBearingPaper(paper, queryText = "") {
   if (!paper || doseAmountScore(paper) === 0) return false;
   const title = String(paper.title || "").toLowerCase();
   const ask = String(queryText || "").toLowerCase();
-  const disease = title.match(DOSE_DISEASE_TITLE_RE);
-  if (disease && !ask.includes(disease[0].replace(/s$/, ""))) return false;
+  if (doseDiseaseTitleDrift(paper, ask)) return false;
   if (DOSE_AUDIT_TITLE_RE.test(title) && !/\b(audit|prescribing|prevalence)\b/.test(ask)) return false;
   return true;
 }
@@ -15419,8 +15459,14 @@ export function dosePaperScore(paper, queryText = "") {
   score += doseAmountScore(paper);
   if (/\b(recommended dose|optimal dose|dose response|dose-response|dose ranging|dose selection)\b/.test(hay)) score += 3;
   if (/\b(safety|adverse|side effects?|tolerability|next day sleepiness|morning grogginess)\b/.test(hay)) score += 2;
-  const disease = title.match(DOSE_DISEASE_TITLE_RE);
-  if (disease && !ask.includes(disease[0].replace(/s$/, ""))) score -= 5;
+  /* General adult range evidence (wave ten Lane C): the
+   * live answer cited one formulation in one age band and
+   * a condition trial, then admitted no general dose. A
+   * paper studying healthy or general adults carries the
+   * range the answer leads with, so it earns a seat over
+   * amount papers bound to one band or one formulation. */
+  if (/\b(healthy adults|general adults?|healthy volunteers|healthy people)\b/.test(hay)) score += 3;
+  if (doseDiseaseTitleDrift(paper, ask)) score -= 5;
   if (DOSE_AUDIT_TITLE_RE.test(title)
       && !/\b(audit|prescribing|prevalence)\b/.test(ask)) score -= 4;
   return score;
@@ -35940,7 +35986,22 @@ export function doseSafetyLineFor(query, searchQuery = "") {
      * using something is a dose ask. What a thing takes to
      * work is mechanism and stays out. */
     || /\bwhat (?:do|does|should|can) (?:i|you|people|adults?|someone|anyone|kids?|children|grown ups|they|we)\b[^?]*\b(take|use|give)\b/i.test(text)
-    || /\bsame amount\b/i.test(text);
+    || /\bsame amount\b/i.test(text)
+    /* Plain amount phrasings (wave ten Lane C, dosage
+     * follow up): how much is normal, whats a normal
+     * amount to take, how much should i be taking, and
+     * is 5 mg too much named no dose word the shapes
+     * above read, so no safety line rode and no dose
+     * form searched on the thread. A normal or typical
+     * amount, an amount to take, taking an amount, and
+     * an amount weighed as too much are dose asks. How
+     * much sleep a person needs and what a thing costs
+     * stay out. */
+    || /\bhow much is (?:a )?(?:normal|typical|usual|standard)\b/i.test(text)
+    || /\b(?:normal|typical|usual|standard) amount\b/i.test(text)
+    || /\bamount to (?:take|use|give)\b/i.test(text)
+    || /\bhow (?:much|many)\b[^?]*\b(?:taking|using)\b/i.test(text)
+    || /\bis \d+(?:\.\d+)?\s*(?:mg|mcg|milligrams?|micrograms?) (?:too much|a lot|too high|safe|ok|okay)\b/i.test(text);
   if (!doseShape) return "";
   return "Dose safety: report only the doses the papers in front of you studied, "
     + "each with its citation, and lead with the studied dose range in the "
@@ -36392,7 +36453,26 @@ export function buildRescueDiagnostics(input = {}) {
  * second seat only fires when the allowance covers every base
  * seat first. Model names mirror PROVIDER_MODELS in the
  * handler; a name with no active provider never seats. */
-export function plannedRetryLabels({ providerIds = [], token = false, cfBound = false, cfModel = "@cf/openai/gpt-oss-20b", freshLegs = false } = {}) {
+/* Claim extraction reserve (wave ten Lane C, dosage
+ * follow up specimen): synthesis wave two fired mistral
+ * open-mistral-nemo, the exact leg the claim checker
+ * races as its mistral tier, met HTTP 429, and parked
+ * it, so the checker trace read every tier parked or
+ * excluded and the written dosage answer landed claims
+ * zero. The kids follow up, where synthesis never fired
+ * that leg, landed claims through it. On a follow up
+ * turn with the claim check on, that one leg stands
+ * reserved for extraction: wave two and the draft in
+ * hand retry races hold it, and the no draft rescue
+ * waves still seat it, because a written answer comes
+ * before a checked one. Fresh asks keep the full
+ * roster, and the synthesis mistral leg still races. */
+export function checkerLegHeldForClaimCheck(label, opts = {}) {
+  return label === "mistral:open-mistral-nemo"
+    && !!(opts && opts.factCheckOn)
+    && !!(opts && opts.isFollowupMode);
+}
+export function plannedRetryLabels({ providerIds = [], token = false, cfBound = false, cfModel = "@cf/openai/gpt-oss-20b", freshLegs = false, holdCheckerLeg = false } = {}) {
   const has = (id) => Array.isArray(providerIds) && providerIds.includes(id);
   const labels = [];
   // Fleet order (2026-12-30, Lane C): Gemini, Workers AI,
@@ -36411,7 +36491,7 @@ export function plannedRetryLabels({ providerIds = [], token = false, cfBound = 
   if (freshLegs) {
     if (has("gemini")) labels.push("gemini:gemini-3.5-flash-lite");
     if (has("gemini2")) labels.push("gemini2:gemini-3.5-flash-lite");
-    if (has("mistral")) labels.push("mistral:open-mistral-nemo");
+    if (has("mistral") && !holdCheckerLeg) labels.push("mistral:open-mistral-nemo");
     if (has("nvidia")) labels.push("nvidia:qwen/qwen2.5-7b-instruct");
   }
   return [...new Set(labels)];
@@ -48492,7 +48572,10 @@ async function runSearchPipeline(pctx) {
     const compatLegDescriptors = (waveNo, which, msgs, maxTok, timeoutMs, waveSignal, opts = {}) =>
       activeProviders.flatMap((p) => {
         const allNames = (PROVIDER_MODELS[p.id] || {})[which] || [];
-        const names = opts.firstOnly ? allNames.slice(0, 1) : allNames;
+        const names = (opts.firstOnly ? allNames.slice(0, 1) : allNames)
+          .filter((m) => !(opts.holdCheckerLeg
+            && checkerLegHeldForClaimCheck(p.id + ":" + m,
+              { factCheckOn: true, isFollowupMode: true })));
         const call = callCompat(p);
         // Messages may be a function of provider and model
         // (wave seven Lane B), so a weak model inside a strong
@@ -48968,6 +49051,8 @@ async function runSearchPipeline(pctx) {
         cfBound,
         cfModel: CF_WAVE1[0],
         freshLegs: !!(opts && opts.freshLegs),
+        holdCheckerLeg: checkerLegHeldForClaimCheck("mistral:open-mistral-nemo",
+          { factCheckOn: !!(settings && settings.factCheck), isFollowupMode }),
       });
       // Pinned shelf prompt (2026-12-29, Lane B): the payload
       // shrank, so a leg that refused the compact prompt for
@@ -49586,7 +49671,9 @@ async function runSearchPipeline(pctx) {
         // by the per-leg health store: a capped or sick Groq model is
         // parked and skipped, so each of Groq's per-model pools gets
         // its real shot in this wave.
-        ...compatLegDescriptors(2, "w2", (pid, m) => weakMessagesFor(pid + ":" + m, wave2Messages), maxTokens, wave2Timeout, w2Abort.signal),
+        ...compatLegDescriptors(2, "w2", (pid, m) => weakMessagesFor(pid + ":" + m, wave2Messages), maxTokens, wave2Timeout, w2Abort.signal,
+          { holdCheckerLeg: checkerLegHeldForClaimCheck("mistral:open-mistral-nemo",
+            { factCheckOn: !!(settings && settings.factCheck), isFollowupMode }) }),
         ...(cfBound ? CF_WAVE2.map((m) => ({ label: m, bucket: "workers-ai", fetchCost: 1, wave: 2, fire: () => callCF(m, wave2Messages, maxTokens, wave2Timeout) })) : []),
         // No OpenRouter seat in wave 2 either (Lane C).
       ], { reserveRepairSeat: true });
