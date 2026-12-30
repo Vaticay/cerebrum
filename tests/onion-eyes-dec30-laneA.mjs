@@ -181,7 +181,7 @@ await test("wiring: late pinned site admits one paper shelf, rescue runs priced 
     "late pinned site still requires two papers");
   assert.match(src, /thinShelfRescueSourceCount\(headroomNow\)/,
     "rescue pricing not wired to partial source count");
-  assert.match(src, /compactShownPlan\(evidencePapers\)/,
+  assert.match(src, /compactShownPlan\(evidencePapers, \{/,
     "compact plan not wired");
 });
 

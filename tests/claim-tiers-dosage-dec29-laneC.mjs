@@ -193,7 +193,7 @@ await test("handler wires population into shelf, prompt, and resolver audit", ()
   assert.match(src, /populationPromptLine\(/);
   assert.match(src, /populationConstraintFor\(query/);
   assert.match(src, /populationRead\.source === "thread" && !threadContext\.dependent/);
-  assert.match(src, /CACHE_SCHEMA_VERSION = "v68"/);
+  assert.match(src, /CACHE_SCHEMA_VERSION = "v69"/);
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

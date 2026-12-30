@@ -217,7 +217,7 @@ await test("toast mechanism: Maillard paper seats, ingredient and storage papers
 await test("handler wires dose shelf scoring and cache moves", () => {
   assert.match(src, /orderShelfForPopulation\(evidencePapers, papers,[\s\S]{0,300}dose:/);
   assert.match(src, /orderShelfForPopulation\(evidencePapers, citedPool,[\s\S]{0,300}dose:/);
-  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v68"'), "cache v68");
+  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v69"'), "cache v69");
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

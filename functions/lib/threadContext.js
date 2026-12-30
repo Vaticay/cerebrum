@@ -583,6 +583,14 @@ export function resolveThreadContext(query, history) {
       if (population.key === "none" && !formWords.has("adults")) {
         extra.push("adults");
       }
+      /* Milligram by name (answers wave six Lane C): adults
+       * dose range safety retrieved an adult insomnia review
+       * whose abstract carried no amount, and the follow up
+       * cited it alone with no dose number. The unit word
+       * pulls literature that prints studied amounts. A
+       * carried population keeps its own term and gains the
+       * unit word only. */
+      if (!/milligram/i.test(searchQuery)) extra.push("milligram");
       if (!/dose range/i.test(searchQuery)) extra.push("dose range");
       if (!formWords.has("safety")) extra.push("safety");
     }
@@ -648,9 +656,16 @@ export function threadPromptBlock(thread, query) {
   if (/\b(how much|how many|what dose|what amount|dosage|milligrams?|mg|mcg)\b/i.test(String(query || ""))) {
     lines.push(
       "Dose safety: report only the doses the papers in front of you studied, " +
-      "each with its citation, and say plainly where the papers do not cover " +
-      "this person or this age. Do not tell this person, or their child, how " +
-      "much to take, and do not turn a studied dose into a personal directive."
+      "each with its citation, and lead with the studied dose range in the " +
+      "population asked about, or in general adults where no population was " +
+      "named, with the safety or adverse effects the papers report. A dose " +
+      "studied in one disease or condition, or in a prescribing audit, is not " +
+      "the general answer. Every milligram amount you state must come from a " +
+      "paper in front of you and carry that paper citation in the same " +
+      "sentence. Never invent a dose and never state an amount from memory. " +
+      "Say plainly where the papers do not cover this person or this age. Do " +
+      "not tell this person, or their child, how much to take, and do not turn " +
+      "a studied dose into a personal directive."
     );
   }
   lines.push(`Standalone form of the follow up: ${thread.standaloneQuestion}`);

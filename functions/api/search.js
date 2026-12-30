@@ -691,8 +691,17 @@ export function waveLegAllowance(remaining, waveCost, opts = {}) {
     // before the check. Live eyes popcorn spicy all stood the
     // depth retry down on budget after earlier retries spent
     // the ledger to the tail reserve.
+    /* Depth seat priced whole (2026-12-30, answers wave six
+     * Lane A, legs onion sky specimens): the seat held one
+     * unit, but citationDepthRetryPlan prices checker three,
+     * metering one and repair one behind the depth leg, so a
+     * retry reserving the seat still left the depth race one
+     * unit short and it stood down on budget. The seat is
+     * two units, the depth leg and the metering unit behind
+     * the checker. With the repair seat also reserved, six
+     * units stand after the retry and depth fires one leg. */
     const reserve = FACT_CHECK_SUBREQUEST_RESERVE
-      + (opts.reserveDepthSeat ? 1 : 0)
+      + (opts.reserveDepthSeat ? 2 : 0)
       + (opts.reserveRepairSeat ? FINAL_FLOOR_REPAIR_RESERVE : 0);
     return Math.min(cost, Math.max(0, left - reserve));
   }
@@ -782,6 +791,21 @@ export const FACT_CHECK_HEDGE_MS = 0;
  * tiers met a spent stage, while every landed verdict in the
  * traces arrived inside 4500 ms. */
 export const FACT_CHECK_REST_WINDOW_MS = 2500;
+/* Rest tier hedge (2026-12-30, answers wave six Lane B,
+ * eyes hiccups popcorn toast specimens): written depth
+ * answers reached the checker with seats standing and
+ * still shipped no claims. The race seats cap at 3,500 ms
+ * to leave the rest window, and the rest tiers then run
+ * the same four claim job in 2,500 ms, one at a time, so
+ * the first rest tier timeout spends the whole window and
+ * the tiers behind it meet a spent stage. Neither window
+ * fits the job a slow tier is carrying. One rest tier now
+ * hedges into the race at this mark when no verdict has
+ * landed, while the repair seat still stands behind it:
+ * it gets the rest of the stage in parallel instead of
+ * the tail alone, and a race that lands or fails fast
+ * before the mark spends nothing extra. */
+export const FACT_CHECK_REST_HEDGE_MS = 2000;
 export function factCheckRaceSeats(ledgerRemaining, eligibleCount, opts = {}) {
   const eligible = Math.max(0, Math.floor(Number(eligibleCount) || 0));
   if (eligible === 0) return 0;
@@ -4165,7 +4189,15 @@ export function isNonLiterature(p) {
 // pools, shelves, and cited sets change. Warm rows stop
 // serving. Old rows orphaned, never deleted. Coordinator
 // note: one bump covers the wave if another lane bumps.
-const CACHE_SCHEMA_VERSION = "v68";
+// v69 (2026-12-30, answers wave six, Lane C): dose retrieval
+// names milligram, dose shelves lead papers carrying a studied
+// amount in the abstract over amount free reviews, and the
+// shown and pinned sets seat the dose bearing paper in
+// population, so gathered pools, shelves, and cited sets
+// change. Warm rows stop serving. Old rows orphaned, never
+// deleted. Coordinator note: one bump covers the wave if
+// another lane bumps.
+const CACHE_SCHEMA_VERSION = "v69";
 
 // The canonical scholarly source list's display names, comma
 // joined, derived from functions/lib/product.js (2026-10-14,
@@ -12857,8 +12889,15 @@ const BRIDGE_MECHANISM_TOPICS = [
   },
   {
     name: "soda fizz",
+    // Wave six Lane D: soda had facets but no step chain, so
+    // synthesis listed the papers that carried the steps
+    // instead of teaching the chain. Plain phrasings with pop
+    // and bubbles rushing out also missed the topic outright.
     phrases: ["soda fizz when you open", "fizzy drink bubble",
-      "fizz when you open", "soda fizzes"],
+      "fizz when you open", "soda fizzes", "pop goes fizzy",
+      "bubbles rush out of a soda", "soda bubbles when you open",
+      "drink fizzes when you open", "fizz out of the bottle"],
+    steps: "For this question the mechanism chain to teach first, in order and only where the papers carry each step, is dissolved carbon dioxide held in the drink under pressure in the sealed bottle, opening the bottle dropping that pressure, solubility falling so the liquid holds more gas than it now can, and bubbles nucleating and rising as the gas escapes in the fizz. A step no paper carries is named as missing after the steps the papers do carry, never invented and never led with.",
     facets: [
       /\b(dissolved carbon dioxide|carbon dioxide dissolved|dissolved gas)\b/,
       /\b(pressure (drops|release|falls)|drops the pressure)\b/,
@@ -12925,11 +12964,27 @@ const BRIDGE_MECHANISM_TOPICS = [
       "legs wobbly after", "legs tremble after",
       "muscles tremble after", "muscles shake after",
       "quads shake after", "legs shaking after exercise",
-      "arms shake after lifting", "muscles wobble after"],
+      "arms shake after lifting", "muscles wobble after",
+      // Wave six Lane A: plain rewordings with a word between
+      // the shaking and the workout lost the topic whole, so
+      // no shelf order, no dodge verdict and no depth prompt
+      // mechanism read ever ran on them.
+      "legs shake so", "legs shake when", "quads wobble after",
+      "arms tremble after", "legs tremble when",
+      "muscles shake when", "quads tremble after",
+      "thighs shake after", "thighs tremble after",
+      "muscles shaking after"],
     // Wave five Lane D: legs had no step chain, so synthesis
     // taught metabolites and stopped before the shaking
     // itself. The chain lands on motor units and tremor.
-    steps: "For this question the mechanism chain to teach first, in order and only where the papers carry each step, is hard contractions spending phosphocreatine and raising inorganic phosphate and other metabolites, excitation contraction coupling and calcium handling weakening so each fiber makes less force, motor units dropping out while larger units are recruited and firing grows more synchronized, force steadiness falling, and ordinary physiological tremor amplified into visible shaking until metabolites clear in recovery. A step no paper carries is named as missing after the steps the papers do carry, never invented and never led with.",
+    // Wave six Lane D: the written answer then framed the
+    // general workout question as mental fatigue. The frame
+    // is a general person after hard exercise. Mental
+    // fatigue is an adjacent context and rides after the
+    // muscle chain only where a paper carries it.
+    steps: "For this question the mechanism chain to teach first, in order and only where the papers carry each step, is hard contractions spending phosphocreatine and raising inorganic phosphate and other metabolites, excitation contraction coupling and calcium handling weakening so each fiber makes less force, motor units dropping out while larger units are recruited and firing grows more synchronized, force steadiness falling, and ordinary physiological tremor amplified into visible shaking until metabolites clear in recovery. Frame this for a general person after hard exercise, not as mental fatigue. A step no paper carries is named as missing after the steps the papers do carry, never invented and never led with.",
+    drift: /\b(mental|cognitive) fatigue\b/,
+    driftAsked: /\b(mental|cognitive|brain|mind|thinking|concentration)\b/,
     facets: [
       /\b(muscle fatigue|fatigued muscle|neuromuscular fatigue|fatiguing contractions?)\b/,
       /\b(motor units?|motor unit discharge|motor unit recruitment|recruits? larger motor|discharge synchroni[sz]\w*|synchroni[sz]\w* discharge)\b/,
@@ -12941,7 +12996,12 @@ const BRIDGE_MECHANISM_TOPICS = [
     // Wave five Lane D: the live shelf cited a smartphone
     // sonar fatigue sensor beside the mechanism paper.
     // Sensing the fatigue is not the mechanism of shaking.
-    off: /\b(restless legs|bite their nails|supplement use|de stressing|personality traits|pregnancy|smartphones?|sonar|wearable|biosensors?|sensors?|signal processing|rehabilitation|myomonitor|commodity)\b/,
+    // Wave six Lane A: the live shelf behind the tremor paper
+    // was gait, sports nutrition, mechanomyography monitoring,
+    // fibromyalgia and cancer fatigue titles. Fatigue words
+    // seated them as mechanism papers for legs shaking after
+    // a workout. Their titles name the adjacent literature.
+    off: /\b(restless legs|bite their nails|supplement use|de stressing|personality traits|pregnancy|smartphones?|sonar|wearable|biosensors?|sensors?|signal processing|rehabilitation|myomonitor|commodity|gait|sports nutrition|mechanomyography|fibromyalgia|cancer related fatigue|dual task)\b/,
   },
   {
     name: "eyes water wind",
@@ -13032,10 +13092,19 @@ const BRIDGE_MECHANISM_TOPICS = [
   },
   {
     name: "sky blue",
+    // Wave six Lane D: the canonical plain phrasing, why is
+    // the sky blue, matched no phrase and read no topic, so
+    // no steps, no verdict, and no retry bound it. The
+    // written answer also framed the chain as a Rayleigh
+    // measurement. The chain lands on the eye and the look
+    // of the sky. Measurement rides after it, if at all.
     phrases: ["sky is blue", "sky looks blue", "sky appear blue",
       "sky appears blue", "daytime sky blue", "sky blue during",
-      "sky blue when", "sky look blue"],
-    steps: "For this question the mechanism chain to teach first, in order and only where the papers carry each step, is sunlight entering air, air molecules scattering short blue wavelengths far more strongly than red, scattered blue light reaching the eye from every direction, and ozone absorption trimming part of the spectrum. A step no paper carries is named as missing after the steps the papers do carry, never invented and never led with.",
+      "sky blue when", "sky look blue", "is the sky blue",
+      "sky so blue", "sky blue on a clear day"],
+    steps: "For this question the mechanism chain to teach first, in order and only where the papers carry each step, is sunlight entering air, air molecules scattering short blue wavelengths far more strongly than red, scattered blue light reaching the eye from every direction, and the clear sky therefore looks blue. Ozone absorption trimming part of the spectrum is a secondary detail after that landing, and any measurement of the scattering comes after the mechanism, if at all. A step no paper carries is named as missing after the steps the papers do carry, never invented and never led with.",
+    drift: /\b(measurements?|measured|coefficient|instrument readings?|lidar|calibration)\b/,
+    driftAsked: /\b(measure|measured|measurement|coefficient|how much)\b/,
     facets: [
       /\b(rayleigh scattering|rayleigh theory)\b/,
       /\b(molecular scattering|scatter\w* (short |blue )?wavelengths|short blue wavelengths)\b/,
@@ -13050,7 +13119,12 @@ const BRIDGE_MECHANISM_TOPICS = [
     // mechanism. Their titles name the application, so they
     // read off class here and a sky mechanism title seats
     // ahead of them.
-    off: /\b(blue sky defense|blue sky action|policy driven|particulate|cardiovascular health|outdoor activity|beijing|galax\w*|exoplanet|dehazing|lidar|satellite|calibration|hexafluoride|aerosol particles|laser induced|ribosome|illuminance)\b/,
+    // Wave six Lane A: the live shelf behind the one cross
+    // section paper was plasma glow discharge, atmospheric
+    // density measurement and remote sensing titles. Rayleigh
+    // in the title seated them as mechanism papers, so the
+    // shown set read deep while one paper carried the answer.
+    off: /\b(blue sky defense|blue sky action|policy driven|particulate|cardiovascular health|outdoor activity|beijing|galax\w*|exoplanet|dehazing|lidar|satellite|calibration|hexafluoride|aerosol particles|laser induced|ribosome|illuminance|plasmas?|glow discharge|atmospheric density|density measurement|remote sensing|water bodies)\b/,
   },
   // Wave four Lane D: toast had a bridge query but no
   // bridge topic, so no shelf order, no dodge verdict, and
@@ -13170,6 +13244,18 @@ export function bridgeMechanismOffClass(paper, query) {
   // counts alone would seat both as mechanism papers.
   // Their titles name the other literature outright.
   if (!entry.off.test(String(p.title || "").toLowerCase())) return null;
+  /* Wave six merge: the Pi afferent framework title ends in
+   * targeted sports nutrition, yet its abstract carries the
+   * legs mechanism chain itself, inorganic phosphate,
+   * crossbridge and calcium handling, group III and IV
+   * afferents. A sports nutrition title whose abstract
+   * teaches the phosphate and afferent mechanism stands.
+   * Thin adjacent titles still read off class. */
+  if (entry.name === "legs shake workout"
+    && /\bsports nutrition\b/.test(String(p.title || "").toLowerCase())
+    && bridgeMechanismFacets(p, query) >= 2
+    && /\binorganic phosphate\b/.test(String(p.abstract || "").toLowerCase())
+    && /\bafferents?\b/.test(String(p.abstract || "").toLowerCase())) return null;
   return entry.name;
 }
 
@@ -13473,6 +13559,62 @@ export function isMechanismTeachQuery(query) {
 const MECHANISM_ADMISSION_OPEN_RE =
   /\bno second (?:retrieved )?(?:source|paper|study)\b|\b(?:evidence|papers|studies|research) points? to (?:no|yes)\b[^.]{0,100}\b(?:does not|do not|not settle|unsettled|inconclusive)\b|\bdoes not settle (?:the|this) question\b|\b(?:retrieved (?:papers|sources|source materials?|studies)|source materials?|papers (?:retrieved|here|below)|studies (?:retrieved|here))\b[^.]{0,160}\b(?:do(?:es)? not|did not|not directly|discuss\w*|address\w*|cover\w*|study|studies|measure\w*|examine\w*|detail\w*|describe\w*|explain\w*)\b|\bdo(?:es)? not (?:directly )?(?:explain|measure|address|answer|examine|study|cover|detail|describe)\b|\bnot directly (?:explain\w*|measur\w*|address\w*|answer\w*|examin\w*|studi\w*|detail\w*|describ\w*)\b|\b(?:retrieved )?(?:papers|sources|studies) focus instead\b|\bi could not find\b[^.]{0,80}\b(?:explanation|mechanism|answer)\b/i;
 
+/* Framing defects (2026-12-30, answers wave six Lane D).
+ * The wave five after draw wrote every answer and still
+ * framed four of them wrong: soda paper by paper with the
+ * mechanism present but not taught first, legs as mental
+ * fatigue, sky as a Rayleigh measurement, onion closing
+ * with a broad admission after teaching the chain. The
+ * verdict read only an admission opening and the taught
+ * facet count, and all four drafts taught two or more
+ * facets with no admission opening, so validation passed
+ * them, the score rewarded them, and the dodge retry
+ * never fired. Three readings join the verdict, each
+ * gated so honest writing stands:
+ * Paper framing: a sentence whose subject is a paper, a
+ * study, or the authors, carrying a reporting verb. It
+ * is a defect over a shelf of two or more mechanism
+ * papers when it opens the short answer, repeats in the
+ * short answer, or runs to three sentences in the whole
+ * answer. Disagreement, a single source, and a weak
+ * source are provenance, and those sentences never count.
+ * Admission tail: a broad admission that the papers do
+ * not explain the question, sitting after two or more
+ * facets were already taught. A narrow admission naming
+ * one missing step stands, and so does an admission on a
+ * shelf that never taught the chain.
+ * Framing drift: an adjacent context the topic names,
+ * mental fatigue for general workout shaking and
+ * measurement for why the sky looks blue, leading the
+ * short answer before the general chain is taught. The
+ * same context after the chain, or asked for outright,
+ * stands. */
+const PAPER_FRAME_RES = [
+  /^\s*(?:one|another|a|an|the|this|that|first|second|third|fourth|fifth|sixth|seventh)\s+(?:(?:first|second|third|fourth|fifth|sixth|seventh)\s+)?(?:\d{4}\s+)?(?:retrieved\s+)?(?:study|studies|paper|papers|source|sources|article|articles|research|authors?|researchers?|team)\b[^.]{0,90}\b(?:found|showed|shows|reported|reports|demonstrated|observed|measured|examined|investigated|described|suggests?|indicates?|concluded|noted)\b/i,
+  /^\s*(?:studies|papers|research|the literature)\s+(?:show|shows|found|report|reports|suggest|suggests|indicate|indicates)\b/i,
+  /\baccording to\s+(?:\[\d+\]|(?:a|an|the|one|another)\s+(?:study|paper|source|article)|the authors?)\b/i,
+  /^\s*\[\d+\]\s+(?:found|showed|demonstrated|reported|examined|investigated|suggests?|indicates?)\b/i,
+  /^\s*in\s+(?:a|an|one|another)\s+(?:\d{4}\s+)?(?:study|paper|article)\b/i,
+];
+const PROVENANCE_FRAME_RE =
+  /\b(disagree\w*|conflict\w*|contradict\w*|inconsistent|only one|single (?:source|study|paper)|weak source|limitation)\b/i;
+const BROAD_ADMISSION_RE =
+  /\b(?:retrieved\s+)?(?:papers?|sources?|studies|study|source materials?)\b[^.]{0,80}\bdo(?:es)? not (?:directly )?(?:explain|address|answer|cover|describe)\b[^.]{0,80}\b(?:why|mechanism|question|phenomenon|entire process|whole process)\b|\bdo(?:es)? not directly (?:explain|address|answer)\b[^.]{0,80}\b(?:why|mechanism|question|phenomenon)\b|\bno direct evidence\b[^.]{0,80}\b(?:why|mechanism|question)\b|\b(?:retrieved\s+)?(?:papers|sources|studies) focus instead\b/i;
+
+function framingSentences(text) {
+  return String(text || "")
+    .replace(/^#{1,6}\s+.*$/gm, " ")
+    .replace(/^\s*[-*]\s+/gm, "")
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+function isPaperFramedSentence(sentence) {
+  const s = String(sentence || "").replace(/\*\*/g, "");
+  if (PROVENANCE_FRAME_RE.test(s)) return false;
+  return PAPER_FRAME_RES.some((re) => re.test(s));
+}
+
 export function mechanismTeachVerdict(answer, query, papers) {
   const entry = bridgeMechanismEntry(query);
   const list = Array.isArray(papers) ? papers : [];
@@ -13495,7 +13637,8 @@ export function mechanismTeachVerdict(answer, query, papers) {
     : 0;
   if (!entry || facetPapers < 1) {
     return { applies: false, facetPapers, taughtFacets: 0,
-      admissionFirst: false, dodges: false };
+      admissionFirst: false, paperFramed: 0, paperFraming: false,
+      admissionTail: false, framingDrift: false, dodges: false };
   }
   const text = String(answer || "");
   const shortMatch = text.match(/##\s*The short answer\s*\n+([\s\S]*?)(?=\n##\s|$)/i);
@@ -13507,6 +13650,9 @@ export function mechanismTeachVerdict(answer, query, papers) {
   const sentences = opening.split(/(?<=[.!?])\s+/).slice(0, 2);
   const shortLc = short.toLowerCase().replace(/[-‐-―]/g, " ");
   const taughtFacets = entry.facets.filter((re) => re.test(shortLc)).length;
+  const facetsIn = (chunk) => entry.facets.filter(
+    (re) => re.test(String(chunk || "").toLowerCase()
+      .replace(/[-‐-―]/g, " "))).length;
   // Admission first means the admission leads (next7
   // Lane 3). An admission in the second sentence after a
   // first sentence that already taught at least two
@@ -13516,19 +13662,78 @@ export function mechanismTeachVerdict(answer, query, papers) {
   let admissionFirst = false;
   for (let i = 0; i < sentences.length; i++) {
     if (!MECHANISM_ADMISSION_OPEN_RE.test(sentences[i])) continue;
-    const before = sentences.slice(0, i).join(" ")
-      .toLowerCase().replace(/[-‐-―]/g, " ");
-    const taughtBefore = entry.facets.filter((re) => re.test(before)).length;
-    admissionFirst = taughtBefore < 2;
+    admissionFirst = facetsIn(sentences.slice(0, i).join(" ")) < 2;
     break;
+  }
+  const shortSentences = framingSentences(opening);
+  const wholeSentences = framingSentences(text.replace(
+    /One retrieved study is the only source cited for this answer[^.]*\.\s*/i, ""));
+  const shortPaperFramed = shortSentences.filter(isPaperFramedSentence).length;
+  const paperFramed = wholeSentences.filter(isPaperFramedSentence).length;
+  const paperFraming = facetPapers >= 2 && (
+    (shortSentences.length > 0 && isPaperFramedSentence(shortSentences[0]))
+    || shortPaperFramed >= 2 || paperFramed >= 3);
+  let admissionTail = false;
+  {
+    let before = "";
+    for (const sentence of wholeSentences) {
+      if (BROAD_ADMISSION_RE.test(sentence) && facetsIn(before) >= 2) {
+        admissionTail = true;
+        break;
+      }
+      before += " " + sentence;
+    }
+  }
+  let framingDrift = false;
+  if (entry.drift && !(entry.driftAsked
+      && entry.driftAsked.test(String(query || "")))) {
+    for (let i = 0; i < Math.min(2, shortSentences.length); i++) {
+      if (!entry.drift.test(shortSentences[i].toLowerCase())) continue;
+      framingDrift = facetsIn(shortSentences.slice(0, i).join(" ")) < 2;
+      break;
+    }
   }
   return {
     applies: true,
     facetPapers,
     taughtFacets,
     admissionFirst,
-    dodges: admissionFirst || (facetPapers >= 2 && taughtFacets < 2),
+    paperFramed,
+    paperFraming,
+    admissionTail,
+    framingDrift,
+    dodges: admissionFirst || paperFraming || admissionTail
+      || framingDrift || (facetPapers >= 2 && taughtFacets < 2),
   };
+}
+
+/* The dodge retry instruction names the defect the
+ * verdict actually found (wave six Lane D). The old line
+ * told every dodging draft it had opened with what the
+ * papers do not cover, which was false for the soda,
+ * legs, sky, and onion framing drafts, so the retry
+ * model had no true fault to repair. No dash characters,
+ * like every contract block. */
+export function mechanismFramingRetryLine(verdict = {}) {
+  const v = verdict && typeof verdict === "object" ? verdict : {};
+  const faults = [];
+  if (v.paperFraming) {
+    faults.push("A previous draft framed the answer paper by paper, with papers and studies as the subject of its sentences, instead of teaching the mechanism first in plain words.");
+  }
+  if (v.framingDrift) {
+    faults.push("A previous draft framed the answer around an adjacent context the question did not ask about, instead of the general mechanism the question asks for.");
+  }
+  if (v.admissionTail) {
+    faults.push("A previous draft taught the mechanism and then closed with a broad admission that the papers do not explain the question. That admission contradicts the chain it just taught, so it comes out.");
+  }
+  if (v.admissionFirst || (v.facetPapers >= 2 && v.taughtFacets < 2)) {
+    faults.push("A previous draft dodged the mechanism: it opened with what the papers do not cover instead of teaching the steps the papers above carry.");
+  }
+  if (faults.length === 0) {
+    faults.push("A previous draft did not teach the mechanism first in plain words.");
+  }
+  return faults.join(" ")
+    + " Write the answer again. Open the short answer with those mechanism steps in plain words, with the mechanism as the subject of the first sentence and citations riding as support, cite the mechanism papers for the steps they teach, and put any admission after the mechanism, only for a narrow part the papers truly miss when the evidence is thin. ";
 }
 
 export function isMechanismShapeQuery(query) {
@@ -14423,6 +14628,62 @@ const POPULATION_TIERS = {
  * that condition or that audit. Ordering and slot yield
  * only, the gate already ran. */
 const DOSE_DISEASE_TITLE_RE = /\b(multiple sclerosis|parkinson|alzheimer|cancer|oncology|covid|hospitali[sz]ed|inpatients?|shift work|jet lag|traumatic brain|developmental disabilities|autism|schizophrenia|bipolar|epilepsy|stroke|dementia|fibromyalgia|chronic pain)\b/i;
+const DOSE_AUDIT_TITLE_RE = /\b(clinical audit|prescribing practices|prescription patterns|prevalence of .* use|patterns of .* use)\b/i;
+/* DOSE AMOUNT SCORE (2026-12-30, answers wave six Lane C,
+ * dosage residual): wave five ordering still seated an adult
+ * insomnia review with no milligram amount anywhere in its
+ * abstract, cited one, honest admission, no general adult
+ * dose number. Adult tier alone led, and amount evidence was
+ * worth less than review and safety words. The abstract is
+ * what synthesis can cite a number from, so the amount must
+ * stand in the abstract: a studied range first, then several
+ * amounts, then one amount. A title amount alone earns
+ * nothing here. */
+const DOSE_AMOUNT_RE = /(?:\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:mg|mcg|micrograms?|milligrams?)\b/gi;
+export function doseAmountScore(paper) {
+  const abstract = String(usableAbstract(paper) || (paper && paper.abstract) || "").toLowerCase();
+  if (!abstract) return 0;
+  const amounts = abstract.match(DOSE_AMOUNT_RE) || [];
+  if (amounts.length === 0) return 0;
+  const unit = "(?:mg|mcg|micrograms?|milligrams?)";
+  const num = "(?:\\d+(?:\\.\\d+)?|one|two|three|four|five|six|seven|eight|nine|ten)";
+  const range = new RegExp(num + "\\s*(?:" + unit + ")?\\s*(?:to|and|-|\\u2013|\\u2014)\\s*"
+    + num + "\\s*" + unit + "\\b").test(abstract);
+  if (range) return 6 + Math.min(1, amounts.length - 2 > 0 ? 1 : 0);
+  if (new Set(amounts.map((a) => a.replace(/\s+/g, ""))).size >= 2) return 5;
+  if (/\bdoses? of\b[^.]{0,80}\d/.test(abstract)) return 4;
+  return 3;
+}
+/* A dose bearing paper carries a studied amount in its
+ * abstract and is not drift: a disease specific trial or a
+ * prescribing audit the ask never named is a real paper
+ * about its own ground, and its amount is not the general
+ * answer. Naming the condition or the audit makes it the
+ * paper asked for. */
+export function doseBearingPaper(paper, queryText = "") {
+  if (!paper || doseAmountScore(paper) === 0) return false;
+  const title = String(paper.title || "").toLowerCase();
+  const ask = String(queryText || "").toLowerCase();
+  const disease = title.match(DOSE_DISEASE_TITLE_RE);
+  if (disease && !ask.includes(disease[0].replace(/s$/, ""))) return false;
+  if (DOSE_AUDIT_TITLE_RE.test(title) && !/\b(audit|prescribing|prevalence)\b/.test(ask)) return false;
+  return true;
+}
+/* The sentence carrying the studied amount, for prompt
+ * builders whose abstract cap can slice before the amount
+ * stands. The excerpt is the paper own words, appended
+ * beside the capped abstract so the number synthesis is
+ * asked to report is a number it was shown. */
+export function doseAmountExcerpt(paper) {
+  const abstract = String(usableAbstract(paper) || (paper && paper.abstract) || "").trim();
+  if (!abstract || doseAmountScore(paper) === 0) return "";
+  const sentences = abstract.split(/(?<=[.!?])\s+/);
+  const hit = sentences.find((sentence) => {
+    DOSE_AMOUNT_RE.lastIndex = 0;
+    return DOSE_AMOUNT_RE.test(sentence.toLowerCase());
+  });
+  return hit ? hit.trim().slice(0, 320) : "";
+}
 export function dosePaperScore(paper, queryText = "") {
   const title = String((paper && paper.title) || "").toLowerCase();
   const abstract = String((paper && (paper.abstract || "")) || "").toLowerCase();
@@ -14432,14 +14693,12 @@ export function dosePaperScore(paper, queryText = "") {
   if (/\b(dosage|dose|dosing)\b/.test(title)) score += 4;
   if (/\b(guideline|systematic review|meta analysis|meta-analysis)\b/.test(title)) score += 3;
   else if (/\b(guideline|systematic review|meta analysis|meta-analysis)\b/.test(abstract)) score += 1;
-  if (/\d+(?:\.\d+)?\s*(?:mg|mcg|micrograms?|milligrams?|g)\s*(?:to|and|-|\u2013)\s*\d+(?:\.\d+)?\s*(?:mg|mcg|micrograms?|milligrams?|g)?\b/.test(hay)) score += 5;
-  else if (/\bdoses? of\b[^.]{0,80}\d+(?:\.\d+)?\s*(?:mg|mcg)\b/.test(hay)) score += 3;
-  else if (/\d+(?:\.\d+)?\s*(?:mg|mcg)\b/.test(hay)) score += 1;
+  score += doseAmountScore(paper);
   if (/\b(recommended dose|optimal dose|dose response|dose-response|dose ranging|dose selection)\b/.test(hay)) score += 3;
   if (/\b(safety|adverse|side effects?|tolerability|next day sleepiness|morning grogginess)\b/.test(hay)) score += 2;
   const disease = title.match(DOSE_DISEASE_TITLE_RE);
   if (disease && !ask.includes(disease[0].replace(/s$/, ""))) score -= 5;
-  if (/\b(clinical audit|prescribing practices|prescription patterns|prevalence of .* use|patterns of .* use)\b/.test(title)
+  if (DOSE_AUDIT_TITLE_RE.test(title)
       && !/\b(audit|prescribing|prevalence)\b/.test(ask)) score -= 4;
   return score;
 }
@@ -14463,12 +14722,44 @@ export function orderShelfForPopulation(shelf, pool, populationKey, opts = {}) {
     return t;
   };
   const doseOf = (paper) => dose ? dosePaperScore(paper, queryText) : 0;
+  /* Dose lead bucket (wave six Lane C): on a dose ask a
+   * paper carrying a studied amount in its abstract, in
+   * population, leads a paper carrying none, whatever the
+   * tier gap inside the population. The adult insomnia
+   * review with no amount led on tier alone and the answer
+   * had no number to cite. A disease trial or audit the
+   * ask never named is never dose bearing, so drift cannot
+   * take the lead bucket, and a child paper on a general
+   * ask sits below the tier floor. */
+  const leadOf = (paper) => (dose && tierOf(paper) >= 2
+    && doseBearingPaper(paper, queryText)) ? 1 : 0;
   if (opts.pullIn && Array.isArray(pool)) {
     const inShelf = new Set(list);
     const extras = pool.filter((paper) => paper && !inShelf.has(paper)
-      && (tierOf(paper) >= 2 || (dose && tierOf(paper) >= 1 && doseOf(paper) >= 4)));
-    extras.sort((a, b) => (tierOf(b) - tierOf(a)) || (doseOf(b) - doseOf(a)));
+      && (tierOf(paper) >= 2 || (dose && tierOf(paper) >= 1 && doseOf(paper) >= 4))
+      && !(dose && doseAmountScore(paper) > 0 && !doseBearingPaper(paper, queryText)));
+    extras.sort((a, b) => (leadOf(b) - leadOf(a)) || (tierOf(b) - tierOf(a))
+      || (doseOf(b) - doseOf(a)));
+    /* A dose bearing pool paper also displaces an amount
+     * free shelf paper in population, not only a tier zero
+     * paper or a paper it beats by four: the shelf of adult
+     * reviews with no amount is the residual shape. */
     for (const extra of extras) {
+      if (!leadOf(extra)) continue;
+      if (list.some((paper) => leadOf(paper))) break;
+      let idx = -1;
+      let worst = Infinity;
+      for (let i = 0; i < list.length; i++) {
+        if (tierOf(list[i]) < 1 || doseAmountScore(list[i]) > 0) continue;
+        if (doseOf(list[i]) < worst) { worst = doseOf(list[i]); idx = i; }
+      }
+      if (idx < 0) break;
+      list.splice(idx, 1);
+      list.push(extra);
+      break;
+    }
+    for (const extra of extras) {
+      if (list.includes(extra)) continue;
       let idx = -1;
       for (let i = list.length - 1; i >= 0; i--) {
         if (tierOf(list[i]) === 0) { idx = i; break; }
@@ -14489,8 +14780,8 @@ export function orderShelfForPopulation(shelf, pool, populationKey, opts = {}) {
       list.push(extra);
     }
   }
-  const tiered = list.map((paper, i) => ({ paper, i, t: tierOf(paper), d: doseOf(paper) }));
-  tiered.sort((a, b) => (b.t - a.t) || (b.d - a.d) || (a.i - b.i));
+  const tiered = list.map((paper, i) => ({ paper, i, t: tierOf(paper), d: doseOf(paper), lead: leadOf(paper) }));
+  tiered.sort((a, b) => (b.lead - a.lead) || (b.t - a.t) || (b.d - a.d) || (a.i - b.i));
   return tiered.map((x) => x.paper);
 }
 
@@ -18376,18 +18667,41 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
   // first, so the capped list is the answer spine. The full
   // inventory length still rides finishClaims as inventoryTotal,
   // keeping checked over total honest on every surface.
+  // Checkable claims spend the cap (2026-12-30, answers wave
+  // six Lane B, kids follow up specimen): a follow up answer
+  // can cite papers from the earlier turn that this shelf
+  // does not hold, and those claims filled the four claim
+  // prompt ahead of claims citing papers in front of the
+  // checker, whose verdicts then bound to nothing and left
+  // every count. Claims citing a shown paper with an
+  // abstract lead, stable inside each class so the central
+  // claim keeps its place, and the full inventory length
+  // still reports coverage honestly.
+  const shownCount = Math.min(papers.length, FACT_CHECK_SHOWN_SOURCES);
+  const checkableClaim = (e) => e.citations.some((n) =>
+    Number.isInteger(n) && n >= 1 && n <= shownCount
+    && String(usableAbstract(papers[n - 1]) || "").trim());
   const promptInventory = inventory
     .filter((e) => e && Array.isArray(e.citations) && e.citations.length > 0)
-    .slice(0, FACT_CHECK_MAX_CLAIMS);
+    .map((e, i) => ({ e, i, checkable: checkableClaim(e) }))
+    .sort((a, b) => (Number(b.checkable) - Number(a.checkable)) || (a.i - b.i))
+    .slice(0, FACT_CHECK_MAX_CLAIMS)
+    .map((row) => row.e);
   const citedIndices = promptInventory.flatMap((e) => e.citations);
   const sourceBlock = buildFactCheckSourceBlock(papers, citedIndices, promptInventory);
   // The fixed inventory rides in the prompt (2026-10-23, L5-5):
   // claims past the answer slice below are still available for
   // verdicts because the inventory lists every one of them.
+  // Prompt numbers run from one (same lane, eyes specimen):
+  // an uncited central claim or a checkable reorder left the
+  // prompt numbered 2, 3, 5, 7, tiers answered with the
+  // positions they saw in order, and those verdicts filled
+  // no claim or the wrong one. Code maps the prompt position
+  // back to the inventory index in fillClaimText below.
   const inventoryBlock = promptInventory.length > 0
     ? "\n\nCLAIM INVENTORY (built by code from the answer; verdict every entry, " +
       "returning its number as sentence_index):\n" +
-      promptInventory.map((e) => "[" + e.index + "] " + e.sentence).join("\n")
+      promptInventory.map((e, i) => "[" + (i + 1) + "] " + e.sentence).join("\n")
     : "";
   // Inventory and cited papers only (2026-12-22, next6 lane B):
   // the prompt used to carry the first 4,000 characters of the
@@ -18492,9 +18806,17 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
   const fillClaimText = (claims) => {
     if (!claims) return null;
     const filled = claims.filter((c) => {
-      if (!c.claim && c.answerSentenceIndex != null) {
-        const hit = promptInventory.find((e) => e.index === c.answerSentenceIndex);
-        if (hit) c.claim = hit.sentence;
+      if (c.answerSentenceIndex != null) {
+        // The prompt numbers its claims from one, so the
+        // returned number is a prompt position. Map it back
+        // to the inventory index the handler stamps by, and
+        // fill the claim text from that entry when the tier
+        // returned no text of its own.
+        const hit = promptInventory[c.answerSentenceIndex - 1];
+        if (hit) {
+          if (!c.claim) c.claim = hit.sentence;
+          c.answerSentenceIndex = hit.index;
+        }
       }
       return !!c.claim;
     });
@@ -18592,7 +18914,7 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
     { reserveRepairSeat: ledgerReserveUnits > 0 });
   const raceDefs = raceTierNames
     .map((tier) => racePool.find((d) => d.tier === tier)).filter(Boolean);
-  const restDefs = eligible.filter((d) => !raceDefs.includes(d));
+  let restDefs = eligible.filter((d) => !raceDefs.includes(d));
   raceRestCount = restDefs.length;
   const raceWinner = await new Promise((resolve) => {
     if (raceDefs.length === 0) { resolve(null); return; }
@@ -18616,20 +18938,11 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
       }
       resolve(winner);
     };
-    const startNext = () => {
-      if (settled || nextIdx >= raceDefs.length) return;
-      const def = raceDefs[nextIdx++];
+    const startDef = (def, raceSeat) => {
       const control = { controller: new AbortController(), superseded: false, finished: false, startedAt: Date.now(), abortWorkers: null };
       controls.set(def, control);
       inFlight++;
-      // Seats start together (wave three Lane C): the next seat
-      // starts now, not after a hedge that only cut its cap.
-      // Fire order is seat order (wave four Lane C): recursing
-      // before runTier fired the last seat first, so an instant
-      // openrouter verdict beat the groq seat ahead of it and
-      // the trace named the wrong first tier.
-      const fired = runTier(def, control, { race: true });
-      if (nextIdx < raceDefs.length) startNext();
+      const fired = runTier(def, control, raceSeat ? { race: true } : {});
       fired.then((result) => {
         control.finished = true;
         inFlight--;
@@ -18650,7 +18963,46 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
         }
       });
     };
+    const startNext = () => {
+      if (settled || nextIdx >= raceDefs.length) return;
+      const def = raceDefs[nextIdx++];
+      // Seats start together (wave three Lane C): the next seat
+      // starts now, not after a hedge that only cut its cap.
+      // Fire order is seat order (wave four Lane C): recursing
+      // before runTier fired the last seat first, so an instant
+      // openrouter verdict beat the groq seat ahead of it and
+      // the trace named the wrong first tier.
+      startDef(def, true);
+      if (nextIdx < raceDefs.length) startNext();
+    };
     startNext();
+    // Rest tier hedge (wave six Lane B): no verdict by the
+    // hedge mark means the race seats are carrying the slow
+    // shape, and the rest window alone will not fit the same
+    // job behind them. One rest tier joins in parallel with
+    // the rest of the stage as its window. Workers leads the
+    // hedge pick because the openrouter bucket answers 429
+    // in trace after trace, while the binding pool is an
+    // independent chance. The hedge fires only while a unit
+    // stands above the repair seat, so a landed hedge still
+    // leaves the final floor repair funded, and only while
+    // a real window remains for it to land in.
+    const hedgeMs = Number.isFinite(Number(opts && opts.hedgeMs))
+      ? Math.max(0, Number(opts.hedgeMs)) : FACT_CHECK_REST_HEDGE_MS;
+    if (restDefs.some((d) => !d.gated)) {
+      hedgeTimer = setTimeout(() => {
+        if (settled || inFlight === 0) return;
+        if (stageLeftMs() < 1500) return;
+        if (ledger && typeof ledger.remaining === "function"
+            && ledger.remaining() <= ledgerReserveUnits) return;
+        const pick = restDefs.find((d) => d.tier === "workers-ai")
+          || restDefs.find((d) => !d.gated);
+        if (!pick) return;
+        restDefs = restDefs.filter((d) => d !== pick);
+        raceRestCount = restDefs.length;
+        startDef(pick, false);
+      }, hedgeMs);
+    }
   });
   if (raceWinner) return finishFrom(raceWinner);
   // Behind the race: the gated OpenRouter fallback first when
@@ -19014,6 +19366,11 @@ function detectSourceListing(text) {
     /\bpaper \[\d+\] (found|showed|demonstrated|reported|examined|investigated)/gi,
     /\b\[\d+\] (found|showed|demonstrated|reported|examined|investigated|suggests?|indicates?)/gi,
     /\b(the|a) (first|second|third|fourth|fifth|sixth|seventh) (study|paper|source|article)/gi,
+    // Wave six Lane D: the soda draft listed one study
+    // found, another paper reported, a third study showed,
+    // and only the ordinal form read as listing here.
+    /\b(one|another|a|an|the|this|that) (\d{4} )?(study|paper|source|article|team) (found|showed|demonstrated|reported|observed|measured|examined|investigated|suggests|indicates|concluded|noted)/gi,
+    /\b(studies|papers|research) (show|shows|found|report|reports|suggest|suggests|indicate|indicates)\b/gi,
     /\b(study|paper) \d+ (found|showed|reported)/gi,
     /^[\s-]*\[?\d+\]?\s*[\w\s]+(found|showed|demonstrated|reported)/gim,
   ];
@@ -23242,8 +23599,18 @@ export function tidyCitationArtifacts(text) {
 
 // Split one body line into sentences, terminal punctuation kept.
 function splitBodySentences(line) {
+  // Marker after the period (2026-12-30, answers wave six
+  // Lane B, popcorn specimen): short mechanism answers often
+  // place the citation after the full stop, and the plain
+  // sentence split glued that marker and the next sentence
+  // onto the claim it cites, so the inventory read one
+  // compound sentence carrying both papers and the checker
+  // verdict bound to neither cleanly. The marker stays with
+  // the sentence before it and the next sentence stands
+  // alone, the same binding the marker placement means.
   return String(line || "")
-    .split(/(?<=[.!?])\s+(?=[A-Z0-9"“'(])/)
+    .replace(/([.!?])\s+((?:\[\d{1,3}\]\s*)+)(?=[A-Z0-9"“'(])/g, "$1 $2\u0001")
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9"“'(])|\u0001/)
     .map((s) => s.trim())
     .filter(Boolean);
 }
@@ -27682,13 +28049,22 @@ export function buildClaimCheckInventory(answer) {
   } catch { /* an unparseable answer has an empty inventory, never an error */ }
   if (central && !entries.some((e) => e.central)) {
     const entry = push(central);
-    if (entry) {
-      entry.central = true;
-      entries.splice(entries.indexOf(entry), 1);
-      entries.unshift(entry);
-      entries.forEach((e, i) => { e.index = i + 1; });
-    }
+    if (entry) entry.central = true;
   }
+  // Central claim first, cited or not (2026-12-30, answers
+  // wave six Lane B, toast specimen): the checker caps its
+  // prompt at four cited claims on the stated ground that
+  // the inventory order puts the central claim first, but a
+  // cited central claim kept its answer position, so four
+  // preamble claims could spend the whole cap and the
+  // answer spine shipped unchecked. The central entry now
+  // leads wherever it sat, and indices renumber behind it.
+  const centralAt = entries.findIndex((e) => e.central);
+  if (centralAt > 0) {
+    const [entry] = entries.splice(centralAt, 1);
+    entries.unshift(entry);
+  }
+  entries.forEach((e, i) => { e.index = i + 1; });
   return entries;
 }
 
@@ -27969,15 +28345,30 @@ export function factCheckActuallyChecked(factCheck) {
  * and the handler mapping below), never through a parallel
  * count. */
 export function normalizeQuoteText(text) {
-  return String(text || "").replace(/[*_`]/g, "").replace(/\s+/g, " ").trim();
+  // Words verbatim, typography free (2026-12-30, answers
+  // wave six Lane B, hiccups specimen): tiers quote the
+  // abstract in front of them and still change the first
+  // letter case, straighten a curly apostrophe, or swap an
+  // en dash for a hyphen, and each such quote read as
+  // fabricated and left every count as unattributed. Case,
+  // punctuation, and dash shape now normalize away on both
+  // sides. Every word and number must still stand in the
+  // abstract in order, so a changed word still fails.
+  return String(text || "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 export function quoteIsVerbatimInAbstract(quote, paper) {
-  const q = normalizeQuoteText(quote);
-  if (!q) return false;
   const abstract = normalizeQuoteText(paper && paper.abstract);
   if (!abstract) return false;
-  if (abstract.includes(q)) return true;
+  const rawQuote = String(quote || "");
+  if (!/\.\.\.|…/.test(rawQuote)) {
+    const q = normalizeQuoteText(rawQuote);
+    return !!q && abstract.includes(q);
+  }
   // Ellipsis joined fragments (2026-12-29, wave three Lane C,
   // soda specimen): the checker quoted two verbatim spans of
   // the abstract joined by an ellipsis, the joined string is
@@ -27987,8 +28378,8 @@ export function quoteIsVerbatimInAbstract(quote, paper) {
   // in order, and carry real words. A fabricated fragment or
   // a reordered pair still fails. Nothing is paraphrased into
   // evidence here.
-  const fragments = q.split(/\.\.\.|…/)
-    .map((f) => f.trim().replace(/^[\"“”']+|[\"“”']+$/g, "").trim())
+  const fragments = rawQuote.split(/\.\.\.|…/)
+    .map((f) => normalizeQuoteText(f))
     .filter(Boolean);
   if (fragments.length < 2) return false;
   let at = 0;
@@ -31984,10 +32375,25 @@ export function distinctCitedCount(answer, maxIndex) {
  * shows fewer than three papers while the shelf holds three,
  * shrinking the cap before it shrinks the count. Indices
  * stay shelf numbers, so markers bind exactly as before. */
-export function compactShownPlan(papers) {
+export function compactShownPlan(papers, opts = {}) {
+  /* Distinct shown papers (wave six Lane A, onion specimen):
+   * the same paper sat at shelf positions one and two and the
+   * shown plan seated both, so the prompt held one distinct
+   * source twice and the distinct paper behind it never
+   * showed. A duplicate identity is skipped and the next
+   * distinct paper takes the seat. Indices stay shelf
+   * numbers. */
+  const seenKeys = new Set();
   const list = (Array.isArray(papers) ? papers : [])
     .map((p, i) => ({ p, idx: i + 1 }))
-    .filter((e) => e.p && String(e.p.title || "").trim());
+    .filter((e) => e.p && String(e.p.title || "").trim())
+    .filter((e) => {
+      let keys = [];
+      try { keys = paperDedupeKeys(e.p) || []; } catch { keys = []; }
+      if (keys.length && keys.some((k) => seenKeys.has(k))) return false;
+      for (const k of keys) seenKeys.add(k);
+      return true;
+    });
   if (list.length === 0) return { indices: [], shownCount: 0, abstractCap: 1400, abstractCaps: [] };
   const budget = 4800;
   const cost = (e, cap) => Math.min((usableAbstract(e.p) || "").length, cap)
@@ -32010,8 +32416,82 @@ export function compactShownPlan(papers) {
       indices.push(e.idx);
     }
   }
+  /* Dose seat (wave six Lane C, dosage residual): the plan
+   * walked shelf order, so four amount free adult reviews
+   * filled the shown set and the dose bearing paper at five
+   * was never shown. Synthesis cannot cite a milligram
+   * range it never saw, and the honest admission shipped
+   * instead of a number. On a dose ask the best dose
+   * bearing paper in the asked population takes a shown
+   * seat, swapping out the last shown paper carrying no
+   * amount. No dose bearing paper in population means no
+   * forced seat: a disease trial or children audit amount
+   * is not borrowed to fill the plan. */
+  if (opts && opts.dose) {
+    const queryText = String(opts.queryText || "");
+    const tiers = POPULATION_TIERS[opts.populationKey] || POPULATION_TIERS.none;
+    const tierOf = (paper) => {
+      const cls = paperPopulationClass(paper);
+      if (!opts.populationKey || opts.populationKey === "none") {
+        return { adult: 3, general: 2, older: 1, teen: 1, pregnant: 1, child: 0 }[cls] ?? 1;
+      }
+      return tiers[cls] ?? 1;
+    };
+    const candidates = list
+      .filter((e) => tierOf(e.p) >= 2 && doseBearingPaper(e.p, queryText))
+      .sort((a, b) => (tierOf(b.p) - tierOf(a.p))
+        || (dosePaperScore(b.p, queryText) - dosePaperScore(a.p, queryText))
+        || (a.idx - b.idx));
+    const best = candidates[0];
+    if (best && !indices.includes(best.idx)) {
+      if (indices.length < 4) {
+        indices.push(best.idx);
+      } else {
+        let swapAt = indices.length - 1;
+        for (let i = indices.length - 1; i >= 0; i--) {
+          const shownPaper = list.find((e) => e.idx === indices[i]);
+          if (shownPaper && doseAmountScore(shownPaper.p) === 0) { swapAt = i; break; }
+        }
+        indices[swapAt] = best.idx;
+      }
+      const totalCost = () => indices.reduce((sum, idx) => {
+        const entry = list.find((e) => e.idx === idx);
+        return sum + (entry ? cost(entry, abstractCap) : 0);
+      }, 0);
+      while (totalCost() > budget && abstractCap > 700) abstractCap -= 200;
+    }
+  }
   indices.sort((a, b) => a - b);
   return { indices, shownCount: indices.length, abstractCap, abstractCaps: indices.map(() => abstractCap) };
+}
+
+/* DISTINCT CITED PAPERS (2026-12-30, answers wave six Lane A,
+ * onion specimen): the final list held the same lachrymatory
+ * paper at positions one and two. distinctCitedCount counts
+ * numbers, so citing both read as two sources, the race read
+ * the draft deep cited, and depth stood down satisfied by a
+ * duplicate. This count dedupes cited indices by the paper
+ * identity keys, so one work under two numbers is one source
+ * everywhere depth is judged. */
+export function distinctCitedPaperCount(answer, papers) {
+  const list = Array.isArray(papers) ? papers : [];
+  const text = String(answer || "");
+  const seenKeys = new Set();
+  const seenIdx = new Set();
+  let count = 0;
+  const re = /\[(\d+)\]/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const n = parseInt(m[1], 10);
+    if (n < 1 || n > list.length || seenIdx.has(n)) continue;
+    seenIdx.add(n);
+    let keys = [];
+    try { keys = paperDedupeKeys(list[n - 1]) || []; } catch { keys = []; }
+    if (keys.length && keys.some((k) => seenKeys.has(k))) continue;
+    for (const k of keys) seenKeys.add(k);
+    count++;
+  }
+  return count;
 }
 
 export function labelUncitedSources(sources, answer) {
@@ -33500,7 +33980,7 @@ export const SYNTHESIS_CONTRACT_TEXT = SYNTHESIS_CONTRACT_BLOCKS.map((b) => b.te
  * shape question. No dash characters, like every contract
  * block. */
 export const MECHANISM_TEACH_TEXT =
-  "MECHANISM FIRST. When the question asks why or how something happens, open the short answer with the mechanism itself in plain words: what changes first, what that change does next, and why the result the person asked about follows, step by step, with citations riding as support. Never open with what the papers do not cover. An admission belongs after the mechanism, in one sentence, and only for a part the papers truly do not carry. This rule wins over any instruction to lead with what is missing whenever the papers carry mechanism steps. A paper that teaches part of the mechanism is citable for that part even when it never names the everyday scene in the question, such as the pizza, the shower, or the wall. Comparisons, measurements, and applications belong after the mechanism, if at all. Never invent a step no paper supports: teach the steps the papers carry, then name the missing step plainly.";
+  "MECHANISM FIRST. When the question asks why or how something happens, open the short answer with the mechanism itself in plain words: what changes first, what that change does next, and why the result the person asked about follows, step by step, with citations riding as support. The subject of the first sentence is the mechanism, never a paper or a study. Writing paper by paper, one study found and another reported, fails even with every step present. Paper framing is only for provenance: disagreement, a single weak source, or a method to weigh. Never open with what the papers do not cover. An admission is one sentence after the mechanism, only for a narrow missing part when the evidence is thin, and never a broad closing claim that the papers do not explain the question once the chain is taught. Answer the population and context asked about in general words, never an adjacent frame such as mental fatigue for general shaking after exercise or a measurement for why the sky looks blue. This rule wins over any instruction to lead with what is missing whenever the papers carry mechanism steps. A paper that teaches part of the mechanism is citable for that part even when it never names the everyday scene in the question, such as the pizza, the shower, or the wall. Comparisons, measurements, and applications belong after the mechanism, if at all. Never invent a step no paper supports: teach the steps the papers carry, then name the missing step plainly.";
 
 /* buildCompactSystemPrompt: the system prompt waves 1 and 2
  * race on (and, through the compact messages, the rescue and
@@ -33659,16 +34139,34 @@ export function buildCitationRetryMessages(messages) {
  * the request, before any assembled answer can ship. The
  * candidate ships only when at least two distinct pinned
  * papers are cited and those citations bind. */
-export function pinnedShelfIndices(papers, query) {
+export function pinnedShelfIndices(papers, query, searchQuery = "") {
   const list = Array.isArray(papers) ? papers : [];
   const out = [];
+  /* Distinct pinned papers (wave six Lane A, onion specimen):
+   * the pin seated the same paper at positions one and two,
+   * so the rung built to recover a second source could only
+   * cite one work twice. Every pass below skips a paper whose
+   * identity already stands in the pin. */
+  const pinnedKeys = new Set();
+  const isDuplicatePin = (paper) => {
+    let keys = [];
+    try { keys = paperDedupeKeys(paper) || []; } catch { keys = []; }
+    return keys.length > 0 && keys.some((k) => pinnedKeys.has(k));
+  };
+  const pushPin = (idx, paper) => {
+    out.push(idx);
+    let keys = [];
+    try { keys = paperDedupeKeys(paper) || []; } catch { keys = []; }
+    for (const k of keys) pinnedKeys.add(k);
+  };
   const usable = (paper) => paper && String(paper.title || "").trim()
     && String(usableAbstract(paper) || paper.abstract || "").trim();
   for (let i = 0; i < list.length && out.length < 4; i++) {
     const paper = list[i];
     if (!usable(paper)) continue;
     if (query && bridgeMechanismOffClass(paper, query)) continue;
-    out.push(i + 1);
+    if (isDuplicatePin(paper)) continue;
+    pushPin(i + 1, paper);
   }
   /* Thin shelf pin fill (answers wave five Lane A, onion
    * specimen): the sole finalList paper was the lachrymatory
@@ -33688,9 +34186,10 @@ export function pinnedShelfIndices(papers, query) {
       const paper = list[i];
       if (!usable(paper) || out.includes(i + 1)) continue;
       if (!bridgeMechanismOffClass(paper, query)) continue;
+      if (isDuplicatePin(paper)) continue;
       const facets = bridgeMechanismFacets(paper, query);
       const titleFacets = bridgeMechanismTitleFacets(paper, query);
-      if (facets >= 3 || (titleFacets >= 1 && facets >= 2)) out.push(i + 1);
+      if (facets >= 3 || (titleFacets >= 1 && facets >= 2)) pushPin(i + 1, paper);
     }
     out.sort((a, b) => a - b);
   }
@@ -33708,9 +34207,49 @@ export function pinnedShelfIndices(papers, query) {
       if (!paper || !String(paper.title || "").trim()) continue;
       if (out.includes(i + 1)) continue;
       if (query && bridgeMechanismOffClass(paper, query)) continue;
-      out.push(i + 1);
+      if (isDuplicatePin(paper)) continue;
+      pushPin(i + 1, paper);
     }
     out.sort((a, b) => a - b);
+  }
+  /* Dose seat in the pin (wave six Lane C): the pinned
+   * repair is the rung built to recover a cited range, and
+   * it pinned shelf order alone, four amount free reviews
+   * ahead of the dose bearing paper. On a dose shape the
+   * best dose bearing paper in the asked population pins,
+   * swapping out the last pinned paper carrying no amount.
+   * Population reads the searched form, where a carried
+   * population and the adults word already stand. */
+  if (doseSafetyLineFor(query, searchQuery)) {
+    const queryText = String(query || "") + " " + String(searchQuery || "");
+    const population = populationConstraintFor(searchQuery || query, []);
+    const tiers = POPULATION_TIERS[population.key] || POPULATION_TIERS.none;
+    const tierOf = (paper) => {
+      const cls = paperPopulationClass(paper);
+      if (!population.key || population.key === "none") {
+        return { adult: 3, general: 2, older: 1, teen: 1, pregnant: 1, child: 0 }[cls] ?? 1;
+      }
+      return tiers[cls] ?? 1;
+    };
+    const candidates = list
+      .map((paper, i) => ({ paper, idx: i + 1 }))
+      .filter((e) => usable(e.paper) && tierOf(e.paper) >= 2
+        && doseBearingPaper(e.paper, queryText))
+      .sort((a, b) => (tierOf(b.paper) - tierOf(a.paper))
+        || (dosePaperScore(b.paper, queryText) - dosePaperScore(a.paper, queryText))
+        || (a.idx - b.idx));
+    const best = candidates[0];
+    if (best && !out.includes(best.idx)) {
+      if (out.length < 4) out.push(best.idx);
+      else {
+        let swapAt = out.length - 1;
+        for (let i = out.length - 1; i >= 0; i--) {
+          if (doseAmountScore(list[out[i] - 1]) === 0) { swapAt = i; break; }
+        }
+        out[swapAt] = best.idx;
+      }
+      out.sort((a, b) => a - b);
+    }
   }
   return out;
 }
@@ -33742,13 +34281,22 @@ export function planPinnedSynthesisRetry({ evidenceCount = 0, msLeftMs = 0, fact
 
 export function buildPinnedSynthesisRetryMessages({ query = "", searchQuery = "", papers = [] } = {}) {
   const list = Array.isArray(papers) ? papers : [];
-  const pinned = pinnedShelfIndices(list, query);
+  const pinned = pinnedShelfIndices(list, query, searchQuery);
+  const doseShape = !!doseSafetyLineFor(query, searchQuery);
   const blocks = pinned.map((idx) => {
     const paper = list[idx - 1] || {};
     const abstract = String(usableAbstract(paper) || paper.abstract || "").slice(0, 850);
+    /* The amount sentence rides past the cap on a dose ask:
+     * a range standing late in a long abstract was sliced
+     * away and the repair prompt asked for a number it had
+     * not shown. */
+    const excerpt = doseShape && doseAmountScore(paper) > 0
+      && !/\d+(?:\.\d+)?\s*(?:mg|mcg|milligrams?)\b/i.test(abstract)
+      ? doseAmountExcerpt(paper) : "";
     return "[" + idx + "] " + String(paper.title || "Untitled")
       + " (" + (paper.journal || "journal not named") + ", " + (paper.year || "year not named") + ")\n"
-      + "Abstract: " + abstract;
+      + "Abstract: " + abstract
+      + (excerpt ? "\nStudied amount in this paper: " + excerpt : "");
   });
   const steps = bridgeMechanismSteps(searchQuery || query);
   const citeRule = pinned.length >= 2
@@ -33761,6 +34309,8 @@ export function buildPinnedSynthesisRetryMessages({ query = "", searchQuery = ""
     { role: "system", content:
       "You write a short science answer from the numbered papers in front of you and nothing else. "
       + "Open with the mechanism first, in plain words: what changes first, what that change does next, and why the result the person asked about follows. "
+      + "The subject of a sentence is the mechanism or the thing asked about, never a paper or a study, and the answer is never written paper by paper. Paper framing belongs only where provenance itself is the point. "
+      + "An admission belongs only for a narrow part the papers truly miss when the evidence is thin, and never as a broad closing claim that the papers do not explain the question after the chain was taught. "
       + citeRule
       + "Every factual sentence ends with its citation marker. "
       + "Drop any claim no numbered paper supports instead of writing it uncited. "
@@ -33793,10 +34343,28 @@ export function buildPinnedSynthesisRetryMessages({ query = "", searchQuery = ""
  * second paper. Shown deep enough, the compact prompt and
  * its target line stand exactly as before. */
 export function buildDepthRetryMessages({ compactMessages = [], shownCount = 0,
-  target = 3, query = "", searchQuery = "", papers = [] } = {}) {
+  shownIndices = null, target = 3, query = "", searchQuery = "", papers = [] } = {}) {
   const shown = Math.floor(Number(shownCount) || 0);
   const want = Math.max(2, Math.floor(Number(target) || 3));
-  if (shown < want && Array.isArray(papers) && papers.length >= 2) {
+  /* Shown deep but mechanism thin (wave six Lane A, legs and
+   * sky specimens): shown count four read deep enough, so the
+   * depth retry reraced the compact prompt whose shown set
+   * held one mechanism paper beside adjacent titles, asking
+   * for three citations from papers that cannot carry the
+   * answer. When the shown set holds under two mechanism
+   * papers on a bridge topic, the pinned prompt pins on class
+   * papers deeper in the shelf instead. A shown set holding
+   * two mechanism papers keeps the compact path whole. */
+  const shownMechanismThin = Array.isArray(shownIndices)
+    && Array.isArray(papers) && papers.length >= 2
+    && !!bridgeMechanismTopic(query)
+    && shownIndices.filter((idx) => {
+      const paper = papers[Math.floor(Number(idx) || 0) - 1];
+      return paper && bridgeMechanismIsMechanismPaper(paper, query);
+    }).length < 2
+    && pinnedShelfIndices(papers, query).length >= 2;
+  if ((shown < want || shownMechanismThin)
+      && Array.isArray(papers) && papers.length >= 2) {
     return buildPinnedSynthesisRetryMessages({ query, searchQuery, papers });
   }
   const msgs = Array.isArray(compactMessages) ? compactMessages : [];
@@ -33940,7 +34508,11 @@ export function doseSafetyLineFor(query, searchQuery = "") {
     + "is not the general answer: name it only as that condition or audit, "
     + "never as what someone in general takes. Say plainly where the papers "
     + "do not cover this person or this age. Do not tell this person, or their "
-    + "child, how much to take, and do not turn a studied dose into a personal directive.";
+    + "child, how much to take, and do not turn a studied dose into a personal directive. "
+    + "Every milligram amount you state must come from a paper in front of you and carry "
+    + "that paper citation in the same sentence. Never invent a dose and never state an "
+    + "amount from memory: where no shown paper carries an amount for this population, "
+    + "say that plainly instead of giving a number.";
 }
 
 /* DOSE SEARCH FORM (2026-12-30, answers wave five Lane D):
@@ -33958,6 +34530,11 @@ export function doseSearchForm(query, searchQuery, populationKey = "none") {
   const extra = [];
   if (!/\b(dose|dosage|milligrams?|mg|mcg)\b/.test(lc)) extra.push("dosage");
   if ((!populationKey || populationKey === "none") && !lc.includes("adult")) extra.push("adults");
+  /* Milligram by name (wave six Lane C): adults dose range
+   * safety retrieved an adult insomnia review whose abstract
+   * carried no amount at all. The unit word pulls the
+   * literature that prints studied amounts. */
+  if (!lc.includes("milligram")) extra.push("milligram");
   if (!lc.includes("dose range")) extra.push("dose range");
   if (!lc.includes("safety")) extra.push("safety");
   return extra.length ? form + " " + extra.join(" ") : form;
@@ -34296,6 +34873,10 @@ export function buildRescueDiagnostics(input = {}) {
       facetPapers: num(dodge.facetPapers),
       taughtFacets: num(dodge.taughtFacets),
       admissionFirst: bool(dodge.admissionFirst),
+      paperFramed: num(dodge.paperFramed),
+      paperFraming: bool(dodge.paperFraming),
+      admissionTail: bool(dodge.admissionTail),
+      framingDrift: bool(dodge.framingDrift),
       dodges: bool(dodge.dodges),
       retryFired: bool(dodge.retryFired),
     } : null,
@@ -34460,7 +35041,7 @@ export function scoreAnswerQuality(answer, query, opts = {}) {
        * the ceiling and beat deeper drafts in the race.
        * Distinct cited sources earn up to the depth floor,
        * and one cited source over a deeper shelf pays. */
-      const distinctCited = distinctCitedCount(answer, papers.length);
+      const distinctCited = distinctCitedPaperCount(answer, papers);
       if (papers.length >= 2) {
         score += Math.min(3, distinctCited) * 4;
         if (distinctCited === 1) score -= 8;
@@ -34544,7 +35125,15 @@ export function scoreAnswerQuality(answer, query, opts = {}) {
         let penalty = 0;
         if (verdict.admissionFirst) penalty += 22;
         if (verdict.taughtFacets < 2) penalty += 18;
-        score -= Math.min(34, penalty);
+        // Framing defects (wave six Lane D): a paper by
+        // paper soda draft, a mental fatigue legs frame, a
+        // measurement sky frame, and an onion admission
+        // tail all taught facets and scored at the ceiling,
+        // so the race kept them over taught drafts.
+        if (verdict.paperFraming) penalty += 20;
+        if (verdict.framingDrift) penalty += 18;
+        if (verdict.admissionTail) penalty += 16;
+        score -= Math.min(40, penalty);
       }
     }
   } catch { /* mechanism scoring is best effort */ }
@@ -34614,7 +35203,7 @@ export async function raceBest(calls, query, graceMs = 1500, maxFinishers = 3, o
   const deepCited = (r) => {
     if (!carriesCitations(r)) return false;
     if (!opts.papers || opts.papers.length < 2) return true;
-    return distinctCitedCount(String((r && r.answer) || ""), opts.papers.length) >= 2;
+    return distinctCitedPaperCount(String((r && r.answer) || ""), opts.papers) >= 2;
   };
   // LLM-AS-JUDGE (2026-10-07): when the top two heuristic scores are within
   // JUDGE_MARGIN points, the heuristic can't reliably tell them apart . a
@@ -34688,8 +35277,8 @@ export async function raceBest(calls, query, graceMs = 1500, maxFinishers = 3, o
         if (opts.papers.length >= 2) {
           for (const entry of scored) {
             if (eligible.includes(entry)) continue;
-            const distinct = distinctCitedCount(
-              String((entry.s && entry.s.answer) || ""), opts.papers.length);
+            const distinct = distinctCitedPaperCount(
+              String((entry.s && entry.s.answer) || ""), opts.papers);
             if (distinct >= 2 && (entry.bindingRate || 0) >= 0.5) eligible.push(entry);
           }
         }
@@ -45534,7 +46123,11 @@ async function runSearchPipeline(pctx) {
        * Four papers whole at 4800 chars still carries multiple
        * sources past the depth floor, and the pinned prompt
        * behind it is smaller again. */
-      const shownPlan = compactShownPlan(evidencePapers);
+      const shownPlan = compactShownPlan(evidencePapers, {
+        dose: !!doseSafetyLineFor(query, searchQuery),
+        queryText: query + " " + searchQuery,
+        populationKey: populationConstraint.key,
+      });
       compactShownCount = shownPlan.shownCount;
       compactShownIndices = shownPlan.indices;
       compactAbstractCap = shownPlan.abstractCap;
@@ -45575,6 +46168,12 @@ async function runSearchPipeline(pctx) {
               "\nAbstract: " + fence.clean(useEvidence
                 ? (usableAbstract(p) || p.abstract || "(no abstract available)").slice(0, compactAbstractCap)
                 : (p.abstract || "(no abstract available)").slice(0, abstractCap))
+              + (useEvidence && doseSafetyLineFor(query, searchQuery)
+                && doseAmountScore(p) > 0
+                && !/\d+(?:\.\d+)?\s*(?:mg|mcg|milligrams?)\b/i.test(
+                  (usableAbstract(p) || p.abstract || "").slice(0, compactAbstractCap))
+                ? "\nStudied amount in this paper: " + fence.clean(doseAmountExcerpt(p))
+                : "")
             );
           })
           .join("\n\n");
@@ -47602,6 +48201,12 @@ async function runSearchPipeline(pctx) {
             (e) =>
               "[" + e.idx + "] " + e.p.title + " (" + (e.p.journal || "n/a") + ", " + (e.p.year || "n/a") + ")\n" +
               "Abstract: " + (useEvidence ? (usableAbstract(e.p) || e.p.abstract || "").slice(0, compactAbstractCap) : (e.p.abstract || "").slice(0, 280))
+              + (useEvidence && doseSafetyLineFor(query, searchQuery)
+                && doseAmountScore(e.p) > 0
+                && !/\d+(?:\.\d+)?\s*(?:mg|mcg|milligrams?)\b/i.test(
+                  (usableAbstract(e.p) || e.p.abstract || "").slice(0, compactAbstractCap))
+                ? "\nStudied amount in this paper: " + doseAmountExcerpt(e.p)
+                : "")
           )
           .join("\n\n");
         return "Sources:\n\n" + briefBlock + compact +
@@ -48186,7 +48791,8 @@ async function runSearchPipeline(pctx) {
         const retryMsgs = dodgeRetryFires
           ? (compactMessages || messages).map((m, i, arr) => i === arr.length - 1
             ? { ...m, content: String((m && m.content) || "") +
-              "\n\nA previous draft of this answer dodged the mechanism: it opened with what the papers do not cover instead of teaching the steps the papers above carry. Write the answer again. Open the short answer with those mechanism steps in plain words, cite the mechanism papers for the steps they teach, and put any admission after the mechanism, only for a part the papers truly miss. " +
+              "\n\n" + mechanismFramingRetryLine(mechanismVerdict) +
+              " Cite at least two different papers for the steps they teach where two of them support claims in the answer, and put any admission after the mechanism, only for a part the papers truly miss. " +
               (bridgeMechanismSteps(judgingQuery) || "") }
             : { ...m })
           : [
@@ -48204,7 +48810,13 @@ async function runSearchPipeline(pctx) {
         try {
           const r = dodgeRetryFires
             ? await plannedRetryRace(retryMsgs, maxTokens, 12000, "quality", [],
-              dodgePlan.closeMs, { requireCitations: true, freshLegs: true, reserveRepairSeat: true })
+              // Depth seat reserved (wave six Lane A): this race
+              // fired on legs onion and sky, spent the ledger to
+              // the checker and repair seats, and the depth retry
+              // behind it stood down on budget every time. The
+              // dodge race now leaves the depth leg standing,
+              // exactly as the quality retry already did.
+              dodgePlan.closeMs, { requireCitations: true, freshLegs: true, reserveDepthSeat: true, reserveRepairSeat: true })
             : await plannedRetryRace(retryMsgs, maxTokens, 12000, "quality", [],
               RETRY_RACE_CLOSE_MS, { reserveDepthSeat: true, reserveRepairSeat: true });
           if (r && typeof r.answer === "string") {
@@ -48631,7 +49243,7 @@ async function runSearchPipeline(pctx) {
     // strips and coverage gate, so depth is never bought
     // with a citation the binding would strip.
     if (aiOK && useEvidence && evidencePapers.length >= 2 && !isFollowupMode) {
-      const citedBefore = distinctCitedCount(answer, evidencePapers.length);
+      const citedBefore = distinctCitedPaperCount(answer, evidencePapers);
       const depthPlan = citationDepthRetryPlan({
         citedBefore,
         evidenceCount: evidencePapers.length,
@@ -48651,10 +49263,14 @@ async function runSearchPipeline(pctx) {
             const retryMsgs = buildDepthRetryMessages({
               compactMessages: compactMessages || messages,
               shownCount: compactShownCount,
+              shownIndices: compactShownIndices,
               target: depthPlan.target,
               query, searchQuery: judgingQuery, papers: evidencePapers,
             });
-            if (compactShownCount < depthPlan.target) formattingRelaxed = true;
+            // The depth candidate ships on cited depth alone.
+            // The bold bar killing its legs is a known wall, and
+            // the pinned form of this prompt asks for no bold.
+            formattingRelaxed = true;
             minSupportOutcome.retried = true;
             const r = await plannedRetryRace(retryMsgs, maxTokens, 12000, "depth", winnerLabel ? [winnerLabel] : [], depthPlan.closeMs, { requireCitations: true, freshLegs: true, legCap: depthPlan.legCap, reserveRepairSeat: true });
             if (r && typeof r.answer === "string") {
@@ -48665,7 +49281,7 @@ async function runSearchPipeline(pctx) {
                 ? buildDynLookup(gResult._diag.llmExpanded)
                 : null;
               candidate = applyConceptCoverageGate(candidate, evidencePapers, judgingQuery, gateDyn2).text;
-              const citedAfter = distinctCitedCount(candidate, evidencePapers.length);
+              const citedAfter = distinctCitedPaperCount(candidate, evidencePapers);
               minSupportOutcome.citedAfter = citedAfter;
               if (citedAfter >= depthPlan.acceptMin) {
                 answer = candidate;
@@ -48703,12 +49319,12 @@ async function runSearchPipeline(pctx) {
     if (aiOK && useEvidence && evidencePapers.length >= 1 && !isFollowupMode
         && !pinnedRescueAttempted
         && ledger.remaining() > FACT_CHECK_SUBREQUEST_RESERVE + 1 + FINAL_FLOOR_REPAIR_RESERVE
-        && distinctCitedCount(answer, evidencePapers.length) === 1) {
+        && distinctCitedPaperCount(answer, evidencePapers) === 1) {
       const thinCitedPinnedRescue = await runPinnedSynthesisRetry(msLeft(),
         Math.max(1, Math.min(2, ledger.remaining() - FACT_CHECK_SUBREQUEST_RESERVE - 1 - FINAL_FLOOR_REPAIR_RESERVE)));
       if (thinCitedPinnedRescue.attempted) pinnedRescueAttempted = true;
       if (thinCitedPinnedRescue.text) {
-        const citedAfter = distinctCitedCount(thinCitedPinnedRescue.text, evidencePapers.length);
+        const citedAfter = distinctCitedPaperCount(thinCitedPinnedRescue.text, evidencePapers);
         if (citedAfter >= 2 || evidencePapers.length === 1) {
           answer = thinCitedPinnedRescue.text;
           unsupportedStripped = thinCitedPinnedRescue.removed || [];
@@ -50188,7 +50804,7 @@ async function runSearchPipeline(pctx) {
     if (aiOK && useEvidence) {
       try {
         const dosePlan = claimDepthRescuePlan({
-          citedCount: distinctCitedCount(answer, evidencePapers.length),
+          citedCount: distinctCitedPaperCount(answer, evidencePapers),
           evidenceCount: evidencePapers.length,
           pinnedAttempted: pinnedRescueAttempted,
           checkerDropped: factCheckAttempted && citedBeforeChecker >= 2,

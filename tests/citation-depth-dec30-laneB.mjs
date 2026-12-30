@@ -52,7 +52,7 @@ await test("prompt paper count: a long lead paper cannot starve the shown set un
   const total = plan.indices.reduce((n, idx) =>
     n + Math.min(shelf[idx - 1].abstract.length, plan.abstractCap) + shelf[idx - 1].title.length + 120, 0);
   assert.ok(total <= 5200, "shown set busts the compact budget: " + total);
-  assert.ok(src.includes("compactShownPlan(evidencePapers)"),
+  assert.ok(src.includes("compactShownPlan(evidencePapers, {"),
     "the compact prompt does not use the shown plan");
 });
 

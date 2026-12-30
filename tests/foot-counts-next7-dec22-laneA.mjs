@@ -325,8 +325,15 @@ await test("drill probe shape: check removes only cited claim, counts agree", as
     `shipped with no cited source beside a citable paper: mode ${j.synthesisMode} answer ${String(j.answer).slice(0, 300)}`);
   assert.ok(!(j.synthesisMode === "ai" && cited === 0),
     "uncited ai answer shipped");
-  assert.equal(j.synthesisMode, "extractive",
-    `probe shape did not degrade through the floor: ${j.synthesisMode}`);
+  // Wave six Lane B: prompt claims renumber from one and map
+  // back to the inventory, so the unsupported verdict stamps
+  // the cited sentence it names instead of the uncited
+  // central claim. Removal empties the cited set and the
+  // final floor pinned rescue then recovers a cited draft
+  // under its own contract, panel reset, instead of the
+  // degrade the wrong stamp used to force.
+  assert.equal(j.synthesisMode, "ai",
+    `probe shape did not recover through the final floor: ${j.synthesisMode}`);
   assert.ok(!j.factCheck || j.factCheck.mode !== "claims",
     "discarded draft check still ships: " + JSON.stringify(j.factCheck));
 });
