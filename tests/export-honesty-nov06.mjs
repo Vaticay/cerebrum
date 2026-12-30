@@ -454,6 +454,7 @@ const SEEDED_DERIVE = {
     scars: [1], disputes: [],
   },
   ladder: { s2xk: { key: "s2xk", statement: "Sugar raises activity levels in children.", rung: 0, mendedAt: null } },
+  claimForm: { statement: "Sugar raises activity levels in children.", justification: "", doi: "", title: "" },
 };
 function seedDeriveState() {
   storage.setItem("cerebrum-derive-v1", JSON.stringify(SEEDED_DERIVE));

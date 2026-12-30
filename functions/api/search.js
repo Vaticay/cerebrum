@@ -4399,7 +4399,17 @@ export function isNonLiterature(p) {
 // gathered pools, shelves, and cited sets change. Warm rows
 // stop serving. Old rows orphaned, never deleted. Coordinator
 // note: one bump covers the wave if another lane bumps.
-const CACHE_SCHEMA_VERSION = "v73"; // wave ten dosage claim
+// v74 (2026-12-30, functionality wave Lane A search smart):
+// feeling and opinion openers carrying a science question reach
+// retrieval, follow up forms drop replaced scope words and keep
+// short subjects, cleaned queries keep real word forms, plain
+// population words seat constraint rungs, plain method phrasings
+// open the method lane, and species italics plus abbreviation
+// expansion cover more shipped text, so gathered pools, shelves,
+// and cited sets change. Warm rows stop serving. Old rows
+// orphaned, never deleted. Coordinator note: one bump covers
+// the wave if another lane bumps.
+const CACHE_SCHEMA_VERSION = "v74"; // functionality lane A search smart
 
 // The canonical scholarly source list's display names, comma
 // joined, derived from functions/lib/product.js (2026-10-14,
@@ -9714,6 +9724,10 @@ const ORGANISM_BINOMIALS = new Set([
   "xenopus laevis", "xenopus tropicalis", "gallus gallus", "sus scrofa",
   "bos taurus", "ovis aries", "canis lupus familiaris", "felis catus",
   "pan troglodytes", "macaca mulatta", "oryzias latipes",
+  // The two names shipped answers carry most: our own species
+  // and Nova herself. Both shipped in roman type before this
+  // (2026-12-30, functionality Lane A).
+  "homo sapiens", "ambystoma mexicanum",
   // Microorganisms
   "bacillus subtilis", "pseudomonas aeruginosa", "salmonella typhimurium",
   "vibrio cholerae", "clostridioides difficile", "helicobacter pylori",
@@ -11345,8 +11359,14 @@ export function cleanSurfaceQuery(raw) {
 }
 
 function lemmatizeTerm(w) {
-  if (!w || w.length <= 4) return w;
-  // Irregular verbs and common mappings first
+  if (!w || w.length <= 3) return w;
+  // Irregular verbs and common mappings first. The noun entries
+  // (2026-12-30, functionality Lane A) are the plain plurals the
+  // suffix rules below mangled into non words or the wrong
+  // sense: leaves became leave, species became specy, wolves
+  // became wolve, and sapiens became sapien in the cleaned form
+  // retrieval searches. Species, series, and sapiens are the
+  // same in singular and plural and stay whole.
   const IRREGULAR = {
     "dries": "dry", "dried": "dry",
     "dies": "die", "died": "die",
@@ -11356,11 +11376,23 @@ function lemmatizeTerm(w) {
     "does": "do",
     "has": "have", "had": "have", "having": "have",
     "is": "be", "are": "be", "was": "be", "were": "be", "being": "be", "been": "be",
+    "leaves": "leaf", "wolves": "wolf", "lives": "life",
+    "knives": "knife", "wives": "wife", "loaves": "loaf",
+    "species": "species", "series": "series", "sapiens": "sapiens",
+    "hypotheses": "hypothesis", "analyses": "analysis",
+    "crises": "crisis", "diagnoses": "diagnosis",
+    "theses": "thesis", "phenomena": "phenomenon",
+    "criteria": "criterion", "lenses": "lens", "gases": "gas",
+    "buses": "bus", "children": "children", "women": "women",
+    "men": "men", "teeth": "tooth", "feet": "foot",
+    "geese": "goose", "mice": "mouse", "data": "data",
   };
   const lower = w.toLowerCase();
   if (IRREGULAR[lower]) return IRREGULAR[lower];
-  // Regular conjugations: -ies → -y (dries→dry, carries→carry)
-  if (/ies$/.test(lower) && lower.length > 5) return lower.slice(0, -3) + "y";
+  if (w.length <= 4) return w;
+  // Regular conjugations: -ies → -y (dries→dry, carries→carry,
+  // flies→fly at five letters, which the old floor missed)
+  if (/ies$/.test(lower) && lower.length >= 5) return lower.slice(0, -3) + "y";
   // -ing → base (drying→dry, cracking→crack) . but not if it leaves <3 chars
   // and not for words where -ing is part of the root (king, ring, spring)
   if (/ing$/.test(lower) && lower.length > 5 && !/^(king|ring|spring|thing|bring|sing|wing|string)$/.test(lower)) {
@@ -11374,8 +11406,9 @@ function lemmatizeTerm(w) {
     const base = lower.slice(0, -2);
     if (base.length >= 4) return base.replace(/([^aeiou])\1$/, "$1");
   }
-  // -es → base (watches→watch, fixes→fix, goes→go handled above)
-  if (/es$/.test(lower) && lower.length > 5 && /(ches|shes|sses|xes|zes|oes)$/.test(lower)) {
+  // -es → base (watches→watch, fixes→fix, boxes→box at five
+  // letters, goes→go handled above)
+  if (/es$/.test(lower) && lower.length >= 5 && /(ches|shes|sses|xes|zes|oes)$/.test(lower)) {
     return lower.slice(0, -2);
   }
   // -s → base (cracks→crack, forms→form, patterns→pattern)
@@ -12238,6 +12271,28 @@ export function resolveMeasurementIntent(query) {
   }
   if (/\bhow much\b[^?]*\b(?:work|activity|active|enzyme|reaction|growth|change)\b/.test(lc)) {
     return { measurement: true, signal: "how much work or activity" };
+  }
+  // Plain determination asks in everyday words (2026-12-30,
+  // functionality Lane A): how can you tell how old a tree is,
+  // how do scientists know how hot the sun is, how do they
+  // count fish, date old bones, track wolves, figure out what
+  // dinosaurs ate, and tell if a mushroom is poisonous all
+  // resolved measurement false, so the method lane never fired
+  // and value reporting papers answered method questions. The
+  // shapes are bounded. Tell or know paired with a second how
+  // quantity clause, tell or know paired with an if or whether
+  // clause, and a how question whose operative verb is count,
+  // date, track, identify, or figure out. Mechanism controls
+  // carry none of these: how do bees make honey and how do
+  // vaccines train the immune system stay mechanism.
+  if (/\bhow\b[^?]*\b(?:tell|know)\b[^?]*\bhow\s+(?:old|hot|cold|many|much|fast|far|long|big|strong|deep|high|heavy)\b/.test(lc)) {
+    return { measurement: true, signal: "tell or know how quantity" };
+  }
+  if (/\bhow\b[^?]*\b(?:tell|know)\b[^?]*\b(?:if|whether)\b/.test(lc)) {
+    return { measurement: true, signal: "tell or know if clause" };
+  }
+  if (/\bhow\b[^?]*\b(?:count|counts|counting|date|dates|dating|track|tracks|tracking|identify|identifies|identifying|figure out|figures out|figuring out)\b/.test(lc)) {
+    return { measurement: true, signal: "how determination verb" };
   }
   return { measurement: false, signal: null };
 }
@@ -20512,6 +20567,19 @@ export const EXCERPT_ABBREVIATION_EXPANSIONS = [
   ["DNPH", "2,4-dinitrophenylhydrazine"],
   ["GGT", "gamma-glutamyl transferase"],
   ["MAC", "maximum allowable concentration"],
+  // Common abbreviations extractive excerpts carry bare
+  // (2026-12-30, functionality Lane A): the standing bar is
+  // abbreviations expanded on first use, and the old list of
+  // four left DNA, RNA, and PCR unexplained in shipped text.
+  // Each expansion here has one settled meaning in science
+  // writing, so expanding it cannot pick the wrong sense.
+  ["DNA", "deoxyribonucleic acid"],
+  ["RNA", "ribonucleic acid"],
+  ["PCR", "polymerase chain reaction"],
+  ["BMI", "body mass index"],
+  ["ATP", "adenosine triphosphate"],
+  ["MRI", "magnetic resonance imaging"],
+  ["WHO", "World Health Organization"],
 ];
 export function expandExcerptAbbreviations(text, seen) {
   let t = String(text || "");
@@ -28187,9 +28255,19 @@ const CONSTRAINT_TIME_UNITS = new Set([
   "day", "days", "night", "nights", "week", "weeks", "month", "months",
   "year", "years",
 ]);
+// Plain population words first in longest form (2026-12-30,
+// functionality Lane A): the old list held only the literature
+// words, so kids, teens, toddlers, seniors, older people, and
+// pregnant women seated no population slot and their constraint
+// rungs never ran. Longest phrases lead so pregnant women wins
+// over the bare women inside it.
 const CONSTRAINT_POPULATION_PHRASES = [
-  "older adults", "young adults", "adults", "children", "infants", "babies",
-  "women", "men", "patients", "elderly", "students", "athletes", "workers",
+  "pregnant women", "teenage girls", "teenage boys",
+  "older adults", "young adults", "older people",
+  "adults", "children", "kids", "teens", "teenagers",
+  "toddlers", "infants", "babies", "newborns", "seniors",
+  "girls", "boys", "women", "men", "patients", "elderly",
+  "students", "athletes", "workers", "mothers",
 ];
 
 export function parseQuestionConstraints(query) {
@@ -28216,10 +28294,24 @@ export function parseQuestionConstraints(query) {
   const population = [];
   try {
     const qa = analyzeQuery(query);
-    if (qa && qa.organism) pushSlot(population, String(qa.organism).toLowerCase());
+    // Only a validated organism seats the population slot
+    // (2026-12-30, functionality Lane A): analyzeQuery reads
+    // any synonym phrase as its organism, so vitamin d and
+    // coffee landed in the population slot and the constraint
+    // rungs spent the topic word as if it were who the study
+    // was on. A curated binomial or organism phrase is a real
+    // study population. A topic word is not.
+    const org = qa && qa.organism ? String(qa.organism).toLowerCase() : "";
+    if (org && (ORGANISM_BINOMIALS.has(org) || ORGANISM_PHRASES.includes(org))) {
+      pushSlot(population, org);
+    }
   } catch { /* organism is a bonus slot, never a requirement */ }
   for (const phrase of CONSTRAINT_POPULATION_PHRASES) {
-    if (new RegExp("\\b" + phrase.replace(/ /g, "\\s+") + "\\b").test(q)) pushSlot(population, phrase);
+    if (!new RegExp("\\b" + phrase.replace(/ /g, "\\s+") + "\\b").test(q)) continue;
+    // A shorter phrase inside one already seated adds nothing:
+    // pregnant women already carries women.
+    if (population.some((p) => (" " + p + " ").includes(" " + phrase + " "))) continue;
+    pushSlot(population, phrase);
   }
   return { quantity, duration, population };
 }
@@ -37162,16 +37254,48 @@ export function followupSearchForm(query, prevQ) {
     const current = new Set(
       own.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean)
     );
+    // Three letter subjects ride too (2026-12-30, functionality
+    // Lane A): the old length floor dropped ice, tea, sun, egg,
+    // and dog from the previous question, so a bare "why" after
+    // "why does ice float" searched "why float" with the subject
+    // gone. Stopwords still filter the framing words.
     const prevWords = String(prevQ || "")
       .toLowerCase()
       .replace(/[^a-z0-9\s]/g, " ")
       .split(/\s+/)
-      .filter((w) => w.length > 3 && !STOPWORDS.has(w));
+      .filter((w) => w.length > 2 && !STOPWORDS.has(w));
+    // A follow up that names a new scope replaces the old one
+    // (2026-12-30, functionality Lane A): "what about in kids"
+    // after an adults question searched both populations, and
+    // "and in winter" after a fall question searched both
+    // seasons, so the shelf answered the scope the asker had
+    // just left. When the follow up carries a word from a scope
+    // group, previous words from that group stay out, unless the
+    // follow up says too or also, which asks for both scopes.
+    const SCOPE_GROUPS = [
+      ["adults", "adult", "people", "person", "humans", "human", "children", "child", "kids", "kid", "teens", "teenagers", "teenager", "elderly", "seniors", "women", "woman", "men", "man", "girls", "boys", "pregnant", "dogs", "dog", "cats", "cat", "mice", "rats"],
+      ["fall", "autumn", "winter", "spring", "summer"],
+    ];
+    const replaced = new Set();
+    if (!current.has("too") && !current.has("also")) {
+      for (const group of SCOPE_GROUPS) {
+        if (group.some((w) => current.has(w))) {
+          for (const w of group) if (!current.has(w)) replaced.add(w);
+        }
+      }
+    }
     const terms = [];
+    const organismWords = new Set();
     if (a.organism && !current.has(String(a.organism).toLowerCase())) {
       terms.push(String(a.organism).toLowerCase());
+      for (const w of String(a.organism).toLowerCase().split(/\s+/)) organismWords.add(w);
     }
     for (const w of prevWords) {
+      if (replaced.has(w)) continue;
+      // A word inside the organism phrase just pushed is already
+      // in the form. Repeating it ("vitamin d vitamin") spends a
+      // term slot on a duplicate.
+      if (organismWords.has(w)) continue;
       if (!current.has(w) && !terms.includes(w)) terms.push(w);
     }
     if (terms.length > 0) return (own + " " + terms.slice(0, 8).join(" ")).trim();
@@ -43483,6 +43607,18 @@ export function isConversationalQuery(query) {
     .replace(/^please /, "")
     .replace(/ please$/, "");
   if (!small) return false;
+  // A feeling or opinion opener carrying its own science question
+  // is a search, not small talk (2026-12-30, functionality Lane
+  // A): the feeling pattern and the like pattern below accept any
+  // tail, so "im stressed how does stress raise blood pressure"
+  // and "do you like how vaccines train the immune system" were
+  // claimed as conversation and answered with no papers. The
+  // guard is the question clause itself. A bare feeling report
+  // and a plain opinion ask carry no such clause and stay
+  // conversational exactly as before.
+  if (/^im (sad|happy|bored|tired|lonely|angry|scared|stressed|depressed|anxious)\b.*\b(why|how|what|when|where|which)\b/.test(small)) return false;
+  if (/^(do you|can you) (like|love|hate|miss) (how|why|what|when|where|which)\b/.test(small)) return false;
+  if (/^whats your (favorite|fav)\b.*\b(evidence|study|studies|research|paper|papers|proof)\b/.test(small)) return false;
   if (isVentingConversational(small)) return true;
   const matches = (s) => CONVERSATIONAL_PATTERNS.some((p) => p.test(s));
   if (matches(small)) return true;

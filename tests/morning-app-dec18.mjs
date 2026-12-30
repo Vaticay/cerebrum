@@ -65,7 +65,7 @@ const signOutBody = sliceBetween(appSrc, "async function signOut() {", "// Delet
 const deletedBody = sliceBetween(appSrc, "function onAccountDeleted() {", "// The composer draft survives");
 
 function clearedKeys(body) {
-  const m = body.match(/for \(const key of (\[[^\]]*\])\) localStorage\.removeItem\(key\);/);
+  const m = body.match(/for \(const key of (\[[^\]]*\])\) \{\s*try \{ localStorage\.removeItem\(key\);/);
   assert.ok(m, "key removal loop missing");
   return new Function(`return ${m[1]};`)();
 }

@@ -375,7 +375,7 @@ function randomOtp() {
   return out;
 }
 
-async function sendOtpEmail(env, email, code) {
+async function sendOtpEmail(env, email, code, isLocalDev) {
   if (!env.RESEND_API_KEY) {
     /* SECURITY: this used to write the live sign-in code and the address it
      * belonged to into the log stream in plaintext, and then return TRUE —
@@ -386,9 +386,13 @@ async function sendOtpEmail(env, email, code) {
      *
      * Local development gets the code through the same door, but only when
      * the operator has deliberately opted in by setting CEREBRUM_DEV_OTP=1
-     * in .dev.vars, and never on a real hostname. Missing config is now an
-     * outage, which is visible, rather than a silent credential leak. */
-    if (String(env.CEREBRUM_DEV_OTP || "") === "1") {
+     * in .dev.vars, and never on a real hostname. The hostname half of
+     * that sentence was comment only until 2026-12-30: the flag alone
+     * logged live codes on any host it was set on. The caller passes
+     * the local host fact it already computed from the request URL.
+     * Missing config is now an outage, which is visible, rather than a
+     * silent credential leak. */
+    if (isLocalDev && String(env.CEREBRUM_DEV_OTP || "") === "1") {
       console.log("OTP_DEV (dev-only, CEREBRUM_DEV_OTP=1):", code);
       return true;
     }
@@ -750,7 +754,7 @@ export async function onRequest(context) {
         }
       }
 
-      const sent = await sendOtpEmail(env, email, code);
+      const sent = await sendOtpEmail(env, email, code, isLocalDev);
       if (!sent) {
         return json(
           { error: "Couldn't send the sign-in code right now. Please try again shortly." },

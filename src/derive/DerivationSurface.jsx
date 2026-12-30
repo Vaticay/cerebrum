@@ -383,31 +383,30 @@ function cutHandlers(current, cap, setNote) {
  * closing parenthesis that balances an opening one stays. An
  * unbalanced one at the end is citation punctuation and goes. */
 function normalizeDoiForLookup(raw) {
-  let d = String(raw || "").trim();
-  if (d.startsWith("(") && d.endsWith(")")) d = d.slice(1, -1).trim();
-  const link = d.match(/^(?:https?:\/\/)?(www\.)?(dx\.)?doi\.org\//i);
-  if (link) {
-    d = d.slice(link[0].length);
+  let d = typeof raw === "string" ? raw.trim() : "";
+  d = d.replace(/^doi:\s*/i, "");
+  if (d.startsWith("(") && d.includes(")")) d = d.slice(1).trim();
+  d = d.replace(/^doi:\s*/i, "");
+  const link = /^(?:https?:\/\/)?(?:www\.)?(?:dx\.)?doi\.org\//i;
+  if (link.test(d)) {
+    d = d.replace(link, "");
     const cut = d.search(/[?#]/);
     if (cut >= 0) d = d.slice(0, cut);
-  } else {
-    d = d.replace(/^doi:\s*/i, "");
   }
   try { d = decodeURIComponent(d); } catch { /* keep the raw text */ }
   if (/\s/.test(d)) return null;
-  d = d.replace(/\/+$/, "");
   for (;;) {
     const last = d.charAt(d.length - 1);
-    if (last && ".,;:!?]".includes(last)) { d = d.slice(0, -1); continue; }
+    if (last && ".,;:!?/]".includes(last)) { d = d.slice(0, -1); continue; }
     if (last === ")") {
-      const opens = d.split("(").length - 1;
-      const closes = d.split(")").length - 1;
+      const opens = (d.match(/\(/g) || []).length;
+      const closes = (d.match(/\)/g) || []).length;
       if (closes > opens) { d = d.slice(0, -1); continue; }
     }
     break;
   }
-  const match = d.match(/^10\.\d{4,9}\/(.+)$/);
-  return match ? d.toLowerCase() : null;
+  const match = /^10\.\d{4,9}\/(.+)$/.exec(d);
+  return match && match[1] ? d.toLowerCase() : null;
 }
 
 /* The denominator the endpoint already returns: how many citing

@@ -366,7 +366,7 @@ const UNIT_CANONICAL = {
   miles: "miles", mile: "miles", mi: "miles",
   pounds: "pounds", pound: "pounds", lbs: "pounds", lb: "pounds",
   ounces: "ounces", ounce: "ounces", oz: "ounces",
-  percent: "percent", degrees: "degrees", degree: "degrees",
+  degrees: "degrees", degree: "degrees",
 };
 const UNIT_WORD_PATTERN = Object.keys(UNIT_CANONICAL)
   .sort((a, b) => b.length - a.length).join("|");
@@ -382,10 +382,25 @@ function extractUnits(sideText, otherSideText, units) {
   const noteUnit = (name, power) => {
     units.add(name + (power ? " power " + power : ""));
   };
+  /* Percent is a value, not a unit that can be set aside.
+   * Fifty percent is one half, so the mark converts to the
+   * division it means, in symbol and word form alike. Reading
+   * it as a dropped unit passed fifty for fifty percent and
+   * broke the line that wrote one half (functionality wave
+   * Dec 30, lane B). A closing bracket before the mark keeps
+   * its bracket and takes the division after it. */
+  const percentValue = (number) =>
+    number === ")" ? ")/100" : "(" + number + "/100)";
   text = text.replace(
-    new RegExp("(" + NUMBER_BEFORE_UNIT + ")\\s*([%°])", "g"),
-    (whole, number, symbol) => {
-      noteUnit(symbol === "%" ? "percent" : "degrees", "");
+    new RegExp("(" + NUMBER_BEFORE_UNIT + ")\\s*%", "g"),
+    (whole, number) => percentValue(number));
+  text = text.replace(
+    new RegExp("(" + NUMBER_BEFORE_UNIT + ")\\s*percent\\b", "gi"),
+    (whole, number) => percentValue(number));
+  text = text.replace(
+    new RegExp("(" + NUMBER_BEFORE_UNIT + ")\\s*°", "g"),
+    (whole, number) => {
+      noteUnit("degrees", "");
       return number;
     });
   text = text.replace(
@@ -588,9 +603,16 @@ function identifyError(prev, curr) {
     if (!sideEqual(curr[other], prev[other])) continue;
     const p = prev[side];
     const c = curr[side];
-    let k = null;
-    if (!fzero(p.a)) k = fdiv(c.a, p.a);
-    else if (!fzero(p.b)) k = fdiv(c.b, p.b);
+    /* Only a side carrying the variable can be scaled as an
+     * operation. A pure constant side whose value changed is
+     * the changed value on an existing term the note above
+     * calls an arithmetic slip, and it falls through to that
+     * name below. The scaling branch used to claim it first,
+     * so a copied number read as one side only and the tutor
+     * card told the reader to balance it (functionality wave
+     * Dec 30, lane B). */
+    if (fzero(p.a)) continue;
+    let k = fdiv(c.a, p.a);
     if (k && !feq(k, F1) && feq(c.a, fmul(k, p.a)) && feq(c.b, fmul(k, p.b))) {
       return { kind: "one side only", side: side === "L" ? "left" : "right" };
     }

@@ -5,7 +5,7 @@
 // "disable on all devices" case). Always 200 — unsubscribing something
 // already gone is not an error.
 
-import { corsHeaders, readOriginAllowed, forbiddenOrigin, errorResponse, unauthorized, tooManyRequests, privacyKey, readBodyTextCapped } from "../../lib/http.js";
+import { corsHeaders, requireTrustedOrigin, forbiddenOrigin, errorResponse, unauthorized, tooManyRequests, privacyKey, readBodyTextCapped } from "../../lib/http.js";
 import { getSessionUser } from "../../lib/authHelpers.js";
 import { checkRateLimit } from "../../lib/rateLimit.js";
 import { PUSH_SUBSCRIPTIONS_DDL, removePushSubscription } from "../../lib/webpush.js";
@@ -13,8 +13,15 @@ import { PUSH_SUBSCRIPTIONS_DDL, removePushSubscription } from "../../lib/webpus
 export async function onRequest(context) {
   const { request, env } = context;
   const cors = corsHeaders(request, env, { methods: "POST, OPTIONS" });
-  if (!readOriginAllowed(request, env)) return forbiddenOrigin(cors);
-  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  if (request.method === "OPTIONS") {
+    if (!requireTrustedOrigin(request, env)) return forbiddenOrigin(cors);
+    return new Response(null, { status: 204, headers: cors });
+  }
+  /* A write, so the write gate (2026-12-30): the read gate
+     permits a missing Origin, which is exactly what a cross
+     site form post can arrange. SameSite Lax was carrying
+     this alone. */
+  if (!requireTrustedOrigin(request, env)) return forbiddenOrigin(cors);
   if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "Method not allowed.", cors);
   if (!env.DB) return errorResponse(503, "unavailable", "Push subscriptions are not available right now.", cors);
 

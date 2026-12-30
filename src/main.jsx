@@ -11,7 +11,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { App, InfoPage, CSS } from "./CerebrumApp.jsx";
-import { classifyRoute, INFO_SLUGS, APP_VIEWS } from "./routeClassify.js";
+import { classifyRoute, INFO_SLUGS, APP_VIEWS, HASH_VIEWS } from "./routeClassify.js";
 import { PALETTES, isProPalette, ACCENTS } from "./palettes.js";
 
 /**
@@ -184,11 +184,23 @@ function bestRouteMatch(path) {
      real door. The empty slug and the index document are not
      doors worth suggesting. */
   const appSlugs = Object.keys(APP_VIEWS).filter((s) => s && s !== "index");
-  for (const r of [...INFO_SLUGS, ...appSlugs]) {
-    const d = levenshtein(path.toLowerCase(), r);
-    if (d < bestD) { bestD = d; best = r; }
+  /* The hash views belong in the set too (functionality wave
+   * Dec 30, lane B). Nova, Library, and Settings live at hash
+   * addresses the app itself writes, so their plain paths
+   * honestly 404, but a stranger guessing the plain path
+   * deserves the pointer to the real address instead of a
+   * dead end. The suggestion carries its own href, so a hash
+   * view links its hash address and a routed slug links its
+   * path. */
+  const candidates = [
+    ...[...INFO_SLUGS, ...appSlugs].map((r) => ({ slug: r, href: "/" + r })),
+    ...Object.keys(HASH_VIEWS).map((r) => ({ slug: r, href: "/#view=" + r })),
+  ];
+  for (const candidate of candidates) {
+    const d = levenshtein(path.toLowerCase(), candidate.slug);
+    if (d < bestD) { bestD = d; best = candidate; }
   }
-  if (best && bestD <= Math.max(2, Math.floor(best.length / 3))) return best;
+  if (best && bestD <= Math.max(2, Math.floor(best.slug.length / 3))) return best;
   return null;
 }
 
@@ -251,7 +263,7 @@ function NotFound() {
         </p>
         {suggestion && (
           <p style={{ fontSize: 15, lineHeight: 1.65, color: P.ink2, margin: "0 0 8px" }}>
-            Did you mean <a href={"/" + suggestion} style={link}>/{suggestion}</a>?
+            Did you mean <a href={suggestion.href} style={link}>{suggestion.href}</a>?
           </p>
         )}
         <div style={{ display: "flex", gap: 8, margin: "24px auto 0", maxWidth: 440 }}>

@@ -62,28 +62,15 @@ function textOf(value) {
  * whose DOI was typed as any of these forms. */
 function normalizeDoiKey(raw) {
   let d = textOf(raw).trim();
-  if (d.startsWith("(")) {
-    const core = d.replace(/[.,;:!?]+$/, "");
-    if (core.endsWith(")")) {
-      let depth = 0;
-      let wraps = true;
-      for (let i = 0; i < core.length; i++) {
-        if (core[i] === "(") depth++;
-        else if (core[i] === ")") depth--;
-        if (depth === 0 && i < core.length - 1) { wraps = false; break; }
-        if (depth < 0) { wraps = false; break; }
-      }
-      if (wraps && depth === 0) d = core.slice(1, -1).trim();
-    }
-  }
+  d = d.replace(/^doi:\s*/i, "");
+  if (d.startsWith("(") && d.includes(")")) d = d.slice(1).trim();
+  d = d.replace(/^doi:\s*/i, "");
   const link = /^(?:https?:\/\/)?(?:www\.)?(?:dx\.)?doi\.org\//i;
   if (link.test(d)) {
     d = d.replace(link, "");
-  } else {
-    d = d.replace(/^doi:\s*/i, "");
+    const cut = d.search(/[?#]/);
+    if (cut >= 0) d = d.slice(0, cut);
   }
-  const cut = d.search(/[?#]/);
-  if (cut >= 0) d = d.slice(0, cut);
   try { d = decodeURIComponent(d); } catch { /* keep the raw text */ }
   if (/\s/.test(d)) return null;
   for (;;) {

@@ -98,6 +98,19 @@ const WATCHED = [
   ["Site & admin", "FOUNDER_EMAIL", "Founder account email (admin gates)", "Founder-only diagnostics"],
   ["Site & admin", "PREVIEW_ORIGINS", "Set to 'off' to distrust Pages preview origins", "Preview-origin CORS trust"],
   ["Site & admin", "TRENDING_REFRESH_SECRET", "Secret authorizing trending refresh jobs", "Scheduled trending refresh"],
+  // ── Billing ──
+  // Presence only, like every row here. Billing fails closed
+  // when these are absent, and until 2026-12-30 this list did
+  // not name one of them, so the one screen built to show what
+  // is configured could not show whether checkout was.
+  ["Billing", "STRIPE_SECRET_KEY", "Stripe secret key for checkout and billing", "Checkout and the billing portal"],
+  ["Billing", "STRIPE_PRICE_MONTHLY", "Stripe price for Pro monthly", "Pro monthly checkout"],
+  ["Billing", "STRIPE_PRICE_ANNUAL", "Stripe price for Pro annual", "Pro annual checkout"],
+  ["Billing", "STRIPE_PRICE_LITE_MONTHLY", "Stripe price for Lite monthly", "Lite monthly checkout"],
+  ["Billing", "STRIPE_PRICE_LITE_ANNUAL", "Stripe price for Lite annual", "Lite annual checkout"],
+  ["Billing", "STRIPE_COUPON_STUDENT", "Stripe coupon for the student price", "Student checkout"],
+  ["Billing", "STRIPE_WEBHOOK_SECRET", "Stripe webhook signing secret", "Paid plans landing from Stripe events"],
+  ["Billing", "STRIPE_WEBHOOK_SECRET_TEST", "Stripe test mode webhook signing secret", "Test mode webhook checks on a local host"],
 ];
 
 /* Pure report builder, exported so tests can assert the leak contract —

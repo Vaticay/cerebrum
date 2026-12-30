@@ -121,7 +121,7 @@ import {
    contract, HTML text extraction, highlight guards, durable reading state. */
 import {
   docFingerprint, extractHtmlText, streamDocumentApi, canAddHighlight, rebaseQaHistoryOffsets,
-  docTitleOf, detectDocHeadings, buildDocSegments, loadDocStore, saveDocStore, clearDocStore, deleteDocFromStore, evictOldestDocs, docEvictionNote, DOCMODE_MAX_TEXT, DOCMODE_STORE_KEY,
+  docTitleOf, detectDocHeadings, buildDocSegments, loadDocStore, saveDocStore, clearDocStore, deleteDocFromStore, evictOldestDocs, evictDocsOverByteBudget, docEvictionNote, detectDocIdentifier, DOCMODE_MAX_TEXT, DOCMODE_STORE_KEY,
   pdfPagesToText, readBodyContainerProps,
 } from "./docReader.js";
 import { fcCompressStep, fcExtractSteps } from "./fcLabel.js";
@@ -149,6 +149,7 @@ import { toRIS, toBibTeX, toCSV, zoteroItemOf } from "./citationExport.js";
 import {DiagramStudio, Dialog, cbMotionOff, ChromeHeader, ModalChrome, fcSvgString, fcPaletteColors } from "./flowcharts.jsx";
 import { InboxView, ReportConductModal, PaperSharePicker, paperAttachmentFromSource } from "./inbox.jsx";
 import { SettingsView, clearWorkspaceDeriveState } from "./settings.jsx";
+import { readLocalJsonStore } from "./localStore.js";
 import LearnView from "./LearnView.jsx";
 import FieldNotesView from "./FieldNotesView.jsx";
 import { notebookLineFor, paperHasNote } from "./fieldNotes.js";
@@ -19247,29 +19248,18 @@ const SAMPLE_DOCUMENT = [
   "blinding, which is unavoidable when the intervention is a park.",
 ].join("\n");
 
-/* Identifier-first intake: DOI / PMID / arXiv ID / URL. Local pattern
-   matching only. DOI, PMID and arXiv IDs resolve against their
-   registries (functions/api/resolve-identifier.js); a URL never does.
+/* Identifier first intake lives in src/docReader.js
+   (detectDocIdentifier), shared and unit tested there. DOI, PMID
+   and arXiv IDs resolve against their registries
+   (functions/api/resolve-identifier.js); a plain URL never does.
    That resolver fetches only its three fixed registry hosts and
    refuses a URL kind outright, so it cannot become an open fetch
    proxy, and functions/api/document.js carries no arbitrary URL
-   fetch path either. A pasted URL is therefore labelled honestly as
-   an identifier, the intake copy no longer invites one, and the
-   identifier card tells the reader to paste the text or upload the
-   file instead (2026-10-19, M34, fallback branch). */
-function detectDocIdentifier(text) {
-  const t = String(text || "").trim();
-  if (!t) return null;
-  let m = t.match(/\b(10\.\d{4,9}\/[-._;()/:A-Z0-9]+)\b/i);
-  if (m) return { kind: "DOI", value: m[1].replace(/[.,;:!?)\]]+$/, "") };
-  m = t.match(/\barxiv:\s*(\d{4}\.\d{4,5}(v\d+)?)\b/i);
-  if (m) return { kind: "arXiv ID", value: m[1] };
-  m = t.match(/\bPMID[:\s]*(\d{1,8})\b/i) || (/^\d{1,8}$/.test(t) ? [t, t] : null);
-  if (m) return { kind: "PMID", value: m[1] };
-  m = t.match(/\bhttps?:\/\/[^\s<>"']+/i);
-  if (m) return { kind: "URL", value: m[0].replace(/[.,;:!?)\]]+$/, "") };
-  return null;
-}
+   fetch path either. A pasted plain URL is therefore labelled
+   honestly as an identifier, and the identifier card tells the
+   reader to paste the text or upload the file instead
+   (2026-10-19, M34, fallback branch). A registry link carries
+   its identifier in the address and resolves as that identifier. */
 /* Extracted metadata preview, shown before analysis. Title from the
    document's own first line; identifier from the patterns above; authors
    and year from conservative heuristics — unknown fields render as "n/a"
@@ -19792,9 +19782,11 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
       };
       store.docs[fp] = parkedEntry;
       if (opts.lastOpened) store.lastOpened = fp;
-      const evicted = evictOldestDocs(store);
+      const evicted = [...evictOldestDocs(store), ...evictDocsOverByteBudget(store)];
       if (evicted.length && mountedRef.current) setEvictedNote(docEvictionNote(evicted));
-      const ok = saveDocStore(store);
+      const ok = saveDocStore(store, (more) => {
+        if (more.length && mountedRef.current) setEvictedNote(docEvictionNote([...evicted, ...more]));
+      });
       if (ok && mountedRef.current) setRecentDocs(shelfListOf(loadDocStore()));
       return ok;
     } catch (e) { console.error("[Cerebrum] CerebrumApp.jsx parkDocResult:", e); return false; }
@@ -20202,9 +20194,11 @@ function NotebookMode({ P, accent, at, close, asPage = false, user, proStatus, o
         }
         candidate.updatedAt = Math.max(Date.now(), tomb ? tomb + 1 : 0);
         store.lastOpened = fp;
-        const evicted = evictOldestDocs(store);
+        const evicted = [...evictOldestDocs(store), ...evictDocsOverByteBudget(store)];
         if (evicted.length) setEvictedNote(docEvictionNote(evicted));
-        const savedOk = saveDocStore(store);
+        const savedOk = saveDocStore(store, (more) => {
+          if (more.length) setEvictedNote(docEvictionNote([...evicted, ...more]));
+        });
         setSaveFailed(!savedOk);
         setStoredShortened(wasCut);
         setDocBShortened(docBCut);
@@ -24235,7 +24229,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
      reader gets working collections kept in this browser, and
      handleAuthed merges them into the account the way saved papers
      merge (see the merge there). */
-  const [collections, setCollections] = useState(() => { try { const v = JSON.parse(localStorage.getItem("cb_collections") || "[]"); return Array.isArray(v) ? v : []; } catch { return []; } });
+  const [collections, setCollections] = useState(() => readLocalJsonStore(localStorage, "cb_collections", [], Array.isArray));
   const [compareOpen, setCompareOpen] = useState(false);
   // Commit 46: Inbox is now a real full-page `view` (like profile/settings/
   // trending) instead of a centered modal — see InboxView and the "inbox"
@@ -24396,8 +24390,16 @@ function App({ profileHandle = null, initialView = null } = {}) {
   // itself is only ever reachable once signed in (see the header button),
   // so nothing here is ever presented as real before an account exists to
   // back it.
-  const [profile, setProfile] = useState(() => { try { return JSON.parse(localStorage.getItem("cb_profile") || "{}"); } catch { return {}; } });
-  useEffect(() => { try { localStorage.setItem("cb_profile", JSON.stringify(profile)); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx: localStorage.setItem('cb_profile', JSON.stringify(profile)); }:", cbErr); } }, [profile]);
+  const [profile, setProfile] = useState(() => readLocalJsonStore(localStorage, "cb_profile", {}, (v) => !!v && typeof v === "object" && !Array.isArray(v)));
+  useEffect(() => {
+    try {
+      localStorage.setItem("cb_profile", JSON.stringify(profile));
+      noteStorageWrite("profile", true);
+    } catch (cbErr) {
+      console.error("[Cerebrum] CerebrumApp.jsx: localStorage.setItem('cb_profile', JSON.stringify(profile)); }:", cbErr);
+      noteStorageWrite("profile", false, "Browser storage is full or unavailable. Your profile changes may not stay in this browser after you reload.");
+    }
+  }, [profile]);
   /* Premium pointer layer: cursor spotlight, magnetic pull, 3D tilt. One
      delegated listener for the whole app — see the hook above. */
   usePremiumPointer();
@@ -24434,10 +24436,8 @@ function App({ profileHandle = null, initialView = null } = {}) {
     if (ok) { storageFailRef.current[store] = false; return; }
     if (!storageFailRef.current[store]) { storageFailRef.current[store] = true; toast(message, { tone: "error" }); }
   };
-  const [flowcharts, setFlowcharts] = useState(() => {
-    try { const v = JSON.parse(localStorage.getItem("cb_flowcharts") || "[]"); return mergeFlowcharts([], Array.isArray(v) ? v : []); }
-    catch { return []; }
-  });
+  const [flowcharts, setFlowcharts] = useState(() =>
+    mergeFlowcharts([], readLocalJsonStore(localStorage, "cb_flowcharts", [], Array.isArray)));
   /* A workspace import installs its diagram list whole, so corrupt
      or duplicate records clean here at the state door too, before
      the Library can render a title that is not words. */
@@ -25011,9 +25011,14 @@ function App({ profileHandle = null, initialView = null } = {}) {
     resetLibrarySync();
     setUser(null); setCollections([]); setSaved([]); setHistory([]); setFlowcharts([]);
     setImportPrompt(null);
-    try {
-      for (const key of ["cb_saved", "cb_history", "cb_flowcharts", "cb_flowcharts_account_ids", "cb_collections", "cb_inbox_drafts_v1", "cb_inbox_outbox_v1", "cb_composer_draft_v1"]) localStorage.removeItem(key);
-    } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx signOut: clear library keys:", cbErr); }
+    /* Per key, so one refused removal cannot stop the rest.
+       The zero result log, the export log, the watched topic
+       notification map, and the corrupt store backups are the
+       reader writing too, and they leave with the account
+       (2026-12-30). */
+    for (const key of ["cb_saved", "cb_history", "cb_flowcharts", "cb_flowcharts_account_ids", "cb_collections", "cb_inbox_drafts_v1", "cb_inbox_outbox_v1", "cb_composer_draft_v1", "cb_zero_results", "cb_export_log_v1", "cb_watch_notified", "cb_saved.corrupt", "cb_history.corrupt", "cb_collections.corrupt", "cb_flowcharts.corrupt", "cb_profile.corrupt"]) {
+      try { localStorage.removeItem(key); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx signOut: clear library keys:", cbErr); }
+    }
     setProfile({}); setProfileMeta({ followers: 0, followingCount: 0, badges: [] }); setThreads([]);
     /* Site debug A1, 2026-11-06: land on the search view, the one
        view a signed out visitor can stand on. Without this the user
@@ -25080,9 +25085,10 @@ function App({ profileHandle = null, initialView = null } = {}) {
     resetLibrarySync();
     setUser(null); setCollections([]); setSaved([]); setHistory([]); setFlowcharts([]);
     setImportPrompt(null);
-    try {
-      for (const key of ["cb_saved", "cb_history", "cb_flowcharts", "cb_flowcharts_account_ids", "cb_collections", "cb_inbox_drafts_v1", "cb_inbox_outbox_v1", "cb_composer_draft_v1"]) localStorage.removeItem(key);
-    } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx onAccountDeleted: clear library keys:", cbErr); }
+    /* Per key, the same residue list sign out clears. */
+    for (const key of ["cb_saved", "cb_history", "cb_flowcharts", "cb_flowcharts_account_ids", "cb_collections", "cb_inbox_drafts_v1", "cb_inbox_outbox_v1", "cb_composer_draft_v1", "cb_zero_results", "cb_export_log_v1", "cb_watch_notified", "cb_saved.corrupt", "cb_history.corrupt", "cb_collections.corrupt", "cb_flowcharts.corrupt", "cb_profile.corrupt"]) {
+      try { localStorage.removeItem(key); } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx onAccountDeleted: clear library keys:", cbErr); }
+    }
     /* The document shelf goes too (2026-12-19, Reader hunt H1),
        whole and unowned, guest opened documents included, the
        same rule sign out follows. Deletion is only reached from
@@ -25126,7 +25132,15 @@ function App({ profileHandle = null, initialView = null } = {}) {
     try {
       if (input) localStorage.setItem("cb_composer_draft_v1", input);
       else localStorage.removeItem("cb_composer_draft_v1");
-    } catch (cbErr) { console.error("[Cerebrum] CerebrumApp.jsx composer draft persist:", cbErr); }
+      noteStorageWrite("composerDraft", true);
+    } catch (cbErr) {
+      console.error("[Cerebrum] CerebrumApp.jsx composer draft persist:", cbErr);
+      /* The draft promise is that a reload keeps the typed
+         question. A refused write breaks that promise, so it is
+         named once per failure run like the library stores,
+         instead of living only in the console (2026-12-30). */
+      noteStorageWrite("composerDraft", false, "Browser storage is full or unavailable. Keep this tab open. Your unsent question may not stay in this browser after you reload.");
+    }
   }, [input]);
   /* A clear in another tab removes the draft key there, which fires
      a storage event here. Empty the composer to match, or the next
@@ -25147,7 +25161,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
   // newSession() snapshots the outgoing thread here before clearing it.
   // Declared up here (rather than down by newSession()) because the
   // scroll-lock effect below reads historyOpen in its dependency array.
-  const [history, setHistory] = useState(() => { try { const v = JSON.parse(localStorage.getItem("cb_history") || "[]"); return Array.isArray(v) ? v : []; } catch { return []; } });
+  const [history, setHistory] = useState(() => readLocalJsonStore(localStorage, "cb_history", [], Array.isArray));
   /* 2026-10-19 (audit H20): the template plan a start is waiting to
      attach to the investigation its first question creates. Held in a
      ref because ask() attaches it inside the history write, and cleared
@@ -25393,7 +25407,7 @@ function App({ profileHandle = null, initialView = null } = {}) {
     setSearchRequestId(rid || "");
   }, []);
   const [allSources, setAllSources] = useState([]);
-  const [saved, setSaved] = useState(() => { try { const v = JSON.parse(localStorage.getItem("cb_saved") || "[]"); return Array.isArray(v) ? v : []; } catch { return []; } });
+  const [saved, setSaved] = useState(() => readLocalJsonStore(localStorage, "cb_saved", [], Array.isArray));
 
   /* ── Citation import (BibTeX/RIS) ───────────────────────────────────
      Import papers from Zotero, Mendeley, or any reference manager that

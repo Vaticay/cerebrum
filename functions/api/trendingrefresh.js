@@ -18,7 +18,8 @@
 import { fetchTrendingFeed } from "../lib/trendingSource.js";
 import { enrichTrendingMedia, withEditionTrend } from "./trending.js";
 import { sha256Hex, timingSafeEqualHex } from "../lib/authHelpers.js";
-import { corsHeaders, errorResponse } from "../lib/http.js";
+import { corsHeaders, errorResponse, tooManyRequests, clientIp, privacyKey } from "../lib/http.js";
+import { checkRateLimit } from "../lib/rateLimit.js";
 
 let _tableEnsured = false;
 async function ensureTable(env) {
@@ -37,7 +38,7 @@ export async function onRequest(context) {
   const { request, env } = context;
 
   const cors = corsHeaders(request, env, { methods: "POST, OPTIONS" });
-  if (request.method === "OPTIONS") return new Response(null, { status: 204 });
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "Method not allowed.", cors);
 
   // The comparison runs over SHA-256 digests with the shared timing
@@ -48,6 +49,12 @@ export async function onRequest(context) {
   // early exit timing signal entirely, and keeps the secret itself out
   // of the comparison. Every failure shape is unchanged: a missing
   // header, an unset secret, or a wrong token all get the same 401.
+  /* Bearer guesses are rate limited by caller (2026-12-30).
+     This endpoint was the one secret gated route with no cap
+     at all on attempts. Ten a minute is far above a manual
+     refresh and far below a guessing run. */
+  const rlKey = await privacyKey("trending-refresh", clientIp(request), env);
+  if (!(await checkRateLimit(env, rlKey, 10, 60000))) return tooManyRequests(cors, 60);
   const auth = request.headers.get("Authorization") || "";
   const expected = env.TRENDING_REFRESH_SECRET || "";
   const presented = auth.startsWith("Bearer ") ? auth.slice("Bearer ".length) : "";

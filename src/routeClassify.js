@@ -93,9 +93,16 @@ export function profilePathForHandle(handle) {
 
 /* App subroutes (Broken Line wave one, 2026-11-29): the app boots
  * into a named view per path. The Desk is the home; asking lives at
- * /ask; the step checker working view lives at /derive. The set is
- * deliberately small: every other app surface stays a view reached
- * from the shell, and unknown paths still 404 below.
+ * /ask; the step checker working view lives at /derive.
+ * Dec 30 2026, lane C: every other surface answers at its plain
+ * name too. /nova, /library and /settings direct loads answered
+ * 404 while /desk, /ask and /derive answered 200, so a typed or
+ * guessed link to a real surface was a dead end. The slugs are the
+ * same plain names the hash address uses (HASH_VIEWS below), and
+ * the hash form keeps booting the same view, so older copied links
+ * keep working. Unknown paths still 404 below. The single segment
+ * people and profile slugs are the signed in surfaces; a second
+ * segment is still a profile handle, classified below.
  * Exported so scripts/check.mjs can derive the explicit _redirects
  * rewrites these slugs need: a new slug here without a rewrite rule
  * fails the build instead of 404ing in production (2026-12-14). */
@@ -105,19 +112,29 @@ export const APP_VIEWS = {
   ask: "search",
   desk: "desk",
   derive: "derive",
+  documents: "document",
+  diagrams: "studio",
+  answers: "investigations",
+  library: "library",
+  references: "refcheck",
+  news: "trending",
+  nova: "learn",
+  people: "people",
+  inbox: "inbox",
+  plan: "usage",
+  profile: "profile",
+  settings: "settings",
 };
 
-/* Views without a path of their own carry their address in the
-   hash (Dec 15 2026): the Library at #view=library, Science news
-   at #view=news, and so on, using the plain names the sidebar
-   shows. A path per view would need a server rewrite rule per
-   slug in public/_redirects, and a slug without its rule 404s in
-   production, so the hash is the honest address these views can
-   keep on their own: reload and a copied link land back on the
-   same screen. The three routed views above keep their paths and
-   never take a hash view. Story links ride beside the news view
-   as #view=news&story=KEY, and a bare #story=KEY from an older
-   link still means the news view. */
+/* The hash address (Dec 15 2026): the Library at #view=library,
+   Science news at #view=news, and so on, using the plain names
+   the sidebar shows. The in app address writer still writes this
+   form, and a copied hash link boots the same view it always did.
+   Since Dec 30 2026 each slug also answers as a plain path above,
+   with its rewrite rule in public/_redirects, so a direct load
+   lands on the surface instead of the 404 view. Story links ride
+   beside the news view as #view=news&story=KEY, and a bare
+   #story=KEY from an older link still means the news view. */
 export const HASH_VIEWS = {
   documents: "document",
   diagrams: "studio",

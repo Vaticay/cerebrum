@@ -48,6 +48,31 @@ function isBillingConfigured(env) {
   );
 }
 
+/* Test mode never touches the real host (2026-12-30). The
+   webhook accepted the test endpoint secret on the same URL,
+   so a test checkout paid with a fake card granted a real
+   tier on the production row, and a test secret key pasted
+   into production would have sold fake payments to real
+   people. On the canonical host a test key reads as billing
+   not configured, a test mode event is acknowledged and
+   ignored, and a test mode session grants nothing. A local
+   host keeps the whole test path, which is where it belongs. */
+function isRealHost(request) {
+  try {
+    const host = new URL(request.url).hostname.toLowerCase();
+    return host === "askcerebrum.org" || host === "www.askcerebrum.org";
+  } catch {
+    return true;
+  }
+}
+function testKeyOnRealHost(env, request) {
+  const key = String((env && env.STRIPE_SECRET_KEY) || "");
+  return isRealHost(request) && (key.startsWith("sk_test_") || key.startsWith("rk_test_"));
+}
+function billingUsable(env, request) {
+  return isBillingConfigured(env) && !testKeyOnRealHost(env, request);
+}
+
 // Same founder gate as config.js / data.js: the FOUNDER_EMAIL env var is the
 // entire allowlist, and the 403 shape is identical for signed-out, wrong-user,
 // and unset — not probeable.
@@ -94,7 +119,7 @@ function publicPlans() {
 async function handleStatus(request, env, cors) {
   let user = null;
   try { user = await getSessionUser(request, env); } catch { user = null; }
-  const base = { proConfigured: isBillingConfigured(env), plans: publicPlans() };
+  const base = { proConfigured: billingUsable(env, request), plans: publicPlans() };
   if (!user) {
     return json({ ...base, signedIn: false, kind: "anonymous", isPro: false, aiUsed: 0, aiCap: 0 }, 200, cors);
   }
@@ -165,7 +190,10 @@ async function findOrCreateCustomer(env, user, row) {
   const customer = await stripeRequest(env, "POST", "/customers", {
     email: user.email,
     "metadata[user_id]": user.id,
-  });
+  },
+    // Two first checkouts racing in the same hour mint one
+    // customer, not two with one orphaned (2026-12-30).
+    { idempotencyKey: `customer:${user.id}:${Math.floor(Date.now() / 3600000)}` });
   if (!customer || !customer.id) throw new Error("stripe_error: customer create failed");
   // Claim atomically (2026-12-18, H2). Two concurrent first checkouts used
   // to mint two Stripe customers and the row kept whichever wrote last, so
@@ -233,7 +261,11 @@ async function upgradeLiteSubscription({ request, env, cors, user, row, plan, pr
       "metadata[plan]": plan,
     };
     if (couponId) params["discounts[0][coupon]"] = couponId;
-    const updated = await stripeRequest(env, "POST", "/subscriptions/" + encodeURIComponent(sub.id), params);
+    const updated = await stripeRequest(env, "POST", "/subscriptions/" + encodeURIComponent(sub.id), params,
+      // A double tap inside the same minute is one upgrade,
+      // not two prorated invoices (2026-12-30). The minute
+      // bucket keeps a later retry after a fixed card free.
+      { idempotencyKey: `upgrade:${user.id}:${sub.id}:${plan}:${Math.floor(Date.now() / 60000)}` });
     if (!updated || subscriptionTransition(updated.status) !== "grant") {
       return errorResponse(409, "upgrade_incomplete",
         "Your card needs attention before that upgrade can finish. Open billing in Settings to sort it out.", cors);
@@ -269,7 +301,7 @@ async function handleCreateCheckout(request, env, cors, body) {
   }
   const isLitePlan = plan === "lite-monthly" || plan === "lite-annual";
   const liteConfigured = !!(env.STRIPE_PRICE_LITE_MONTHLY && env.STRIPE_PRICE_LITE_ANNUAL);
-  if (!isBillingConfigured(env)) {
+  if (!billingUsable(env, request)) {
     return errorResponse(503, "billing_not_configured", "Checkout isn't switched on yet.", cors);
   }
   if (isLitePlan && !liteConfigured) {
@@ -350,7 +382,7 @@ async function handleCreatePortal(request, env, cors) {
   if (!user) return unauthorized(cors);
   const rlKey = await privacyKey("pro-portal", user.id, env);
   if (!(await checkRateLimit(env, rlKey, 10, 60000))) return tooManyRequests(cors, 60);
-  if (!isBillingConfigured(env)) {
+  if (!billingUsable(env, request)) {
     return errorResponse(503, "billing_not_configured", "Billing isn't switched on yet.", cors);
   }
   const row = await getUserProRow(env, user.id);
@@ -387,7 +419,12 @@ async function handleVerifySession(request, env, cors, body) {
   if (!/^cs_(test|live)_[A-Za-z0-9]+$/.test(sessionId)) {
     return errorResponse(400, "invalid_session", "That checkout session doesn't look right.", cors);
   }
-  if (!isBillingConfigured(env)) {
+  /* Every call asks Stripe, so it is capped like checkout
+     (2026-12-30). It was the one money path action with no
+     rate limit at all. */
+  const rlKey = await privacyKey("pro-verify-session", user.id, env);
+  if (!(await checkRateLimit(env, rlKey, 10, 60000))) return tooManyRequests(cors, 60);
+  if (!billingUsable(env, request)) {
     return errorResponse(503, "billing_not_configured", "Billing isn't switched on yet.", cors);
   }
   const gateState = async () => {
@@ -401,6 +438,9 @@ async function handleVerifySession(request, env, cors, body) {
     const paid = session && session.payment_status === "paid";
     const forMe = session && session.metadata && session.metadata.user_id === user.id;
     if (!paid || !forMe) return gateState();
+    /* A test mode session paid with a fake card grants
+       nothing on the real host (2026-12-30). */
+    if (session.livemode === false && isRealHost(request)) return gateState();
     // A paid session says paid forever, so paid alone can never grant
     // (2026-12-18, H1). Every checkout plan here is a subscription, and
     // lifetime is founder granted with no checkout at all, so a session
@@ -500,7 +540,7 @@ async function handleStudentRequestCode(request, env, cors, body) {
     return errorResponse(400, "not_student_email",
       "That doesn't look like a college email — it needs to end in .edu (or .ac.uk).", cors);
   }
-  if (!isBillingConfigured(env)) {
+  if (!billingUsable(env, request)) {
     return errorResponse(503, "billing_not_configured", "Checkout isn't switched on yet.", cors);
   }
   const issued = await issueStudentCode(env, user.id, email);
@@ -645,6 +685,13 @@ async function handleWebhook(context, cors) {
     return errorResponse(400, "bad_payload", "Bad payload.", cors);
   }
   if (!event || !event.id) return errorResponse(400, "bad_payload", "Bad payload.", cors);
+  /* A test mode event on the real host is acknowledged and
+     ignored (2026-12-30): a fake card payment must never
+     grant a real tier, and a 200 stops Stripe retrying an
+     event this host will never apply. */
+  if (event.livemode === false && isRealHost(request)) {
+    return json({ received: true, ignored: "test_mode" }, 200, cors);
+  }
   try {
     await ensureProTables(env);
     await ensureStripeEventStatusColumn(env);
@@ -793,6 +840,8 @@ async function requireProUser(request, env, cors) {
 async function handleApiKeyCreate(request, env, cors, body) {
   const checked = await requireProUser(request, env, cors);
   if (checked.response) return checked.response;
+  const rlKey = await privacyKey("pro-api-key-create", checked.user.id, env);
+  if (!(await checkRateLimit(env, rlKey, 10, 60000))) return tooManyRequests(cors, 60);
   const { createApiKey, MAX_KEYS_PER_USER } = await import("../../lib/apiKeys.js");
   try {
     const created = await createApiKey(env, checked.user.id, body && body.name);

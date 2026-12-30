@@ -495,7 +495,7 @@ await test("a stored copy cut to the cap is flagged on the entry and named on re
 
 await test("the save effect evicts through the shared helper and the shelf names the eviction", async () => {
   const src = await readFile(join(root, "src/CerebrumApp.jsx"), "utf8");
-  assert.match(src, /const evicted = evictOldestDocs\(store\);/, "the save effect does not evict through evictOldestDocs");
+  assert.match(src, /const evicted = \[\.\.\.evictOldestDocs\(store\), \.\.\.evictDocsOverByteBudget\(store\)\];/, "the save effect does not evict through evictOldestDocs and the byte budget");
   assert.match(src, /if \(evicted\.length\) setEvictedNote\(docEvictionNote\(evicted\)\);/, "an eviction never becomes a reader facing note");
   assert.match(src, /\{evictedNote && \(/, "the shelf does not render the eviction note");
   const copies = [

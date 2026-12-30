@@ -2042,17 +2042,27 @@ export function readWorkspaceBenchState() {
 
 /* The step checker state as deriveStore.js keeps it in this
    browser: one document holding the working (doc, with its steps,
-   scars, and per step history) and the review ladder records for
-   its broken steps. Carried in the stored shape itself. Returns
-   null when no working is held, so an export of a browser that
-   never opened the checker carries no derive section. */
+   scars, and per step history), the review ladder records for
+   its broken steps, and the kept claim form beside them. Carried
+   in the stored shape itself. Returns null when none of the
+   three is held, so an export of a browser that never opened
+   the checker carries no derive section. The claim form joined
+   on 2026-12-30: it was the one part of the store export
+   dropped and import then wiped, so a kept claim silently
+   vanished on a round trip. */
 export function readWorkspaceDeriveState() {
   const raw = workspaceReadJSON(WORKSPACE_DERIVE_KEY, null);
   if (!workspaceIsPlainObject(raw)) return null;
   const doc = workspaceIsPlainObject(raw.doc) && Array.isArray(raw.doc.steps) ? raw.doc : null;
   const ladder = workspaceIsPlainObject(raw.ladder) ? raw.ladder : {};
-  if (!doc && !Object.keys(ladder).length) return null;
-  return { doc, ladder };
+  const claimForm = workspaceIsPlainObject(raw.claimForm) ? {
+    statement: typeof raw.claimForm.statement === "string" ? raw.claimForm.statement.slice(0, 4000) : "",
+    justification: typeof raw.claimForm.justification === "string" ? raw.claimForm.justification.slice(0, 4000) : "",
+    doi: typeof raw.claimForm.doi === "string" ? raw.claimForm.doi.slice(0, 300) : "",
+    title: typeof raw.claimForm.title === "string" ? raw.claimForm.title.slice(0, 1000) : "",
+  } : null;
+  if (!doc && !Object.keys(ladder).length && !claimForm) return null;
+  return { doc, ladder, claimForm };
 }
 
 /* The per DOI away reading position, bounded the way
@@ -2122,7 +2132,7 @@ export function buildWorkspaceDocument(parts) {
     },
     nova: workspaceIsPlainObject(p.nova) ? p.nova : null,
     bench: workspaceIsPlainObject(p.bench) ? p.bench : null,
-    derive: workspaceIsPlainObject(p.derive) ? p.derive : { doc: null, ladder: {} },
+    derive: workspaceIsPlainObject(p.derive) ? p.derive : { doc: null, ladder: {}, claimForm: null },
     away: workspaceIsPlainObject(p.away) ? p.away : { lastVisitMs: 0, seenIds: [] },
     preferences: workspaceIsPlainObject(p.preferences) ? p.preferences : {},
   };
@@ -2589,6 +2599,29 @@ export function planWorkspaceDeriveState(d) {
      export removes the target working instead of resurrecting it. */
   if (d.doc != null && !(workspaceIsPlainObject(d.doc) && Array.isArray(d.doc.steps))) return null;
   if (d.ladder != null && !workspaceIsPlainObject(d.ladder)) return null;
+  /* The claim form is held to its stored shape: four text fields
+     at the surface caps. An object in a text field would reach
+     the surface as an input value, so the file is refused whole.
+     A file written before the form joined the document carries
+     no claimForm field at all; that absence plans as no opinion,
+     and the apply step keeps the form already in this browser
+     instead of wiping it for a field the file never carried. */
+  let claimForm;
+  if ("claimForm" in d) {
+    if (d.claimForm == null) claimForm = null;
+    else if (!workspaceIsPlainObject(d.claimForm)
+      || !(d.claimForm.statement == null || (typeof d.claimForm.statement === "string" && d.claimForm.statement.length <= 4000))
+      || !(d.claimForm.justification == null || (typeof d.claimForm.justification === "string" && d.claimForm.justification.length <= 4000))
+      || !(d.claimForm.doi == null || (typeof d.claimForm.doi === "string" && d.claimForm.doi.length <= 300))
+      || !(d.claimForm.title == null || (typeof d.claimForm.title === "string" && d.claimForm.title.length <= 1000))) {
+      return { invalid: true };
+    } else claimForm = {
+      statement: d.claimForm.statement || "",
+      justification: d.claimForm.justification || "",
+      doi: d.claimForm.doi || "",
+      title: d.claimForm.title || "",
+    };
+  }
   const doc = workspaceIsPlainObject(d.doc) && Array.isArray(d.doc.steps) ? d.doc : null;
   if (doc) {
     const docOk = stringsIfPresent(doc, ["id", "form"])
@@ -2603,7 +2636,7 @@ export function planWorkspaceDeriveState(d) {
   const ladder = workspaceIsPlainObject(d.ladder) ? d.ladder : {};
   if (Object.keys(ladder).length > 1000) return { invalid: true };
   if (!Object.values(ladder).every(workspaceIsPlainObject)) return { invalid: true };
-  return { doc, ladder };
+  return claimForm === undefined ? { doc, ladder } : { doc, ladder, claimForm };
 }
 
 /* Write a planned derive section to its one store, with the same
@@ -2616,10 +2649,27 @@ export function applyWorkspaceDeriveState(derive, storage) {
     return { ok: false, error: "This browser would not store the import. Nothing was imported." };
   }
   if (!workspaceIsPlainObject(derive)) return { ok: true };
-  const raw = JSON.stringify({ doc: derive.doc || null, ladder: derive.ladder || {} });
   let prior;
   try { prior = store.getItem(WORKSPACE_DERIVE_KEY); }
   catch { return { ok: false, error: "This browser would not store the import. Nothing was imported." }; }
+  /* A plan with no claimForm field came from a file written
+     before the form joined the document. Keep the form already
+     stored here rather than wiping it for a field the file
+     never carried. A plan carrying claimForm null is the
+     explicit empty section and clears it. */
+  let claimForm = derive.claimForm;
+  if (!("claimForm" in derive)) {
+    try {
+      const held = prior ? JSON.parse(prior) : null;
+      claimForm = held && workspaceIsPlainObject(held.claimForm) ? {
+        statement: typeof held.claimForm.statement === "string" ? held.claimForm.statement.slice(0, 4000) : "",
+        justification: typeof held.claimForm.justification === "string" ? held.claimForm.justification.slice(0, 4000) : "",
+        doi: typeof held.claimForm.doi === "string" ? held.claimForm.doi.slice(0, 300) : "",
+        title: typeof held.claimForm.title === "string" ? held.claimForm.title.slice(0, 1000) : "",
+      } : null;
+    } catch { claimForm = null; }
+  }
+  const raw = JSON.stringify({ doc: derive.doc || null, ladder: derive.ladder || {}, claimForm: claimForm || null });
   try {
     store.setItem(WORKSPACE_DERIVE_KEY, raw);
     if (store.getItem(WORKSPACE_DERIVE_KEY) !== raw) throw new Error("stored value did not read back");
@@ -2843,6 +2893,17 @@ export function clearWorkspaceLocalRecords(storage) {
        carries no visit memory for this clear to remove. */
     "cerebrum-learn2-quirks", "cerebrum-learn2-seentips", "cerebrum-nova-tour-v2",
     "cerebrum-learn2-lastvisit", "cerebrum-novaegg",
+    /* Search and library residue (2026-12-30): the zero result
+       log holds the words of questions that found nothing, and
+       the export log holds what was exported and when. Both sat
+       outside every clear list while the dialog promised search
+       history and the library go. The corrupt backups of the
+       saved and history stores go with them for the same reason:
+       unreadable is still the reader writing. Collections,
+       diagrams, and the profile are kept by the dialog, so
+       their backups stay with the stores they belong to. */
+    "cb_zero_results", "cb_export_log_v1",
+    "cb_saved.corrupt", "cb_history.corrupt",
   ];
   const store = storage || (typeof localStorage !== "undefined" ? localStorage : null);
   if (!store || typeof store.removeItem !== "function") return keys.slice();
@@ -2893,6 +2954,7 @@ export function clearEverythingFailureCopy(failedKeys) {
   if (has((k) => Object.values(WORKSPACE_LEARN_KEYS).includes(k) || k === "cerebrum-learn-xp")) parts.push("your old Nova learning record");
   if (has((k) => ["cerebrum-learn2-quirks", "cerebrum-learn2-seentips", "cerebrum-nova-tour-v2", "cerebrum-learn2-lastvisit", "cerebrum-novaegg"].includes(k))) parts.push("what Nova remembers about your visits");
   if (has((k) => k === "cb_docmode_docs_v1")) parts.push("your documents");
+  if (has((k) => ["cb_zero_results", "cb_export_log_v1", "cb_saved.corrupt", "cb_history.corrupt"].includes(k))) parts.push("your search record and export log in this browser");
   if (!parts.length) parts.push("some records in this browser");
   const list = parts.length === 1 ? parts[0] : parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1];
   return "Cleared what this browser allowed. It would not remove " + list + ". That part is still here, so try clearing again.";
@@ -3831,7 +3893,7 @@ function SettingsView({ P, accent, at, S, PALETTES, ACCENTS, paletteName, setPal
                     style={{ width: 48, height: 48, minHeight: 48, borderRadius: RADIUS.md, background: ACCENTS[an], border: (!customAccent && accentName === an) ? `2px solid ${P.ink}` : "2px solid transparent", cursor: "pointer", boxShadow: (!customAccent && accentName === an) ? `0 0 0 2px ${ACCENTS[an]}` : "none", transition: "border-color 150ms var(--cb-ease), box-shadow 150ms var(--cb-ease), transform 150ms var(--cb-ease)" }} />
                 ))}
                 <label style={{ width: 48, height: 48, minHeight: 48, borderRadius: RADIUS.md, border: `2px dashed ${P.faint}`, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", position: "relative" }} title="Custom">
-                  <input type="color" value={accent} onChange={(e) => setCustomAccent(e.target.value)} style={{ opacity: 0, width: 0, height: 0, position: "absolute" }} />
+                  <input type="color" value={accent} aria-label="Custom accent color" onChange={(e) => setCustomAccent(e.target.value)} style={{ opacity: 0, width: 0, height: 0, position: "absolute" }} />
                   <span style={{ fontSize: FONT_SIZES.subhead, color: P.faint, lineHeight: 1 }}>+</span>
                 </label>
               </div>

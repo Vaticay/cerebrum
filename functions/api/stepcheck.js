@@ -28,6 +28,14 @@ import { checkSequence, normalizeKind } from "../lib/stepcheck.mjs";
 const RATE_LIMIT = 30;
 const RATE_WINDOW_MS = 60000;
 const MAX_STEPS = 50;
+/* The result list is bounded on its own. The body cap alone
+ * let twenty thousand empty steps inside 64 kilobytes come
+ * back as over three megabytes of per step results. Two
+ * hundred matches the working cap the surface keeps, and the
+ * answer names the true submitted count beside a results
+ * truncated flag, so the bound is never silent
+ * (functionality wave Dec 30, lane B). */
+const MAX_RESULTS = 200;
 
 /* Only written words are words. clampText coerces, so an object
  * justification used to arrive as the text [object Object] and
@@ -113,13 +121,16 @@ export async function onRequest(context) {
     const body = parsed.body || {};
     const rawSteps = Array.isArray(body.steps) ? body.steps : [];
     submittedSteps = rawSteps.length;
-    /* One result per submitted step, in position. The endpoint
-     * used to slice to the cap and filter out unreadable steps,
-     * so results silently shifted against the steps sent and
-     * the cap was never named (evening wave Dec 15, low family).
-     * Readable steps inside the cap are checked as one sequence
-     * exactly as before; unreadable steps and steps past the
-     * cap answer cannot check in their own positions. */
+    /* One result per submitted step, in position, up to the
+     * result bound above. The endpoint used to slice to the cap
+     * and filter out unreadable steps, so results silently
+     * shifted against the steps sent and the cap was never
+     * named (evening wave Dec 15, low family). Readable steps
+     * inside the cap are checked as one sequence exactly as
+     * before; unreadable steps and steps past the cap answer
+     * cannot check in their own positions. Past the result
+     * bound the submitted count and the results truncated flag
+     * name what was left out. */
     const cleaned = rawSteps.map((raw, idx) =>
       idx < MAX_STEPS ? cleanStep(raw, idx) : null);
     /* An unreadable step stays in the sequence as a placeholder
@@ -157,7 +168,7 @@ export async function onRequest(context) {
 
     const { results: checked } = checkSequence(steps, { statements: evidence });
     const results = [];
-    rawSteps.forEach((raw, idx) => {
+    rawSteps.slice(0, MAX_RESULTS).forEach((raw, idx) => {
       if (idx >= MAX_STEPS) {
         results.push(pastCapResult(idx));
       } else if (!cleaned[idx]) {
@@ -201,13 +212,14 @@ export async function onRequest(context) {
       stepLimit: MAX_STEPS,
       submittedSteps,
       truncated: submittedSteps > MAX_STEPS,
+      resultsTruncated: submittedSteps > MAX_RESULTS,
     }, cors);
   } catch (e) {
     console.error("Cerebrum stepcheck endpoint error:", safeErr(e));
     /* Never a 500. When the submitted count is known, every
      * submitted step still answers cannot check in position;
      * before the body is read there is nothing to align to. */
-    const results = Array.from({ length: submittedSteps }, (_, idx) =>
+    const results = Array.from({ length: Math.min(submittedSteps, MAX_RESULTS) }, (_, idx) =>
       idx < MAX_STEPS ? unreadableResult(idx) : pastCapResult(idx));
     return jsonOk({
       results,
@@ -215,6 +227,7 @@ export async function onRequest(context) {
       stepLimit: MAX_STEPS,
       submittedSteps,
       truncated: submittedSteps > MAX_STEPS,
+      resultsTruncated: submittedSteps > MAX_RESULTS,
     }, cors);
   }
 }

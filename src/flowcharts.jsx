@@ -494,7 +494,23 @@ function fcDraftFromAnswer(text, sources) {
 
 /* ── Export helpers ── */
 function fcEsc(s) {
-  return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  /* XML 1.0 refuses most control characters and lone surrogates
+     outright, even escaped. A hostile or corrupt label carrying
+     one used to produce an SVG file no parser can open. They drop
+     here, at the one escape every export string passes through.
+     Tab, line feed and carriage return are legal and stay. */
+  const clean = String(s ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, "");
+  let paired = "";
+  for (let i = 0; i < clean.length; i++) {
+    const code = clean.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = clean.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) { paired += clean[i] + clean[i + 1]; i++; }
+    } else if (code < 0xdc00 || code > 0xdfff) {
+      paired += clean[i];
+    }
+  }
+  return paired.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 /* Stored charts can carry corrupt geometry, and the Library export
    passes stored nodes straight in. Bounds read every coordinate

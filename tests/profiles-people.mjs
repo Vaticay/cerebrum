@@ -56,7 +56,10 @@ await test("a leading at sign and a trailing slash fold away", () => {
   assert.deepEqual(classifyRoute("/people/@asmith/"), { kind: "profile", handle: "asmith" });
 });
 await test("junk under /people stays a 404", () => {
-  assert.equal(classifyRoute("/people/").kind, "notfound");
+  /* Dec 30 2026, lane C: /people and /people/ are the Find people
+     surface itself, the same plain name its hash address uses.
+     Junk under it still 404s. */
+  assert.deepEqual(classifyRoute("/people/"), { kind: "app", view: "people" });
   assert.equal(classifyRoute("/people/a b").kind, "notfound");
   assert.equal(classifyRoute("/people/asmith/extra").kind, "notfound");
 });

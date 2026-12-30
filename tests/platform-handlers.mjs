@@ -483,7 +483,7 @@ const ENDPOINT_TWO = "https://fcm.googleapis.com/fcm/send/def456";
 await test("push subscribe rejects a non POST method", async () => {
   const db = makeDb();
   const env = makeEnv(db);
-  const { res, data } = await call(pushSubscribeRequest, env, SUB_URL, { method: "GET" });
+  const { res, data } = await call(pushSubscribeRequest, env, SUB_URL, { method: "GET", trusted: true });
   assert.equal(res.status, 405);
   assert.equal(data.code, "method_not_allowed");
 });
@@ -491,19 +491,19 @@ await test("push subscribe rejects a non POST method", async () => {
 await test("push unsubscribe rejects a non POST method", async () => {
   const db = makeDb();
   const env = makeEnv(db);
-  const { res, data } = await call(pushUnsubscribeRequest, env, UNSUB_URL, { method: "GET" });
+  const { res, data } = await call(pushUnsubscribeRequest, env, UNSUB_URL, { method: "GET", trusted: true });
   assert.equal(res.status, 405);
   assert.equal(data.code, "method_not_allowed");
 });
 
 await test("push subscribe reports unavailable without a database", async () => {
-  const { res, data } = await call(pushSubscribeRequest, {}, SUB_URL, { body: {} });
+  const { res, data } = await call(pushSubscribeRequest, {}, SUB_URL, { body: {}, trusted: true });
   assert.equal(res.status, 503);
   assert.equal(data.code, "unavailable");
 });
 
 await test("push unsubscribe reports unavailable without a database", async () => {
-  const { res, data } = await call(pushUnsubscribeRequest, {}, UNSUB_URL, { body: {} });
+  const { res, data } = await call(pushUnsubscribeRequest, {}, UNSUB_URL, { body: {}, trusted: true });
   assert.equal(res.status, 503);
   assert.equal(data.code, "unavailable");
 });
@@ -512,7 +512,7 @@ await test("push subscribe refuses a signed out caller", async () => {
   const db = makeDb();
   const env = makeEnv(db);
   const { res, data } = await call(pushSubscribeRequest, env, SUB_URL, {
-    body: { subscription: validSubscription(ENDPOINT_ONE) },
+    body: { subscription: validSubscription(ENDPOINT_ONE) }, trusted: true,
   });
   assert.equal(res.status, 401);
   assert.equal(data.code, "unauthenticated");
@@ -522,7 +522,7 @@ await test("push subscribe refuses a signed out caller", async () => {
 await test("push unsubscribe refuses a signed out caller", async () => {
   const db = makeDb();
   const env = makeEnv(db);
-  const { res, data } = await call(pushUnsubscribeRequest, env, UNSUB_URL, { body: {} });
+  const { res, data } = await call(pushUnsubscribeRequest, env, UNSUB_URL, { body: {}, trusted: true });
   assert.equal(res.status, 401);
   assert.equal(data.code, "unauthenticated");
 });
@@ -531,7 +531,7 @@ await test("push subscribe refuses malformed JSON", async () => {
   const db = makeDb();
   const env = makeEnv(db);
   const user = addUser(db, "u_push", "push@example.com");
-  const { res, data } = await call(pushSubscribeRequest, env, SUB_URL, { user, rawBody: "not json" });
+  const { res, data } = await call(pushSubscribeRequest, env, SUB_URL, { user, rawBody: "not json", trusted: true });
   assert.equal(res.status, 400);
   // The code is the shared bounded reader's invalid_json since
   // 2026-11-29, when subscribe moved onto readJsonBody with every
@@ -545,11 +545,11 @@ await test("push subscribe refuses an invalid subscription", async () => {
   const env = makeEnv(db);
   const user = addUser(db, "u_push", "push@example.com");
   const bad = await call(pushSubscribeRequest, env, SUB_URL, {
-    user, body: { subscription: validSubscription("https://evil.example/push") },
+    user, body: { subscription: validSubscription("https://evil.example/push") }, trusted: true,
   });
   assert.equal(bad.res.status, 400);
   assert.equal(bad.data.code, "bad_subscription");
-  const missing = await call(pushSubscribeRequest, env, SUB_URL, { user, body: {} });
+  const missing = await call(pushSubscribeRequest, env, SUB_URL, { user, body: {}, trusted: true });
   assert.equal(missing.res.status, 400);
   assert.equal(missing.data.code, "bad_subscription");
   assert.equal(db.state.pushSubs.size, 0);
@@ -560,7 +560,7 @@ await test("push subscribe stores a valid subscription for the signed in user", 
   const env = makeEnv(db);
   const user = addUser(db, "u_push", "push@example.com");
   const { res, data } = await call(pushSubscribeRequest, env, SUB_URL, {
-    user, body: { subscription: validSubscription(ENDPOINT_ONE) },
+    user, body: { subscription: validSubscription(ENDPOINT_ONE) }, trusted: true,
   });
   assert.equal(res.status, 200);
   assert.equal(data.ok, true);
@@ -574,15 +574,15 @@ await test("push unsubscribe removes one endpoint, then all of them", async () =
   const db = makeDb();
   const env = makeEnv(db);
   const user = addUser(db, "u_push", "push@example.com");
-  await call(pushSubscribeRequest, env, SUB_URL, { user, body: { subscription: validSubscription(ENDPOINT_ONE) } });
-  await call(pushSubscribeRequest, env, SUB_URL, { user, body: { subscription: validSubscription(ENDPOINT_TWO) } });
+  await call(pushSubscribeRequest, env, SUB_URL, { user, body: { subscription: validSubscription(ENDPOINT_ONE) }, trusted: true });
+  await call(pushSubscribeRequest, env, SUB_URL, { user, body: { subscription: validSubscription(ENDPOINT_TWO) }, trusted: true });
   assert.equal(db.state.pushSubs.size, 2);
-  const one = await call(pushUnsubscribeRequest, env, UNSUB_URL, { user, body: { endpoint: ENDPOINT_ONE } });
+  const one = await call(pushUnsubscribeRequest, env, UNSUB_URL, { user, body: { endpoint: ENDPOINT_ONE }, trusted: true });
   assert.equal(one.res.status, 200);
   assert.equal(one.data.ok, true);
   assert.equal(db.state.pushSubs.size, 1);
   assert.ok([...db.state.pushSubs.values()][0].endpoint === ENDPOINT_TWO, "the other endpoint survives");
-  const all = await call(pushUnsubscribeRequest, env, UNSUB_URL, { user, rawBody: "" });
+  const all = await call(pushUnsubscribeRequest, env, UNSUB_URL, { user, rawBody: "", trusted: true });
   assert.equal(all.res.status, 200);
   assert.equal(db.state.pushSubs.size, 0);
 });

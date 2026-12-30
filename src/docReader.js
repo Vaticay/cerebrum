@@ -69,6 +69,49 @@ export function docFingerprint(text) {
   return (h >>> 0).toString(16).padStart(8, "0");
 }
 
+/* Identifier first intake: DOI, PMID, arXiv ID, or a plain URL.
+   Local pattern matching only. DOI, PMID and arXiv IDs resolve
+   against their registries (functions/api/resolve-identifier.js);
+   a URL never does, so the resolver cannot become an open fetch
+   proxy. A link to a registry page carries its identifier in the
+   address, so a pasted doi.org, arxiv.org or PubMed link reads as
+   that identifier instead of an unreadable URL (Dec 30 2026,
+   lane C). Trailing sentence punctuation drops, but a closing
+   parenthesis that balances one inside the DOI stays: older Wiley
+   and Lancet DOIs carry parentheses as part of the identifier,
+   and stripping the last one resolved a different paper or none. */
+function trimIdentifierTail(value) {
+  let v = String(value || "");
+  for (;;) {
+    const before = v;
+    v = v.replace(/[.,;:!?]+$/, "");
+    if (v.endsWith(")") && (v.match(/\(/g) || []).length < (v.match(/\)/g) || []).length) {
+      v = v.slice(0, -1);
+    }
+    if (v.endsWith("]") && (v.match(/\[/g) || []).length < (v.match(/\]/g) || []).length) {
+      v = v.slice(0, -1);
+    }
+    if (v === before) return v;
+  }
+}
+
+export function detectDocIdentifier(text) {
+  const t = String(text || "").trim();
+  if (!t) return null;
+  let m = t.match(/\b(10\.\d{4,9}\/[-._;()/:A-Z0-9]+)/i);
+  if (m) return { kind: "DOI", value: trimIdentifierTail(m[1]) };
+  m = t.match(/arxiv\.org\/(?:abs|pdf)\/(\d{4}\.\d{4,5}(?:v\d+)?)/i)
+    || t.match(/\barxiv:\s*(\d{4}\.\d{4,5}(?:v\d+)?)\b/i);
+  if (m) return { kind: "arXiv ID", value: m[1] };
+  m = t.match(/pubmed\.ncbi\.nlm\.nih\.gov\/(\d{1,8})\b/i)
+    || t.match(/\bPMID[:\s]*(\d{1,8})\b/i)
+    || (/^\d{1,8}$/.test(t) ? [t, t] : null);
+  if (m) return { kind: "PMID", value: m[1] };
+  m = t.match(/\bhttps?:\/\/[^\s<>"']+/i);
+  if (m) return { kind: "URL", value: trimIdentifierTail(m[0]) };
+  return null;
+}
+
 /* Extract readable text from an uploaded HTML file. Scripts, styles and
    page chrome (nav/header/footer/aside) are dropped whole; block-level
    tags become paragraph breaks so words from adjacent elements never glue
@@ -1167,17 +1210,27 @@ export function mergeDocStores(stored, incoming) {
    when it did not (private mode, quota): a failed save must not look
    identical to a successful one, because the reader is owed the
    difference. Reading still works either way; it just won't persist. */
-export function saveDocStore(store) {
+export function saveDocStore(store, onEvicted) {
   try {
     const merged = mergeDocStores(loadDocStore(), store);
-    /* The cap holds after the merge, not only before it. Two tabs
+    /* The caps hold after the merge, not only before it. Two tabs
        holding eight different documents each used to merge into
        sixteen, with the shelf showing eight and the rest
        unreachable and undeletable until a later save. Eviction
        here tombstones what it removes, so the next merge cannot
-       pull it straight back. */
-    evictOldestDocs(merged);
+       pull it straight back.
+       The byte budget holds here too (Dec 30 2026, lane C). The
+       size based eviction existed but nothing called it, so eight
+       full documents plus their second documents passed the count
+       cap and then failed the whole write against the storage
+       quota, losing the newest save with them. Oldest first by
+       size now, the open document last, and the caller hears what
+       went through onEvicted so the shelf can name it. */
+    const evicted = [...evictOldestDocs(merged), ...evictDocsOverByteBudget(merged)];
     localStorage.setItem(DOCMODE_STORE_KEY, JSON.stringify(merged));
+    if (evicted.length && typeof onEvicted === "function") {
+      try { onEvicted(evicted); } catch { /* naming must not fail a landed save */ }
+    }
     return true;
   } catch {
     return false;

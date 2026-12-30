@@ -344,10 +344,10 @@ export default function FieldNotesView({ P, accent, at, onNavigate, initialEntry
   const col = { maxWidth: 980, margin: "0 auto", padding: (phoneTop ? "64px" : "28px") + " 20px 140px" };
   const goldBtn = {
     ...REGISTER_EDGE, borderRadius: 16, border: "1px solid #2e2820", padding: "10px 18px",
-    fontSize: 14, fontWeight: 500, cursor: "pointer", fontFamily: "var(--cb-font)", color: REGISTER_GOLD,
+    fontSize: 14, fontWeight: 500, cursor: "pointer", fontFamily: "var(--cb-font)", color: REGISTER_GOLD, minHeight: 44,
     background: "#1e1a14",
   };
-  const quietBtn = { ...REGISTER_EDGE, borderRadius: 16, border: "1px solid #2e2820", background: "#171410", color: REGISTER_INK.ink, padding: "10px 18px", fontSize: 14, cursor: "pointer", fontFamily: "var(--cb-font)" };
+  const quietBtn = { ...REGISTER_EDGE, borderRadius: 16, border: "1px solid #2e2820", background: "#171410", color: REGISTER_INK.ink, padding: "10px 18px", fontSize: 14, cursor: "pointer", fontFamily: "var(--cb-font)", minHeight: 44 };
   const eyebrow = { fontSize: 14, letterSpacing: "0.08em", color: REGISTER_GOLD, margin: "0 0 12px", fontWeight: 500 };
   /* Her scar mark (huge audit Dec 07, wave 3): the Desk's scarred
      rule segment in the register gold, a solid bar with a notch
@@ -378,7 +378,7 @@ export default function FieldNotesView({ P, accent, at, onNavigate, initialEntry
             const isPick = picked === i;
             const isRight = revealed && i === entry.question.correct;
             return (
-              <button key={i} onClick={() => answer(entry, i, isReview)} disabled={revealed}
+              <button key={i} onClick={() => answer(entry, i, isReview)} aria-disabled={revealed}
                 style={{
                   display: "block", width: "100%", textAlign: "left", color: isRight ? REGISTER_GOLD : REGISTER_INK.ink,
                   background: "transparent", border: "none", borderBottom: "1px solid " + REGISTER_LINE,

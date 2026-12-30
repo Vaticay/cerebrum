@@ -134,7 +134,7 @@ await test("an export with no checker working and no away record carries explici
     inbox: { drafts: {}, outbox: {} }, nova: null, bench: null,
     derive: readWorkspaceDeriveState(), away: readWorkspaceAwayState(), preferences: {},
   });
-  assert.deepEqual(plain(doc.derive), { doc: null, ladder: {} }, "empty checker state exports as no section");
+  assert.deepEqual(plain(doc.derive), { doc: null, ladder: {}, claimForm: null }, "empty checker state exports as no section");
   assert.deepEqual(plain(doc.away), { lastVisitMs: 0, seenIds: [] }, "empty away state exports as no section");
   const plan = planWorkspaceImport(plain(doc));
   assert.equal(plan.ok, true, "the empty export does not plan");
@@ -143,7 +143,7 @@ await test("an export with no checker working and no away record carries explici
   storage.setItem("cerebrum-away-v1", JSON.stringify({ lastVisitMs: 999, seenIds: [1, 2] }));
   const applied = applyWorkspaceStorageSections(plan, null, storage);
   assert.equal(applied.ok, true);
-  assert.deepEqual(JSON.parse(storage.getItem("cerebrum-derive-v1")), { doc: null, ladder: {} },
+  assert.deepEqual(JSON.parse(storage.getItem("cerebrum-derive-v1")), { doc: null, ladder: {}, claimForm: null },
     "the old checker working survived an empty import");
   assert.deepEqual(JSON.parse(storage.getItem("cerebrum-away-v1")), { lastVisitMs: 0, seenIds: [] },
     "the old away record survived an empty import");
@@ -156,7 +156,7 @@ await test("a file carrying empty checker and away sections plans both as clears
   ]) {
     const plan = planWorkspaceImport(file);
     assert.equal(plan.ok, true, `empty sections refused: ${JSON.stringify(file)}`);
-    assert.deepEqual(plain(plan.derive), { doc: null, ladder: {} });
+    assert.deepEqual(plain(plan.derive), { doc: null, ladder: {} }, "an old file with no claim form field plans no opinion on the form");
     assert.deepEqual(plain(plan.away), { lastVisitMs: 0, seenIds: [] });
   }
 });

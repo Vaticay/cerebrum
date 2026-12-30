@@ -142,7 +142,8 @@ function fakeDB() {
 
 const BASE_ENV = {
   JWT_SECRET: "test_secret_dec18",
-  STRIPE_SECRET_KEY: "sk_test_x",
+  // Fake shaped live key: test keys are refused on the canonical host.
+  STRIPE_SECRET_KEY: "sk_live_x",
   STRIPE_PRICE_MONTHLY: "price_pro_month",
   STRIPE_PRICE_ANNUAL: "price_pro_year",
   STRIPE_PRICE_LITE_MONTHLY: "price_lite_month",

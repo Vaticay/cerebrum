@@ -92,9 +92,21 @@ export async function createApiKey(env, userId, name) {
   const id = newKeyId();
   const now = Date.now();
   const cleanName = String(name || "").trim().slice(0, 60) || "Untitled key";
-  await env.DB.prepare(
-    "INSERT INTO api_keys (id, user_id, key_hash, key_prefix, name, created_at) VALUES (?, ?, ?, ?, ?, ?)"
-  ).bind(id, userId, keyHash, raw.slice(0, 11), cleanName, now).run();
+  /* The cap is enforced inside the insert (2026-12-30). The
+     count above is the friendly early answer; two creates
+     racing past it used to both land and leave the account
+     over the cap. The conditional insert lets exactly the
+     creates that fit land, and a create that fits nowhere
+     reports the same key limit. */
+  const inserted = await env.DB.prepare(
+    "INSERT INTO api_keys (id, user_id, key_hash, key_prefix, name, created_at) " +
+    "SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM api_keys WHERE user_id = ? AND revoked_at IS NULL) < ?"
+  ).bind(id, userId, keyHash, raw.slice(0, 11), cleanName, now, userId, MAX_KEYS_PER_USER).run();
+  if (!inserted || !inserted.meta || inserted.meta.changes === 0) {
+    const err = new Error("key_limit");
+    err.code = "key_limit";
+    throw err;
+  }
   return { id, key: raw, keyPrefix: raw.slice(0, 11), name: cleanName, createdAt: now };
 }
 

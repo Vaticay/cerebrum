@@ -167,6 +167,13 @@ const NEGATED_CONTRAST_STRIPS = [
   /\b(no|not any|little|scant|weak) evidence (against|contradicting|to contradict|that contradicts)\b[^.,;]*/g,
   /\bno (contradiction|disagreement|conflict) (with|between)\b[^.,;]*/g,
   /\b(fail|fails|failed|unable) to (contradict|refute|challenge)\b[^.,;]*/g,
+  /* A double negation is not a contradiction. Did not fail to
+   * replicate means the replication held, and never failed to
+   * confirm withholds nothing. The negation must sit directly
+   * before the failure word, with only been or be between, so
+   * not only did we fail to replicate keeps its contradicting
+   * read (functionality wave Dec 30, lane B). */
+  /\b(not|never|\w+n['’]t)\s+(been\s+|be\s+)?(fail|fails|failed|failing|unable)\s+to\s+(support|confirm|corroborat\w*|replicat\w*|reproduc\w*|agree|find)\b[^.,;]*/g,
   /\bevidence against\b[^.,;]*\b(is|was) (lacking|absent|weak|scant)\b/g,
 ];
 
@@ -207,6 +214,12 @@ export function classifyStatement(rawText, intents) {
   for (const re of NEGATED_SUPPORT) {
     const m = lower.match(re);
     if (!m) continue;
+    /* The same double negation guard as the contrast strips:
+     * a failure word directly negated withholds nothing. */
+    if (/^(fail|fails|failed|failing|unable)\b/.test(m[0]) &&
+        /\b(not|never|\w+n['’]t)\s+(been\s+|be\s+)?$/.test(lower.slice(0, m.index))) {
+      continue;
+    }
     const after = lower.slice(m.index + m[0].length, m.index + m[0].length + 40);
     if (/^\s+(a |the )?(null|no effect|no association|no difference|absence)\b/.test(after) &&
         ANCHOR_AGREEMENT.test(lower)) continue;

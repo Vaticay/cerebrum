@@ -106,8 +106,11 @@ export function isStudentEmail(email) {
   const at = addr.lastIndexOf("@");
   if (at < 1 || at === addr.length - 1) return false;
   if (addr.length > 254 || /\s/.test(addr)) return false;
-  const domain = addr.slice(at);
-  return STUDENT_DOMAIN_SUFFIXES.some((suf) => domain === suf || domain.endsWith(suf));
+  const domain = addr.slice(at + 1);
+  /* A real domain in front of the suffix (2026-12-30): the
+     slice used to keep the at sign, so a@.edu passed as a
+     college address with no school in it. */
+  return STUDENT_DOMAIN_SUFFIXES.some((suf) => domain.length > suf.length && domain.endsWith(suf));
 }
 
 export const STUDENT_CODE_TTL_MS = 15 * 60 * 1000;
@@ -119,10 +122,15 @@ async function sha256Hex(str) {
 }
 
 export function newStudentCode() {
-  const bytes = new Uint8Array(6);
-  crypto.getRandomValues(bytes);
+  /* Rejection sampled like the sign in code: a plain modulo
+     makes the low digits slightly likelier, and there is no
+     reason to keep that bias on a code guarding a discount. */
   let out = "";
-  for (const byte of bytes) out += String(byte % 10);
+  while (out.length < 6) {
+    const byte = crypto.getRandomValues(new Uint8Array(1))[0];
+    if (byte >= 250) continue;
+    out += String(byte % 10);
+  }
   return out;
 }
 
