@@ -99,7 +99,7 @@ await test("retry roster includes the nvidia bucket and fresh wave 2 seats for t
   });
   assert.ok(labels.includes("nvidia:meta/llama-3.3-70b-instruct"), "nvidia wave 1 seat missing: " + labels.join(","));
   assert.ok(labels.includes("nvidia:qwen/qwen2.5-7b-instruct"), "nvidia fresh seat missing");
-  assert.ok(labels.includes("groq:openai/gpt-oss-20b"), "groq fresh seat missing");
+  assert.ok(!labels.some((l) => l.startsWith("groq:")), "groq seat present, Groq closed: " + labels.join(","));
   assert.ok(labels.includes("gemini:gemini-3.5-flash-lite"), "gemini fresh seat missing");
   assert.ok(labels.includes("mistral:open-mistral-nemo"), "mistral fresh seat missing");
   assert.equal(new Set(labels).size, labels.length, "duplicate retry labels");
@@ -137,7 +137,7 @@ await test("citation retry prompt tells the model to drop unsupported claims ins
 });
 
 await test("handler wiring: citation retry races fresh legs under requireCitations, retry race reads the attempt trail", () => {
-  assert.ok(src.includes("plannedRetryRace(retryMsgs2, maxTokens, 12000, \"citation\", [], closeMs, { requireCitations: true, freshLegs: true })"),
+  assert.ok(src.includes("plannedRetryRace(retryMsgs2, maxTokens, 12000, \"citation\", [], closeMs, { requireCitations: true, freshLegs: true, reserveRepairSeat: true })"),
     "citation retry does not race fresh legs under requireCitations");
   assert.ok(src.includes("excludeDeadRetryLabels(roster, aiAttempts)"),
     "plannedRetryRace does not trim dead legs from this request's trail");

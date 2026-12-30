@@ -69,7 +69,7 @@ const OUTAGE_ATTEMPTS = [
 ];
 
 await test("the outage classes are transient, not caps", () => {
-  assert.equal(classifyLegFailure("HTTP 503 from provider"), "other");
+  assert.equal(classifyLegFailure("HTTP 503 from provider"), "server-error");
   assert.equal(classifyLegFailure("leg timed out after 3000ms"), "timeout");
   assert.equal(classifyLegFailure("Quota per day exhausted for this model"), "daily-cap");
 });

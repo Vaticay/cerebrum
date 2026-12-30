@@ -130,8 +130,8 @@ await test("melatonin shape: rest tier spends the repair unit when no verdict la
   });
   assert.ok(claims && claims.length === 1,
     "rest tier never fired: " + JSON.stringify(trace));
-  assert.equal(claims.checkTier, "openrouter");
-  assert.equal(ledger.remaining(), 0);
+  assert.equal(claims.checkTier, "workers-ai", "OpenRouter last leg, Workers answers first");
+  assert.equal(ledger.remaining(), 1, "OpenRouter last leg unspent behind Workers verdict");
 });
 
 await test("spicy shape: two units seat one race leg and one rest leg", async () => {
@@ -152,8 +152,8 @@ await test("four units: rest tiers land in order, repair yields only to the last
   });
   assert.ok(landed.claims && landed.claims.length === 1,
     "no verdict: " + JSON.stringify(landed.trace));
-  assert.equal(landed.claims.checkTier, "openrouter");
-  assert.equal(landed.ledger.remaining(), 1, "repair seat spent behind a landed check");
+  assert.equal(landed.claims.checkTier, "workers-ai", "OpenRouter last leg, Workers answers first");
+  assert.equal(landed.ledger.remaining(), 2, "repair seat spent behind a landed check");
   const lastChance = await runChecker({
     remaining: 4,
     fetchImpl: http429,
@@ -162,9 +162,9 @@ await test("four units: rest tiers land in order, repair yields only to the last
   assert.ok(lastChance.claims && lastChance.claims.length === 1,
     "workers last chance never fired: " + JSON.stringify(lastChance.trace));
   assert.equal(lastChance.claims.checkTier, "workers-ai");
-  assert.equal(lastChance.ledger.remaining(), 0);
+  assert.equal(lastChance.ledger.remaining(), 2, "Workers verdict leaves OpenRouter and repair units unspent");
   assert.deepEqual(lastChance.ledger.labels,
-    ["fact-check", "fact-check", "fact-check", "fact-check"],
+    ["fact-check", "fact-check"],
     "workers checker spend splits the ledger tally under another label");
 });
 

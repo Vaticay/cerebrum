@@ -79,6 +79,17 @@ const ANGLE = new Set([
   "daughter", "son", "toddler", "baby", "infant", "boy", "girl",
   "mother", "father", "mom", "dad", "husband", "wife", "rebound",
   "withdrawal", "dependence", "grogginess", "groggy",
+  /* Plain family and age words (answers wave seven Lane D,
+   * kids specimen): what about grandma and how about a seven
+   * year old named no angle the dependence branches could
+   * read, so the follow up searched as a new question with
+   * no population at all. */
+  "grandma", "grandpa", "grandmother", "grandfather", "grandparents",
+  "granddaughter", "grandson", "niece", "nephew",
+  "nursing", "breastfeeding", "old",
+  "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+  "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
+  "seventeen",
 ]);
 
 const GENERIC = new Set([
@@ -225,14 +236,48 @@ function isSmallTalk(q) {
  * people name no population and reset nothing. */
 const POPULATION_PATTERNS = [
   ["pregnant", /\b(pregnant|pregnancy|expecting a baby)\b/i, ["pregnancy", "pregnant"], "pregnant people"],
-  ["older", /\b(elderly|older (people|adults|person|men|women)|seniors?|old people)\b/i, ["older adults", "elderly"], "older adults"],
+  /* Breastfeeding rides the perinatal shelf (wave seven
+   * Lane D): safe while breastfeeding read no population,
+   * so the shelf and the prompt treated it as a general
+   * ask. Its own entry keeps the searched term honest. */
+  ["pregnant", /\b(breastfeeding|while nursing)\b/i, ["breastfeeding", "lactation"], "breastfeeding people"],
+  ["older", /\b(elderly|older (people|adults|person|men|women)|seniors?|old people|grandma|grandpa|grandmother|grandfather|grandparents?)\b/i, ["older adults", "elderly"], "older adults"],
   ["teen", /\b(teenagers?|teens?|adolescents?)\b/i, ["teenagers", "adolescents"], "teenagers"],
-  ["child", /\b(kids?|children|child|toddlers?|babies|baby|infants?|young children|little ones)\b/i, ["children", "kids"], "children"],
+  /* Plain family words (wave seven Lane D, kids specimen):
+   * is it safe for my daughter read population none, so
+   * the shelf led adult papers and the prompt never named
+   * children. A daughter or son named in a dose or safety
+   * follow up is the child being asked about. */
+  ["child", /\b(kids?|children|child|toddlers?|babies|baby|infants?|young children|little ones|daughters?|sons?|granddaughters?|grandsons?|nieces?|nephews?)\b/i, ["children", "kids"], "children"],
   ["adult", /\b(adults?|grown[ -]?ups?|grown adult)\b/i, ["adults"], "adults"],
 ];
 
+/* A stated age is a population (wave seven Lane D): how
+ * about a seven year old and what about my 8 year old read
+ * no population and no dependence. The band follows the
+ * number, spelled or digit, and an age past a human span
+ * names no population here. */
+const AGE_WORDS = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7,
+  eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13,
+  fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17,
+  eighteen: 18, nineteen: 19, twenty: 20,
+};
+function populationFromAge(q) {
+  const m = q.match(/\b(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)[ -]years?[ -]olds?\b/i);
+  if (!m) return null;
+  const age = /^\d+$/.test(m[1]) ? parseInt(m[1], 10) : AGE_WORDS[m[1].toLowerCase()];
+  if (!Number.isFinite(age) || age > 110) return null;
+  if (age < 13) return { key: "child", terms: ["children", "kids"], label: "children" };
+  if (age < 18) return { key: "teen", terms: ["teenagers", "adolescents"], label: "teenagers" };
+  if (age < 65) return { key: "adult", terms: ["adults"], label: "adults" };
+  return { key: "older", terms: ["older adults", "elderly"], label: "older adults" };
+}
+
 export function populationInText(text) {
   const q = String(text || "");
+  const aged = populationFromAge(q);
+  if (aged) return aged;
   for (const [key, re, terms, label] of POPULATION_PATTERNS) {
     if (re.test(q)) return { key, terms: terms.slice(), label };
   }
@@ -668,7 +713,13 @@ export function threadPromptBlock(thread, query) {
       "a studied dose into a personal directive."
     );
   }
-  lines.push(`Standalone form of the follow up: ${thread.standaloneQuestion}`);
+  /* No standalone line here (wave seven Lane D, kids
+   * specimen): it repeated the previous question, the
+   * topic, the population and the follow up beside the
+   * same lines above, and the compact prompt carrying it
+   * bust the clamp, which slices the user tail where the
+   * question and the citation instruction stand. The
+   * standalone form still rides the result for judging. */
   lines.push(`The follow up as asked: ${String(query || "").trim()}`);
   return lines.join("\n");
 }

@@ -497,13 +497,13 @@ await test("no key on either leg skips the model pass entirely", async () => {
   assert.equal(diag.llmValidatedVia, null);
 });
 
-await test("defaultValidationCall tries OpenRouter first, then Groq, with the Groq shape pinned", async () => {
+await test("defaultValidationCall tries Gemini first, OpenRouter last, Groq closed", async () => {
   const realFetch = globalThis.fetch;
   const urls = [];
   let groqBody = null;
   globalThis.fetch = async (url, init) => {
     urls.push(String(url));
-    if (String(url).includes("openrouter.ai")) {
+    if (String(url).includes("generativelanguage.googleapis.com")) {
       return { ok: false, status: 429, json: async () => ({}) };
     }
     groqBody = JSON.parse(init.body);
@@ -513,13 +513,12 @@ await test("defaultValidationCall tries OpenRouter first, then Groq, with the Gr
     };
   };
   try {
-    const out = await defaultValidationCall([{ role: "user", content: "x" }], "or-token", { GROQ_KEY: "groq-key" });
-    assert.equal(out.via, "groq");
+    const out = await defaultValidationCall([{ role: "user", content: "x" }], "or-token", { GEMINI_KEY: "gemini-key", GROQ_KEY: "groq-key" });
+    assert.equal(out.via, "openrouter");
     assert.equal(urls.length, 2);
-    assert.ok(urls[0].includes("openrouter.ai"), `first leg should be OpenRouter: ${urls[0]}`);
-    assert.ok(urls[1].includes("api.groq.com"), `second leg should be Groq: ${urls[1]}`);
-    assert.equal(groqBody.model, "openai/gpt-oss-20b");
-    assert.equal(groqBody.reasoning_effort, "low");
+    assert.ok(urls[0].includes("generativelanguage.googleapis.com"), `first leg should be Gemini: ${urls[0]}`);
+    assert.ok(urls[1].includes("openrouter.ai"), `last leg should be OpenRouter: ${urls[1]}`);
+    assert.ok(groqBody.model.endsWith(":free"), "OpenRouter leg must name a free model: " + groqBody.model);
     assert.equal(groqBody.max_tokens, 400);
   } finally {
     globalThis.fetch = realFetch;
@@ -579,7 +578,7 @@ await test("the Workers AI leg answers when both fetch pools fail (sixth panel, 
       [{ role: "user", content: "validate" }], "test-openrouter", env);
     assert.ok(out, "no leg answered");
     assert.equal(out.via, "workers-ai", "the answering leg is not the Workers AI leg: " + JSON.stringify(out));
-    assert.equal(fetchCalls, 2, "the two fetch legs were not tried first");
+    assert.equal(fetchCalls, 0, "Workers leg answers before OpenRouter last leg fetches");
     assert.equal(aiCalls.length, 1, "the Workers AI leg did not fire exactly once");
     assert.equal(aiCalls[0].model, "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
     assert.equal(aiCalls[0].input.max_tokens, 400, "the leg's completion budget is not the validation sizing");
@@ -1205,12 +1204,12 @@ const hangUntilAbort = (init) => new Promise((_, reject) => {
 // Leg 1 clamps to min(800, 1200-400) = 800; leg 2 then gets 350.
 const SCALED = { budgetMs: 1200, wantMs: 800, reservePerLegMs: 350, finalReserveMs: 50, floorMs: 40 };
 
-await test("a hung OpenRouter validation leg aborts on budget and the Groq leg answers inside the stage", async () => {
+await test("a hung Gemini validation leg aborts on budget and the OpenRouter last leg answers inside the stage", async () => {
   const realFetch = globalThis.fetch;
   const urls = [];
   globalThis.fetch = (url, init) => {
     urls.push(String(url));
-    if (String(url).includes("openrouter.ai")) return hangUntilAbort(init);
+    if (String(url).includes("generativelanguage.googleapis.com")) return hangUntilAbort(init);
     return Promise.resolve({
       ok: true, status: 200,
       json: async () => ({ choices: [{ message: { content: "[{\"id\":1,\"verdict\":\"RELEVANT\"}]" } }] }),
@@ -1218,11 +1217,11 @@ await test("a hung OpenRouter validation leg aborts on budget and the Groq leg a
   };
   try {
     const started = Date.now();
-    const out = await defaultValidationCall([{ role: "user", content: "x" }], "or-token", { GROQ_KEY: "groq-key" }, SCALED);
+    const out = await defaultValidationCall([{ role: "user", content: "x" }], "or-token", { GEMINI_KEY: "gemini-key", GROQ_KEY: "groq-key" }, SCALED);
     const elapsed = Date.now() - started;
-    assert.equal(out && out.via, "groq", "the second leg must answer after the first hangs");
+    assert.equal(out && out.via, "openrouter", "the last leg must answer after the first hangs");
     assert.equal(urls.length, 2);
-    assert.ok(urls[0].includes("openrouter.ai") && urls[1].includes("api.groq.com"), "leg order unchanged");
+    assert.ok(urls[0].includes("generativelanguage.googleapis.com") && urls[1].includes("openrouter.ai"), "leg order Gemini first OpenRouter last");
     assert.ok(elapsed >= 700, `leg 1 should hang until its clamped abort (~800ms), took ${elapsed}ms`);
     assert.ok(elapsed < 1150, `the pair must land inside the 1200ms stage budget, took ${elapsed}ms`);
   } finally {
@@ -1230,12 +1229,12 @@ await test("a hung OpenRouter validation leg aborts on budget and the Groq leg a
   }
 });
 
-await test("a hung OpenRouter expansion leg aborts on budget and the Groq leg answers inside the race", async () => {
+await test("a hung Gemini expansion leg aborts on budget and the OpenRouter last leg answers inside the race", async () => {
   const realFetch = globalThis.fetch;
   const urls = [];
   globalThis.fetch = (url, init) => {
     urls.push(String(url));
-    if (String(url).includes("openrouter.ai")) return hangUntilAbort(init);
+    if (String(url).includes("generativelanguage.googleapis.com")) return hangUntilAbort(init);
     return Promise.resolve({
       ok: true, status: 200,
       json: async () => ({ choices: [{ message: { content: "{\"groups\":[[\"germs\",\"microbes\"]]}" } }] }),
@@ -1243,12 +1242,12 @@ await test("a hung OpenRouter expansion leg aborts on budget and the Groq leg an
   };
   try {
     const started = Date.now();
-    const out = await defaultConceptGroupCall("can germs in your belly make you sick", { OPENROUTER_KEY: "or-key", GROQ_KEY: "groq-key" }, SCALED);
+    const out = await defaultConceptGroupCall("can germs in your belly make you sick", { OPENROUTER_KEY: "or-key", GEMINI_KEY: "gemini-key", GROQ_KEY: "groq-key" }, SCALED);
     const elapsed = Date.now() - started;
-    assert.equal(out && out.via, "groq", "the second leg must answer after the first hangs");
+    assert.equal(out && out.via, "openrouter", "the last leg must answer after the first hangs");
     assert.ok(out.text.includes("microbes"), "the second leg's body is the one returned");
     assert.equal(urls.length, 2);
-    assert.ok(urls[0].includes("openrouter.ai") && urls[1].includes("api.groq.com"), "leg order unchanged");
+    assert.ok(urls[0].includes("generativelanguage.googleapis.com") && urls[1].includes("openrouter.ai"), "leg order Gemini first OpenRouter last");
     assert.ok(elapsed >= 700, `leg 1 should hang until its clamped abort (~800ms), took ${elapsed}ms`);
     assert.ok(elapsed < 1150, `the pair must land inside the 1200ms stage budget, took ${elapsed}ms`);
   } finally {
@@ -1261,7 +1260,7 @@ await test("fast fail is unchanged: an instantly failing first leg costs the sec
   const urls = [];
   globalThis.fetch = async (url) => {
     urls.push(String(url));
-    if (String(url).includes("openrouter.ai")) return { ok: false, status: 429, json: async () => ({}) };
+    if (String(url).includes("generativelanguage.googleapis.com")) return { ok: false, status: 429, json: async () => ({}) };
     return {
       ok: true, status: 200,
       json: async () => ({ choices: [{ message: { content: "[{\"id\":1,\"verdict\":\"RELEVANT\"}]" } }] }),
@@ -1271,9 +1270,9 @@ await test("fast fail is unchanged: an instantly failing first leg costs the sec
     const started = Date.now();
     // No timing override: production budgets. An instant failure must
     // not burn any of them.
-    const out = await defaultValidationCall([{ role: "user", content: "x" }], "or-token", { GROQ_KEY: "groq-key" });
+    const out = await defaultValidationCall([{ role: "user", content: "x" }], "or-token", { GEMINI_KEY: "gemini-key", GROQ_KEY: "groq-key" });
     const elapsed = Date.now() - started;
-    assert.equal(out && out.via, "groq");
+    assert.equal(out && out.via, "openrouter");
     assert.equal(urls.length, 2);
     assert.ok(elapsed < 1000, `fast fail must stay fast, took ${elapsed}ms`);
   } finally {

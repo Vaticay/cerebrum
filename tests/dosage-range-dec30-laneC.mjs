@@ -254,7 +254,7 @@ await test("guards: non dose order unchanged, named disease stays eligible", () 
 await test("wiring: shown plan call passes dose shape, cache bumped", () => {
   assert.match(src, /compactShownPlan\(evidencePapers,\s*\{[^}]*dose:/s,
     "handler passes the dose shape into the shown plan");
-  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v69"'), "cache v69");
+  assert.ok(src.includes('const CACHE_SCHEMA_VERSION = "v70"'), "cache v70");
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

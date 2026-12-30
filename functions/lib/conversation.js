@@ -73,7 +73,6 @@ export async function answerFromContext(query, history, env, action, ledger = nu
     return r?.response;
   });
   for (const [key, url, model] of [
-    ['GROQ_KEY', 'https://api.groq.com/openai/v1/chat/completions', 'openai/gpt-oss-120b'],
     ['CEREBRAS_KEY', 'https://api.cerebras.ai/v1/chat/completions', 'gpt-oss-120b'],
     ['GEMINI_KEY', 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', 'gemini-3.8-flash'],
     ['MISTRAL_KEY', 'https://api.mistral.ai/v1/chat/completions', 'mistral-small-latest'],
@@ -97,7 +96,7 @@ export async function answerFromContext(query, history, env, action, ledger = nu
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
     try {
-      const r = await fetch('https://openrouter.ai/api/v1/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env.OPENROUTER_KEY, 'HTTP-Referer': 'https://askcerebrum.org' }, body: JSON.stringify({ model: env.CONTEXT_MODEL || 'meta-llama/llama-3.3-70b-instruct:free', messages, max_tokens: action === 'summary' ? 500 : 1200, temperature: 0.2 }), signal: controller.signal });
+      const r = await fetch('https://openrouter.ai/api/v1/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env.OPENROUTER_KEY, 'HTTP-Referer': 'https://askcerebrum.org' }, body: JSON.stringify({ model: (typeof env.CONTEXT_MODEL === 'string' && env.CONTEXT_MODEL.endsWith(':free')) ? env.CONTEXT_MODEL : 'google/gemma-4-31b-it:free', messages, max_tokens: action === 'summary' ? 500 : 1200, temperature: 0.2 }), signal: controller.signal });
       if (!r.ok) { await r.text(); return null; }
       return (await r.json())?.choices?.[0]?.message?.content;
     } finally { clearTimeout(timer); }

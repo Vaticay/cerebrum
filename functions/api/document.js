@@ -257,6 +257,7 @@ function openRouterKey(env) {
 // "analysis timed out" reports), because a 2000-token answer legitimately
 // takes longer than 8 seconds to arrive.
 const callOR = async (env, model, messages, maxTokens, { timeoutMs = 20000, idleTimeoutMs = 25000, externalSignal = null, onToken = null } = {}) => {
+  if (!String(model || "").endsWith(":free")) throw new Error(model + ": not a free OpenRouter model, refusing to fetch");
   const orKey = openRouterKey(env);
   if (!orKey) throw new Error(model + ": no OPENROUTER_KEY configured");
   const c = new AbortController();
@@ -391,15 +392,17 @@ const callCF = async (env, model, messages, maxTokens, timeoutMs = 25000) => {
 // races only the three quickest to keep connection fan-out sane at
 // 10-way chunk parallelism; the single synthesis/Q&A calls race the full
 // list since only one call is in flight.
+// One OpenRouter name races, not a catalog (2026-12-30, Lane C):
+// every :free name draws the same 50 a day pool, and the retired
+// names this roster carried answered 404 in every fresh isolate
+// because the classifier below never parked a gone model. The
+// names match the search fleet's verified gemma pair.
 const CHUNK_PROVIDERS = [
-  "google/gemini-2.0-flash-exp:free",
-  "meta-llama/llama-3.3-70b-instruct:free",
-  "deepseek/deepseek-chat-v3-0324:free",
+  "google/gemma-4-26b-a4b-it:free",
 ];
 const FULL_PROVIDERS = [
   ...CHUNK_PROVIDERS,
-  "qwen/qwen-2.5-72b-instruct:free",
-  "mistralai/mistral-small-3.2-24b-instruct:free",
+  "google/gemma-4-31b-it:free",
 ];
 
 // ── Per-leg health memory (the search fleet's standard, in miniature) ──
@@ -432,6 +435,8 @@ const docLegHealthStore = new Map();
 export function classifyDocLegFailure(error) {
   const msg = String((error && error.message) || error || "");
   if (/per[-\s]?day|daily/i.test(msg)) return "daily-cap";
+  if (/http 403/i.test(msg) && /only availab|not available|restricted/i.test(msg)) return "model-restricted";
+  if (/http 404/i.test(msg) && /unavailable for free|provider returned error|model not found|not found|no such model|does not exist/i.test(msg)) return "model-gone";
   if (/timed out|timeout/i.test(msg)) return "timeout";
   if (/http 429|rate limit|rate-limited|too many requests|quota/i.test(msg)) return "rate-limit";
   return "other";
@@ -457,10 +462,10 @@ export function recordDocLegOutcome(label, ok, error, nowMs = Date.now()) {
   h.failures++;
   const cls = classifyDocLegFailure(error);
   h.lastFailureClass = cls;
-  if (cls === "daily-cap") {
+  if (cls === "daily-cap" || cls === "model-restricted" || cls === "model-gone") {
     h.timeoutStreak = 0;
     h.parkedUntil = nowMs + DOC_LEG_PARK_DAILY_CAP_MS;
-    h.parkReason = "daily rate limit cap";
+    h.parkReason = cls === "daily-cap" ? "daily rate limit cap" : "model unavailable from provider";
     h.parkClass = cls;
   } else if (cls === "rate-limit") {
     h.timeoutStreak = 0;

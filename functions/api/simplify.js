@@ -96,7 +96,7 @@ export async function onRequestPost({ request, env }) {
         "X-Title": "Cerebrum",
       },
       body: JSON.stringify({
-        model: "google/gemini-2.5-flash",
+        model: "google/gemma-4-31b-it:free",
         temperature: 0.3,
         max_tokens: 6000,
         messages: [

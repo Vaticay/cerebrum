@@ -39,8 +39,8 @@ await test("provider weather: model gone, free limit and too short classify apar
   assert.equal(S.classifyLegFailure("groq:meta-llama/llama-3.3-70b-versatile: HTTP 404 . model not found"), "model-gone");
   assert.equal(S.classifyLegFailure(FREE_LIMIT), "free-limit");
   assert.equal(S.classifyLegFailure(TOO_SHORT), "too-short");
-  assert.equal(S.classifyLegFailure("some model: HTTP 503 . provider unavailable"), "other",
-    "a server error must not park like a gone model");
+  assert.equal(S.classifyLegFailure("some model: HTTP 503 . provider unavailable"), "server-error",
+    "a server error must not park like a gone model (class named wave seven Lane A, park still none)");
 });
 
 await test("provider weather: dead legs park instead of refiring every wave and request", () => {
@@ -166,7 +166,7 @@ await test("cascade ordering: pinned small prompt races after wave two, before b
 });
 
 await test("prompt size and citation forcing: compact prompt shrinks, every factual sentence carries a marker", () => {
-  assert.ok(src.includes("const budget = 4800;"), "compact evidence budget still 7000 chars of abstracts");
+  assert.ok(src.includes("Math.max(2400, Math.min(4800, Math.floor(Number(opts.budget))))"), "compact evidence budget still 7000 chars of abstracts");
   assert.ok(src.includes("indices.length >= 4"), "compact prompt still shows five complete abstracts");
   assert.ok(/clampMessages\(\s*\[[\s\S]{0,400}?\],\s*12000\s*\)/.test(src),
     "compact prompt clamp still 16000 chars");

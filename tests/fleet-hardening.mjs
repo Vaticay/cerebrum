@@ -373,10 +373,7 @@ await test("no wave or rescue roster references the removed list position", () =
   // by list index (OR_FREE_MODELS[5]); the delayed rescue iterates
   // the whole list, so the list removal covers it too.
   assert.ok(!src.includes("OR_FREE_MODELS[5]"), "a roster still references OR_FREE_MODELS[5]");
-  assert.ok(
-    src.includes("const OR_WAVE2 = [OR_FREE_MODELS[1], OR_FREE_MODELS[3], OR_FREE_MODELS[4]];"),
-    "OR_WAVE2 changed shape"
-  );
+  assert.ok(!src.includes("const OR_WAVE2 ="), "OR_WAVE2 roster is back, OpenRouter must stay last leg only");
 });
 
 // ═══════════════════════════════════════════════════════════════════

@@ -40,7 +40,7 @@ import { getBreaker, isTransientError, CircuitOpenError, withBackoff, callWithCi
 import { clampMessages, MAX_PROMPT_CHARS, messagesChars, UNTRUSTED_SYSTEM_NOTE } from "../lib/inputGuard.js";
 import { recordCacheLookup } from "../lib/aiCacheStats.js";
 import { recordStageHealthAggregate } from "../lib/stageHealthAggregate.js";
-import { authorizeLlmCall, spendTokens, CHEAP_MODEL, checkEmbeddingBudget, spendEmbeddingNeurons, EMBEDDING_NEURON_COST_PER_RERANK } from "../lib/costControl.js";
+import { authorizeLlmCall, spendTokens, checkEmbeddingBudget, spendEmbeddingNeurons, EMBEDDING_NEURON_COST_PER_RERANK } from "../lib/costControl.js";
 import { recordLlmUsage, estimateTokensFromChars } from "../lib/requestLog.js";
 import { semanticRerank } from "../lib/semanticRerank.js";
 import { crossrefNotices, combineRetractionSignals } from "../lib/retraction.js";
@@ -62,7 +62,7 @@ function openRouterKey(env) {
  * cause of the total synthesis outage: 27 of ~45 wave legs were guaranteed
  * failures. Every OpenRouter call site references this list so the next
  * catalog turnover is a one-spot edit. Ordered strongest-first. */
-const OR_FREE_MODELS = [
+export const OR_FREE_MODELS = [
   "nvidia/nemotron-3-ultra-550b-a55b:free",
   "nvidia/nemotron-3-super-120b-a12b:free",
   "google/gemma-4-31b-it:free",
@@ -98,7 +98,22 @@ const OR_FREE_MODELS = [
   "cohere/north-mini-code:free",
   "dots-studio/dots-3-note-preview:free",
 ];
-const OR_PRIMARY = OR_FREE_MODELS[0];
+/* Free suffix gate (2026-12-30, answers wave seven Lane C): the
+ * OpenRouter free pool is 50 requests a day and is the last leg,
+ * never an early race seat. A model name without the :free suffix
+ * is a paid model and must never be fetched, whatever a stored
+ * preference, an env override, or a stale roster says. */
+export function isOpenRouterFreeModel(model) {
+  return typeof model === "string" && model.length > 5 && model.endsWith(":free");
+}
+/* The one synthesis OpenRouter leg: gemma-4-26b, seated only in
+ * the bulletproof and rescue tiers behind Gemini, Workers AI,
+ * Mistral, NVIDIA and Pollinations. The nemotron names at [0] and
+ * [1] answered HTTP 404 unavailable for free in the Dec 29 probes,
+ * so they seat nowhere in synthesis; the list keeps them only as
+ * the catalog record until the next verified catalog pass. */
+export const OR_LAST_MODEL = OR_FREE_MODELS[3];
+const OR_PRIMARY = OR_FREE_MODELS[2];
 /* Paper-relevance validation is a small JSON-verdict task, not a reasoning
  * task . it must not ride the 550B primary. 2026-09-12: validation was
  * eating the full 7s AbortController budget on every query because the 550B
@@ -184,6 +199,7 @@ export const LEG_PARK_DAILY_CAP_MS = 6 * 60 * 60 * 1000;
 export const LEG_PARK_RATE_LIMIT_MS = 60 * 1000;
 export const LEG_PARK_FREE_LIMIT_MS = 5 * 60 * 1000;
 export const LEG_PARK_TIMEOUT_MS = 5 * 60 * 1000;
+export const LEG_PARK_REQUEST_REJECTED_MS = 60 * 1000;
 export const LEG_TIMEOUT_PARK_THRESHOLD = 2;
 
 const legHealthStore = new Map();
@@ -229,6 +245,17 @@ export function classifyLegFailure(error) {
   // a model restriction.
   if (/http 403/i.test(msg) && /only availab|not available|restricted/i.test(msg)) return "model-restricted";
   if (/http 404/i.test(msg) && /unavailable for free|provider returned error|model not found|not found|no such model|does not exist/i.test(msg)) return "model-gone";
+  // 2026-12-30 (answers wave seven Lane A): Gemini answered
+  // HTTP 400 contents errors on six of thirteen probes and
+  // refired inside the same request (legs wave 1 then
+  // citation, sky wave 6 then wave 7) because a 400 read as
+  // other and other never parks and no retry roster trimmed
+  // it. A 400 is the provider rejecting this request shape,
+  // deterministic for the same prompt seconds later, so it
+  // gets its own class and a minute cooldown below. It is
+  // not a dead model: the next prompt may fit, so the park
+  // is never hours scale.
+  if (/http 400/i.test(msg)) return "request-rejected";
   if (/response too short/i.test(msg)) return "too-short";
   if (/timed out|timeout/i.test(msg)) return "timeout";
   // 2026-11-29 (pollinations reprobe): Pollinations answers its
@@ -241,8 +268,41 @@ export function classifyLegFailure(error) {
   // pacing: its own class parks five minutes, and a wait inside
   // one request never seats it again.
   if (/free_limit/i.test(msg)) return "free-limit";
+  // A provider 5xx is its own class (pollinations 503 on
+  // melatonin dose, refired in pinned seconds later). It
+  // never parks: one server error may clear inside the
+  // request, and the final sweep after a wait is its retry
+  // path. Same request retry rosters trim it below.
+  if (/http 5\d\d/i.test(msg)) return "server-error";
   if (/http 429|rate limit|too many requests|quota/i.test(msg)) return "rate-limit";
   return "other";
+}
+
+/* providerLegErrorText(tag, status, body): the one error text
+ * every synthesis adapter throws on a non ok response. The
+ * body head ships at the standing 100 chars, and class
+ * wording found anywhere in the full body rides as fixed
+ * tokens from a closed vocabulary, never raw body past the
+ * cut. The old per adapter slice cut daily cap, restriction
+ * and gone model wording out of pretty printed provider
+ * bodies (Gemini 429 quota detail sits past char 100), so
+ * classifyLegFailure read a daily cap as a minute rate limit
+ * and the dead leg refired a minute later. Tokens only, so
+ * nothing account shaped past the head can ship. */
+export function providerLegErrorText(tag, status, body) {
+  const full = String(body || "");
+  const tokens = [];
+  if (/per[-\s]?day|daily/i.test(full)) tokens.push("daily quota cap");
+  if (/free_limit/i.test(full)) tokens.push("FREE_LIMIT");
+  if (/only availab|not available|restricted/i.test(full)) tokens.push("only available");
+  if (/unavailable for free/i.test(full)) tokens.push("unavailable for free");
+  else if (/model not found|no such model|does not exist/i.test(full)) tokens.push("model not found");
+  else if (/provider returned error/i.test(full)) tokens.push("provider returned error");
+  if (/rate limit|too many requests|quota/i.test(full)) tokens.push("rate limit");
+  const head = full.slice(0, 100);
+  return String(tag) + ": HTTP " + status
+    + (head ? " . " + head : "")
+    + (tokens.length ? " [" + tokens.join(", ") + "]" : "");
 }
 
 /* The synthesis bucket a race label draws from (wave ten, item
@@ -341,6 +401,14 @@ export function recordLegOutcome(label, ok, error, nowMs = Date.now()) {
         bh.lastFailureClass = cls;
       }
     }
+  } else if (cls === "request-rejected") {
+    // Minute cooldown only: the same prompt shape refires
+    // deterministically inside this request, the next
+    // request's prompt may fit the leg fine.
+    h.timeoutStreak = 0;
+    h.parkedUntil = nowMs + LEG_PARK_REQUEST_REJECTED_MS;
+    h.parkReason = "request rejected by provider";
+    h.parkClass = cls;
   } else if (cls === "rate-limit" || cls === "free-limit") {
     h.timeoutStreak = 0;
     h.parkedUntil = nowMs + (cls === "free-limit" ? LEG_PARK_FREE_LIMIT_MS : LEG_PARK_RATE_LIMIT_MS);
@@ -490,6 +558,22 @@ export const DELAYED_RESCUE_WAIT_MS = 20000;
 export const DELAYED_RESCUE_RETRY_MS = 8000;
 export const DELAYED_RESCUE_OVERRUN_MS = 30000;
 export const DELAYED_RESCUE_MIN_WAIT_MS = 5000;
+/* Sized wait (2026-12-30, answers wave seven Lane B, ears eyes
+ * legs sky soda kids extractive): the wait above was spent in
+ * full on every delayed rescue, but a rate limit park runs
+ * 60000 ms, so a leg that limited inside this request is never
+ * freed by a 20000 ms wait. The chosen legs are therefore
+ * usually unparked siblings on per model pools that could fire
+ * at once, and the fixed wait only burned the overrun window
+ * the final sweep and the pinned race needed behind it. The
+ * wait is now sized to what the chosen legs need: a cooling
+ * chosen leg waits until its park lapses plus the margin, a
+ * shared bucket limit keeps one bounded refill beat, and
+ * unparked per model legs fire now. The fit gate above the
+ * planner is unchanged, so a retry that cannot fit still
+ * stands down by name. */
+export const DELAYED_RESCUE_COOLING_MARGIN_MS = 5000;
+export const DELAYED_RESCUE_REFILL_WAIT_MS = 5000;
 
 /* FACT CHECK TIME RESERVE (2026-10-14, wave sixteen, eighth
  * panel, item 5): the deep claim check's stage gate asks for
@@ -1254,7 +1338,13 @@ export function retryCloseWindowMs(msLeftMs, factCheckOn, opts = {}) {
    * its own window from when the answer exists. Cited draft
    * retries keep the checker reserve exactly as before. */
   if (opts.spendCheckReserve) {
-    return Math.max(0, Math.min(RETRY_RACE_CLOSE_MS, left - CITATION_RETRY_ASSEMBLY_RESERVE_MS));
+    /* A caller with a named longer window may raise the close
+     * cap (wave seven Lane B): the late pinned race runs inside
+     * the overrun window, and capping its close at the retry
+     * close left the rest of that window unused while the
+     * extractive tier shipped. Early callers keep the cap. */
+    const cap = Math.max(RETRY_RACE_CLOSE_MS, Math.floor(Number(opts.maxCloseMs) || 0));
+    return Math.max(0, Math.min(cap, left - CITATION_RETRY_ASSEMBLY_RESERVE_MS));
   }
   if (!factCheckOn) return RETRY_RACE_CLOSE_MS;
   return Math.max(0, Math.min(RETRY_RACE_CLOSE_MS, left - FACT_CHECK_RESERVE_MS - RETRY_RESERVE_MARGIN_MS));
@@ -1415,11 +1505,11 @@ export function planDelayedRescue(attempts, opts = {}) {
   if (!classes.some((c) => c !== "daily-cap")) {
     return { action: "skip", reason: "daily caps only", summary: "delayed rescue skipped: every failure was a daily cap, which a short wait cannot clear" };
   }
-  const waitMs = Math.min(
+  const maxWaitMs = Math.min(
     DELAYED_RESCUE_WAIT_MS,
     requestDeadlineMs + DELAYED_RESCUE_OVERRUN_MS - nowMs - DELAYED_RESCUE_RETRY_MS - 2500
   );
-  if (waitMs < DELAYED_RESCUE_MIN_WAIT_MS) {
+  if (maxWaitMs < DELAYED_RESCUE_MIN_WAIT_MS) {
     return { action: "skip", reason: "wait does not fit", summary: "delayed rescue skipped: the wait does not fit before the rescue deadline" };
   }
   // DISQUALIFICATION (2026-11-05, synthesis failure wave; see
@@ -1447,7 +1537,7 @@ export function planDelayedRescue(attempts, opts = {}) {
     // of a capped bucket.
     const bPark = bucketParkInfo(label, nowMs);
     if (bPark && bPark.parkClass === "daily-cap") return false;
-    return !legParkInfo(label, nowMs + waitMs);
+    return !legParkInfo(label, nowMs + maxWaitMs);
   });
   if (eligible.length === 0) {
     return { action: "skip", reason: "no eligible leg", summary: "delayed rescue skipped: no leg will be unparked by the end of the wait" };
@@ -1483,11 +1573,32 @@ export function planDelayedRescue(attempts, opts = {}) {
       chosenBuckets.has(synthesisBucketForLabel(a.model)));
   const chosenCooling = chosen.some((label) => {
     const p = legParkInfo(label, nowMs);
-    return !!(p && p.parkClass === "rate-limit" && !legParkInfo(label, nowMs + waitMs));
+    return !!(p && p.parkClass === "rate-limit" && !legParkInfo(label, nowMs + maxWaitMs));
   });
   if (!chosenRateLimited && !chosenCooling) {
     return { action: "skip", reason: "no rate limit to wait out", summary: null };
   }
+  /* Sized wait (wave seven Lane B, see the constants): only a
+   * cooling chosen leg or a shared bucket limit buys anything
+   * from waiting. A per model pool sibling that is unparked
+   * now fires now, and the saved overrun funds the sweep and
+   * the pinned race behind this retry. */
+  let neededWaitMs = 0;
+  for (const label of chosen) {
+    const p = legParkInfo(label, nowMs);
+    if (p && p.parkClass === "rate-limit") {
+      neededWaitMs = Math.max(neededWaitMs,
+        p.untilMs - nowMs + DELAYED_RESCUE_COOLING_MARGIN_MS);
+    }
+  }
+  if (neededWaitMs === 0) {
+    const sharedLimited = legFailures.some((a) =>
+      classifyLegFailure(a.error) === "rate-limit" &&
+      SHARED_PARK_BUCKETS.has(synthesisBucketForLabel(a.model)) &&
+      chosenBuckets.has(synthesisBucketForLabel(a.model)));
+    if (sharedLimited) neededWaitMs = DELAYED_RESCUE_REFILL_WAIT_MS;
+  }
+  const waitMs = Math.max(0, Math.min(maxWaitMs, neededWaitMs));
   return { action: "wait", waitMs, chosen };
 }
 
@@ -1539,7 +1650,7 @@ export function planFinalSweep(attempts, opts = {}) {
   const hopeless = new Set();
   for (const a of legFailures) {
     const c = classifyLegFailure(a.error);
-    if (c === "daily-cap" || c === "model-restricted" || c === "model-gone" || c === "free-limit" || c === "subrequest-budget") hopeless.add(a.model);
+    if (c === "daily-cap" || c === "model-restricted" || c === "model-gone" || c === "free-limit" || c === "subrequest-budget" || c === "request-rejected") hopeless.add(a.model);
   }
   const ranked = [...new Set(rosterLabels)].sort((a, b) =>
     ((legHealthSnapshot(b) || {}).successes || 0) - ((legHealthSnapshot(a) || {}).successes || 0));
@@ -2459,7 +2570,7 @@ export function planWaveLegs(descriptors, fetchAllowance) {
  * visible only in the operator diag snapshot taken alongside.
  * Returns null for no ledger, so a path without one omits the
  * field rather than fabricating zeros. */
-export function publicLedgerSnapshot(ledger) {
+export function publicLedgerSnapshot(ledger, legTrace) {
   if (!ledger || typeof ledger.snapshot !== "function") return null;
   const snap = ledger.snapshot();
   const view = {
@@ -2486,6 +2597,11 @@ export function publicLedgerSnapshot(ledger) {
     view.validationAllowance = snap.validationAllowance;
     view.validationRefused = snap.validationRefused;
   }
+  // Leg trace summary (2026-12-30, answers wave seven Lane
+  // A): counts by failure class from this run's attempt
+  // trail, present only when the caller ran synthesis legs.
+  // Counts only, no error text, so the ledger stays numbers.
+  if (legTrace && typeof legTrace === "object") view.legTrace = legTrace;
   view.constants = {
     limit: SUBREQUEST_LIMIT,
     retrievalAllowance: SUBREQUEST_RETRIEVAL_ALLOWANCE,
@@ -4197,7 +4313,7 @@ export function isNonLiterature(p) {
 // change. Warm rows stop serving. Old rows orphaned, never
 // deleted. Coordinator note: one bump covers the wave if
 // another lane bumps.
-const CACHE_SCHEMA_VERSION = "v69";
+const CACHE_SCHEMA_VERSION = "v70"; // wave seven leg traces, prompt fit, OpenRouter last leg, kids dosage shelf
 
 // The canonical scholarly source list's display names, comma
 // joined, derived from functions/lib/product.js (2026-10-14,
@@ -5626,7 +5742,10 @@ const CONCEPT_GROUPS = [
    // The broad scattering members are typed related below, so
    // Greece climatology and an exoplanet spectrum no longer
    // clear the gate on scattering alone.
-   "sky is blue", "sky color near the horizon", "sunset sky", "sky at sunset"],
+   "sky is blue", "sky color near the horizon", "sunset sky", "sky at sunset",
+   // Wave seven Lane D asker form: see blue when we look
+   // up at the sky spelled no member. Tail only.
+   "blue when we look up", "blue when you look up"],
   ["feel colder than", "thermal conductivity",
    "thermal effusivity", "feels colder than",
    "metal feel colder", "metal feels colder",
@@ -5878,7 +5997,15 @@ const CONCEPT_GROUPS = [
    // nucleate never spells the phrases above and failed
    // the single concept abstract test in this lane drill.
    "carbon dioxide dissolved", "bubbles nucleate",
-   "carbonated drink", "pressure release"],
+   "carbonated drink", "pressure release",
+   // Wave seven Lane D asker forms: pop bubble up when
+   // you crack it open and soda go fizzy when the cap
+   // comes off spelled no member, so the gate judged the
+   // mechanism papers against asker words alone and left
+   // zero citable. Tail only, retrieval head unchanged.
+   "pop bubble up when you crack", "soda go fizzy",
+   "fizzy when the cap comes off",
+   "drink bubbles when you open"],
   ["ears pop on a plane", "eustachian tube",
    "middle ear pressure", "ears pop when flying",
    "ears pop when the plane", "ear popping on a plane",
@@ -5907,7 +6034,14 @@ const CONCEPT_GROUPS = [
    // as separate words never spells the phrases above
    // and failed the single concept abstract test live.
    "muscle fatigue", "motor unit discharge",
-   "neuromuscular fatigue", "physiological tremor"],
+   "neuromuscular fatigue", "physiological tremor",
+   // Wave seven Lane D asker forms: thighs trembling
+   // after squats and muscles quiver after lifting
+   // spelled no member and gated zero citable over the
+   // mechanism papers. Tail only, head unchanged.
+   "thighs trembling after", "muscles quiver after",
+   "legs feel shaky after", "legs are shaky after",
+   "shaky legs after"],
   ["eyes water when wind", "reflex tearing",
    "corneal trigeminal", "eyes water in the wind",
    "wind make my eyes", "wind makes my eyes water",
@@ -6715,6 +6849,7 @@ export const CONCEPT_GROUP_RELATIONS = [
       "sky turn orange", "sky turns orange", "sky is orange",
       "orange at sunset", "sunset colors", "blue sky",
       "sky is blue", "sky color near the horizon", "sunset sky", "sky at sunset",
+      "blue when we look up", "blue when you look up",
       "rayleigh scattering"],
     narrower: [],
     broader: [],
@@ -8777,12 +8912,70 @@ export function auxLegParked(leg) {
   // on their own, and skipping on short parks would let one
   // stage's transient failure starve the other's first leg.
   const park = legParkInfo(label) || bucketParkInfo(label);
-  return !!(park && (park.parkClass === "daily-cap" || park.parkClass === "model-restricted"));
+  return !!(park && (park.parkClass === "daily-cap" || park.parkClass === "model-restricted" || park.parkClass === "model-gone"));
 }
 async function auxLegHttpError(leg, r) {
   let body = "";
-  try { if (r && typeof r.text === "function") body = String(await r.text()).slice(0, 200); } catch { /* body is diagnostic only */ }
-  return new Error(String(leg && leg.model || "leg") + ": HTTP " + (r ? r.status : "?") + " . " + body);
+  try { if (r && typeof r.text === "function") body = String(await r.text()); } catch { /* body is diagnostic only */ }
+  return new Error(providerLegErrorText(String(leg && leg.model || "leg"), r ? r.status : "?", body));
+}
+
+/* Sequential auxiliary chat legs, first answer wins, shared leg
+ * health and ledger discipline. Callers order the legs; fleet
+ * order puts Gemini first and OpenRouter last, so the 50 a day
+ * free pool answers only when the independent bucket cannot. */
+export async function auxChatText(legs, messages, maxTokens, timeoutMs, ledger = null) {
+  for (const leg of legs) {
+    if (auxLegParked(leg)) continue;
+    if (ledger && ledger.remaining() <= 0) return null;
+    const c = new AbortController();
+    const t = setTimeout(() => c.abort(), timeoutMs);
+    try {
+      if (ledger) ledger.spend();
+      const r = await fetch(leg.url, {
+        method: "POST",
+        headers: leg.headers,
+        body: JSON.stringify({ model: leg.model, temperature: 0.1, max_tokens: maxTokens, messages }),
+        signal: c.signal,
+      });
+      if (!r.ok) {
+        recordLegOutcome(auxLegHealthLabel(leg), false, await auxLegHttpError(leg, r));
+        continue;
+      }
+      const j = await r.json();
+      const text = (j?.choices?.[0]?.message?.content || "").trim();
+      if (text) {
+        recordLegOutcome(auxLegHealthLabel(leg), true);
+        return text;
+      }
+    } catch (e) {
+      recordLegOutcome(auxLegHealthLabel(leg), false, e);
+    } finally {
+      clearTimeout(t);
+    }
+  }
+  return null;
+}
+export function geminiThenOpenRouterLegs(geminiToken, orToken) {
+  const legs = [];
+  if (geminiToken) legs.push({
+    via: "gemini",
+    url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + geminiToken },
+    model: "gemini-3.5-flash-lite",
+  });
+  if (orToken) legs.push({
+    via: "openrouter",
+    url: "https://openrouter.ai/api/v1/chat/completions",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + orToken,
+      "HTTP-Referer": "https://askcerebrum.org",
+      "X-Title": "Cerebrum",
+    },
+    model: OR_VALIDATE,
+  });
+  return legs;
 }
 
 export async function defaultConceptGroupCall(query, env, timing, ledger = null) {
@@ -8811,7 +9004,21 @@ export async function defaultConceptGroupCall(query, env, timing, ledger = null)
     },
     { role: "user", content: String(query || "") },
   ];
+  // Fleet order (2026-12-30, Lane C): Gemini first, OpenRouter
+  // last. The Groq leg is closed and never fires. OpenRouter's
+  // 50 a day free pool is synthesis rescue money, not expansion
+  // money, so it answers only when Gemini cannot.
   const legs = [];
+  const geminiKey = env ? (env.GEMINI_KEY || "") : "";
+  if (geminiKey) legs.push({
+    via: "gemini",
+    url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + geminiKey,
+    },
+    model: "gemini-3.5-flash-lite",
+  });
   const orToken = env ? openRouterKey(env) : "";
   if (orToken) legs.push({
     via: "openrouter",
@@ -8823,16 +9030,6 @@ export async function defaultConceptGroupCall(query, env, timing, ledger = null)
       "X-Title": "Cerebrum",
     },
     model: OR_VALIDATE,
-  });
-  const groqKey = env ? (env.GROQ_KEY || env.GROQ_API_KEY || "") : "";
-  if (groqKey) legs.push({
-    via: "groq",
-    url: "https://api.groq.com/openai/v1/chat/completions",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: "Bearer " + groqKey,
-    },
-    model: "openai/gpt-oss-20b",
   });
   for (let li = 0; li < legs.length; li++) {
     const leg = legs[li];
@@ -8861,7 +9058,6 @@ export async function defaultConceptGroupCall(query, env, timing, ledger = null)
           model: leg.model,
           temperature: 0.1,
           max_tokens: 600,
-          ...(leg.via === "groq" ? { reasoning_effort: "low" } : {}),
           messages,
         }),
         signal: c.signal,
@@ -12896,7 +13092,13 @@ const BRIDGE_MECHANISM_TOPICS = [
     phrases: ["soda fizz when you open", "fizzy drink bubble",
       "fizz when you open", "soda fizzes", "pop goes fizzy",
       "bubbles rush out of a soda", "soda bubbles when you open",
-      "drink fizzes when you open", "fizz out of the bottle"],
+      "drink fizzes when you open", "fizz out of the bottle",
+      // Wave seven Lane D: pop bubble up when you crack it
+      // open and soda go fizzy when the cap comes off read
+      // no topic and zero citable, the same chain in other
+      // plain words.
+      "pop bubble up", "soda go fizzy", "fizzy when the cap",
+      "drink bubbles when you open", "soda bubbles up when"],
     steps: "For this question the mechanism chain to teach first, in order and only where the papers carry each step, is dissolved carbon dioxide held in the drink under pressure in the sealed bottle, opening the bottle dropping that pressure, solubility falling so the liquid holds more gas than it now can, and bubbles nucleating and rising as the gas escapes in the fizz. A step no paper carries is named as missing after the steps the papers do carry, never invented and never led with.",
     facets: [
       /\b(dissolved carbon dioxide|carbon dioxide dissolved|dissolved gas)\b/,
@@ -12973,7 +13175,15 @@ const BRIDGE_MECHANISM_TOPICS = [
       "arms tremble after", "legs tremble when",
       "muscles shake when", "quads tremble after",
       "thighs shake after", "thighs tremble after",
-      "muscles shaking after"],
+      "muscles shaking after",
+      // Wave seven Lane D: thighs trembling after squats,
+      // muscles quiver after lifting and legs feel shaky
+      // after the gym read no topic, and the first two
+      // gated zero citable over mechanism papers.
+      "thighs trembling after", "muscles quiver after",
+      "legs feel shaky", "legs are shaky", "shaky legs after",
+      "muscles trembling after", "legs trembling after",
+      "arms quiver after"],
     // Wave five Lane D: legs had no step chain, so synthesis
     // taught metabolites and stopped before the shaking
     // itself. The chain lands on motor units and tremor.
@@ -13101,7 +13311,11 @@ const BRIDGE_MECHANISM_TOPICS = [
     phrases: ["sky is blue", "sky looks blue", "sky appear blue",
       "sky appears blue", "daytime sky blue", "sky blue during",
       "sky blue when", "sky look blue", "is the sky blue",
-      "sky so blue", "sky blue on a clear day"],
+      "sky so blue", "sky blue on a clear day",
+      // Wave seven Lane D: see blue when we look up at the
+      // sky read no topic, so no steps and no shelf order
+      // bound the answer.
+      "blue when we look up", "blue when you look up"],
     steps: "For this question the mechanism chain to teach first, in order and only where the papers carry each step, is sunlight entering air, air molecules scattering short blue wavelengths far more strongly than red, scattered blue light reaching the eye from every direction, and the clear sky therefore looks blue. Ozone absorption trimming part of the spectrum is a secondary detail after that landing, and any measurement of the scattering comes after the mechanism, if at all. A step no paper carries is named as missing after the steps the papers do carry, never invented and never led with.",
     drift: /\b(measurements?|measured|coefficient|instrument readings?|lidar|calibration)\b/,
     driftAsked: /\b(measure|measured|measurement|coefficient|how much)\b/,
@@ -14627,8 +14841,16 @@ const POPULATION_TIERS = {
  * sit behind general dose evidence unless the ask names
  * that condition or that audit. Ordering and slot yield
  * only, the gate already ran. */
-const DOSE_DISEASE_TITLE_RE = /\b(multiple sclerosis|parkinson|alzheimer|cancer|oncology|covid|hospitali[sz]ed|inpatients?|shift work|jet lag|traumatic brain|developmental disabilities|autism|schizophrenia|bipolar|epilepsy|stroke|dementia|fibromyalgia|chronic pain)\b/i;
-const DOSE_AUDIT_TITLE_RE = /\b(clinical audit|prescribing practices|prescription patterns|prevalence of .* use|patterns of .* use)\b/i;
+/* Wave seven Lane D, dosage specimen: a migraine trial
+ * printing 3 mg read dose bearing on a general ask because
+ * migraine stood in no drift list, and it led the shelf
+ * over the adult review. A condition title is drift for a
+ * general dose unless the ask names that condition, in
+ * which case the named check below keeps its trial. The
+ * sleep indication itself, insomnia and sleep disorders,
+ * stays general evidence and is not named here. */
+const DOSE_DISEASE_TITLE_RE = /\b(multiple sclerosis|parkinson|alzheimer|cancer|oncology|covid|hospitali[sz]ed|inpatients?|shift work|jet lag|traumatic brain|developmental disabilities|autism|schizophrenia|bipolar|epilepsy|stroke|dementia|fibromyalgia|chronic pain|migraine|tinnitus|irritable bowel|endometriosis|polycystic|sepsis|critically ill|intensive care|postoperative|post operative|hypertension|diabetes|anxiety disorder|major depression|attention deficit|adhd|restless legs|gastroesophageal|asthma|heart failure|kidney disease|liver disease|obesity|menopause|perimenopause|premenstrual|chronic fatigue)\b/i;
+const DOSE_AUDIT_TITLE_RE = /\b(clinical audit|prescribing practices|prescribing trends|prescription patterns|prescription rates|prescription trends|prevalence of .* use|patterns of .* use|utili[sz]ation|survey of .* use)\b/i;
 /* DOSE AMOUNT SCORE (2026-12-30, answers wave six Lane C,
  * dosage residual): wave five ordering still seated an adult
  * insomnia review with no milligram amount anywhere in its
@@ -14733,12 +14955,31 @@ export function orderShelfForPopulation(shelf, pool, populationKey, opts = {}) {
    * ask sits below the tier floor. */
   const leadOf = (paper) => (dose && tierOf(paper) >= 2
     && doseBearingPaper(paper, queryText)) ? 1 : 0;
+  /* Dose bucket (wave seven Lane D, dosage specimen): the
+   * older adult range paper pulled in and then sat behind
+   * the multiple sclerosis amount, because tier alone
+   * ranked a drift amount in a general title over studied
+   * amounts in an adult subpopulation. On a dose ask the
+   * order is dose bearing in population, then in
+   * population papers carrying no drift amount, then dose
+   * bearing in an adult subpopulation, then drift amounts,
+   * then the rest. Non dose shelves keep tier order whole. */
+  const driftAmount = (paper) => dose && doseAmountScore(paper) > 0
+    && !doseBearingPaper(paper, queryText);
+  const bucketOf = (paper) => {
+    if (!dose) return 0;
+    if (leadOf(paper)) return 4;
+    if (tierOf(paper) >= 2 && !driftAmount(paper)) return 3;
+    if (tierOf(paper) >= 1 && doseBearingPaper(paper, queryText)) return 2;
+    if (driftAmount(paper)) return 1;
+    return 0;
+  };
   if (opts.pullIn && Array.isArray(pool)) {
     const inShelf = new Set(list);
     const extras = pool.filter((paper) => paper && !inShelf.has(paper)
       && (tierOf(paper) >= 2 || (dose && tierOf(paper) >= 1 && doseOf(paper) >= 4))
       && !(dose && doseAmountScore(paper) > 0 && !doseBearingPaper(paper, queryText)));
-    extras.sort((a, b) => (leadOf(b) - leadOf(a)) || (tierOf(b) - tierOf(a))
+    extras.sort((a, b) => (bucketOf(b) - bucketOf(a)) || (tierOf(b) - tierOf(a))
       || (doseOf(b) - doseOf(a)));
     /* A dose bearing pool paper also displaces an amount
      * free shelf paper in population, not only a tier zero
@@ -14775,13 +15016,24 @@ export function orderShelfForPopulation(shelf, pool, populationKey, opts = {}) {
           if (doseOf(list[i]) < worst) { worst = doseOf(list[i]); idx = i; }
         }
       }
+      if (idx < 0 && dose && bucketOf(extra) >= 2) {
+        /* A dose bearing extra, an older adult range where
+         * no general range stands, displaces a drift amount
+         * shelf paper instead of leaving the condition trial
+         * as the only number on the shelf. */
+        let worst = Infinity;
+        for (let i = 0; i < list.length; i++) {
+          if (!driftAmount(list[i])) continue;
+          if (doseOf(list[i]) < worst) { worst = doseOf(list[i]); idx = i; }
+        }
+      }
       if (idx < 0) break;
       list.splice(idx, 1);
       list.push(extra);
     }
   }
-  const tiered = list.map((paper, i) => ({ paper, i, t: tierOf(paper), d: doseOf(paper), lead: leadOf(paper) }));
-  tiered.sort((a, b) => (b.lead - a.lead) || (b.t - a.t) || (b.d - a.d) || (a.i - b.i));
+  const tiered = list.map((paper, i) => ({ paper, i, t: tierOf(paper), d: doseOf(paper), b: bucketOf(paper) }));
+  tiered.sort((a, b) => (b.b - a.b) || (b.t - a.t) || (b.d - a.d) || (a.i - b.i));
   return tiered.map((x) => x.paper);
 }
 
@@ -16855,23 +17107,9 @@ export function generatedQueryHonorsIntent(originalQuery, generatedQuery) {
   } catch { return true; }
 }
 
-export async function llmGenerateSearchQueries(rawQuery, token, ledger = null) {
-  if (!token) return [];
-  try {
-    const c = new AbortController();
-    const t = setTimeout(() => c.abort(), 5000); // 5s max . this runs in parallel
-    if (ledger) ledger.spend();
-    const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token, "HTTP-Referer": "https://askcerebrum.org", "X-Title": "Cerebrum" },
-      body: JSON.stringify({
-        // 2026-09-12: was OR_PRIMARY (550B) for a 300-token query-generation
-        // job . same reasoning as selfReason: the small model is faster and
-        // can't trickle past the timeout.
-        model: OR_VALIDATE,
-        temperature: 0.1,
-        max_tokens: 300,
-        messages: [{
+export async function llmGenerateSearchQueries(rawQuery, token, ledger = null, geminiToken = "") {
+  if (!token && !geminiToken) return [];
+  const messages = [{
           role: "system",
           content: "You are a scientific literature search specialist. Given a user's question, generate 4-6 PubMed/Google Scholar search queries that would find the most relevant papers. Rules:\n" +
             "- Use proper scientific terminology (binomial names, technical terms)\n" +
@@ -16884,49 +17122,30 @@ export async function llmGenerateSearchQueries(rawQuery, token, ledger = null) {
         }, {
           role: "user",
           content: rawQuery
-        }]
-      }),
-      signal: c.signal,
-    });
-    // 2026-09-12: no early clearTimeout . whole-operation timeout (see
-    // selfReason note). Disarmed in the finally below.
-    if (!r.ok) return [];
-    const j = await r.json();
-    const txt = (j?.choices?.[0]?.message?.content || "").trim();
-    // Parse JSON array from response
-    const clean = txt.replace(/```json|```/g, "").trim();
-    // Preservation audit (2026-10-23, L1-14): every generated
-    // query, from the JSON path or the line fallback alike,
-    // must map to a stated concept of the original question
-    // before it may run. The audit's mapping rides on the
-    // returned array as .audits ([{ query, concept }]) so the
-    // rescue path can record each query's concept and yield.
-    const audited = (list) => {
-      const kept = [];
-      const audits = [];
-      for (const s of list) {
-        const audit = auditGeneratedSearchQuery(rawQuery, s);
-        if (!audit.ok) continue;
-        if (!generatedQueryHonorsIntent(rawQuery, s)) continue;
-        kept.push(s);
-        audits.push({ query: s, concept: audit.concept });
-      }
-      kept.audits = audits;
-      return kept;
-    };
-    try {
-      const arr = JSON.parse(clean);
-      if (Array.isArray(arr) && arr.length > 0 && typeof arr[0] === "string") {
-        return audited(arr.slice(0, 6).map(s => s.trim()).filter(s => s.length > 3 && s.length < 100));
-      }
-    } catch (cbErr) { console.error("[Cerebrum] search.js: const arr = JSON.parse(clean);:", cbErr); }
-    // Fallback: try to extract lines
-    return audited(clean.split("\n").map(l => l.replace(/^[\d\.\-\*\s"]+|"$/g, "").trim()).filter(s => s.length > 3 && s.length < 100).slice(0, 6));
-  } catch {
-    return [];
-  } finally {
-    clearTimeout(t);
-  }
+        }];
+  const txt = await auxChatText(geminiThenOpenRouterLegs(geminiToken, token), messages, 300, 5000, ledger);
+  if (!txt) return [];
+  const clean = txt.replace(/```json|```/g, "").trim();
+  const audited = (list) => {
+    const kept = [];
+    const audits = [];
+    for (const item of list) {
+      const audit = auditGeneratedSearchQuery(rawQuery, item);
+      if (!audit.ok) continue;
+      if (!generatedQueryHonorsIntent(rawQuery, item)) continue;
+      kept.push(item);
+      audits.push({ query: item, concept: audit.concept });
+    }
+    kept.audits = audits;
+    return kept;
+  };
+  try {
+    const arr = JSON.parse(clean);
+    if (Array.isArray(arr) && arr.length > 0 && typeof arr[0] === "string") {
+      return audited(arr.slice(0, 6).map((item) => item.trim()).filter((item) => item.length > 3 && item.length < 100));
+    }
+  } catch (cbErr) { console.error("[Cerebrum] search.js: const arr = JSON.parse(clean);:", cbErr); }
+  return audited(clean.split("\n").map((line) => line.replace(/^[\d\.\-\*\s"]+|"$/g, "").trim()).filter((line) => line.length > 3 && line.length < 100).slice(0, 6));
 }
 
 // ============ LLM-POWERED PAPER VALIDATION =====// Before sending papers to the answer LLM, verify each one actually addresses
@@ -17672,28 +17891,11 @@ export async function defaultValidationCall(messages, token, env, timing, ledger
   const stageBudgetMs = (timing && timing.budgetMs) || 6000;
   const legWantMs = (timing && timing.wantMs) || 4000;
   const stageStartedAt = Date.now();
+  // Fleet order (2026-12-30, Lane C): Gemini, second Gemini,
+  // Workers AI, then OpenRouter last. Validation used to lead
+  // with OpenRouter on every search, spending the 50 a day free
+  // pool before synthesis ever raced. The Groq leg is closed.
   const legs = [];
-  if (token) legs.push({
-    via: "openrouter",
-    url: "https://openrouter.ai/api/v1/chat/completions",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: "Bearer " + token,
-      "HTTP-Referer": "https://askcerebrum.org",
-      "X-Title": "Cerebrum",
-    },
-    model: OR_VALIDATE,
-  });
-  const groqKey = env ? (env.GROQ_KEY || env.GROQ_API_KEY || "") : "";
-  if (groqKey) legs.push({
-    via: "groq",
-    url: "https://api.groq.com/openai/v1/chat/completions",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: "Bearer " + groqKey,
-    },
-    model: "openai/gpt-oss-20b",
-  });
   // Fourth leg (2026-10-14, wave eight round three, Job 3):
   // Gemini, on its own family's quota. The Workers AI leg below
   // shares the Cloudflare account neuron quota with the
@@ -17749,6 +17951,17 @@ export async function defaultValidationCall(messages, token, env, timing, ledger
     via: "workers-ai",
     cf: true,
     model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  });
+  if (token) legs.push({
+    via: "openrouter",
+    url: "https://openrouter.ai/api/v1/chat/completions",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + token,
+      "HTTP-Referer": "https://askcerebrum.org",
+      "X-Title": "Cerebrum",
+    },
+    model: OR_VALIDATE,
   });
   for (let li = 0; li < legs.length; li++) {
     const leg = legs[li];
@@ -17810,7 +18023,6 @@ export async function defaultValidationCall(messages, token, env, timing, ledger
           model: leg.model,
           temperature: 0,
           max_tokens: 400,
-          ...(leg.via === "groq" ? { reasoning_effort: "low" } : {}),
           messages,
         }),
         signal: c.signal,
@@ -17943,14 +18155,14 @@ export async function llmValidatePapers(rawQuery, papers, token, dynLookup, env,
   // means the LLM pass cannot run at all; the programmatic passes
   // above still applied. Mirrors the old "!token" early return, now
   // that Groq is a leg in its own right.
-  const hasGroqLeg = !!(env && (env.GROQ_KEY || env.GROQ_API_KEY));
+  const hasGemini2Leg = !!(env && env.GEMINI_KEY_2);
   // A Workers AI only environment validates too (sixth panel,
   // Job 3c): the third leg needs no key, just the bound service.
   const hasCfLeg = !!(env && env.AI && typeof env.AI.run === "function");
   // A Gemini only environment validates too (2026-10-14, wave
   // eight round three, Job 3): the fourth leg needs GEMINI_KEY.
   const hasGeminiLeg = !!(env && env.GEMINI_KEY);
-  if ((!token && !hasGroqLeg && !hasCfLeg && !hasGeminiLeg) || survivors.length > 20) {
+  if ((!token && !hasGemini2Leg && !hasCfLeg && !hasGeminiLeg) || survivors.length > 20) {
     // No model judgment happened on this path: the survivors
     // ship unvalidated, and the diag says so (2026-10-23,
     // logic audit L3-8).
@@ -18741,7 +18953,6 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
   // honest did not run result are unchanged: a check that did
   // not run still says so, now with every tier named and timed.
   const GEMINI_CHECK_MODEL = "gemini-3.5-flash-lite";
-  const GROQ_CHECK_MODEL = "openai/gpt-oss-20b";
   const MISTRAL_CHECK_MODEL = "open-mistral-nemo";
   const WORKERS_CHECK_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
   const tierDefs = [
@@ -18751,9 +18962,6 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
     { tier: "gemini2", model: GEMINI_CHECK_MODEL, key: env ? (env.GEMINI_KEY_2 || "") : "",
       url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
       noKey: "no second Gemini key is configured", quietWhenExcluded: true },
-    { tier: "groq", model: GROQ_CHECK_MODEL, key: env ? (env.GROQ_KEY || env.GROQ_API_KEY || "") : "",
-      url: "https://api.groq.com/openai/v1/chat/completions",
-      extraBody: { reasoning_effort: "low" }, noKey: "no Groq key is configured" },
     { tier: "mistral", model: MISTRAL_CHECK_MODEL, key: env ? (env.MISTRAL_KEY || "") : "",
       url: "https://api.mistral.ai/v1/chat/completions",
       noKey: "no Mistral key is configured" },
@@ -18768,7 +18976,7 @@ export async function deepFactCheck(answer, papers, env, ledger = null, trace = 
   ];
   // Firing priority: independent buckets first, the shared
   // Workers AI pool behind OpenRouter, the gated fallback last.
-  const fireOrder = ["gemini", "gemini2", "groq", "mistral", "openrouter", "workers-ai", "openrouter-fallback"];
+  const fireOrder = ["gemini", "gemini2", "mistral", "workers-ai", "openrouter", "openrouter-fallback"];
   const notes = new Map();
   const noteTier = (tier, outcome, detail, ms) => {
     const entry = { tier, outcome };
@@ -21871,6 +22079,61 @@ export function synthesisLegsFromAttempts(attempts) {
     && (typeof a.wave === "number" || typeof a.wave === "string"));
 }
 
+/* synthesisLegTraceSummary(attempts): counts only summary of
+ * the attempt trail, so one probe payload says how the legs
+ * actually went. failedLegs slices at twelve and legs counts
+ * parked and planner stamps beside raced legs, so kids read
+ * legs 17 with 13 parked and 5 synthesis spends and no way
+ * to tell raced failures from stamps. Raced means the leg
+ * fired: parked stamps and planner budget stamps are counted
+ * apart, a fired leg the runtime refused on subrequests is a
+ * raced failure of its own class. byClass counts raced
+ * failures only. No model names and no error text ride here,
+ * so the summary is safe on public surfaces. An uncited
+ * draft is not a leg failure (the leg answered, the citation
+ * passes rejected it) and stays on citationDiag. */
+export function synthesisLegTraceSummary(attempts) {
+  const legs = synthesisLegsFromAttempts(attempts);
+  const byClass = {};
+  let ok = 0, failed = 0, parked = 0, budgetSkipped = 0;
+  for (const a of legs) {
+    if (a.parked === true) { parked++; continue; }
+    if (a.plannedSkip === true) { budgetSkipped++; continue; }
+    if (a.ok === true) { ok++; continue; }
+    failed++;
+    const cls = classifyLegFailure(a.error);
+    byClass[cls] = (byClass[cls] || 0) + 1;
+  }
+  return {
+    legs: legs.length,
+    raced: ok + failed,
+    ok,
+    failed,
+    parked,
+    budgetSkipped,
+    byClass,
+  };
+}
+
+/* sanitizeLegTrace(trace): the summary rebuilt as numbers
+ * only, for surfaces that carry a stored or caller supplied
+ * trace (public stage health, the search record ledger). */
+export function sanitizeLegTrace(trace) {
+  if (!trace || typeof trace !== "object") return null;
+  const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  const byClass = {};
+  if (trace.byClass && typeof trace.byClass === "object") {
+    for (const [k, v] of Object.entries(trace.byClass)) {
+      if (/^[a-z-]+$/.test(k)) byClass[k] = num(v);
+    }
+  }
+  return {
+    legs: num(trace.legs), raced: num(trace.raced), ok: num(trace.ok),
+    failed: num(trace.failed), parked: num(trace.parked),
+    budgetSkipped: num(trace.budgetSkipped), byClass,
+  };
+}
+
 /* publicStageHealth: the one public serialization of the stage
  * health records. Every response that ships stageHealth goes through
  * here, so the shape can never drift between the main assembly and
@@ -21928,6 +22191,10 @@ export function publicStageHealth(stageHealth) {
       // the strips left, what each repair site did, and the time
       // left at the flip. Present only when the block ran.
       if (s.citationDiag) o.citationDiag = s.citationDiag;
+      // Leg trace summary counts (2026-12-30, Lane A): the
+      // class counts behind failedLegs, rebuilt as numbers
+      // only so a stored record can never ship raw text here.
+      if (s.legTrace && typeof s.legTrace === "object") o.legTrace = sanitizeLegTrace(s.legTrace);
     }
     if (s.name === "fact-check" && s.tiers) o.tiers = String(s.tiers).slice(0, 160);
     if (s.name === "retrieval" && s.plainLanguageRescue) {
@@ -30769,6 +31036,11 @@ export function buildSearchRecord(input) {
                 validationRefused: Number.isFinite(ledgerRaw.validationRefused) ? ledgerRaw.validationRefused : null,
               }
             : {}),
+          // The leg trace rides too (2026-12-30, Lane A): the
+          // whitelist dropped it, so the record ledger and the
+          // response ledger disagreed on the class counts.
+          ...(ledgerRaw.legTrace && typeof ledgerRaw.legTrace === "object"
+            ? { legTrace: sanitizeLegTrace(ledgerRaw.legTrace) } : {}),
           constants: ledgerRaw.constants && typeof ledgerRaw.constants === "object"
             ? {
                 limit: Number.isFinite(ledgerRaw.constants.limit) ? ledgerRaw.constants.limit : null,
@@ -32395,7 +32667,16 @@ export function compactShownPlan(papers, opts = {}) {
       return true;
     });
   if (list.length === 0) return { indices: [], shownCount: 0, abstractCap: 1400, abstractCaps: [] };
-  const budget = 4800;
+  /* Shown budget (wave seven Lane D, kids specimen): a
+   * dependent turn carries the thread block beside the
+   * evidence, and the fixed 4800 budget plus that block
+   * bust the 12000 clamp, which slices the user tail where
+   * the question and the citation instruction stand. The
+   * handler prices the thread into the budget and the plan
+   * shrinks abstracts before it shrinks sources. */
+  const budget = Number.isFinite(Number(opts && opts.budget))
+    ? Math.max(2400, Math.min(4800, Math.floor(Number(opts.budget))))
+    : 4800;
   const cost = (e, cap) => Math.min((usableAbstract(e.p) || "").length, cap)
     + String(e.p.title || "").length + 120;
   let abstractCap = 1400;
@@ -32409,13 +32690,43 @@ export function compactShownPlan(papers, opts = {}) {
     spent += c;
   }
   if (indices.length < Math.min(3, list.length)) {
-    abstractCap = 1000;
-    indices.length = 0;
-    for (const e of list) {
-      if (indices.length >= Math.min(4, list.length)) break;
-      indices.push(e.idx);
+    for (const cap of [1000, 800, 650, 500]) {
+      abstractCap = cap;
+      indices.length = 0;
+      spent = 0;
+      for (const e of list) {
+        if (indices.length >= 4) break;
+        const c = cost(e, abstractCap);
+        if (indices.length > 0 && spent + c > budget) continue;
+        indices.push(e.idx);
+        spent += c;
+      }
+      if (indices.length >= Math.min(3, list.length)) break;
+    }
+    if (indices.length < Math.min(3, list.length)) {
+      indices.length = 0;
+      for (const e of list) {
+        if (indices.length >= Math.min(3, list.length)) break;
+        indices.push(e.idx);
+      }
     }
   }
+  const populationKey = (opts && opts.populationKey) || "none";
+  const tiers = POPULATION_TIERS[populationKey] || POPULATION_TIERS.none;
+  const tierOf = (paper) => {
+    const cls = paperPopulationClass(paper);
+    if (!populationKey || populationKey === "none") {
+      return { adult: 3, general: 2, older: 1, teen: 1, pregnant: 1, child: 0 }[cls] ?? 1;
+    }
+    return tiers[cls] ?? 1;
+  };
+  const inPopulation = (paper) => {
+    if (!populationKey || populationKey === "none") return false;
+    const cls = paperPopulationClass(paper);
+    return cls === populationKey
+      || (populationKey === "child" && cls === "teen");
+  };
+  const entryOf = (idx) => list.find((e) => e.idx === idx);
   /* Dose seat (wave six Lane C, dosage residual): the plan
    * walked shelf order, so four amount free adult reviews
    * filled the shown set and the dose bearing paper at five
@@ -32429,38 +32740,88 @@ export function compactShownPlan(papers, opts = {}) {
    * is not borrowed to fill the plan. */
   if (opts && opts.dose) {
     const queryText = String(opts.queryText || "");
-    const tiers = POPULATION_TIERS[opts.populationKey] || POPULATION_TIERS.none;
-    const tierOf = (paper) => {
-      const cls = paperPopulationClass(paper);
-      if (!opts.populationKey || opts.populationKey === "none") {
-        return { adult: 3, general: 2, older: 1, teen: 1, pregnant: 1, child: 0 }[cls] ?? 1;
-      }
-      return tiers[cls] ?? 1;
-    };
-    const candidates = list
-      .filter((e) => tierOf(e.p) >= 2 && doseBearingPaper(e.p, queryText))
+    /* An adult subpopulation range seats where no general
+     * range stands (wave seven Lane D): the older adult
+     * range was dose bearing and still unshown behind four
+     * amount free reviews, leaving a drift amount as the
+     * only number synthesis could cite. */
+    const bearing = list
+      .filter((e) => doseBearingPaper(e.p, queryText))
       .sort((a, b) => (tierOf(b.p) - tierOf(a.p))
         || (dosePaperScore(b.p, queryText) - dosePaperScore(a.p, queryText))
         || (a.idx - b.idx));
-    const best = candidates[0];
+    const candidates = bearing.filter((e) => tierOf(e.p) >= 2);
+    const best = candidates[0]
+      || bearing.find((e) => tierOf(e.p) >= 1);
     if (best && !indices.includes(best.idx)) {
       if (indices.length < 4) {
         indices.push(best.idx);
       } else {
         let swapAt = indices.length - 1;
         for (let i = indices.length - 1; i >= 0; i--) {
-          const shownPaper = list.find((e) => e.idx === indices[i]);
+          const shownPaper = entryOf(indices[i]);
           if (shownPaper && doseAmountScore(shownPaper.p) === 0) { swapAt = i; break; }
         }
         indices[swapAt] = best.idx;
       }
-      const totalCost = () => indices.reduce((sum, idx) => {
-        const entry = list.find((e) => e.idx === idx);
-        return sum + (entry ? cost(entry, abstractCap) : 0);
-      }, 0);
-      while (totalCost() > budget && abstractCap > 700) abstractCap -= 200;
     }
   }
+  /* Population seat (wave seven Lane D, kids specimen):
+   * the shown plan walked shelf order, so a kids ask could
+   * be shown four adult and general papers while the child
+   * papers stood at five and six, and the draft borrowed
+   * the adult result or admitted the gap. An explicit
+   * population seats up to two of its papers, swapping out
+   * other population papers first. The dose bearing paper
+   * never yields its seat here. */
+  if (populationKey !== "none") {
+    const queryText = String((opts && opts.queryText) || "");
+    const totalInPop = list.filter((e) => inPopulation(e.p)).length;
+    let guard = 0;
+    while (guard++ < 4
+      && indices.filter((idx) => entryOf(idx) && inPopulation(entryOf(idx).p)).length
+        < Math.min(2, totalInPop)) {
+      const extra = list.find((e) => inPopulation(e.p) && !indices.includes(e.idx));
+      if (!extra) break;
+      if (indices.length < 4) { indices.push(extra.idx); continue; }
+      let swapAt = -1;
+      for (let i = indices.length - 1; i >= 0; i--) {
+        const shown = entryOf(indices[i]);
+        if (!shown || inPopulation(shown.p)) continue;
+        if (opts && opts.dose && doseBearingPaper(shown.p, queryText)) continue;
+        if (tierOf(shown.p) === 0) { swapAt = i; break; }
+        if (swapAt < 0) swapAt = i;
+      }
+      if (swapAt < 0) break;
+      indices[swapAt] = extra.idx;
+    }
+  }
+  /* Drift seat yield (wave seven Lane D, dosage specimen):
+   * the shown set held the multiple sclerosis amount and
+   * the children audit amount beside two general reviews,
+   * and synthesis cited the condition dose as the general
+   * answer. A drift amount yields its shown seat to an
+   * unshown general or in population paper. A thin shelf
+   * with no replacement keeps its papers, and the prompt
+   * names the drift for what it is. */
+  if (opts && opts.dose) {
+    const queryText = String(opts.queryText || "");
+    const isDrift = (paper) => doseAmountScore(paper) > 0
+      && !doseBearingPaper(paper, queryText);
+    for (let i = 0; i < indices.length; i++) {
+      const shown = entryOf(indices[i]);
+      if (!shown || !isDrift(shown.p)) continue;
+      const replacement = list.find((e) => !indices.includes(e.idx)
+        && !isDrift(e.p)
+        && (tierOf(e.p) >= 2 || inPopulation(e.p)));
+      if (replacement) indices[i] = replacement.idx;
+    }
+  }
+  const totalCost = () => indices.reduce((sum, idx) => {
+    const entry = entryOf(idx);
+    return sum + (entry ? cost(entry, abstractCap) : 0);
+  }, 0);
+  while (totalCost() > budget && abstractCap > 500) abstractCap -= 100;
   indices.sort((a, b) => a - b);
   return { indices, shownCount: indices.length, abstractCap, abstractCaps: indices.map(() => abstractCap) };
 }
@@ -33987,6 +34348,62 @@ export const MECHANISM_TEACH_TEXT =
  * delayed rescue legs and the minimum support retry). One
  * constructor, shared by every leg that consumes the compact
  * messages, and it embeds the shared contract above. */
+/* COMPACT STRUCTURE (2026-12-30, answers wave seven Lane B,
+ * ears eyes legs sky soda kids extractive): the compact system
+ * prompt measured 9135 chars plain and 10646 mechanism shaped
+ * on the live builders, because the full structure prose is
+ * 3477 chars beside a 3880 char contract and a 1472 char
+ * mechanism block. The 12000 clamp truncates the user message
+ * from the tail, so mechanism legs saw about 1354 chars of
+ * evidence and never saw the question or the citation
+ * instruction that ride at the user tail. The compact tier
+ * now carries the same five headers with one rule line each.
+ * The full prompt, the bulletproof tier, and the retries keep
+ * the full structure prose, and the mode structures are
+ * already short enough to ride unchanged. */
+export const COMPACT_STRUCTURE_TEXT =
+  "Exactly these five Markdown H2 sections, in this order, verbatim, each header on its own line. No extra sections, nothing before the first header.\n\n" +
+  "## The short answer\nTwo to four sentences answering directly, mechanism first on why or how questions, with citations.\n\n" +
+  "## What the research shows\nTeaching prose, claims as facts with citations as support, never paper by paper.\n\n" +
+  "## Where researchers disagree\nReal disagreement between the shown papers only. When none is shown, say so in one sentence.\n\n" +
+  "## How solid is this?\nWhat the evidence can and cannot carry, scoped to the papers shown.\n\n" +
+  "## What would change this (hypothetical)\nThe observation or result that would change the answer, stated as a hypothetical.\n";
+
+/* Fit the compact user text inside the clamp before the clamp
+ * sees it (same lane): the question and the citation tail are
+ * the last thing a leg may lose, so an oversized user text
+ * loses its evidence middle, never its tail. A text that
+ * already fits returns unchanged. */
+export function fitCompactUserText(systemChars, userText, cap = 12000) {
+  const user = String(userText || "");
+  const room = Math.floor(Number(cap) || 0) - Math.floor(Number(systemChars) || 0);
+  if (room <= 0) return user.slice(-Math.max(0, room));
+  if (user.length <= room) return user;
+  const tailLen = Math.min(1000, Math.floor(room * 0.35));
+  const headLen = Math.max(0, room - tailLen - 2);
+  return user.slice(0, headLen) + "\n\n" + user.slice(-tailLen);
+}
+
+/* Weak synthesis legs (same lane): the anonymous pollinations
+ * leg refused the compact prompt at 413 and only got a slim
+ * shape on a second subrequest, and the small Workers AI legs
+ * raced a bulletproof prompt near 14600 chars inside a 3000 ms
+ * cap. These legs race the pinned prompt instead, which keeps
+ * the mechanism first rule and the multiple citation rule
+ * under 6500 chars. Strong legs keep the compact prompt. */
+const WEAK_SYNTHESIS_LEGS = new Set([
+  "@cf/meta/llama-3.2-3b-instruct",
+  "@cf/meta/llama-3.1-8b-instruct-fp8",
+  "@cf/meta/llama-4-scout-17b-16e-instruct",
+  "@cf/mistralai/mistral-small-3.1-24b-instruct",
+  "nvidia:qwen/qwen2.5-7b-instruct",
+  "mistral:open-mistral-nemo",
+]);
+export function isWeakSynthesisLeg(label) {
+  const key = legHealthKey(label);
+  return key.startsWith("pollinations:") || WEAK_SYNTHESIS_LEGS.has(key);
+}
+
 export function buildCompactSystemPrompt({ id = "", mechanismShape = false, mechanismSteps = "", lengthHint = "", structure = "", existenceRule = "" } = {}) {
   return id +
     (mechanismShape
@@ -34092,6 +34509,27 @@ export function buildCitationRetrySystemPrompt({ structure = "" } = {}) {
  * is untouched: the papers that survive keep their numbers, and
  * a marker for a cut paper is stripped downstream like any other
  * unsupported marker. Total stays under 6,500 chars. */
+/* COMPACT HISTORY BLOCK (wave seven Lane D, kids specimen):
+ * a dependent turn carried the thread block and then the
+ * recent conversation repeating the same previous question
+ * and answer beside it. The compact prompt bust the 12000
+ * clamp and the clamp slices the user tail, where the
+ * question and the citation instruction stand, so the legs
+ * raced on a prompt that had lost its own question. The
+ * thread block already carries the previous question, what
+ * it established, the cited titles and the follow up as
+ * asked, so a dependent turn carries it alone. A fresh
+ * turn keeps its recent conversation whole. */
+export function compactHistoryBlock(threadBlock, historyTurns, dependent) {
+  const head = String(threadBlock || "");
+  if (dependent) return head;
+  const turns = Array.isArray(historyTurns) ? historyTurns : [];
+  if (!turns.length) return head;
+  return head + "Recent conversation:\n" + turns.slice(-4).map((t) =>
+    (t.role === "user" ? "Person: " : "Cerebrum: ")
+    + String(t.content || "").slice(0, 500).replace(/\[\d+\]/g, "")
+  ).join("\n") + "\n\n";
+}
 export function slimMessagesForPayloadRetry(messages) {
   const list = Array.isArray(messages) ? messages : [];
   return list.map((m, i) => {
@@ -34161,13 +34599,32 @@ export function pinnedShelfIndices(papers, query, searchQuery = "") {
   };
   const usable = (paper) => paper && String(paper.title || "").trim()
     && String(usableAbstract(paper) || paper.abstract || "").trim();
-  for (let i = 0; i < list.length && out.length < 4; i++) {
+  /* Population first in the pin (wave seven Lane D, kids
+   * specimen): the pin walked shelf order, so the rung
+   * built to recover a written kids answer pinned four
+   * adult and general papers while the child papers stood
+   * deeper. An explicit population in the searched form
+   * pins its papers first. No population named keeps shelf
+   * order whole. */
+  const pinPopulation = populationConstraintFor(searchQuery || query, []);
+  const inPinPopulation = (paper) => {
+    if (!pinPopulation.key || pinPopulation.key === "none") return false;
+    const cls = paperPopulationClass(paper);
+    return cls === pinPopulation.key
+      || (pinPopulation.key === "child" && cls === "teen");
+  };
+  const pinOrder = list.map((paper, i) => i)
+    .sort((a, b) => (Number(inPinPopulation(list[b]))
+      - Number(inPinPopulation(list[a]))) || (a - b));
+  for (const i of pinOrder) {
+    if (out.length >= 4) break;
     const paper = list[i];
     if (!usable(paper)) continue;
     if (query && bridgeMechanismOffClass(paper, query)) continue;
     if (isDuplicatePin(paper)) continue;
     pushPin(i + 1, paper);
   }
+  out.sort((a, b) => a - b);
   /* Thin shelf pin fill (answers wave five Lane A, onion
    * specimen): the sole finalList paper was the lachrymatory
    * factor synthase crystal structure. Off class there is an
@@ -34231,14 +34688,15 @@ export function pinnedShelfIndices(papers, query, searchQuery = "") {
       }
       return tiers[cls] ?? 1;
     };
-    const candidates = list
+    const bearing = list
       .map((paper, i) => ({ paper, idx: i + 1 }))
-      .filter((e) => usable(e.paper) && tierOf(e.paper) >= 2
-        && doseBearingPaper(e.paper, queryText))
+      .filter((e) => usable(e.paper) && doseBearingPaper(e.paper, queryText))
       .sort((a, b) => (tierOf(b.paper) - tierOf(a.paper))
         || (dosePaperScore(b.paper, queryText) - dosePaperScore(a.paper, queryText))
         || (a.idx - b.idx));
-    const best = candidates[0];
+    const candidates = bearing.filter((e) => tierOf(e.paper) >= 2);
+    const best = candidates[0]
+      || bearing.find((e) => tierOf(e.paper) >= 1);
     if (best && !out.includes(best.idx)) {
       if (out.length < 4) out.push(best.idx);
       else {
@@ -34250,11 +34708,28 @@ export function pinnedShelfIndices(papers, query, searchQuery = "") {
       }
       out.sort((a, b) => a - b);
     }
+    /* Drift yield in the pin (wave seven Lane D, dosage
+     * specimen): the pinned prompt held the condition
+     * amount and the audit amount as two of its four
+     * papers. A drift amount yields to an unpinned general
+     * or in population paper, the shown plan shape. */
+    const isDrift = (paper) => doseAmountScore(paper) > 0
+      && !doseBearingPaper(paper, queryText);
+    for (let i = 0; i < out.length; i++) {
+      if (!isDrift(list[out[i] - 1])) continue;
+      const replacement = list
+        .map((paper, j) => ({ paper, idx: j + 1 }))
+        .find((e) => usable(e.paper) && !out.includes(e.idx)
+          && !isDrift(e.paper)
+          && (tierOf(e.paper) >= 2 || inPinPopulation(e.paper)));
+      if (replacement) out[i] = replacement.idx;
+    }
+    out.sort((a, b) => a - b);
   }
   return out;
 }
 
-export function planPinnedSynthesisRetry({ evidenceCount = 0, msLeftMs = 0, factCheckOn = false } = {}) {
+export function planPinnedSynthesisRetry({ evidenceCount = 0, msLeftMs = 0, factCheckOn = false, maxCloseMs = 0 } = {}) {
   /* THIN SHELF PIN (2026-12-29, Lane C, eyes specimen): the
    * shelf held one paper, the draft cited it once, the claim
    * check removed that only cited claim, and the run degraded
@@ -34269,7 +34744,7 @@ export function planPinnedSynthesisRetry({ evidenceCount = 0, msLeftMs = 0, fact
     return { fire: false, closeMs: 0, reason: "no shelf paper to pin" };
   }
   const left = Math.max(0, Math.floor(Number(msLeftMs) || 0));
-  const closeMs = retryCloseWindowMs(left, !!factCheckOn, { spendCheckReserve: true });
+  const closeMs = retryCloseWindowMs(left, !!factCheckOn, { spendCheckReserve: true, maxCloseMs });
   if (closeMs < MIN_RETRY_CLOSE_MS) {
     return { fire: false, closeMs, reason: "no real close window left" };
   }
@@ -34312,6 +34787,7 @@ export function buildPinnedSynthesisRetryMessages({ query = "", searchQuery = ""
       + "The subject of a sentence is the mechanism or the thing asked about, never a paper or a study, and the answer is never written paper by paper. Paper framing belongs only where provenance itself is the point. "
       + "An admission belongs only for a narrow part the papers truly miss when the evidence is thin, and never as a broad closing claim that the papers do not explain the question after the chain was taught. "
       + citeRule
+      + "Bold at least two key terms. "
       + "Every factual sentence ends with its citation marker. "
       + "Drop any claim no numbered paper supports instead of writing it uncited. "
       + "Never claim the research as your own. Expand an abbreviation the first time you use it." },
@@ -34700,6 +35176,11 @@ const THIN_SHELF_RESCUE_QUERIES = {
   "popcorn pop": "popcorn pericarp rupture steam pressure starch expansion",
   "spicy nose": "capsaicin trigeminal gustatory rhinitis nasal secretion",
   "legs shake workout": "muscle fatigue tremor motor unit recruitment force steadiness",
+  // Wave seven Lane D: soda was the one named topic with
+  // no rescue query of its own, so a thin soda shelf fell
+  // back to whatever the focused bridge made of the asker
+  // words. The rescue speaks the chain by name.
+  "soda fizz": "carbon dioxide solubility pressure release bubble nucleation carbonated drink",
   "toast brown": "maillard reaction bread crust browning melanoidin",
   "eyes water wind": "reflex tearing corneal trigeminal tear evaporation wind air currents ocular desiccation",
 };
@@ -34866,6 +35347,7 @@ export function buildRescueDiagnostics(input = {}) {
       pinnedRetry: capStr(citationDiag.pinnedRetry, 40),
       pinnedReason: capStr(citationDiag.pinnedReason, 160),
       msLeftAtFlip: num(citationDiag.msLeftAtFlip),
+      legTrace: synth.legTrace && typeof synth.legTrace === "object" ? synth.legTrace : null,
     },
     factCheck: fact ? { ok: bool(fact.ok), skipReason: capStr(fact.skipReason, 80) } : null,
     dodge: dodge ? {
@@ -34912,22 +35394,24 @@ export function buildRescueDiagnostics(input = {}) {
 export function plannedRetryLabels({ providerIds = [], token = false, cfBound = false, cfModel = "@cf/openai/gpt-oss-20b", freshLegs = false } = {}) {
   const has = (id) => Array.isArray(providerIds) && providerIds.includes(id);
   const labels = [];
-  if (has("groq")) labels.push("groq:openai/gpt-oss-120b");
-  if (has("nvidia")) labels.push("nvidia:meta/llama-3.3-70b-instruct");
-  if (cfBound) labels.push(cfModel);
-  if (token) labels.push(OR_FREE_MODELS[2]);
+  // Fleet order (2026-12-30, Lane C): Gemini, Workers AI,
+  // Mistral, NVIDIA, Pollinations. No Groq seat, the route is
+  // closed. No OpenRouter seat in a repair race: a draft is in
+  // hand, and the 50 a day free pool stays for the bulletproof
+  // and rescue tiers where no written answer exists yet. The
+  // token input stays accepted so callers keep one shape.
+  void token;
   if (has("gemini")) labels.push("gemini:gemini-3.8-flash");
-  if (has("mistral")) labels.push("mistral:mistral-small-latest");
-  if (has("groq2")) labels.push("groq2:openai/gpt-oss-120b");
   if (has("gemini2")) labels.push("gemini2:gemini-3.8-flash");
+  if (cfBound) labels.push(cfModel);
+  if (has("mistral")) labels.push("mistral:mistral-small-latest");
+  if (has("nvidia")) labels.push("nvidia:meta/llama-3.3-70b-instruct");
   if (has("pollinations")) labels.push("pollinations:openai-fast");
   if (freshLegs) {
-    if (has("groq")) labels.push("groq:openai/gpt-oss-20b");
-    if (has("nvidia")) labels.push("nvidia:qwen/qwen2.5-7b-instruct");
     if (has("gemini")) labels.push("gemini:gemini-3.5-flash-lite");
-    if (has("mistral")) labels.push("mistral:open-mistral-nemo");
-    if (has("groq2")) labels.push("groq2:openai/gpt-oss-20b");
     if (has("gemini2")) labels.push("gemini2:gemini-3.5-flash-lite");
+    if (has("mistral")) labels.push("mistral:open-mistral-nemo");
+    if (has("nvidia")) labels.push("nvidia:qwen/qwen2.5-7b-instruct");
   }
   return [...new Set(labels)];
 }
@@ -34947,7 +35431,7 @@ export function excludeDeadRetryLabels(labels, attempts) {
   const dead = new Set();
   for (const a of Array.isArray(attempts) ? attempts : []) {
     if (!a || a.ok === true || a.parked === true || typeof a.model !== "string") continue;
-    if (/\bHTTP (?:402|404|413|429)\b|response too short/i.test(String(a.error || ""))) dead.add(a.model);
+    if (/\bHTTP (?:400|402|404|413|429|503)\b|response too short/i.test(String(a.error || ""))) dead.add(a.model);
   }
   return (Array.isArray(labels) ? labels : []).filter((label) => !dead.has(label));
 }
@@ -35613,7 +36097,7 @@ export function resolverSkipsFreshQuery(query, history) {
   return true;
 }
 
-async function llmResolveQuery(query, history, prevSources, token, ledger = null, groqToken = "", diag = null) {
+async function llmResolveQuery(query, history, prevSources, token, ledger = null, geminiToken = "", diag = null) {
   const recentHistory = (history || []).slice(-8);
   // Follow up path instrumentation (2026-11-29, fragment follow up
   // lane): when the handler passes a diag object, each leg records
@@ -35630,12 +36114,12 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
   if (diag) {
     diag.legs = legOutcomes;
     diag.openrouterTokenPresent = !!token;
-    diag.groqTokenPresent = !!groqToken;
+    diag.geminiTokenPresent = !!geminiToken;
     diag.historyTurns = recentHistory.length;
   }
   if (resolverSkipsFreshQuery(query, history)) {
+    legOutcomes.gemini = "skipped-fresh";
     legOutcomes.openrouter = "skipped-fresh";
-    legOutcomes.groq = "skipped-fresh";
     return null;
   }
   const historyText = recentHistory
@@ -35728,9 +36212,45 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
     }
   };
 
+  // Fleet order (2026-12-30, Lane C): Gemini first, OpenRouter
+  // last, Groq never. The resolver used to lead with OpenRouter
+  // and fall back to the closed Groq route, spending the 50 a
+  // day free pool at request start on follow up turns.
+  if (geminiToken && recentHistory.length > 0) {
+    const out = await tryLeg(
+      "gemini",
+      "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + geminiToken,
+      },
+      "gemini-3.5-flash-lite"
+    );
+    if (out) {
+      legOutcomes.openrouter = "not-fired-first-leg-ok";
+      return out;
+    }
+    if (legOutcomes.gemini === "http-429") {
+      legOutcomes.geminiFirst = "http-429";
+      await new Promise((r) => setTimeout(r, 1500));
+      const retry = await tryLeg(
+        "gemini",
+        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + geminiToken,
+        },
+        "gemini-3.5-flash-lite"
+      );
+      if (retry) {
+        legOutcomes.openrouter = "not-fired-first-leg-ok";
+        return retry;
+      }
+    }
+  } else {
+    legOutcomes.gemini = geminiToken ? "not-fired-no-history" : "not-fired-no-token";
+  }
   if (token) {
-    // 2026-09-12: was OR_PRIMARY (550B) . same header-only timeout bug
-    // as selfReason; the 550B trickled bodies past the 4s timeout.
     const out = await tryLeg(
       "openrouter",
       "https://openrouter.ai/api/v1/chat/completions",
@@ -35742,69 +36262,10 @@ async function llmResolveQuery(query, history, prevSources, token, ledger = null
       },
       OR_VALIDATE
     );
-    if (out) {
-      legOutcomes.groq = "not-fired-first-leg-ok";
-      return out;
-    }
+    if (out) return out;
   } else {
     legOutcomes.openrouter = "not-fired-no-token";
   }
-
-  // Fallback leg (2026-11-29, follow ups lane): the OpenRouter leg
-  // above rides a free model, and on 2026-11-29 it returned null on
-  // every observed production draw (the response record's resolver
-  // field was null on first turns and follow ups alike), so no
-  // follow up ever received a resolved standalone query and every
-  // contextual decision fell to the regex classifier and the
-  // mechanical merges. Mirror the multi leg pattern
-  // defaultConceptGroupCall already uses: when the first leg fails
-  // and the turn carries history (the only turns whose routing a
-  // resolver verdict can change), try Groq gpt-oss-20b with the
-  // same prompt and contract. First turns keep the original single
-  // leg behavior exactly.
-  if (groqToken && recentHistory.length > 0) {
-    const groqFirst = await tryLeg(
-      "groq",
-      "https://api.groq.com/openai/v1/chat/completions",
-      {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + groqToken,
-      },
-      "openai/gpt-oss-20b"
-    );
-    if (groqFirst) return groqFirst;
-    // One bounded retry on a rate limit refusal (2026-11-29,
-    // fragment follow up lane): the instrument's production
-    // readings showed this leg refused with HTTP 429 on every
-    // fragment draw of a spaced set, while the synthesis fleet's
-    // Groq legs answer through the same key between refusals, so
-    // the refusal is a rate limit window, not a dead leg and not
-    // an answer the parse rejects. This leg fires at request
-    // start and its result is not consumed until after intent
-    // classification, so one short wait and one second firing
-    // give the window a fair chance to clear inside the request
-    // without holding anything else up. The first outcome stays
-    // recorded as groqFirst; the recorded groq outcome is the
-    // final one. Routing no longer depends on this leg answering
-    // (the dependent fragment floor at the verdict site carries
-    // the fragment shapes either way); the retry exists so the
-    // resolver's judgment, when it can be had at all, is had.
-    if (legOutcomes.groq === "http-429") {
-      legOutcomes.groqFirst = "http-429";
-      await new Promise((r) => setTimeout(r, 1500));
-      return await tryLeg(
-        "groq",
-        "https://api.groq.com/openai/v1/chat/completions",
-        {
-          "Content-Type": "application/json",
-          Authorization: "Bearer " + groqToken,
-        },
-        "openai/gpt-oss-20b"
-      );
-    }
-    return groqFirst;
-  }
-  legOutcomes.groq = groqToken ? "not-fired-no-history" : "not-fired-no-token";
   return null;
 }
 
@@ -35879,39 +36340,15 @@ function buildConversationContext(history, prevSources) {
 // decomposes complex questions, identifies sub-questions, and plans the most
 // effective search strategy. The reasoning output enriches both the search
 // queries and the final answer's system prompt.
-async function selfReason(query, history, token, ledger = null) {
-  if (!token) return null;
-
+async function selfReason(query, history, token, ledger = null, geminiToken = "") {
+  if (!token && !geminiToken) return null;
   const historyText = (history || [])
     .slice(-4)
     .map((t) =>
       (t.role === "user" ? "User" : "Cerebrum") + ": " + String(t.content || "").slice(0, 200)
     )
     .join("\n");
-
-  try {
-    const c = new AbortController();
-    const t = setTimeout(() => c.abort(), 5000);
-    if (ledger) ledger.spend();
-    const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + token,
-        "HTTP-Referer": "https://askcerebrum.org",
-        "X-Title": "Cerebrum",
-      },
-      body: JSON.stringify({
-        // 2026-09-12: was OR_PRIMARY (550B). A 420-token JSON extraction
-        // does not need the slowest model in the catalog . and the 550B's
-        // trickling body is what hung this call for 50s+ (header-only
-        // timeout, see below), blowing the 20s budget before retrieval
-        // even finished. The small validation model does the same job
-        // in ~2s.
-        model: OR_VALIDATE,
-        temperature: 0.1,
-        max_tokens: 420,
-        messages: [
+  const messages = [
           {
             role: "system",
             content:
@@ -35950,28 +36387,14 @@ async function selfReason(query, history, token, ledger = null) {
               (historyText ? "Conversation context:\n" + historyText + "\n\n" : "") +
               'Current question: "' + query + '"',
           },
-        ],
-      }),
-      signal: c.signal,
-    });
-    // 2026-09-12: no early clearTimeout . the abort stays armed through
-    // r.json(). The old header-only timeout let a slow model trickle its
-    // body for 50s+; this call's 5s hang was the unaccounted ~51s in the
-    // 78s all-fail query. Disarmed in the finally below.
-    if (!r.ok) return null;
-    const j = await r.json();
-    const txt = (j?.choices?.[0]?.message?.content || "").trim();
-    try {
-      return JSON.parse(txt.replace(/```json|```/g, "").trim());
-    } catch (cbErr) { console.error("[Cerebrum] search.js: return JSON.parse(txt.replace(/```json|```/g, '').trim());:", cbErr); }
-    return null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(t);
-  }
+        ];
+  const txt = await auxChatText(geminiThenOpenRouterLegs(geminiToken, token), messages, 420, 5000, ledger);
+  if (!txt) return null;
+  try {
+    return JSON.parse(txt.replace(/```json|```/g, "").trim());
+  } catch (cbErr) { console.error("[Cerebrum] search.js: return JSON.parse(txt.replace(/```json|```/g, '').trim());:", cbErr); }
+  return null;
 }
-
 
 // ============ VISION: IMAGE COMPREHENSION =====// Lets a user attach an image (a figure from a paper, a screenshot of a
 // chart, a photo of a specimen, a diagram from a textbook) alongside their
@@ -41439,7 +41862,6 @@ async function answerConversationally(query, history, env, ledger = null) {
   if (!apiKey) return null;
   const models = [
     { url: "https://openrouter.ai/api/v1/chat/completions", model: OR_PRIMARY },
-    { url: "https://openrouter.ai/api/v1/chat/completions", model: OR_FREE_MODELS[1] },
   ];
   const messages = [{ role: "system", content: CEREBRUM_PERSONA }];
   // Real conversation memory: without the recent turns this answers every
@@ -42943,7 +43365,7 @@ async function runSearchPipeline(pctx) {
     // 1. LLM Query Resolver . understands what the user actually means
     const resolverPromise = llmResolveQuery(
       query, body.history || [], prevSourcesForResolver, openRouterKey(env), ledger,
-      (env && (env.GROQ_KEY || env.GROQ_API_KEY)) || "",
+      (env && env.GEMINI_KEY) || "",
       resolverDiag
     ).catch(() => null);
 
@@ -42952,7 +43374,7 @@ async function runSearchPipeline(pctx) {
      * first consumer. It used to be declared here, which put its first use
      * inside its own temporal dead zone . see the note at the declaration. */
     const reasoningPromise = selfReason(
-      query, body.history || [], openRouterKey(env), ledger
+      query, body.history || [], openRouterKey(env), ledger, (env && env.GEMINI_KEY) || ""
     ).catch(() => null);
 
     // 3. Build conversation context for later use in system prompt
@@ -43739,7 +44161,7 @@ async function runSearchPipeline(pctx) {
       // Launch LLM query generation IN PARALLEL with mechanical search.
       // Zero extra latency . if mechanical search finds enough papers, we
       // discard the LLM queries. If it doesn't, they're already ready.
-      const llmQueriesPromise = llmGenerateSearchQueries(searchQuery, openRouterKey(env), ledger).catch(() => []);
+      const llmQueriesPromise = llmGenerateSearchQueries(searchQuery, openRouterKey(env), ledger, (env && env.GEMINI_KEY) || "").catch(() => []);
       // NEXT-GEN query intelligence: detect a materially ambiguous question
       // BEFORE retrieval, so the answer never silently picks one meaning.
       // The interpretations ship in the response for one-tap re-searches;
@@ -46127,6 +46549,14 @@ async function runSearchPipeline(pctx) {
         dose: !!doseSafetyLineFor(query, searchQuery),
         queryText: query + " " + searchQuery,
         populationKey: populationConstraint.key,
+        /* The thread block rides beside the evidence on a
+         * dependent turn, and dose and population lines ride
+         * a dose ask. Price them into the shown budget so
+         * the compact prompt fits the clamp whole, question
+         * tail included (wave seven Lane D, kids specimen). */
+        budget: threadContext.dependent ? 3000
+          : (doseSafetyLineFor(query, searchQuery)
+            || populationConstraint.key !== "none") ? 3900 : 4800,
       });
       compactShownCount = shownPlan.shownCount;
       compactShownIndices = shownPlan.indices;
@@ -46147,6 +46577,14 @@ async function runSearchPipeline(pctx) {
         const shownNumbers = useEvidence
           ? (compactShownIndices.length ? compactShownIndices : [1]).slice(0, shown.length)
           : shown.map((_, i) => i + 1);
+        /* Mechanism abstracts cap tighter (wave seven Lane B):
+         * the mechanism block adds 1472 chars to the system, so
+         * shown abstracts at the plain cap pushed the evidence
+         * past the clamp room and the question tail was cut.
+         * Three shown papers at this cap still carry multiple
+         * sources and the mechanism chain. */
+        const effectiveAbstractCap = mechanismTeach
+          ? Math.min(compactAbstractCap, 900) : compactAbstractCap;
         const compactEvidence = shown
           .map((p, i) => {
             const tags = [
@@ -46166,12 +46604,12 @@ async function runSearchPipeline(pctx) {
               // (wave five Lane A); the web path keeps its
               // scaled cap.
               "\nAbstract: " + fence.clean(useEvidence
-                ? (usableAbstract(p) || p.abstract || "(no abstract available)").slice(0, compactAbstractCap)
+                ? (usableAbstract(p) || p.abstract || "(no abstract available)").slice(0, effectiveAbstractCap)
                 : (p.abstract || "(no abstract available)").slice(0, abstractCap))
               + (useEvidence && doseSafetyLineFor(query, searchQuery)
                 && doseAmountScore(p) > 0
                 && !/\d+(?:\.\d+)?\s*(?:mg|mcg|milligrams?)\b/i.test(
-                  (usableAbstract(p) || p.abstract || "").slice(0, compactAbstractCap))
+                  (usableAbstract(p) || p.abstract || "").slice(0, effectiveAbstractCap))
                 ? "\nStudied amount in this paper: " + fence.clean(doseAmountExcerpt(p))
                 : "")
             );
@@ -46189,15 +46627,14 @@ async function runSearchPipeline(pctx) {
           : ((doseSafetyLineFor(query, searchQuery) ? doseSafetyLineFor(query, searchQuery) + "\n\n" : "")
             + (populationPromptLine(populationConstraint, query, searchQuery)
               ? populationPromptLine(populationConstraint, query, searchQuery) + "\n\n" : ""));
-        const compactHistory = threadBlock + (historyTurns.length
-          ? "Recent conversation:\n" + historyTurns.slice(-4).map((t) =>
-              // Prior assistant markers are stripped for the same
-              // reason as in the full history threading above: the
-              // only live citation numbering in this prompt is the
-              // evidence block that follows.
-              (t.role === "user" ? "Person: " : "Cerebrum: ") + String(t.content || "").slice(0, 500).replace(/\[\d+\]/g, "")
-            ).join("\n") + "\n\n"
-          : "");
+        // Prior assistant markers are stripped inside the
+        // helper for the same reason as in the full history
+        // threading above: the only live citation numbering
+        // in this prompt is the evidence block that follows.
+        // A dependent turn carries the thread block alone,
+        // never the same conversation twice (wave seven
+        // Lane D, kids specimen).
+        const compactHistory = compactHistoryBlock(threadBlock, historyTurns, threadContext.dependent);
         // One constructor for every compact consumer (2026-10-22,
         // audit L4-1): buildCompactSystemPrompt embeds the shared
         // synthesis contract, including the mechanism first
@@ -46209,7 +46646,16 @@ async function runSearchPipeline(pctx) {
         const compactSystem = buildCompactSystemPrompt({
           id: ID, mechanismShape: mechanismTeach,
           mechanismSteps: bridgeMechanismSteps(query) || "",
-          lengthHint, structure: ACTIVE_STRUCTURE,
+          lengthHint,
+          // Short structure on the compact tier (wave seven
+          // Lane B, see COMPACT_STRUCTURE_TEXT): the full prose
+          // pushed the question tail past the clamp. Mode
+          // structures are already short and ride unchanged,
+          // and the evidence override still appends.
+          structure: MODE_STRUCTURES[mode]
+            ? ACTIVE_STRUCTURE
+            : COMPACT_STRUCTURE_TEXT
+              + evidenceStructureOverride(evidenceVerdict, evidenceConflictCount),
           // The existence rule in the wording the serving prompts
           // already carry (logic audit L4-1, landed before this
           // lane): passed in here so the compact call site states
@@ -46226,12 +46672,15 @@ async function runSearchPipeline(pctx) {
               shown.length + " papers, by the numbers shown: any paper beyond them was not shown to you and must not be cited. Cite at least two different papers where two of them support claims in the answer."
             : "") +
           "\n\nAnswer directly first, then the evidence. Every factual sentence ends with its citation marker as [n], after the claim that source supports. A sentence no shown paper supports comes out. Bold at least four key terms.";
-        // Hard ceiling so no provider in the race can be handed a prompt
-        // that busts its per minute token budget before generation.
+        // Fit before the clamp (wave seven Lane B): the clamp
+        // truncates the user tail, where the question and the
+        // citation rule ride. The fit loses evidence middle
+        // instead, and the clamp stays as the hard ceiling.
+        const compactUserFitted = fitCompactUserText(compactSystem.length, compactUser, 12000);
         return clampMessages(
           [
             { role: "system", content: compactSystem },
-            { role: "user", content: compactUser },
+            { role: "user", content: compactUserFitted },
           ],
           12000
         ).messages;
@@ -46240,6 +46689,18 @@ async function runSearchPipeline(pctx) {
         return messages;
       }
     })();
+
+    /* Weak leg prompt (wave seven Lane B, see
+     * isWeakSynthesisLeg): built once from the same shelf the
+     * pinned race pins, so a weak leg races a prompt it can
+     * carry on its first subrequest instead of refusing the
+     * compact prompt and retrying slim. */
+    const pinnedWeakMessages = (useEvidence && evidencePapers.length >= 1)
+      ? buildPinnedSynthesisRetryMessages({
+          query, searchQuery: judgingQuery, papers: evidencePapers })
+      : null;
+    const weakMessagesFor = (label, fallback) =>
+      pinnedWeakMessages && isWeakSynthesisLeg(label) ? pinnedWeakMessages : fallback;
 
     // ============ D1 ANSWER CACHE =====    // Before calling any LLM, check if we have a cached answer for a similar
     // query that was previously upvoted or verified. This is free, instant,
@@ -46622,6 +47083,7 @@ async function runSearchPipeline(pctx) {
     const callOR = (model, msgs, maxTok, timeoutMs, waveSignal) =>
       guardedLlmCall("openrouter", () => callORInner(model, msgs, maxTok, timeoutMs, waveSignal));
     const callORInner = async (model, msgs, maxTok, timeoutMs = 12000, waveSignal) => {
+      if (!isOpenRouterFreeModel(model)) throw new Error(model + ": not a free OpenRouter model, refusing to fetch");
       if (!token) throw new Error(model + ": no OpenRouter key configured (OPENROUTER_KEY or OPENROUTER_API_KEY)");
       const c = new AbortController();
       // 2026-09-12: the abort stays armed for the WHOLE operation . headers
@@ -46644,8 +47106,8 @@ async function runSearchPipeline(pctx) {
         });
         if (!r.ok) {
           let bodyText = "";
-          try { bodyText = (await r.text()).slice(0, 100); } catch (cbErr) { console.error("[Cerebrum] search.js if: bodyText = (await r.text()).slice(0, 100); }:", cbErr); }
-          throw new Error(model + ": HTTP " + r.status + (bodyText ? " . " + bodyText : ""));
+          try { bodyText = await r.text(); } catch (cbErr) { console.error("[Cerebrum] search.js if: bodyText = await r.text(); }:", cbErr); }
+          throw new Error(providerLegErrorText(model, r.status, bodyText));
         }
         const j = await r.json();
         const txt = j?.choices?.[0]?.message?.content || "";
@@ -46716,7 +47178,11 @@ async function runSearchPipeline(pctx) {
        verified live call.
        ══════════════════════════════════════════════════════════════ */
     const PROVIDERS = [
-      { id: "groq",     key: env.GROQ_KEY,          url: "https://api.groq.com/openai/v1/chat/completions" },
+      // PARKED CLOSED 2026-11-29: Dusty closed the Groq route.
+      // The row stays as the record, commented out, and the
+      // activation filter below refuses groq and groq2 even if
+      // a row returns, so a configured key can never fire it.
+      // { id: "groq",     key: env.GROQ_KEY,          url: "https://api.groq.com/openai/v1/chat/completions" },
       // 2026-10-25 (free legs wave): a second Groq key from a SECOND
       // Groq organization. Groq's free limits are per model per
       // organization, so a second org's key is a second full set of
@@ -46727,7 +47193,7 @@ async function runSearchPipeline(pctx) {
       // exactly as before. A second key in the SAME organization
       // adds nothing (the caps follow the org, not the key) and
       // must not be pasted here.
-      { id: "groq2",    key: env.GROQ_KEY_2,        url: "https://api.groq.com/openai/v1/chat/completions" },
+      // { id: "groq2",    key: env.GROQ_KEY_2,        url: "https://api.groq.com/openai/v1/chat/completions" },
       // PARKED 2026-10-13: Cerebras returns HTTP 402 (payment required)
       // in production stageHealth . the account is billing dead, so
       // every raced leg was a guaranteed failure burning a wave slot.
@@ -46810,7 +47276,7 @@ async function runSearchPipeline(pctx) {
     // A keyless row carries no key to length check, so it activates
     // on its keyless flag; every keyed row keeps the standing rule
     // (key set with length over 8, dormant otherwise).
-    const activeProviders = PROVIDERS.filter((p) => p.keyless === true || (typeof p.key === "string" && p.key.trim().length > 8));
+    const activeProviders = PROVIDERS.filter((p) => p.id !== "groq" && p.id !== "groq2" && (p.keyless === true || (typeof p.key === "string" && p.key.trim().length > 8)));
 
     // One adapter for all six. Labelled "<provider>:<model>" so the attempt
     // trail in the logs, and the model_perf table, can tell which BUCKET
@@ -46860,8 +47326,8 @@ async function runSearchPipeline(pctx) {
         }
         if (!r.ok) {
           let bodyText = "";
-          try { bodyText = (await r.text()).slice(0, 100); } catch (cbErr) { console.error("[Cerebrum] search.js if: bodyText = (await r.text()).slice(0, 100); }:", cbErr); }
-          throw new Error(tag + ": HTTP " + r.status + (bodyText ? " . " + bodyText : ""));
+          try { bodyText = await r.text(); } catch (cbErr) { console.error("[Cerebrum] search.js if: bodyText = await r.text(); }:", cbErr); }
+          throw new Error(providerLegErrorText(tag, r.status, bodyText));
         }
         const j = await r.json();
         const txt = (j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || "";
@@ -46970,7 +47436,11 @@ async function runSearchPipeline(pctx) {
         const allNames = (PROVIDER_MODELS[p.id] || {})[which] || [];
         const names = opts.firstOnly ? allNames.slice(0, 1) : allNames;
         const call = callCompat(p);
-        const legMsgs = typeof msgs === "function" ? msgs(p.id) : msgs;
+        // Messages may be a function of provider and model
+        // (wave seven Lane B), so a weak model inside a strong
+        // provider family races the small prompt while its
+        // sibling keeps the compact one.
+        const legMsgsFor = (m) => typeof msgs === "function" ? msgs(p.id, m) : msgs;
         return names.map((m) => ({
           label: p.id + ":" + m,
           bucket: "compat:" + p.id,
@@ -46979,7 +47449,7 @@ async function runSearchPipeline(pctx) {
           // Per leg timeout overrides (Job 3a): the listed long
           // timeout legs race at their 3 s cap in every wave,
           // not the wave's full timeout; unlisted legs keep it.
-          fire: () => call(m, legMsgs, maxTok, compatLegTimeoutMs(p.id + ":" + m, timeoutMs), waveSignal),
+          fire: () => call(m, legMsgsFor(m), maxTok, compatLegTimeoutMs(p.id + ":" + m, timeoutMs), waveSignal),
         }));
       });
 
@@ -47054,8 +47524,8 @@ async function runSearchPipeline(pctx) {
         clearTimeout(t);
         if (!pRes.ok) {
           let bodyText = "";
-          try { bodyText = (await pRes.text()).slice(0, 100); } catch (cbErr) { console.error("[Cerebrum] search.js if: bodyText = (await pRes.text()).slice(0, 100); }:", cbErr); }
-          throw new Error(tag + ": HTTP " + pRes.status + (bodyText ? " . " + bodyText : ""));
+          try { bodyText = await pRes.text(); } catch (cbErr) { console.error("[Cerebrum] search.js if: bodyText = await pRes.text(); }:", cbErr); }
+          throw new Error(providerLegErrorText(tag, pRes.status, bodyText));
         }
         const cleaned = cleanAIResponse(await pRes.text());
         // The budget incident: Pollinations answers HTTP 200 with the error
@@ -47181,17 +47651,6 @@ async function runSearchPipeline(pctx) {
     // rescue stood down and why. Records only.
     let dodgeDiag = null;
     let finalFlipReason = null;
-    let preferredModel = null;
-    if (env.DB && domainKey) {
-      try {
-        ledger.spendBinding("routing", 1);
-        const pref = await env.DB.prepare(
-          "SELECT model, wins FROM model_perf WHERE domain = ? ORDER BY wins DESC LIMIT 1"
-        ).bind(domainKey).first();
-        if (pref && pref.wins >= 3) preferredModel = pref.model;
-      } catch (cbErr) { console.error("[Cerebrum] search.js if: const pref = await env.DB.prepare(:", cbErr); }
-    }
-
     // Fast path: known best model for this domain.
     // 2026-09-12: this was an UNBOUNDED serial gamble . callOR's default
     // 18s timeout ran BEFORE the wave race even started, and its time was
@@ -47449,7 +47908,7 @@ async function runSearchPipeline(pctx) {
       const labels = (opts && opts.pinnedShelf)
         ? roster.filter((label) => !aiAttempts.some((a) => a && a.ok !== true
             && a.parked !== true && a.model === label
-            && /\bHTTP (?:402|404|429)\b/.test(String(a.error || ""))))
+            && /\bHTTP (?:400|402|404|429|503)\b/.test(String(a.error || ""))))
         : excludeDeadRetryLabels(roster, aiAttempts);
       // Per retry abort + closed flag (2026-10-16, finding 12):
       // the legs below race with 12,000 ms timeouts against a
@@ -47518,11 +47977,12 @@ async function runSearchPipeline(pctx) {
      * papers are cited and bind. A null text with attempted
      * false means the plan stood down and the caller records
      * why. Nothing here ships assembled text. */
-    const runPinnedSynthesisRetry = async (windowMs, legCap = null) => {
+    const runPinnedSynthesisRetry = async (windowMs, legCap = null, opts = {}) => {
       const plan = planPinnedSynthesisRetry({
         evidenceCount: useEvidence ? evidencePapers.length : 0,
         msLeftMs: windowMs,
         factCheckOn: !!(settings && settings.factCheck),
+        maxCloseMs: opts.maxCloseMs || 0,
       });
       if (!plan.fire) return { text: null, attempted: false, reason: plan.reason };
       const pinned = pinnedShelfIndices(evidencePapers, judgingQuery);
@@ -47685,8 +48145,9 @@ async function runSearchPipeline(pctx) {
     // restricted inkling-small leg came out of OR_FREE_MODELS): every
     // leg is a subrequest, and retrieval has already spent most of
     // the invocation's budget by now.
-    const OR_WAVE1 = [OR_FREE_MODELS[0]];
-    const OR_WAVE2 = [OR_FREE_MODELS[1], OR_FREE_MODELS[3], OR_FREE_MODELS[4]];
+    // OpenRouter seats nowhere in waves 1 and 2 (2026-12-30,
+    // Lane C): one last leg, OR_LAST_MODEL, in bulletproof and
+    // rescue behind every other bucket.
     /* Commit 86 . four of the seven Workers AI models listed here were
        dead weight. Cloudflare has since marked llama-3.1-8b-instruct,
        mistral-7b-instruct-v0.2 and phi-2 DEPRECATED, and
@@ -47916,25 +48377,19 @@ async function runSearchPipeline(pctx) {
       // win, but the cheapest adequate model gets first crack.
       // Pro depth: Pro members never lead with the cheap model . the
       // D1-learned domain favorite (or nothing) leads instead.
-      const fastpathModel = isProSearch
-        ? preferredModel
-        : (routedModel === CHEAP_MODEL ? routedModel : preferredModel);
       // 2026-10-12: every wave 1 leg races on the COMPACT prompt. The
       // full prompt was rejected or timed out by every provider in the
       // live fleet (Groq 413, Workers AI timeouts, OpenRouter timeouts);
       // the compact prompt is the one that fits the buckets we actually
       // have. The full prompt still runs in the quality retry below.
       const wave1Calls = fireWaveLegs([
-        // The fastpath leads when configured (wave 0 in the trail).
-        ...((fastpathModel && token && msLeft() > 3000)
-          ? [{ label: "fastpath:" + fastpathModel, bucket: "openrouter", fetchCost: 1, wave: 0,
-               fire: () => callOR(fastpathModel, compactMessages, maxTokens, clampLegTimeout(8000), w1Abort.signal) }]
-          : []),
-        ...(token ? OR_WAVE1.map((m) => ({ label: m, bucket: "openrouter", fetchCost: 1, wave: 1, fire: () => callOR(m, compactMessages, maxTokens, wave1Timeout, w1Abort.signal) })) : []),
+        // No OpenRouter seat in wave 1 (Lane C): the 50 a day
+        // free pool is last leg money. Gemini, Mistral, NVIDIA,
+        // Pollinations and Workers AI race first.
         // Commit 86 . the independent buckets go in from the very first
         // wave, not as a fallback. A wave that is 80% OpenRouter is one
         // 429 away from being no wave at all.
-        ...compatLegDescriptors(1, "w1", compactMessages, maxTokens, wave1Timeout, w1Abort.signal),
+        ...compatLegDescriptors(1, "w1", (pid, m) => weakMessagesFor(pid + ":" + m, compactMessages), maxTokens, wave1Timeout, w1Abort.signal),
         ...(cfBound ? CF_WAVE1.map((m) => ({ label: m, bucket: "workers-ai", fetchCost: 1, wave: 1, fire: () => callCF(m, compactMessages, maxTokens, cfLegTimeoutMs(m, wave1Timeout)) })) : []),
       ], { reserveRepairSeat: true });
       try {
@@ -48063,9 +48518,9 @@ async function runSearchPipeline(pctx) {
         // by the per-leg health store: a capped or sick Groq model is
         // parked and skipped, so each of Groq's per-model pools gets
         // its real shot in this wave.
-        ...compatLegDescriptors(2, "w2", wave2Messages, maxTokens, wave2Timeout, w2Abort.signal),
+        ...compatLegDescriptors(2, "w2", (pid, m) => weakMessagesFor(pid + ":" + m, wave2Messages), maxTokens, wave2Timeout, w2Abort.signal),
         ...(cfBound ? CF_WAVE2.map((m) => ({ label: m, bucket: "workers-ai", fetchCost: 1, wave: 2, fire: () => callCF(m, wave2Messages, maxTokens, wave2Timeout) })) : []),
-        ...(token ? OR_WAVE2.map((m) => ({ label: m, bucket: "openrouter", fetchCost: 1, wave: 2, fire: () => callOR(m, wave2Messages, maxTokens, wave2Timeout, w2Abort.signal) })) : []),
+        // No OpenRouter seat in wave 2 either (Lane C).
       ], { reserveRepairSeat: true });
       if (wave2Calls.length > 0) {
         try {
@@ -48256,14 +48711,14 @@ async function runSearchPipeline(pctx) {
         // structurally different left to try. With independent providers
         // configured it does: each one below is a quota that had nothing to
         // do with whatever just failed.
-        ...compatLegDescriptors(3, "w1", bulletproofMessages, bulletproofMaxTok, bpTimeout, w3Abort.signal),
+        ...compatLegDescriptors(3, "w1", (pid, m) => weakMessagesFor(pid + ":" + m, bulletproofMessages), bulletproofMaxTok, bpTimeout, w3Abort.signal),
         // Wave six (Job 4): the two demoted legs (llama-4-scout,
         // mistral-small-3.1) race HERE, in the final wave, at
         // their cut 3,000 ms override — cfLegTimeoutMs applies
         // the override map to every leg in this list, and the
         // small models, absent from the map, keep bpTimeout
         // exactly as before.
-        ...(cfBound ? ["@cf/meta/llama-3.2-3b-instruct", "@cf/meta/llama-3.1-8b-instruct-fp8", "@cf/meta/llama-4-scout-17b-16e-instruct", "@cf/mistralai/mistral-small-3.1-24b-instruct"].map((m) => ({ label: m, bucket: "workers-ai", fetchCost: 1, wave: 3, fire: () => callCF(m, bulletproofMessages, bulletproofMaxTok, cfLegTimeoutMs(m, bpTimeout)) })) : []),
+        ...(cfBound ? ["@cf/meta/llama-3.2-3b-instruct", "@cf/meta/llama-3.1-8b-instruct-fp8", "@cf/meta/llama-4-scout-17b-16e-instruct", "@cf/mistralai/mistral-small-3.1-24b-instruct"].map((m) => ({ label: m, bucket: "workers-ai", fetchCost: 1, wave: 3, fire: () => callCF(m, weakMessagesFor(m, bulletproofMessages), bulletproofMaxTok, cfLegTimeoutMs(m, bpTimeout)) })) : []),
         // Pro depth: wave 3 only fires after total failure, so a stronger
         // model here is cheap . one extra leg, only on the rarest path.
         // Pro races a 70B Workers AI model alongside the small ones; a
@@ -48276,7 +48731,7 @@ async function runSearchPipeline(pctx) {
         // in case the wave 1-2 throttle has cleared by now. (Was four and
         // two until 2026-10-14: the fourth Pro seat and the second regular
         // seat were the restricted inkling-small leg, now out of the list.)
-        ...(token ? (isProSearch ? [OR_FREE_MODELS[2], OR_FREE_MODELS[3]] : [OR_FREE_MODELS[3]]).map((m) => ({ label: m, bucket: "openrouter", fetchCost: 1, wave: 3, fire: () => callOR(m, bulletproofMessages, bulletproofMaxTok, bpTimeout, w3Abort.signal) })) : []),
+        ...(token ? [{ label: OR_LAST_MODEL, bucket: "openrouter", fetchCost: 1, wave: 3, fire: () => callOR(OR_LAST_MODEL, bulletproofMessages, bulletproofMaxTok, bpTimeout, w3Abort.signal) }] : []),
       ], { reserveRepairSeat: true });
       try {
         // raceBest with a short grace: this is the last-resort tier so speed
@@ -48329,9 +48784,7 @@ async function runSearchPipeline(pctx) {
       // when that family is: a genuinely independent leg is
       // attempted before the request degrades to no answer,
       // whichever family failed or parked.
-      const groqProvider = activeProviders.find((p) => p.id === "groq");
-      const rescueCall = groqProvider ? callCompat(groqProvider) : null;
-      if (rescueCall || cfBound || token) {
+      if (activeProviders.length > 0 || cfBound || token) {
         const rescueMsgs = compactMessages || messages;
         // Bounded rescue window (2026-10-23, race budget lane):
         // the rescue used to race 12,000 ms legs with no outer
@@ -48369,10 +48822,9 @@ async function runSearchPipeline(pctx) {
         // fired set at what remains, so the worst case spend is
         // unchanged.
         const rescueDescriptors = !rescueViable ? [] : [
-          ...(rescueCall ? [{ label: "groq:openai/gpt-oss-120b", bucket: "compat:groq", fetchCost: 1, wave: 5, fire: () => rescueCall("openai/gpt-oss-120b", rescueMsgs, maxTokens, rescueLegTimeoutMs, rescueAbort.signal) }] : []),
+          ...compatLegDescriptors(5, "w2", rescueMsgs, maxTokens, rescueLegTimeoutMs, rescueAbort.signal),
           ...(cfBound ? [{ label: CF_WAVE1[0], bucket: "workers-ai", fetchCost: 1, wave: 5, fire: () => callCF(CF_WAVE1[0], rescueMsgs, maxTokens, cfLegTimeoutMs(CF_WAVE1[0], rescueLegTimeoutMs)) }] : []),
-          ...(rescueCall ? [{ label: "groq:openai/gpt-oss-20b", bucket: "compat:groq", fetchCost: 1, wave: 5, fire: () => rescueCall("openai/gpt-oss-20b", rescueMsgs, maxTokens, rescueLegTimeoutMs, rescueAbort.signal) }] : []),
-          ...(token ? [{ label: OR_FREE_MODELS[3], bucket: "openrouter", fetchCost: 1, wave: 5, fire: () => callOR(OR_FREE_MODELS[3], rescueMsgs, maxTokens, rescueLegTimeoutMs, rescueAbort.signal) }] : []),
+          ...(token ? [{ label: OR_LAST_MODEL, bucket: "openrouter", fetchCost: 1, wave: 5, fire: () => callOR(OR_LAST_MODEL, rescueMsgs, maxTokens, rescueLegTimeoutMs, rescueAbort.signal) }] : []),
         ];
         const rescuePlan = planWaveLegs(rescueDescriptors, factCheckRescueAllowance(ledger.remaining(), !!settings.factCheck, { reserveRepairSeat: true }));
         for (const d of rescuePlan.skipped) {
@@ -48455,15 +48907,15 @@ async function runSearchPipeline(pctx) {
     // labels deep before a compat leg appears.
     const rescueRosterLabels = (!aiOK && wavesAllowed && !budgetDenied && !skipWavesForDefinition)
       ? interleaveByBucket([
-        ...(token ? OR_FREE_MODELS.map((m) => ({ label: m, bucket: "openrouter" })) : []),
         ...activeProviders.flatMap((p) => {
           const pm = PROVIDER_MODELS[p.id] || {};
           return [...(pm.w1 || []), ...(pm.w2 || [])].map((m) => ({ label: p.id + ":" + m, bucket: "compat:" + p.id }));
         }),
         ...(cfBound ? [...CF_WAVE1, ...CF_WAVE2].map((m) => ({ label: m, bucket: "workers-ai" })) : []),
+        ...(token ? [OR_LAST_MODEL, OR_FREE_MODELS[2]].map((m) => ({ label: m, bucket: "openrouter" })) : []),
       ]).map((d) => d.label)
       : [];
-    const rescuePreferredLabel = activeProviders.some((p) => p.id === "groq") ? "groq:openai/gpt-oss-120b" : null;
+    const rescuePreferredLabel = activeProviders.some((p) => p.id === "gemini") ? "gemini:gemini-3.8-flash" : null;
     if (!aiOK && wavesAllowed && !budgetDenied && !skipWavesForDefinition) {
       const rosterLabels = rescueRosterLabels;
       // First fire attestation (2026-11-06, 100 percent answer
@@ -48477,7 +48929,7 @@ async function runSearchPipeline(pctx) {
         (a) => a && typeof a.model === "string" && !a.plannedSkip && !a.parked && !a.budgetSkipped);
       const delayedPlan = planDelayedRescue(aiAttempts, {
         rosterLabels,
-        preferredLabel: activeProviders.some((p) => p.id === "groq") ? "groq:openai/gpt-oss-120b" : null,
+        preferredLabel: rescuePreferredLabel,
         nowMs: Date.now(),
         requestDeadlineMs: requestDeadline,
         wavesNeverFired: !anyLegFired,
@@ -48489,7 +48941,9 @@ async function runSearchPipeline(pctx) {
         const chosen = delayedPlan.chosen;
         aiAttempts.push({ wave: 6, ok: false, delayedRescue: true, waitedMs: delayedPlan.waitMs, summary: delayedPlan.firstFire
           ? "delayed rescue: the waves never fired (the synthesis window closed during preparation); firing the rescue legs now: " + chosen.join(", ")
-          : "delayed rescue: waiting " + delayedPlan.waitMs + "ms for rate limit windows to refill, then retrying " + chosen.join(", ") });
+          : delayedPlan.waitMs > 0
+            ? "delayed rescue: waiting " + delayedPlan.waitMs + "ms for rate limit windows to refill, then retrying " + chosen.join(", ")
+            : "delayed rescue: the chosen legs are unparked, retrying now: " + chosen.join(", ") });
         await new Promise((res) => setTimeout(res, delayedPlan.waitMs));
         // guardedRaceEntry re-checks each park at fire time: a leg
         // whose cooldown did not lapse is skipped and recorded,
@@ -48502,7 +48956,7 @@ async function runSearchPipeline(pctx) {
           bucket: label,
           fetchCost: 1,
           wave: 6,
-          fire: () => callForLegLabel(label, compactMessages || messages, maxTokens, DELAYED_RESCUE_RETRY_MS),
+          fire: () => callForLegLabel(label, weakMessagesFor(label, compactMessages || messages), maxTokens, DELAYED_RESCUE_RETRY_MS),
         }));
         // Named delayedWavePlan, not delayedPlan: the outer
         // delayedPlan (planDelayedRescue's verdict) is read above
@@ -48573,7 +49027,7 @@ async function runSearchPipeline(pctx) {
           bucket: label,
           fetchCost: 1,
           wave: 7,
-          fire: () => callForLegLabel(label, compactMessages || messages, maxTokens, FINAL_SWEEP_RETRY_MS),
+          fire: () => callForLegLabel(label, weakMessagesFor(label, compactMessages || messages), maxTokens, FINAL_SWEEP_RETRY_MS),
         }));
         const sweepWavePlan = planWaveLegs(sweepDescriptors, factCheckRescueAllowance(ledger.remaining(), !!settings.factCheck, { reserveRepairSeat: true }));
         for (const d of sweepWavePlan.skipped) {
@@ -48623,7 +49077,7 @@ async function runSearchPipeline(pctx) {
     if (!aiOK && wavesAllowed && !budgetDenied && !skipWavesForDefinition
         && useEvidence && evidencePapers.length >= 1 && !pinnedRescueAttempted) {
       const pinnedWindowMs = requestDeadline + DELAYED_RESCUE_OVERRUN_MS - Date.now();
-      const pinnedResult = await runPinnedSynthesisRetry(pinnedWindowMs);
+      const pinnedResult = await runPinnedSynthesisRetry(pinnedWindowMs, null, { maxCloseMs: 8000 });
       if (pinnedResult.attempted) pinnedRescueAttempted = true;
       if (pinnedResult.text) {
         answer = pinnedResult.text;
@@ -49492,6 +49946,7 @@ async function runSearchPipeline(pctx) {
         })),
       budgetSkippedLegs: synthLegs.filter((a) => a.plannedSkip === true).length,
       parkedLegs: synthLegs.filter((a) => a.parked === true).length,
+      legTrace: synthesisLegTraceSummary(aiAttempts),
     });
     // Citationless win instrumentation (2026-11-16): attach the
     // citation block's four readings to the synthesis entry just
@@ -52081,7 +52536,7 @@ async function runSearchPipeline(pctx) {
      * and the finally block's accounting land after any response
      * can be assembled, and stay visible in the operator diag
      * snapshot taken alongside the return. */
-    const ledgerView = publicLedgerSnapshot(ledger);
+    const ledgerView = publicLedgerSnapshot(ledger, synthesisLegTraceSummary(aiAttempts));
     const searchRecordId = mintSearchRecordId();
     if (foundationalFates) { try { completeFoundationalFates(foundationalFates, sourceList, furtherReadingTail); } catch {} }
     const searchRecord = buildSearchRecord({
